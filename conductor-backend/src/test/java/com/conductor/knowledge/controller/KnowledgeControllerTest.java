@@ -304,6 +304,7 @@ class KnowledgeControllerTest {
     @Test
     void submitSource_accepted_returns202() throws Exception {
         when(projectMemberRepository.existsByProjectIdAndUserId(PROJECT_ID, "user-1")).thenReturn(true);
+        when(ingestionService.isKnowledgeEnabled(PROJECT_ID)).thenReturn(true);
         when(ingestionService.submit(any())).thenReturn(new SourceReceipt("src-1", SourceReceipt.Status.ACCEPTED));
 
         String body = """
@@ -320,8 +321,37 @@ class KnowledgeControllerTest {
     }
 
     @Test
+    void submitSource_knowledgeDisabled_returns409AndDoesNotSubmit() throws Exception {
+        when(projectMemberRepository.existsByProjectIdAndUserId(PROJECT_ID, "user-1")).thenReturn(true);
+        when(ingestionService.isKnowledgeEnabled(PROJECT_ID)).thenReturn(false);
+
+        mockMvc.perform(post("/api/v1/projects/" + PROJECT_ID + "/knowledge/sources")
+                        .header("Authorization", "Bearer valid-token")
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"sourceType\":\"manual_note\",\"payload\":\"hello\"}"))
+                .andExpect(status().isConflict())
+                .andExpect(jsonPath("$.detail").value("Knowledge is not enabled for this workspace"));
+        org.mockito.Mockito.verify(ingestionService, org.mockito.Mockito.never()).submit(any());
+    }
+
+    @Test
+    void sourceCounts_reportsKnowledgeEnabledAndLibrarianPaused() throws Exception {
+        when(projectMemberRepository.existsByProjectIdAndUserId(PROJECT_ID, "user-1")).thenReturn(true);
+        when(ingestionService.getSourceCounts(PROJECT_ID)).thenReturn(new KnowledgeSourceCountsView(1, 0, 0, 0, 0));
+        when(ingestionService.isKnowledgeEnabled(PROJECT_ID)).thenReturn(true);
+        when(ingestionService.isLibrarianPaused(PROJECT_ID)).thenReturn(true);
+
+        mockMvc.perform(get("/api/v1/projects/" + PROJECT_ID + "/knowledge/sources/counts")
+                        .header("Authorization", "Bearer valid-token"))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.knowledgeEnabled").value(true))
+                .andExpect(jsonPath("$.librarianPaused").value(true));
+    }
+
+    @Test
     void submitSource_duplicate_returns202WithDuplicateStatus() throws Exception {
         when(projectMemberRepository.existsByProjectIdAndUserId(PROJECT_ID, "user-1")).thenReturn(true);
+        when(ingestionService.isKnowledgeEnabled(PROJECT_ID)).thenReturn(true);
         when(ingestionService.submit(any())).thenReturn(new SourceReceipt("src-1", SourceReceipt.Status.DUPLICATE));
 
         String body = """

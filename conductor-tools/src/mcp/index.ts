@@ -57,6 +57,7 @@ import {
   writeKnowledgePages,
   listKnowledgeDomains,
   suggestKnowledgeDomain,
+  getKnowledgeStatus,
   type KnowledgePageWrite,
   type KnowledgeSkippedSource,
 } from './tools/knowledge.js'
@@ -1031,6 +1032,15 @@ export const TOOLS = [
   {
     name: 'list_knowledge_domains',
     description: "List this project's knowledge domains — slug, displayName, description, pathPrefix, schemaPagePath, sourceTypePatterns, state, owningAgentSlug. Call before suggest_knowledge_domain to check whether a domain (including a DISMISSED one) already exists, and to see each domain's filing conventions.",
+    inputSchema: {
+      type: 'object',
+      properties: {},
+      required: [],
+    },
+  },
+  {
+    name: 'get_knowledge_status',
+    description: "Knowledge inbox status: counts of sources waiting (pending), being filed (processing), filed (processed), not filed (skipped) and needing attention (dead), plus `enabled` (false = Knowledge is off for the workspace; submit_knowledge_source returns 409), `librarianPaused` (true = nothing is filed until the librarian workflow is resumed) and a one-line summary. Call before submit_knowledge_source, and after it to see whether the librarian has caught up to see whether the librarian has caught up. Needs attention means filing failed repeatedly — check the librarian's AI provider credential, then retry from Knowledge > Activity > Inbox.",
     inputSchema: {
       type: 'object',
       properties: {},
@@ -3087,6 +3097,10 @@ export async function runMcpServer(): Promise<void> {
         }
         case 'list_knowledge_domains': {
           const result = await listKnowledgeDomains(config)
+          return successResponse(result)
+        }
+        case 'get_knowledge_status': {
+          const result = await getKnowledgeStatus(config)
           return successResponse(result)
         }
         case 'suggest_knowledge_domain': {

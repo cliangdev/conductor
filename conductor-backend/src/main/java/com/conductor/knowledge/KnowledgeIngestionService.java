@@ -44,6 +44,7 @@ public class KnowledgeIngestionService {
     private final KnowledgeDomainResolver domainResolver;
     private final ObjectMapper objectMapper;
     private final ProjectSettingsService projectSettingsService;
+    private final com.conductor.repository.WorkflowDefinitionRepository workflowRepository;
 
     /**
      * Self-reference so the {@code REQUIRES_NEW} claim insert runs through the Spring proxy -- mirrors
@@ -55,12 +56,14 @@ public class KnowledgeIngestionService {
 
     public KnowledgeIngestionService(KnowledgeSourceRepository repository, StorageService storageService,
                                      KnowledgeDomainResolver domainResolver, ObjectMapper objectMapper,
-                                     ProjectSettingsService projectSettingsService) {
+                                     ProjectSettingsService projectSettingsService,
+                                     com.conductor.repository.WorkflowDefinitionRepository workflowRepository) {
         this.repository = repository;
         this.storageService = storageService;
         this.domainResolver = domainResolver;
         this.objectMapper = objectMapper;
         this.projectSettingsService = projectSettingsService;
+        this.workflowRepository = workflowRepository;
     }
 
     /**
@@ -152,6 +155,16 @@ public class KnowledgeIngestionService {
                 ? repository.findByProjectIdAndStatusOrderByReceivedAtDesc(projectId, status)
                 : repository.findByProjectIdAndStatusAndDomainOrderByReceivedAtDesc(projectId, status, domain);
         return sources.stream().map(s -> toView(s, false)).collect(Collectors.toList());
+    }
+
+    /** Whether Knowledge is switched on for the project; the scheduler never dispatches when it is off. */
+    public boolean isKnowledgeEnabled(String projectId) {
+        return projectSettingsService.isKnowledgeEnabled(projectId);
+    }
+
+    /** Whether the project's librarian workflow exists and is disabled (paused). One indexed lookup. */
+    public boolean isLibrarianPaused(String projectId) {
+        return KnowledgeWorkflowProvisioner.isLibrarianDisabled(workflowRepository, projectId);
     }
 
     /**

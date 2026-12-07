@@ -202,6 +202,17 @@ public class KnowledgeWorkflowProvisioner {
         this.objectMapper = objectMapper;
     }
 
+    /** True if the project's {@code knowledge-librarian} workflow exists and is disabled -- most
+     *  commonly {@link com.conductor.workflow.WorkflowFailureCircuitBreaker} auto-pausing it after
+     *  repeated failures. An unprovisioned workflow (empty) is NOT treated as disabled -- the dispatch
+     *  path still needs to run once to self-heal provisioning. Shared by the ingest scheduler and the
+     *  source-counts endpoint so the two never disagree about "paused". */
+    public static boolean isLibrarianDisabled(WorkflowDefinitionRepository repo, String projectId) {
+        return repo.findByProjectIdAndName(projectId, LIBRARIAN_WORKFLOW_NAME)
+                .map(wf -> !wf.isEnabled())
+                .orElse(false);
+    }
+
     /**
      * Creates whatever is missing (workflows, schema page, librarian agent) for {@code projectId}; a
      * no-op for anything that already exists, so re-provisioning (e.g. a repeated enable/disable/

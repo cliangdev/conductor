@@ -192,6 +192,10 @@
         "description": "Work through the open comment threads on a document — a PRD, brief, wiki page or any Work Item or project doc — editing it once, replying on each thread, and resolving only on request."
       },
       {
+        "name": "conductor:knowledge",
+        "description": "Ask the project wiki a question, add a note for the librarian to file, or check the knowledge inbox status."
+      },
+      {
         "name": "conductor:workflow",
         "description": "Design and create a Conductor workflow — YAML automation or statechart lifecycle — via guided discovery and MCP creation."
       },
@@ -664,6 +668,11 @@
     {
       "name": "list_knowledge_domains",
       "description": "List this project's knowledge domains — slug, displayName, description, pathPrefix, filing conventions.",
+      "category": "knowledge"
+    },
+    {
+      "name": "get_knowledge_status",
+      "description": "Knowledge inbox counts (waiting, filing, filed, not filed, needs attention) with a one-line summary.",
       "category": "knowledge"
     },
     {

@@ -186,14 +186,8 @@ public class KnowledgeIngestScheduler {
                 WorkflowRunStatus.ACTIVE_RUN_STATUSES).isEmpty();
     }
 
-    /** True if the project's {@code knowledge-librarian} workflow exists and is disabled -- most
-     *  commonly {@link com.conductor.workflow.WorkflowFailureCircuitBreaker} auto-pausing it after
-     *  repeated failures. An unprovisioned workflow (empty) is NOT treated as disabled here --
-     *  {@link LibrarianDispatchService#dispatch} still needs to run once to self-heal provisioning. */
     private boolean isLibrarianDisabled(String projectId) {
-        return workflowRepository.findByProjectIdAndName(projectId, KnowledgeWorkflowProvisioner.LIBRARIAN_WORKFLOW_NAME)
-                .map(wf -> !wf.isEnabled())
-                .orElse(false);
+        return KnowledgeWorkflowProvisioner.isLibrarianDisabled(workflowRepository, projectId);
     }
 
     /** The sources one dispatch claimed; {@code isolated} when it is a single {@code isolateOnRetry} source. */

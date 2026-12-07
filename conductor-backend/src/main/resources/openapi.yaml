@@ -5479,6 +5479,12 @@ paths:
           $ref: '#/components/responses/BadRequest'
         '403':
           $ref: '#/components/responses/Forbidden'
+        '409':
+          description: Knowledge is not enabled for this workspace (an admin enables it on the Knowledge page)
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
     get:
       tags: [knowledge]
       summary: List or multi-get knowledge sources
@@ -9439,7 +9445,15 @@ components:
         - processed
         - skipped
         - dead
+        - knowledgeEnabled
+        - librarianPaused
       properties:
+        knowledgeEnabled:
+          type: boolean
+          description: Whether Knowledge is switched on for the workspace. When false, submitted sources are rejected with 409 and nothing is dispatched.
+        librarianPaused:
+          type: boolean
+          description: True when the workspace's knowledge-librarian workflow exists and is disabled; sources stay PENDING until it is resumed.
         pending:
           type: integer
           format: int64

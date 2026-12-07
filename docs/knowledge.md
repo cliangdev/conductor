@@ -71,8 +71,8 @@ downloads and inlines it, but a plain inbox browse (`listSources`) never trigger
 
 ## Producers
 
-All four are gated on the `knowledge_enabled` project setting (`project_settings.knowledge_enabled`,
-default `false`) — nothing is ingested until it's turned on. As of this phase there's no dedicated
+All of them are gated on the `knowledge_enabled` project setting (`project_settings.knowledge_enabled`,
+default `false`) — nothing is ingested until it's turned on. The internal producers below check it themselves; REST `POST /knowledge/sources` (and so MCP `submit_knowledge_source`, the dialog and the slash command) returns **409** ("Knowledge is not enabled for this workspace") when it is off, because the scheduler never dispatches for such a project and the source would sit `PENDING` forever. As of this phase there's no dedicated
 frontend settings page for it; toggle it via `PATCH /api/v1/projects/{projectId}/settings` with
 `{"knowledgeEnabled": true}`.
 
@@ -85,6 +85,7 @@ Configurable from the frontend at **Manage → Ingest cadence** (`knowledge/mana
 |---|---|---|
 | REST `POST /knowledge/sources` | caller-supplied | Any authenticated caller (user, project API key, or a run-scoped workflow MCP token) submits directly. |
 | MCP `submit_knowledge_source` | caller-supplied | Same endpoint, called from Claude Code or a workflow's `claude-code` step. |
+| UI **Add to knowledge** dialog / `/conductor:knowledge add` | `conductor.manual.note` | A person adds a titled note (optionally pinned to an area) from Knowledge Home, or from Claude Code via the slash command. Both use `POST /knowledge/sources`; the librarian files the note on its next run. Open to every member. Each note must carry its own `dedupKey` and `occurredAt` (the server-derived key hashes only project, `sourceType`, `sourceRef` and `occurredAt`, so notes without them would collide as `DUPLICATE`); the dialog generates one per open. |
 | Completed Work Item (`KnowledgeSignalSink`) | `conductor.work_item.completed` | A `SignalSubscriber` at `SignalDispatchOrder.KNOWLEDGE` on the `conductor.work_item.status_changed` signal. Submits **once per Work Item**, when it reaches a **terminal** status *and* actually produced something — see [the significance gate](#curation) below. The payload is the whole item (description, document bodies, comments, assets, review verdicts), not just the status pair. Fail-soft: its own try/catch, so an ingestion failure never blocks notification delivery or trigger evaluation. |
 | GitHub `pr_merged` adapter (`GitHubConnector`) | `github.pr_merged` | On a merged PR webhook, submits it as a source regardless of whether it references a Conductor Work Item — this is about the codebase, not one issue. |
 | Memory promotion (`MemoryConsolidationService`) | `conductor.memory.promoted` | When the nightly [agent memory](memory.md) consolidation pass judges a raw candidate a stable, org-relevant fact or decision (importance ≥ 8), it submits the resulting durable memory here — the same inbox any other source lands in, from which the librarian may (or may not) file it into a page. See [Memory vs. Knowledge](memory.md#memory-vs-knowledge). |
@@ -621,7 +622,7 @@ requirement), and add no new mutation surface.
 
 ## MCP tools
 
-Six tools in `conductor-tools` (`src/mcp/tools/knowledge.ts`), used by the librarian/bootstrap workflows
+Eight tools in `conductor-tools` (`src/mcp/tools/knowledge.ts`), used by the librarian/bootstrap workflows
 and available to any Claude Code session with the Conductor MCP server configured:
 
 | Tool | Purpose |
@@ -632,13 +633,14 @@ and available to any Claude Code session with the Conductor MCP server configure
 | `read_knowledge_pages` | Fetch full page content by path. `["index.md"]`/`["log.md"]` return the virtual orientation pages. Returned `version` feeds `baseVersion` on the next write. |
 | `write_knowledge_pages` | Atomic batch create/update/delete, plus settlement of the batch's sources: `sourceIds` are the ones you filed (→ `PROCESSED`), `skipped` (`[{sourceId, reason}]`) the ones you reviewed and deliberately didn't (→ `SKIPPED` with the reason). Both may be set in one call; a source in both is a 400, and a blank reason is a 400. `writes` may be empty when either list is set. A stale write returns a structured `{conflict: true, conflicts: [...]}` result instead of throwing, per [MCP tool guidelines](mcp-tool-guidelines.md) — merge and retry once. Verify with `read_knowledge_sources`. |
 | `list_knowledge_domains` | List the domain registry — slug, displayName, description, pathPrefix, schemaPagePath, sourceTypePatterns, state, owningAgentSlug. Call before `suggest_knowledge_domain`. |
+| `get_knowledge_status` | **MCP-only** (not in `KnowledgeToolProvider`). Inbox counts (waiting / filing / filed / not filed / needs attention), `enabled` (false = Knowledge is off; submits return 409), `librarianPaused` (true = the `knowledge-librarian` workflow is disabled, nothing is filed until it is resumed) and a one-line summary, from `GET /knowledge/sources/counts`. Readable while Knowledge is off. Call before `submit_knowledge_source`, and after it to see whether the librarian has caught up. |
 | `suggest_knowledge_domain` | Raise a [gap report](#gap-reports) for a domain not yet in the registry. Claim-or-return on slug — idempotent; a `DISMISSED` result means don't call again for that slug. Verify with `list_knowledge_domains`. |
 
-The same six operations back an `agent`-tool source (`knowledge:read_knowledge_pages`, etc. —
+The same operations (all but `get_knowledge_status`) back an `agent`-tool source (`knowledge:read_knowledge_pages`, etc. —
 `KnowledgeToolProvider`) so any project agent, not just the librarian, can be bound to them under
 **Automation → Agents**. Bare tool names match across both surfaces on purpose — one system prompt works
 whether the agent runs the `api` runtime (calling this provider directly) or the `claude-code` runtime
-(calling the equivalent `mcp__conductor__*` MCP tool). All six are gated on `knowledge_enabled`.
+(calling the equivalent `mcp__conductor__*` MCP tool). Submitting is gated on `knowledge_enabled` (409 when off); `get_knowledge_status` stays readable when it is off.
 `KnowledgeWorkflowProvisioner` backfills the two domain tools onto any librarian agent seeded before they
 existed (`backfillToolIdsIfMissing`, additive — preserves any custom tool ids an operator added).
 
@@ -652,9 +654,9 @@ are `ProjectScopedPrincipal` — see [`docs/workflows.md`](workflows.md)):
 
 | Method | Path | Purpose |
 |---|---|---|
-| `POST` | `/sources` | Submit a source. `202` with `{sourceId, status}`. Optional `domain` requests an explicit lane. |
+| `POST` | `/sources` | Submit a source. `202` with `{sourceId, status}`; `409` when Knowledge is off for the workspace. Optional `domain` requests an explicit lane. |
 | `GET` | `/sources` | List by `status` (default `PENDING`), optionally filtered by `domain` (exact match), or multi-get via `ids` (`ids` wins over both filters). |
-| `GET` | `/sources/counts` | Per-status inbox counts (`pending`/`processing`/`processed`/`skipped`/`dead`), zero-defaulted — the cheap summary the frontend's health chip and Activity badges poll instead of a full `listSources` per status. |
+| `GET` | `/sources/counts` | Per-status inbox counts (`pending`/`processing`/`processed`/`skipped`/`dead`), zero-defaulted, plus `knowledgeEnabled` and `librarianPaused` flags — the cheap summary the frontend's health chip and Activity badges poll instead of a full `listSources` per status. |
 | `POST` | `/sources/retry` | Reset every `DEAD` source in the project back to `PENDING` (attempts 0, backoff/error cleared) for the scheduler to re-claim. ADMIN-only — an ops recovery action for after fixing the underlying cause (usually the librarian's credential). Returns `{retried}`. |
 | `GET` | `/domains` | List the [domain](#domains) registry, slug-ordered, each with live pending/processing/processed counts. Membership-gated, no admin requirement. |
 | `POST` | `/domains` | Raise a [gap report](#gap-reports). Claim-or-return on slug — `201` for a new SUGGESTED row, `200` for an existing one (any state). Membership-gated, not admin-only. |
@@ -684,7 +686,7 @@ Filed / Not filed / Needs attention* (never "dead" or "skipped"), *filing rules*
   last run), *filing n sources…*, *waiting for sources* (enabled but empty wiki), or *up to date* —
   linking into Activity, plus an admin-only **Manage** entry with an amber badge when SUGGESTED
   areas await review. All segments independently best-effort.
-- **Home** (`knowledge/`). Header (page count, last-updated from the revision log), **Recently
+- **Home** (`knowledge/`). Header (page count, last-updated from the revision log) with an **Add to knowledge** action (any member; also shown in the enabled-but-empty onboarding) that opens a dialog — title, note, optional area — and submits a `conductor.manual.note` source, **Recently
   updated** (newest log entries deduped per page, cross-referenced against the index for
   title/type; each row links to the page and names its first source ref), and **Browse by area**
   (ACTIVE areas joined with the index; areas with no pages collapse into one muted card). Both
@@ -730,8 +732,9 @@ Deliberately deferred out of this phase:
 
 - **Lint workflow** — a scheduled pass that checks the wiki against `_schema.md`'s own conventions (broken
   links, missing recommended frontmatter, orphaned pages) and files findings back into the inbox.
-- **Human editing** — *partially delivered.* The wiki browser still has no in-app editor; writing a page
-  means the librarian or a direct API/MCP call. The one write a human has in-app is removing a page with a
+- **Human editing** — *partially delivered.* The wiki browser still has no in-app page editor; humans can
+  now add notes for the librarian to file (**Add to knowledge**, `/conductor:knowledge add`), but writing a
+  page directly still means the librarian or a direct API/MCP call. The one write a human has in-app is removing a page with a
   recorded reason (**Not worth filing** → [`POST /pages/dismiss`](#rest-endpoints), see
   [Curation](#curation)).
 - **Review-gated edits** — a human-approval step before a librarian write lands, for higher-stakes pages.
