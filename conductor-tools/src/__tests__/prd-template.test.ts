@@ -28,7 +28,7 @@ describe('/conductor:prd HTML template', () => {
     expect(validatePrdHtml(templateFromCommand()).acIds).toEqual(['AC-P0-1.1', 'AC-P0-1.2', 'AC-P1-1.1'])
   })
 
-  it('never tells the agent to use the daemon-only scaffold_document flow', () => {
+  it('saves the PRD with write_document rather than a local file', () => {
     const md = fs.readFileSync(PRD_COMMAND, 'utf8')
     expect(md).not.toMatch(/scaffold_document\(/)
     expect(md).not.toContain('absolutePath')
