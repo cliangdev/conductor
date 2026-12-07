@@ -335,17 +335,49 @@ public class KnowledgeWorkflowProvisioner {
         Optional<Agent> existing = agentRepository.findByProjectIdAndSlug(projectId, DefaultAgentSlugs.WIKI);
         if (existing.isPresent()) {
             Agent agent = existing.get();
+            if (!isSeededWikiAgent(agent)) {
+                // A member's own agent that happens to use the reserved slug: never touch it.
+                log.info("Leaving user-created '{}' agent in project {} untouched (no seed marker)",
+                        DefaultAgentSlugs.WIKI, projectId);
+                return;
+            }
             backfillWikiToolIds(agent);
             backfillWikiConfig(agent);
             backfillWikiPrompt(agent);
             return;
         }
+        insertWikiAgentTolerantOfRace(projectId);
+    }
+
+    /**
+     * Cheap hot-path self-heal for the Ask chat: inserts the wiki agent only when the slug is free, with
+     * no backfill and none of {@link #provision}'s workflow/page work. Fail-soft -- a seeding failure is
+     * logged and resolution carries on (and 404s as it did before the agent existed).
+     */
+    public void ensureWikiAgent(String projectId) {
+        try {
+            if (agentRepository.findByProjectIdAndSlug(projectId, DefaultAgentSlugs.WIKI).isPresent()) {
+                return;
+            }
+            insertWikiAgentTolerantOfRace(projectId);
+        } catch (RuntimeException e) {
+            log.warn("Could not seed '{}' agent for project {}", DefaultAgentSlugs.WIKI, projectId, e);
+        }
+    }
+
+    private void insertWikiAgentTolerantOfRace(String projectId) {
         try {
             self.insertWikiAgentInNewTx(projectId);
         } catch (DataIntegrityViolationException e) {
             // Lost the race to a concurrent provision; the winner's row is all we promise.
             agentRepository.findByProjectIdAndSlug(projectId, DefaultAgentSlugs.WIKI).orElseThrow(() -> e);
         }
+    }
+
+    /** True when Conductor seeded this agent: the insert path stamps {@code seededPromptHash}. */
+    public static boolean isSeededWikiAgent(Agent agent) {
+        String json = agent.getConfigJson();
+        return json != null && json.contains("\"" + SEEDED_PROMPT_HASH_CONFIG_KEY + "\"");
     }
 
     @Transactional(propagation = Propagation.REQUIRES_NEW)

@@ -53,7 +53,7 @@ public class AddressableAgentResolver {
         // workspace that enabled Knowledge before it existed (or deleted it).
         if (DefaultAgentSlugs.WIKI.equalsIgnoreCase(attempted)
                 && projectSettingsService.isKnowledgeEnabled(projectId)) {
-            knowledgeProvisioner.provision(projectId);
+            knowledgeProvisioner.ensureWikiAgent(projectId);
         }
 
         List<Agent> addressable = agentRepository.findByProjectId(projectId).stream()

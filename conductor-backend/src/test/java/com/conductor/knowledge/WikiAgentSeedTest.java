@@ -154,4 +154,40 @@ class WikiAgentSeedTest {
         reprovision();
         assertThat(stored.getSystemPrompt()).isEqualTo(edited);
     }
+
+    @Test
+    void leavesAUserCreatedWikiAgentUntouched() throws Exception {
+        Agent mine = new Agent();
+        mine.setProjectId(PROJECT);
+        mine.setSlug("wiki");
+        mine.setSystemPrompt("my prompt");
+        mine.setToolIds(mapper.writeValueAsString(List.of("custom:tool")));
+        mine.setConfigJson(mapper.writeValueAsString(Map.of("maxToolTurns", 3)));
+        stored = mine;
+
+        reprovision();
+
+        assertThat(tools()).containsExactly("custom:tool");
+        assertThat(config()).containsOnlyKeys("maxToolTurns");
+        assertThat(stored.getSystemPrompt()).isEqualTo("my prompt");
+        verify(agents, times(0)).save(any(Agent.class));
+        assertThat(KnowledgeWorkflowProvisioner.isSeededWikiAgent(mine)).isFalse();
+    }
+
+    @Test
+    void ensureWikiAgentInsertsWhenMissingAndSkipsWhenPresent() {
+        provisioner.ensureWikiAgent(PROJECT);
+        assertThat(stored).isNotNull();
+        verify(agents, times(1)).save(any(Agent.class));
+
+        provisioner.ensureWikiAgent(PROJECT);
+        verify(agents, times(1)).save(any(Agent.class));
+    }
+
+    @Test
+    void ensureWikiAgentIsFailSoft() {
+        when(agents.save(any(Agent.class))).thenThrow(new IllegalStateException("db down"));
+        provisioner.ensureWikiAgent(PROJECT); // must not throw
+        assertThat(stored).isNull();
+    }
 }
