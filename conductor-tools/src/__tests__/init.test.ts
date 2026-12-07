@@ -533,10 +533,16 @@ describe('installPluginAssets', () => {
     expect(settings.permissions.allow).toContain('mcp__conductor__*')
   })
 
-  it('prd.md content contains Phase 1, Phase 2, Phase 3, Phase 4 and PRD format', async () => {
+  it('installs the PRD skill with its phases, template and references', async () => {
     const { installPluginAssets } = await import('../lib/plugin-assets.js')
     installPluginAssets(tmpDir, assetSrcDir)
-    const content = realFs.readFileSync(path.join(tmpDir, 'commands', 'conductor', 'prd.md'), 'utf8')
+    const command = realFs.readFileSync(path.join(tmpDir, 'commands', 'conductor', 'prd.md'), 'utf8')
+    expect(command).toContain('Skill(skill: "conductor-prd"')
+    const skillDir = path.join(tmpDir, 'skills', 'conductor-prd')
+    for (const f of ['template.html', 'references/markdown.md', 'references/mockups.md', 'references/import.md']) {
+      expect(realFs.existsSync(path.join(skillDir, f)), f).toBe(true)
+    }
+    const content = realFs.readFileSync(path.join(skillDir, 'SKILL.md'), 'utf8')
     expect(content).toContain('Phase 1')
     expect(content).toContain('Phase 2')
     expect(content).toContain('Phase 3')
