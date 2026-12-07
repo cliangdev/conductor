@@ -7,6 +7,7 @@ import { useEditorChrome } from '@/contexts/EditorChromeContext'
 import { DocTree } from '@/components/docs/DocTree'
 import { DocSearch } from '@/components/docs/DocSearch'
 import { useCan } from '@/contexts/PermissionsContext'
+import { ResizableRail } from '@/components/layout/ResizableRail'
 import { ChevronRightIcon, ChevronLeftIcon } from 'lucide-react'
 
 export default function DocsLayout({
@@ -32,7 +33,7 @@ export default function DocsLayout({
       {!railHidden && (
         <div className="flex shrink-0 border-r border-border">
           {/* Scrollable content */}
-          <div className="w-56 bg-sidebar-bg overflow-y-auto">
+          <ResizableRail storageKey="rail_width_docs" className="bg-sidebar-bg" contentClassName="overflow-y-auto">
             {accessToken && (
               <>
                 <DocSearch
@@ -48,7 +49,7 @@ export default function DocsLayout({
                 />
               </>
             )}
-          </div>
+          </ResizableRail>
           {/* Collapse strip on the right edge of the rail */}
           <button
             type="button"
