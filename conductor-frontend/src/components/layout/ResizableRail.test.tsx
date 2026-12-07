@@ -122,6 +122,18 @@ describe('ResizableRail', () => {
     expect(localStorage.getItem(KEY)).toBe('400')
   })
 
+  it('restores the saved width after opening in a narrow window and widening it', () => {
+    localStorage.setItem(KEY, '400')
+    window.innerWidth = 800
+    const { rail } = setup()
+    expect(rail.style.width).toBe('280px')
+    act(() => {
+      window.innerWidth = 2000
+      window.dispatchEvent(new Event('resize'))
+    })
+    expect(rail.style.width).toBe('400px')
+  })
+
   it('survives blocked storage', () => {
     vi.spyOn(Storage.prototype, 'getItem').mockImplementation(() => {
       throw new Error('blocked')

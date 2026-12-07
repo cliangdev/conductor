@@ -75,8 +75,10 @@ export function ResizableRail({
   useLayoutEffect(() => {
     setViewportMax(effectiveMax())
     const stored = readStored(storageKey)
-    if (stored !== null) setWidth(clamp(stored))
-  }, [storageKey, clamp, effectiveMax])
+    // Clamp only to [min, max] here: the viewport cap is display-only, so a saved 400px comes back
+    // when a narrow window is widened again.
+    if (stored !== null) setWidth(Math.min(max, Math.max(min, stored)))
+  }, [storageKey, min, max, effectiveMax])
 
   useEffect(() => {
     function onResize() {
