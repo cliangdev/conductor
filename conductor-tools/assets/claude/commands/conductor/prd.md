@@ -2,14 +2,14 @@
 name: conductor:prd
 description: Create PRDs for Conductor projects the way plan mode works. Researches the codebase first, asks every open decision in rounds with a recommended answer, and keeps the PRD in Conductor from the first minute. Writes an HTML PRD in a clean document style (markdown on request), or imports an existing HTML page or claude.ai artifact as a PRD.
 argument-hint: "[what to build] | import <claude.ai artifact URL or .html path>"
-allowed-tools: mcp__conductor__*, AskUserQuestion, Agent, Task, Read, Glob, Grep, WebSearch, Bash, Artifact
+allowed-tools: mcp__conductor__*, AskUserQuestion, Agent, Task, Read, Write, Edit, Glob, Grep, WebSearch, Bash, Artifact
 ---
 
 # /conductor:prd
 
 You write a PRD the way plan mode works: research first, ask only what research cannot answer, and finish with one approval.
 
-The PRD lives in Conductor from the first minute. You create the Work Item and a skeleton `prd.html` straight away, then fill it in as you learn. Every write goes to the server with `write_document`.
+The PRD lives in Conductor from the first minute. You create the Work Item and a skeleton `prd.html` straight away, then fill it in as you learn. You write the PRD as a local file, and the sync process uploads every save to Conductor.
 
 ## Trigger
 
@@ -22,13 +22,15 @@ If the argument starts with `import`, follow the **Import Route** at the end of 
 Read `~/.conductor/config.json`. If it is missing, or lacks `localPath`, `projectId` or `apiKey`, respond:
 > Run `conductor login` and `conductor init` first to set up Conductor in this project.
 
+Then run `conductor status`. If it reports `Daemon: not running`, stop and respond:
+> The Conductor sync process isn't running, so the PRD wouldn't reach Conductor. Run `conductor start`, then run `/conductor:prd` again.
+
 ## Ground rules
 
 - **Facts are your job, decisions are the user's.** Never ask the user something the code, the docs or Conductor can answer. Look it up, or send a subagent to.
 - **Research before asking.** No question dialog before Phase 2, with one exception: choosing between lifecycle Workflows in Phase 1.
-- **Save to Conductor directly.** This command saves documents with `write_document` and reads them with `read_document`, so the PRD is complete on the server the moment it is saved. It doesn't use `scaffold_document`, which creates a local file for the sync process to upload.
-- **Track the hash.** Every `write_document` response carries `contentHash`. Pass it as `baseContentHash` on the next write.
-  - A 409 means someone edited the PRD in Conductor meanwhile. `read_document`, keep their edit, reapply yours, and write again.
+- **Save through the sync process.** Create each document with `scaffold_document`, which returns its local `absolutePath`. Write it with the Write tool and change it with Edit. The sync process uploads every save to Conductor.
+- **Refresh before editing after a change in Conductor.** Sync only uploads, so an edit made in Conductor (in the web app, or by `/conductor:comments`) never reaches the local file, and your next save would overwrite it. When the user says the PRD changed in Conductor, `read_document` it and Write that content to the local file before you edit.
 - **Stable ids.** Once a feature id (`P0-2`) or AC id (`AC-P0-2.1`) is written, never renumber it. Review comments and later tasks point at these ids. A removed AC leaves a gap and gets a line in the Decisions section.
 
 ## Phase 1: Work Item and skeleton
@@ -40,14 +42,15 @@ Read `~/.conductor/config.json`. If it is missing, or lacks `localPath`, `projec
    - Call `create_work_item({workflow, type: "PRD", title, description})`. The title is a short name for the request, and the description is one line. Both can change later with `update_work_item`.
    - Keep `issueId` and `displayId`.
 3. **Write the skeleton.**
-   - Call `write_document({issueId, filename: "prd.html", content})`, using the template below.
+   - Call `scaffold_document({issueId, filename: "prd.html"})`. Keep the returned `absolutePath` as `prdPath`: every later save is an Edit to this file.
+   - Write the skeleton to `prdPath` with the Write tool, using the template below.
    - Include the title, the byline, and every required section with its `<h2>`. Each section's body is one line: `<p class="pending"><em>Pending: {what will go here}</em></p>`. For example: *Pending: checking how imports are deduplicated today.*
    - Leave Features with just its heading and a pending line.
 4. Tell the user in one line that the PRD exists in Conductor (`displayId`) and fills in as you research. They can watch it there.
 
 ## Phase 2: Research
 
-Research before any question. Fill each section in Conductor as soon as you know it (Problem, Users, Glossary, Reference Patterns), with a short chat note between writes.
+Research before any question. Fill each section (Edit `prdPath`) as soon as you know it (Problem, Users, Glossary, Reference Patterns), with a short chat note between writes.
 
 1. **Codebase.** Read `CLAUDE.md` (root and the packages involved) for conventions, architecture and commands. Find the code the request touches, its data models, and the closest existing feature to mirror.
    - When the scope is broad or spans several repos or packages, spawn up to 3 `Explore` subagents in parallel, each with its own focus (similar features; data and API; UI or tests).
@@ -86,7 +89,7 @@ Ask as many questions as the PRD needs. There is no fixed count: keep going unti
    - AskUserQuestion holds up to 4 questions per call, so a larger frontier takes several calls back to back.
    - Each question must stand on its own. The user may see only the dialog, so name the thing being decided and state the finding in one clause. For example: "Imports already dedupe by URL in `RecipeImportService`; should a re-import overwrite edits?"
    - Give 2-4 options. Put the recommended one first with "(Recommended)" in its label, and use each description to state the trade-off. "Other" is added automatically.
-3. **Record each round.** Write the answers into the Decisions section as dated `question → answer` lines, and update every section they affect. Then `write_document`.
+3. **Record each round.** Write the answers into the Decisions section as dated `question → answer` lines, and update every section they affect. Save with Edit on `prdPath`.
 4. **Recompute.** Answers settle some decisions and open new ones. Ask the new frontier. Stop when it is empty.
 5. **Don't ask what has a safe default.** Choose it, record it in Decisions as "Assumed: …", and let review overturn it. When the user says "you decide", take your recommendation and record it the same way.
 6. **Decisions that are always on the map** (skip any the user already settled):
@@ -97,7 +100,7 @@ Ask as many questions as the PRD needs. There is no fixed count: keep going unti
 
 ## Phase 4: Write the PRD
 
-Fill the remaining sections in Conductor: Goals, Non-Goals, Features, and the optional sections that apply. One `write_document` per section or two, so the PRD fills in visibly.
+Fill the remaining sections: Goals, Non-Goals, Features, and the optional sections that apply. Save with Edit after each section or two, so the PRD fills in visibly in Conductor.
 
 ### Sections
 
@@ -183,7 +186,7 @@ Run all four checks before asking for approval, and fix what fails.
    - non-functional requirements without a number and a method;
    - goals without a measure.
 3. **Markers.** Every feature and AC id written in any earlier version is still present, or its removal is recorded in Decisions.
-4. **Fresh eyes.** Spawn one read-only subagent (an `Explore` agent, or a general-purpose agent told not to edit anything). Give it the `issueId` and have it read the PRD with `read_document`. Its brief: "You will build this from the PRD alone. List every question you would need answered first, each tagged with its section. Do not suggest features."
+4. **Fresh eyes.** Spawn one read-only subagent (an `Explore` agent, or a general-purpose agent told not to edit anything). Give it `prdPath` and have it Read the PRD. Its brief: "You will build this from the PRD alone. List every question you would need answered first, each tagged with its section. Do not suggest features."
    - Sort its questions three ways:
      - **answered by the PRD**: drop it;
      - **minor**: decide it, and record it as "Assumed: …";
@@ -194,7 +197,7 @@ Run all four checks before asking for approval, and fix what fails.
 
 1. Print a summary of 6-10 lines: title and `displayId`, the problem in one sentence, P0/P1 feature names, appetite, and the assumptions the user should know about.
 2. Ask once with AskUserQuestion: **Submit for review** (Recommended) / **Keep refining**.
-   - **Keep refining** (or free-text feedback, or Conductor comments): revise in place with `write_document`, answer their questions, and ask again only when they say they are done. To work through comments left in Conductor, `/conductor:comments` does the same job.
+   - **Keep refining** (or free-text feedback, or Conductor comments): revise `prdPath` in place with Edit, answer their questions, and ask again only when they say they are done. To work through comments left in Conductor, `/conductor:comments` does the same job.
    - **Submit for review**:
      1. Set the description to the Problem's first sentence with `update_work_item`.
      2. Call `get_available_transitions({issueId})` to confirm `IN_REVIEW` is available, then `transition_work_item({issueId, toStatus: "IN_REVIEW"})`.
@@ -215,7 +218,7 @@ For a feature with UI, add an HTML mockup unless the user declined one in Phase 
      - component vocabulary (each with its source file);
      - the layout skeleton and navigation model;
      - a "Captured: {date}" line and the list of source files.
-2. **The mockup.** `write_document({issueId, filename: "mockup.html", content})`. It is a self-contained page under the same rules as the PRD (inline CSS, no fetch, no popups). It uses only the design-language tokens and components, and shows the default state plus empty, loading and error states. Add a small `<!-- note: … -->` comment wherever it approximates the real product.
+2. **The mockup.** `scaffold_document({issueId, filename: "mockup.html"})`, then Write the page to the returned `absolutePath`. It is a self-contained page under the same rules as the PRD (inline CSS, no fetch, no popups). It uses only the design-language tokens and components, and shows the default state plus empty, loading and error states. Add a small `<!-- note: … -->` comment wherever it approximates the real product.
 3. **Quality bar.**
    - The user's primary task is prominent, never buried in a menu.
    - Reuse the product's layout skeleton, navigation position, spacing scale and components; don't invent new patterns.
@@ -615,7 +618,7 @@ Drop any optional section, and its nav link, that the PRD does not need. Add `al
 
 ## Markdown fallback (`prd.md`, only when the user asks for markdown)
 
-Same content rules, saved with `write_document({issueId, filename: "prd.md", content})`. Markdown specifics:
+Same content rules, saved with `scaffold_document({issueId, filename: "prd.md"})` and the Write tool at the returned `absolutePath` (this is `prdPath`). Markdown specifics:
 - Frontmatter MUST include `schemaVersion: 2`.
 - If `Glossary` or `Reference Patterns` has nothing to add, write `_None._`.
 - Every P0 feature includes all six bold-prefix lines: `**What**`, `**Not**`, `**Inputs**`, `**Outputs**`, `**Invariants**`, `**Acceptance Criteria**` (`**Not**: _None._` when nothing is excluded).
@@ -721,11 +724,11 @@ Conductor renders Mermaid in markdown documents, and its parser rejects several 
      - **Cancel**: stop.
    - **Attach as-is**:
      1. Ask (AskUserQuestion) which Work Item to attach it to: an existing one (`list_work_items`) or a new one (Phase 1 steps 1-2).
-     2. `write_document({issueId, filename, content})` with the page verbatim and a descriptive `.html` filename that is not `prd.html`.
+     2. `scaffold_document({issueId, filename})` with a descriptive `.html` filename that is not `prd.html`, then Write the page verbatim to the returned `absolutePath`.
      3. Confirm. No status transition.
 3. **Save the PRD** (it met the contract, or was converted):
    1. Phase 1 steps 1-2. The title comes from `<title>` or the `<h1>`.
-   2. `write_document({issueId, filename: "prd.html", content})`.
+   2. `scaffold_document({issueId, filename: "prd.html"})`, then Write the page to the returned `absolutePath` (this is `prdPath`).
    3. Phase 6.
 
 **Contents upgrade** (adding the outline to an existing `prd.html`, imported or older):
