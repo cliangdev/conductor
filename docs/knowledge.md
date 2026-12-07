@@ -622,7 +622,7 @@ requirement), and add no new mutation surface.
 
 ## MCP tools
 
-Seven tools in `conductor-tools` (`src/mcp/tools/knowledge.ts`), used by the librarian/bootstrap workflows
+Eight tools in `conductor-tools` (`src/mcp/tools/knowledge.ts`), used by the librarian/bootstrap workflows
 and available to any Claude Code session with the Conductor MCP server configured:
 
 | Tool | Purpose |
