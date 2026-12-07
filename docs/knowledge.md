@@ -640,7 +640,7 @@ The same operations back an `agent`-tool source (`knowledge:read_knowledge_pages
 `KnowledgeToolProvider`) so any project agent, not just the librarian, can be bound to them under
 **Automation → Agents**. Bare tool names match across both surfaces on purpose — one system prompt works
 whether the agent runs the `api` runtime (calling this provider directly) or the `claude-code` runtime
-(calling the equivalent `mcp__conductor__*` MCP tool). All six are gated on `knowledge_enabled`.
+(calling the equivalent `mcp__conductor__*` MCP tool). All of them are gated on `knowledge_enabled`.
 `KnowledgeWorkflowProvisioner` backfills the two domain tools onto any librarian agent seeded before they
 existed (`backfillToolIdsIfMissing`, additive — preserves any custom tool ids an operator added).
 
