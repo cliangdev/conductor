@@ -137,7 +137,7 @@ A **`project` is the single top-level "Workspace"** — "Workspace" is the user-
 
 `.claude/` at the repo root provides skills and agents for Claude Code users:
 
-- `commands/conductor/` — the `/conductor:*` slash commands: `prd`, `breakdown`, `implement`, `fix`, `workflow`, `marketing` (routes to the `conductor-marketing-create`/`-publish`/`-report` skills) (installed via `conductor init`)
+- `commands/conductor/` — the `/conductor:*` slash commands: `prd`, `breakdown`, `implement`, `fix`, `comments`, `knowledge`, `workflow`, `marketing` (routes to the `conductor-marketing-create`/`-publish`/`-report` skills) (installed via `conductor init`)
 - `skills/` — `conductor-marketing-create` (router + `references/direct.md`, `team-run.md`), `conductor-marketing-publish`, `conductor-marketing-report`
 - `agents/` — subagents: `conductor-coder`, `conductor-researcher`, `conductor-critic` (scope/coverage check before breakdown), `conductor-verifier` (per-task criteria evidence), and the marketing team (`conductor-marketing-strategist`, `-ideator`, `-creative-director`, `-scriptwriter`, `-art-director`)
 

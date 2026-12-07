@@ -165,6 +165,29 @@ export function getKnowledgeSourceCounts(projectId: string, token: string): Prom
   return apiGet<KnowledgeSourceCounts>(`/api/v1/projects/${projectId}/knowledge/sources/counts`, token)
 }
 
+export const MANUAL_NOTE_SOURCE_TYPE = 'conductor.manual.note'
+
+export interface SubmitKnowledgeSourceRequest {
+  title: string
+  payload: string
+  sourceType: string
+  /** Explicit ACTIVE domain slug; omit to let the registry route by sourceType. */
+  domain?: string
+}
+
+/** Submit by-value material to the ingestion inbox; the librarian files it into pages on its next run. */
+export function submitKnowledgeSource(
+  projectId: string,
+  token: string,
+  request: SubmitKnowledgeSourceRequest,
+): Promise<{ sourceId: string; status: string }> {
+  return apiPost<{ sourceId: string; status: string }>(
+    `/api/v1/projects/${projectId}/knowledge/sources`,
+    request,
+    token,
+  )
+}
+
 export interface KnowledgeSourceOrigin {
   kind?: string
   id?: string

@@ -47,6 +47,8 @@ differently:
 | Decay | Yes — low-importance rows age out and get purged (see [Retention](#retention)) | No built-in decay — pages persist until a human or the librarian removes them |
 | Retrieval | Full-text search + recency/importance scoring, always through [`MemoryRetriever`](#the-memoryretriever-spi) | Full-text search over compounded pages |
 
+**Using each.** Knowledge: ask or add with `/conductor:knowledge`, or Knowledge → Add to knowledge in the app. Memory: fills itself from conversations; review and correct it on the Memory page.
+
 **Promotion is the seam between them.** When the nightly consolidation pass judges a raw candidate a
 stable, org-relevant fact or decision (importance ≥ 8), it also sets `promote: true`. The resulting
 `ACTIVE` memory is submitted into the Knowledge Center's ordinary ingestion inbox as a

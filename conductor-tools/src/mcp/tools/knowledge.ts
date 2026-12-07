@@ -215,3 +215,35 @@ export async function writeKnowledgePages(
     throw err
   }
 }
+
+export interface KnowledgeStatus {
+  pending: number
+  processing: number
+  processed: number
+  skipped: number
+  dead: number
+  summary: string
+}
+
+/** Inbox counts plus a one-line plain summary. dead = "needs attention", skipped = "not filed". */
+export async function getKnowledgeStatus(config: Config): Promise<KnowledgeStatus> {
+  const raw = await apiGet<Record<string, unknown>>(
+    `/api/v1/projects/${config.projectId}/knowledge/sources/counts`,
+    config
+  )
+  const n = (k: string): number => (typeof raw?.[k] === 'number' ? (raw[k] as number) : 0)
+  const counts = {
+    pending: n('pending'),
+    processing: n('processing'),
+    processed: n('processed'),
+    skipped: n('skipped'),
+    dead: n('dead'),
+  }
+  const parts: string[] = []
+  if (counts.pending) parts.push(`${counts.pending} waiting`)
+  if (counts.processing) parts.push(`${counts.processing} filing`)
+  if (counts.dead) parts.push(`${counts.dead} needs attention`)
+  if (counts.skipped) parts.push(`${counts.skipped} not filed`)
+  if (counts.processed) parts.push(`${counts.processed} filed`)
+  return { ...counts, summary: parts.length ? parts.join(', ') : 'Inbox is empty' }
+}
