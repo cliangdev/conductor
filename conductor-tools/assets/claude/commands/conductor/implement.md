@@ -14,6 +14,11 @@ You coordinate; you don't write feature code. Coders, verifiers and reviewers ar
 
 This command runs when the user invokes `/conductor:implement [issueId]`.
 
+## Prerequisites
+
+Run `conductor status`. If it reports `Daemon: not running`, stop and respond:
+> The Conductor sync process isn't running, so the decision log and retro wouldn't reach Conductor. Run `conductor start`, then run `/conductor:implement` again.
+
 ## Ground rules
 
 - **Never work in the user's checkout.** All work happens in worktrees you create. Never stash, commit or reset the user's own working tree.
@@ -48,12 +53,11 @@ Store `issueId` and `displayId`.
 
 ## Step 2 — PRD Context
 
-1. Read the PRD from Conductor: `read_document({issueId, filename: "prd.html"})`, or `"prd.md"` when there is no HTML PRD.
-2. Write it to a scratch file the subagents can read, outside every repo, for example `${TMPDIR:-/tmp}/conductor-{displayId}/prd.html` (`mkdir -p` first). This is `prdPath`.
-3. Acceptance-criteria IDs:
+1. Call `get_work_item({issueId})` and note `absolutePath` (the issue directory on disk, used for every Read and Write of issue files below). Read `{absolutePath}prd.html` if it exists, otherwise `{absolutePath}prd.md`. This full path is `prdPath`; coders and reviewers read it from their worktrees.
+2. Acceptance-criteria IDs:
    - `prd.html`: from the `data-ac` attributes.
    - `prd.md`: from the checkbox regex ``^- \[[ x]\] `AC-P[01]-\d+\.\d+` ``.
-4. Note whether the PRD has a **Security & privacy** section. It switches on the reviewer's security axis.
+3. Note whether the PRD has a **Security & privacy** section. It switches on the reviewer's security axis.
 
 ---
 
@@ -272,11 +276,11 @@ Re-query the ready queue after each merge, and start newly unblocked tasks as sl
    record_asset({issueId, type: "github_pr", kind: "link", ref: <pr_url>, label: "Pull Request", done: true})
    ```
 
-2. **Decision log.** `write_document({issueId, filename: "decisions.md", content})`.
+2. **Decision log.** Write `{absolutePath}decisions.md` with the Write tool. The sync process uploads it.
    - Record only decisions that pass all three tests: hard to reverse, surprising without context, and the result of a real trade-off.
    - One short paragraph each: the decision, the options considered, and why.
    - Skip the file when nothing qualifies.
-3. **Retro.** `write_document({issueId, filename: "retro.md", content})`. Keep it short, with these sections:
+3. **Retro.** Write `{absolutePath}retro.md` with the Write tool. Keep it short, with these sections:
    - **What slowed us**: navigation dead ends, missing context in briefs, flaky commands.
    - **Mistakes that repeated**: for each one, propose a deterministic check (a lint rule, a test or a hook) rather than a prose rule.
    - **Brief or PRD gaps**: what breakdown or the PRD should have said.

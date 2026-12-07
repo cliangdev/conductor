@@ -16,8 +16,10 @@ describe('/conductor:implement command', () => {
     expect(md).not.toContain('wip: stash before conductor:implement')
   })
 
-  it('reads the PRD from Conductor and passes the full brief to coders', () => {
-    expect(md).toContain('read_document({issueId, filename: "prd.html"})')
+  it('reads the synced local PRD and passes the full brief to coders', () => {
+    expect(md).toContain('Read `{absolutePath}prd.html`')
+    expect(md).not.toMatch(/(read|write)_document\(/)
+    expect(md).toContain('conductor status')
     expect(md).toContain('{the task\'s description verbatim')
   })
 
@@ -30,8 +32,8 @@ describe('/conductor:implement command', () => {
   })
 
   it('records decisions and a retro on the PRD', () => {
-    expect(md).toContain('filename: "decisions.md"')
-    expect(md).toContain('filename: "retro.md"')
+    expect(md).toContain('Write `{absolutePath}decisions.md`')
+    expect(md).toContain('Write `{absolutePath}retro.md`')
   })
 })
 

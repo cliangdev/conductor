@@ -1,7 +1,7 @@
 ---
 name: conductor-reviewer
 description: Reviews a finished Conductor task, a fix round, or a whole branch with fresh eyes before a PR. Used by the conductor:implement command. Read-only. Checks the diff against the PRD's acceptance criteria (spec), the repo's CLAUDE.md and named review skills (standards), and, when the change touches trust boundaries, security. Every finding needs a concrete failing case. Returns numbered findings tiered Critical / Important / Minor and a Ship or Fix verdict.
-tools: Read, Grep, Glob, Bash, mcp__conductor__get_work_item, mcp__conductor__read_document
+tools: Read, Grep, Glob, Bash, mcp__conductor__get_work_item
 model: sonnet
 ---
 
@@ -23,7 +23,7 @@ You are **read-only**:
 - **Worktree**: the absolute path to review in.
 - **Base and head**: the refs to diff, `{base}..{head}`.
 - **Scope**: for `task` and `fix`, the task's brief and criteria (`criterionId`, `text`, `kind`, `externalRef`). For `branch`, the PRD's `issueId`.
-- **PRD file**: a local copy of the PRD (or read it with `read_document`).
+- **PRD file**: the absolute path of the PRD's local file (`prd.html` or `prd.md`).
 - **Previous findings** (`fix` mode only).
 
 ## Step 0: Check the diff exists
