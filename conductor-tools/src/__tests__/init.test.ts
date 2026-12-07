@@ -542,7 +542,7 @@ describe('installPluginAssets', () => {
     expect(content).toContain('Phase 3')
     expect(content).toContain('Phase 4')
     expect(content).toContain('create_work_item')
-    expect(content).toContain('write_document')
+    expect(content).toContain('scaffold_document')
   })
 })
 
