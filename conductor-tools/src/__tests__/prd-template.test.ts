@@ -28,10 +28,16 @@ describe('/conductor:prd HTML template', () => {
     expect(validatePrdHtml(templateFromCommand()).acIds).toEqual(['AC-P0-1.1', 'AC-P0-1.2', 'AC-P1-1.1'])
   })
 
-  it('saves the PRD with write_document rather than a local file', () => {
+  it('saves the PRD through the sync process, never straight to the server', () => {
     const md = fs.readFileSync(PRD_COMMAND, 'utf8')
-    expect(md).not.toMatch(/scaffold_document\(/)
-    expect(md).not.toContain('absolutePath')
-    expect(md).toContain('write_document')
+    expect(md).toContain('scaffold_document({issueId, filename: "prd.html"})')
+    expect(md).toContain('absolutePath')
+    expect(md).not.toMatch(/write_document\(/)
+  })
+
+  it('stops when the sync process is not running', () => {
+    const md = fs.readFileSync(PRD_COMMAND, 'utf8')
+    expect(md).toContain('conductor status')
+    expect(md).toContain('conductor start')
   })
 })
