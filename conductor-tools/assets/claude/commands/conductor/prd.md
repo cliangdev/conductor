@@ -26,7 +26,7 @@ Read `~/.conductor/config.json`. If it is missing, or lacks `localPath`, `projec
 
 - **Facts are your job, decisions are the user's.** Never ask the user something the code, the docs or Conductor can answer. Look it up, or send a subagent to.
 - **Research before asking.** No question dialog before Phase 2, with one exception: choosing between lifecycle Workflows in Phase 1.
-- **Server only.** Save documents with `write_document` and read them with `read_document`. Never use `scaffold_document`. It writes an empty local file and depends on the sync daemon, so the content can silently never arrive.
+- **Save to Conductor directly.** This command saves documents with `write_document` and reads them with `read_document`, so the PRD is complete on the server the moment it is saved. It doesn't use `scaffold_document`, which creates a local file for the sync process to upload.
 - **Track the hash.** Every `write_document` response carries `contentHash`. Pass it as `baseContentHash` on the next write.
   - A 409 means someone edited the PRD in Conductor meanwhile. `read_document`, keep their edit, reapply yours, and write again.
 - **Stable ids.** Once a feature id (`P0-2`) or AC id (`AC-P0-2.1`) is written, never renumber it. Review comments and later tasks point at these ids. A removed AC leaves a gap and gets a line in the Decisions section.
