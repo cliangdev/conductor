@@ -173,7 +173,7 @@
     "slashCommands": [
       {
         "name": "conductor:prd",
-        "description": "Create a PRD for the current project through guided discovery, research, and writing. Writes HTML by default; `import` turns an existing HTML page or claude.ai artifact into a PRD."
+        "description": "Create a PRD the way plan mode works: research the codebase first, ask every open decision in rounds with a recommended answer, and keep the PRD in Conductor from the first minute. Writes HTML by default; `import` turns an existing HTML page or claude.ai artifact into a PRD."
       },
       {
         "name": "conductor:breakdown",

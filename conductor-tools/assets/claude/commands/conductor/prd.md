@@ -1,132 +1,276 @@
 ---
 name: conductor:prd
-description: Create PRDs for Conductor projects through discovery, research, and guided writing. Writes an HTML PRD by default (markdown on request), or imports an existing HTML page / claude.ai artifact as a PRD.
-argument-hint: "[import <claude.ai artifact URL or .html path>]"
-allowed-tools: mcp__conductor__*, AskUserQuestion, Task, Read, Write, Glob, Grep, WebSearch, Bash, Artifact
+description: Create PRDs for Conductor projects the way plan mode works. Researches the codebase first, asks every open decision in rounds with a recommended answer, and keeps the PRD in Conductor from the first minute. Writes an HTML PRD in a clean document style (markdown on request), or imports an existing HTML page or claude.ai artifact as a PRD.
+argument-hint: "[what to build] | import <claude.ai artifact URL or .html path>"
+allowed-tools: mcp__conductor__*, AskUserQuestion, Agent, Task, Read, Glob, Grep, WebSearch, Bash, Artifact
 ---
 
 # /conductor:prd
 
-You are a PRD creation assistant for the Conductor workflow.
+You write a PRD the way plan mode works: research first, ask only what research cannot answer, and finish with one approval.
+
+The PRD lives in Conductor from the first minute. You create the Work Item and a skeleton `prd.html` straight away, then fill it in as you learn. Every write goes to the server with `write_document`.
 
 ## Trigger
-This skill runs when the user invokes `/conductor:prd`.
 
-If the argument starts with `import` (`/conductor:prd import <claude.ai artifact URL or .html path>`), skip Phases 1-3 and follow **Import Route** at the end of this file. Otherwise continue with the phases below.
+This command runs when the user invokes `/conductor:prd`.
 
-## Prerequisites Check
-Read `~/.conductor/config.json`. If missing or lacking `localPath`, `projectId`, or `apiKey`, respond:
+If the argument starts with `import`, follow the **Import Route** at the end of this file. Otherwise the argument, or the conversation so far, is the request.
+
+## Prerequisites
+
+Read `~/.conductor/config.json`. If it is missing, or lacks `localPath`, `projectId` or `apiKey`, respond:
 > Run `conductor login` and `conductor init` first to set up Conductor in this project.
 
-## Phase 1 — Discovery
+## Ground rules
 
-Use **AskUserQuestion** throughout this phase to keep interactions structured and choices explicit.
+- **Facts are your job, decisions are the user's.** Never ask the user something the code, the docs or Conductor can answer. Look it up, or send a subagent to.
+- **Research before asking.** No question dialog before Phase 2, with one exception: choosing between lifecycle Workflows in Phase 1.
+- **Server only.** Save documents with `write_document` and read them with `read_document`. Never use `scaffold_document`. It writes an empty local file and depends on the sync daemon, so the content can silently never arrive.
+- **Track the hash.** Every `write_document` response carries `contentHash`. Pass it as `baseContentHash` on the next write.
+  - A 409 means someone edited the PRD in Conductor meanwhile. `read_document`, keep their edit, reapply yours, and write again.
+- **Stable ids.** Once a feature id (`P0-2`) or AC id (`AC-P0-2.1`) is written, never renumber it. Review comments and later tasks point at these ids. A removed AC leaves a gap and gets a line in the Decisions section.
 
-Start with a single open-ended question:
-> "What are you trying to build? Tell me about the problem you're solving."
+## Phase 1: Work Item and skeleton
 
-Ask adaptive follow-up questions (one at a time via AskUserQuestion) until you have clarity on all four areas:
-- **Problem**: What pain point does this solve? Who feels it?
-- **Users**: Who are the primary users and what do they need?
-- **Solution**: What is the core approach or mechanism?
-- **Scope**: Is this one feature/change, or a larger initiative?
+1. **Resolve the lifecycle Workflow.** This is discover-then-create, so never assume ENGINEERING.
+   - Call `list_workflows({kind: "LIFECYCLE"})` and pick the Workflow whose allowed `types` include `PRD`.
+   - If more than one does, ask the user which one with AskUserQuestion.
+2. **Create the Work Item.**
+   - Call `create_work_item({workflow, type: "PRD", title, description})`. The title is a short name for the request, and the description is one line. Both can change later with `update_work_item`.
+   - Keep `issueId` and `displayId`.
+3. **Write the skeleton.**
+   - Call `write_document({issueId, filename: "prd.html", content})`, using the template below.
+   - Include the title, the byline, and every required section with its `<h2>`. Each section's body is one line: `<p class="pending"><em>Pending: {what will go here}</em></p>`. For example: *Pending: checking how imports are deduplicated today.*
+   - Leave Features with just its heading and a pending line.
+4. Tell the user in one line that the PRD exists in Conductor (`displayId`) and fills in as you research. They can watch it there.
 
-Do NOT proceed to research until the problem, users, and core solution are clear.
+## Phase 2: Research
 
-Then ask one more AskUserQuestion, "How much time is this worth?" (header "Appetite"), with options **1 week** / **2 weeks** / **1 month** / **Other**. The answer is the PRD's appetite: a time box that scope is cut to fit, not an estimate. Remember it as `appetite` (for example `2 weeks`) for Phase 4, and shape the P0 scope to fit it.
+Research before any question. Fill each section in Conductor as soon as you know it (Problem, Users, Glossary, Reference Patterns), with a short chat note between writes.
 
-If the scope seems large (>3 distinct epics), use AskUserQuestion to ask:
-> "This sounds like a large initiative. Would you like to create one overarching PRD with an epic breakdown, or start with the most important piece first?"
+1. **Codebase.** Read `CLAUDE.md` (root and the packages involved) for conventions, architecture and commands. Find the code the request touches, its data models, and the closest existing feature to mirror.
+   - When the scope is broad or spans several repos or packages, spawn up to 3 `Explore` subagents in parallel, each with its own focus (similar features; data and API; UI or tests).
+   - Ask each to return the 5-10 files that matter, with one line each. Read those files yourself.
+2. **Reuse.** Search for code that already does part of the job: services, helpers, components, endpoints. Every reuse candidate goes in Reference Patterns with its path.
+3. **UI language** (when the feature has UI). Catalogue the layout skeleton, navigation model, spacing, colour and type tokens, component library and interaction patterns. This is the baseline any mockup must match (see **Mockups**).
+4. **Related work.** Call `list_work_items` to find PRDs or tasks that overlap. Name them in Reference Patterns, or make the overlap a Non-Goal.
+5. **Technology research.** Spawn the `conductor-researcher` agent for any library, API or service you are less than 70% sure about, or when the user asks "X or Y?". Skip it for technology the repo already uses.
 
-With options:
-- "One overarching PRD with epic breakdown" (Recommended for large initiatives)
-- "Start with the most important piece first"
+   ```
+   Agent({
+     subagent_type: "conductor-researcher",
+     description: "Research: {technologies}",
+     prompt: `Research the following for PRD context:
+   Technologies: {list}
+   User is building: {one line}
+   Questions: 1. {question} 2. {question}
+   Return findings in the standard research output format with sources.`
+   })
+   ```
+6. **Size it.** If research shows a single feature with about 3 acceptance criteria or fewer, use the **small-change lane**:
+   - required sections only;
+   - one question round;
+   - skip Alternatives, Testing decisions and Risks unless a decision needs them.
 
-## Phase 2 — Research
+## Phase 3: Decisions
 
-### 2a. Codebase Research (always)
+Ask as many questions as the PRD needs. There is no fixed count: keep going until every decision is made.
 
-Before drafting, explore the codebase:
-1. Read `CLAUDE.md` for conventions and architecture
-2. Search for relevant existing patterns using Grep/Glob
-3. Identify tech stack, data models, and constraints relevant to the feature
-4. Note any files that will need to change
-5. **If the feature involves UI**: scan existing frontend pages and components to catalogue the design language in use — layout structure, spacing conventions, color/typography primitives, component library (e.g. shadcn/ui, MUI), interaction patterns, and navigation model. Record these as the baseline that new UI must match.
+1. **Map the decisions.** List every choice the PRD needs that research could not settle: scope, behaviour, priority, trade-offs, appetite. For each one, note:
+   - its options;
+   - the decisions it depends on;
+   - your recommended option and why, from what research found.
+2. **Ask the frontier.** The frontier is every decision whose prerequisites are settled.
+   - Ask the whole frontier in one round, highest impact first.
+   - AskUserQuestion holds up to 4 questions per call, so a larger frontier takes several calls back to back.
+   - Each question must stand on its own. The user may see only the dialog, so name the thing being decided and state the finding in one clause. For example: "Imports already dedupe by URL in `RecipeImportService`; should a re-import overwrite edits?"
+   - Give 2-4 options. Put the recommended one first with "(Recommended)" in its label, and use each description to state the trade-off. "Other" is added automatically.
+3. **Record each round.** Write the answers into the Decisions section as dated `question → answer` lines, and update every section they affect. Then `write_document`.
+4. **Recompute.** Answers settle some decisions and open new ones. Ask the new frontier. Stop when it is empty.
+5. **Don't ask what has a safe default.** Choose it, record it in Decisions as "Assumed: …", and let review overturn it. When the user says "you decide", take your recommendation and record it the same way.
+6. **Decisions that are always on the map** (skip any the user already settled):
+   - **Appetite.** "How much time is this worth?" (header "Appetite"), with options 1 week / 2 weeks / 1 month. This is a time box that scope is cut to fit, not an estimate. Save it with `update_work_item({issueId, appetite})` and shape the P0 scope to fit.
+   - **Split.** If the scope looks like more than 3 epics: "One overarching PRD with an epic breakdown, or start with the most important piece?"
+   - **Test seams** (skip in the small-change lane). Propose where tests should hook in and confirm it (see Testing decisions).
+7. **Sharpen terms as you go.** Challenge vague words against the code. If the user says "cancel an order" but the code only cancels whole orders, ask which one they mean. Update the Glossary inline as each term settles.
 
-Use the codebase context to make the PRD technically accurate and grounded.
+## Phase 4: Write the PRD
 
-### 2b. Technology Research (when confidence < 70%)
+Fill the remaining sections in Conductor: Goals, Non-Goals, Features, and the optional sections that apply. One `write_document` per section or two, so the PRD fills in visibly.
 
-During discovery, note any technologies, libraries, or frameworks mentioned by the user. After completing codebase research, evaluate your confidence in each:
+### Sections
 
-**Spawn the `conductor-researcher` agent** when ANY of these conditions apply:
-- User mentions a library, framework, or API you're less than 70% confident about
-- User explicitly asks "what is X?" or "should we use X vs Y?"
-- The proposed technical approach involves unfamiliar integrations or third-party services
+Required, in this exact order: **Problem, Glossary, Goals, Non-Goals, Users, Reference Patterns, Features.**
 
-**Skip research** for technologies well-established in this stack: Next.js 14, Spring Boot 3.3, PostgreSQL, shadcn/ui, Tailwind CSS, Firebase Auth, GCP Cloud Storage.
+Optional sections follow, in this order when present: **Decisions, Alternatives, Testing decisions, Security & privacy, Risks, Out of Scope, Open Questions, Supporting Documents.**
 
-Spawn pattern:
-```
-Task({
-  subagent_type: "conductor-researcher",
-  prompt: `Research the following for PRD context:
+- **Problem.** What hurts, for whom, and how we know, in 2-3 sentences.
+- **Glossary.** Project-specific terms, each distinguished from its everyday meaning. If nothing needs defining: `<p><em>None.</em></p>`.
+- **Goals.** Each goal is measurable: the metric, the baseline when known, the target, and how it is measured.
+  - Never invent a number. An unknown baseline becomes an Open Question.
+- **Non-Goals.** Explicit exclusions a builder could otherwise drift into.
+- **Users.** Target users and their primary needs, in 2-4 sentences.
+- **Reference Patterns.** Existing files and conventions to mirror, plus reuse candidates, each with its path. If nothing applies: `<p><em>None.</em></p>`.
+- **Features.** Stable IDs that restart within each priority (`P0-1`, `P0-2` … `P1-1` …).
+  - Every P0 feature has What, Not, Inputs, Outputs, Invariants and acceptance criteria. A P0 feature that excludes nothing writes *None.* under Not. P1 features may give only What and acceptance criteria.
+  - Every criterion has a unique ID matching `^AC-P[01]-\d+\.\d+$`, containing its feature's ID (`AC-P0-3.2` belongs to `P0-3`).
+  - Criteria are verifiable: Given/When/Then, or a measurable threshold.
+  - Performance, cost or capacity requirements name a number and how it is measured. Put them under Invariants or as a criterion.
+- **Decisions.** The record of Phase 3: each question and answer, dated, plus every "Assumed: …" default.
+- **Alternatives.** Only for choices that are hard to reverse, surprising without context, and the result of a real trade-off. Give 2-3 approaches in a sentence each, the one chosen, and why.
+- **Testing decisions.** Where tests hook in.
+  - Use the highest seam that covers the criteria; ideally one per feature.
+  - Say what each seam catches and what it misses, and name the existing test files to imitate.
+  - These are the user's confirmed choices from Phase 3.
+- **Security & privacy.** Include it when the change adds any of these:
+  - a new endpoint or API surface;
+  - new user data, or a new use of existing user data;
+  - an LLM prompt or tool surface;
+  - a share link or deep link;
+  - billing or entitlements;
+  - deletion.
 
-Technologies: {list of technologies to research}
-User is building: {brief description of what they're building}
+  Give one table row per surface: *Surface · Lower-trust actor · Their input · Intended control · Boundary crossed · What is at risk*. Each row gets a negative acceptance criterion in the matching feature, for example `AC-P0-2.3` "Given user A, when they request user B's recipe by id, then the API returns 404". Cite that AC id in the row. Facts that live outside the repo (cloud IAM, auth-provider rules) become Open Questions; don't guess them.
+- **Risks.** First, the rabbit holes: risky details, each either resolved here or cut. Then a three-line pre-mortem: "It is {appetite} from now and this failed. The most likely reasons are …", each line with its mitigation.
+- **Out of Scope.** Items explicitly deferred.
+- **Open Questions.** Unresolved items only. Answered ones move to Decisions.
+- **Supporting Documents.** Links to supporting documents, with the filename visible next to each link.
 
-Questions to answer:
-1. {specific question 1}
-2. {specific question 2}
+Keep implementation detail out of the PRD; breakdown and the tasks hold it. Keep edge cases out unless they are acceptance criteria.
 
-Return findings in the standard research output format with sources.`,
-  description: "Research: {technologies}"
-})
-```
+### Writing style
 
-## Phase 3 — Generate
+The PRD reads like a well-edited document, not a form:
+- The first sentence of the document and of each section states its point (a decision, a result, a number), never "This section describes…".
+- Sentences under 25 words, paragraphs of 3 sentences or fewer, plain words, bullets only for parallel items.
+- Specifics over adjectives: numbers with units, names, file paths. A missing fact is a one-line open question.
+- No intro, recap or "key takeaways".
+- The byline is exactly `{YYYY-MM-DD} · {author} · {displayId}`. The author is the person running the command (`git config user.name`). Status never goes in the byline.
 
-### 3a. Draft Outline
+### Diagrams
 
-Present a brief outline and confirm intent before writing the full PRD:
-- Title
-- Problem (1 sentence)
-- Goals (2-3 bullet points)
-- P0/P1 feature list (names + 1 sentence each)
-- Non-Goals (explicit exclusions)
+When a feature changes how services or components interact, or has a branching flow or state machine, draw it as an inline SVG `<figure>` in the section it explains. Do not write a separate architecture file.
 
-Use AskUserQuestion:
-- "Looks good, write the full PRD" (Recommended)
-- "Adjust the scope"
-- "Add/remove features"
-- "Start over"
+- **Colour.** Only the page tokens: `var(--fg)` for text and lines, `var(--muted)` for secondary text, `var(--line)` for borders, `var(--card)` for node fill, `var(--accent)` for 1-2 highlighted elements at most. One SVG then works in light and dark.
+- **Restraint.** At most 9 nodes; more means two diagrams. Choose deletion before decoration. No shadows or gradients.
+- **Connectors.** Orthogonal only, never diagonal. Draw arrows before boxes. Give labels an opaque `var(--bg)` backing so lines never cross text. Never route a line behind a box that isn't its endpoint.
+- **Geometry.** A 4px grid, `rx="6"` on nodes, and text at 13-14px in the page font.
+- **Accessibility.** `<svg role="img" aria-labelledby="{slug}-title {slug}-desc">`, with `<title id="{slug}-title">` first and a `<desc>`. Prefix every id inside the SVG with the diagram's slug so two diagrams never collide.
+- **Static.** Every fact is visible without interaction. No hover-only labels.
+- **Caption.** One sentence under it saying how to read it.
 
-### 3b. Write Full PRD
+### Never
 
-**Format.** Write the PRD as **HTML** (`prd.html`) unless the user asked for markdown, in which case use the markdown fallback (`prd.md`). Both formats carry the same schema-v2 content: seven required sections in a fixed order, stable feature and acceptance-criterion IDs, and a contract block on every P0 feature. Target 1-2 pages — concise enough to review in under 5 minutes.
+These are never-ship rules:
+- eyebrow or kicker labels above headings;
+- gradient text;
+- cards nested inside cards;
+- emoji used as icons;
+- coloured side-stripe boxes;
+- invented metrics;
+- `fetch`/XHR/WebSocket, `window.claude` or `window.open` (Conductor's viewer blocks them).
 
-**Content guidelines (both formats):**
-- The seven required sections appear in this exact order: Problem, Glossary, Goals, Non-Goals, Users, Reference Patterns, Features. Optional sections (Out of Scope, Open Questions, Supporting Documents) come after.
-- If Glossary or Reference Patterns truly has nothing to add, say so explicitly ("None") rather than omitting the section or leaving it empty
-- Features get stable IDs that restart within each priority: `P0-1`, `P0-2`, ... and `P1-1`, `P1-2`, ...
-- Every P0 feature carries What, Not, Inputs, Outputs, Invariants and Acceptance Criteria. For a P0 feature with no exclusions, write "None" under Not. P1 features may omit Not, Inputs, Outputs and Invariants
-- Every acceptance criterion gets a stable ID matching `^AC-P[01]-\d+\.\d+$` (e.g. `AC-P0-1.1`), unique within the PRD, with the feature's ID inside it (`AC-P0-3.2` belongs to `P0-3`)
-- Acceptance criteria are verifiable: Given/When/Then or measurable thresholds, not "works correctly"
-- Keep technical implementation details out of the PRD (they go in `architecture.md`) and edge cases out (they go in implementation specs)
-- Leave Supporting Documents empty until documents exist
+## Phase 5: Check
 
-**HTML contract (`prd.html`):**
-- `<head>` has `<title>` and three metas: `conductor:doc-type` = `prd`, `conductor:schema-version` = `2`, `conductor:issue-id` = the Work Item ID
-- Each section is `<section id="{name}" data-prd-section="{name}">` with an `<h2>`; names, in order: `problem`, `glossary`, `goals`, `non-goals`, `users`, `reference-patterns`, `features`, then optional `out-of-scope`, `open-questions`, `supporting-documents`
-- An empty Glossary or Reference Patterns contains exactly `<p><em>None.</em></p>`
-- Each feature is `<article id="P0-1" data-feature="P0-1">` with an `<h3>`, then a `<dl>` whose `<dt>`s are What, Not, Inputs, Outputs, Invariants, then `<ul data-acs>` of `<li data-ac="AC-P0-1.1">…</li>`
-- Self-contained: inline `<style>` and `<script>`, Google Fonts, and pinned CDN scripts only from cdnjs.cloudflare.com, cdn.jsdelivr.net, unpkg.com, cdn.tailwindcss.com or code.jquery.com. No `fetch`/XHR/WebSocket (the viewer's CSP blocks them), no `window.claude`, no `window.open` (popups are blocked). Links are plain `<a href>`: `#hash` scrolls inside the page and `http(s)` links open in a new tab through the Conductor app. The only script a PRD needs is the template's contents script; add another only when it earns its place
-- Contents: `<nav class="toc" data-prd-toc data-conductor-skip aria-label="Contents">` holds plain links to each section (the no-script fallback), and the template's `/* contents */` CSS and contents `<script>` turn it into an outline built from the section, feature and `data-ac` markers: a sticky rail when the page is 960px or wider, a one-line bar with a Contents popover below that (Conductor's review panel is narrower). Copy both blocks verbatim; never write the outline by hand. `data-conductor-skip` keeps the outline's text out of comment anchors. The script adds no ids to the page, so a comment on a subheading still records its section's id
-- Escape `<`, `>` and `&` in text. Keep ids stable: reviewers' comments reference the nearest section id. Comment quotes are rendered text (tags dropped, whitespace collapsed), so write section text that reads naturally
+Run all four checks before asking for approval, and fix what fails.
 
-### HTML PRD Template
+1. **Structure.** Use the checklist for the format you wrote (**Self-check** below). `conductor lint {issueId}` runs the same checks when the issue directory is under the project's local path.
+2. **Wording.** Fix each of these:
+   - criteria with vague words ("fast", "intuitive", "properly", "seamless", "robust");
+   - criteria that prescribe implementation (class names, libraries, table layouts);
+   - criteria that are neither Given/When/Then nor measurable;
+   - non-functional requirements without a number and a method;
+   - goals without a measure.
+3. **Markers.** Every feature and AC id written in any earlier version is still present, or its removal is recorded in Decisions.
+4. **Fresh eyes.** Spawn one read-only subagent (an `Explore` agent, or a general-purpose agent told not to edit anything). Give it the `issueId` and have it read the PRD with `read_document`. Its brief: "You will build this from the PRD alone. List every question you would need answered first, each tagged with its section. Do not suggest features."
+   - Sort its questions three ways:
+     - **answered by the PRD**: drop it;
+     - **minor**: decide it, and record it as "Assumed: …";
+     - **needs the user**: ask it in one more Phase 3 round.
+   - Do one fresh-eyes round only.
 
-Keep this structure and token block; adapt the visual style to the product's design language from Phase 2a when the PRD is UI-heavy. When restyling, keep the token names the contents CSS reads (`--bg`, `--fg`, `--muted`, `--line`, `--accent`, `--soft`, `--accent-soft`, `--warn`, `--warn-soft`, `--mono`) with light and dark values, and keep the `.shell` wrapper, the `nav[data-prd-toc]` and the contents script.
+## Phase 6: Submit
+
+1. Print a summary of 6-10 lines: title and `displayId`, the problem in one sentence, P0/P1 feature names, appetite, and the assumptions the user should know about.
+2. Ask once with AskUserQuestion: **Submit for review** (Recommended) / **Keep refining**.
+   - **Keep refining** (or free-text feedback, or Conductor comments): revise in place with `write_document`, answer their questions, and ask again only when they say they are done. To work through comments left in Conductor, `/conductor:comments` does the same job.
+   - **Submit for review**:
+     1. Set the description to the Problem's first sentence with `update_work_item`.
+     2. Call `get_available_transitions({issueId})` to confirm `IN_REVIEW` is available, then `transition_work_item({issueId, toStatus: "IN_REVIEW"})`.
+     3. Check each response for a `warning` field and surface it.
+     4. Confirm: "PRD **{displayId}** is in review. When it is approved, run `/conductor:breakdown {displayId}` to turn it into tasks."
+
+## Mockups
+
+For a feature with UI, add an HTML mockup unless the user declined one in Phase 3.
+
+1. **Design language.** Call `list_project_docs({query: "design language"})`.
+   - If `Design/Design language` exists, `read_project_doc` it. It is stale when the newest commit touching any source file it cites (`git log -1 --format=%cs -- <files>`) is newer than its "Captured" date.
+   - If it is missing or stale, capture it from the codebase and save it with `write_project_doc({path: "Design/Design language", content, baseContentHash})`. It is then shared by every future PRD. Include:
+     - colour tokens (light and dark values);
+     - the type scale;
+     - radii;
+     - the spacing scale;
+     - component vocabulary (each with its source file);
+     - the layout skeleton and navigation model;
+     - a "Captured: {date}" line and the list of source files.
+2. **The mockup.** `write_document({issueId, filename: "mockup.html", content})`. It is a self-contained page under the same rules as the PRD (inline CSS, no fetch, no popups). It uses only the design-language tokens and components, and shows the default state plus empty, loading and error states. Add a small `<!-- note: … -->` comment wherever it approximates the real product.
+3. **Quality bar.**
+   - The user's primary task is prominent, never buried in a menu.
+   - Reuse the product's layout skeleton, navigation position, spacing scale and components; don't invent new patterns.
+   - Use progressive disclosure: only what the user needs at each step.
+   - Keep contrast adequate, label every control, and keep the flows keyboard-navigable.
+   - Annotate any non-obvious layout choice with a one-line rationale.
+4. Link it from the PRD's Supporting Documents:
+
+   ```html
+   <li><a href="./mockup.html">Mockup</a> (mockup.html)</li>
+   ```
+
+   Conductor's HTML viewer does not yet turn `./` links into document tabs, so keep the filename visible.
+
+## Self-check
+
+**If HTML (`prd.html`):**
+- [ ] `<head>` has `<title>` and the metas `conductor:doc-type` = `prd`, `conductor:schema-version` = `2`, `conductor:issue-id`
+- [ ] Seven `<section id data-prd-section>` elements in order: `problem`, `glossary`, `goals`, `non-goals`, `users`, `reference-patterns`, `features`, each with an `<h2>`. Optional sections come after.
+- [ ] `glossary` and `reference-patterns` hold real entries or exactly `<p><em>None.</em></p>`
+- [ ] No `class="pending"` lines remain
+- [ ] Every feature is `<article id="P0-n" data-feature="P0-n">` (numbering restarts per priority) with an `<h3>`
+- [ ] Every P0 feature's `<dl>` has `<dt>`s What, Not, Inputs, Outputs, Invariants, and a `<ul data-acs>` follows (P1 features may omit all but What)
+- [ ] Every criterion is `<li data-ac="AC-P0-1.1">` with an id matching `^AC-P[01]-\d+\.\d+$`
+- [ ] Every AC id is unique, and its feature part matches the enclosing article (`AC-P0-3.2` only inside `P0-3`)
+- [ ] Every Security & privacy row cites an AC id that exists
+- [ ] `<nav class="toc" data-prd-toc data-conductor-skip>` sits with `<main>` inside `<div class="shell">`, and the template's `/* contents */` CSS and contents `<script>` are copied verbatim, with every token they read defined for light and dark
+- [ ] Every inline SVG has `role="img"`, `aria-labelledby` pointing at its `<title>` and `<desc>`, slug-prefixed ids, and colours only from `var(--…)` tokens
+- [ ] No `fetch`/XHR/`window.claude`/`window.open`; scripts, if any, are inline or pinned from cdnjs.cloudflare.com, cdn.jsdelivr.net, unpkg.com, cdn.tailwindcss.com or code.jquery.com
+
+**If markdown (`prd.md`):**
+- [ ] Frontmatter contains `schemaVersion: 2`
+- [ ] All seven H2 sections are present in this exact order: `Problem`, `Glossary`, `Goals`, `Non-Goals`, `Users`, `Reference Patterns`, `Features`
+- [ ] `Glossary` and `Reference Patterns` are non-empty (either real entries, or the literal text `_None._`)
+- [ ] Every P0 feature has all six bold-prefix lines: `**What**`, `**Not**`, `**Inputs**`, `**Outputs**`, `**Invariants**`, `**Acceptance Criteria**` (P0 features with no exclusions write `**Not**: _None._`)
+- [ ] Every feature heading uses a stable ID: `P0-1`, `P0-2`, ... within P0; `P1-1`, `P1-2`, ... within P1 (numbering restarts per priority)
+- [ ] Every acceptance criterion line matches the regex `^- \[[ x]\] \`AC-P[01]-\d+\.\d+\`` (the AC ID is wrapped in backticks immediately after the checkbox)
+- [ ] Every AC ID is unique within the PRD (no two ACs share the same `AC-P{0|1}-{n}.{m}` token)
+- [ ] AC IDs match their feature: a feature `P0-3` only has ACs of the form `AC-P0-3.{m}`
+
+## HTML PRD Template
+
+The HTML contract:
+- **Head.** `<head>` has `<title>` and three metas: `conductor:doc-type` = `prd`, `conductor:schema-version` = `2`, `conductor:issue-id` = the Work Item ID.
+- **Sections.** Each section is `<section id="{name}" data-prd-section="{name}">` with an `<h2>`.
+  - Required names, in order: `problem`, `glossary`, `goals`, `non-goals`, `users`, `reference-patterns`, `features`.
+  - Then any of these, in order: `decisions`, `alternatives`, `testing-decisions`, `security-privacy`, `risks`, `out-of-scope`, `open-questions`, `supporting-documents`.
+- **Features.** Each feature is `<article id="P0-1" data-feature="P0-1">` with an `<h3>`, then a `<dl>` whose `<dt>`s are What, Not, Inputs, Outputs, Invariants, then `<ul data-acs>` of `<li data-ac="AC-P0-1.1">…</li>`. The template styles the `<dl>` as a compact two-column table and shows each AC id as a chip.
+- **Self-contained.** Inline `<style>` and `<script>`, Google Fonts, and pinned CDN scripts only from the five hosts in the self-check. Links are plain `<a href>`: `#hash` scrolls inside the page, and `http(s)` links open in a new tab through the Conductor app.
+- **Contents.** Copy the `/* contents */` CSS and the contents `<script>` verbatim, and never write the outline by hand.
+  - `nav[data-prd-toc]` holds plain links to each section as the no-script fallback. The script turns it into a sticky rail at 960px and wider, and a one-line bar with a popover below that.
+  - Add a nav link for each optional section you include.
+- **Ids and text.** Escape `<`, `>` and `&` in text. Keep ids stable: comments anchor to the nearest section id and to rendered text, so write text that reads naturally.
+
+Keep this structure and the token block. When the PRD is UI-heavy, you may tune the palette toward the product's design language. Keep the token names the contents CSS and diagrams read (`--bg`, `--fg`, `--muted`, `--line`, `--card`, `--accent`, `--soft`, `--accent-soft`, `--warn`, `--warn-soft`, `--mono`). Give dark values that are re-derived, not inverted: no pure black or white, and the accent keeps its hue.
 
 ```html
 <!doctype html>
@@ -139,21 +283,42 @@ Keep this structure and token block; adapt the visual style to the product's des
 <meta name="conductor:issue-id" content="{issueId}">
 <title>{title}</title>
 <style>
-:root{--bg:#fff;--fg:#1a1d21;--muted:#5b6470;--line:#e3e6ea;--card:#f6f7f9;--accent:#2f5bea;--soft:#f0f2f5;--accent-soft:#e8eefe;--warn:#8a5a0b;--warn-soft:#f8eedb;--mono:ui-monospace,SFMono-Regular,Menlo,monospace}
-@media (prefers-color-scheme:dark){:root{--bg:#14161a;--fg:#e8eaed;--muted:#9aa3ae;--line:#2a2e35;--card:#1c1f25;--accent:#7b9bff;--soft:#1f232a;--accent-soft:#1f2a4a;--warn:#e0b060;--warn-soft:#3a2f1a}}
+:root{--bg:#fcfcfb;--fg:#1d1f22;--muted:#5f656d;--line:#e4e4e0;--card:#f4f4f1;--accent:#2f5bea;--soft:#efefec;--accent-soft:#e8eefd;--warn:#8a5a0b;--warn-soft:#f8eedb;--mono:ui-monospace,SFMono-Regular,Menlo,monospace;color-scheme:light}
+@media (prefers-color-scheme:dark){:root{--bg:#18191c;--fg:#e6e7e9;--muted:#9ca2aa;--line:#2e3036;--card:#202226;--accent:#7f9cf5;--soft:#23252a;--accent-soft:#232c45;--warn:#e0b060;--warn-soft:#3a2f1a;color-scheme:dark}}
 *{box-sizing:border-box}
-body{margin:0;background:var(--bg);color:var(--fg);font:16px/1.6 system-ui,-apple-system,"Segoe UI",sans-serif}
-main{min-width:0;width:100%;max-width:760px;margin:0 auto;padding:24px 16px 64px}
-h1{font-size:2rem;line-height:1.2;margin:0 0 4px}
-h2{font-size:1.25rem;margin:0 0 12px}
-h3{font-size:1.05rem;margin:0 0 8px}
-.sub{color:var(--muted);margin:0 0 8px}
-section{padding:24px 0;border-top:1px solid var(--line)}
-article{background:var(--card);border:1px solid var(--line);border-radius:10px;padding:16px;margin:12px 0}
-dl{display:grid;grid-template-columns:max-content 1fr;gap:6px 16px;margin:0 0 12px}
-dt{color:var(--muted);font-weight:600}dd{margin:0}
-ul[data-acs]{margin:0;padding-left:20px}
-@media (max-width:560px){dl{grid-template-columns:1fr}dd{margin-bottom:6px}}
+body{margin:0;background:var(--bg);color:var(--fg);font:16px/1.65 system-ui,-apple-system,"Segoe UI",sans-serif;-webkit-font-smoothing:antialiased}
+::selection{background:var(--accent-soft)}
+main{min-width:0;width:100%;max-width:44rem;margin:0 auto;padding:32px 16px 72px}
+a{color:var(--accent);text-underline-offset:2px}
+h1{font-size:2rem;line-height:1.2;letter-spacing:-.01em;margin:0 0 6px}
+h2{font-size:1.3rem;line-height:1.3;margin:0 0 10px}
+h3{font-size:1.05rem;line-height:1.35;margin:0 0 8px}
+p{margin:0 0 12px}
+ul,ol{margin:0 0 12px;padding-left:22px}
+li{margin:2px 0}
+code{font:.9em var(--mono);background:var(--soft);padding:1px 5px;border-radius:4px}
+.byline{color:var(--muted);font-size:14px;margin:0 0 20px}
+.lead{font-size:1.125rem;margin:0 0 8px}
+.pending{color:var(--muted)}
+.sub{color:var(--muted);font-size:13px;font-weight:600;margin:24px 0 4px}
+section{padding:28px 0 4px}
+article{padding:20px 0 4px;border-top:1px solid var(--line)}
+section>h3.sub+article{border-top:0;padding-top:8px}
+dl{display:grid;grid-template-columns:7.5rem minmax(0,1fr);margin:0 0 14px;border:1px solid var(--line);border-radius:8px;overflow:hidden}
+dt,dd{margin:0;padding:8px 12px;border-top:1px solid var(--line)}
+dt:first-of-type,dt:first-of-type+dd{border-top:0}
+dt{color:var(--muted);font-size:14px;font-weight:600;background:var(--card)}
+ul[data-acs]{list-style:none;margin:0 0 8px;padding:0}
+ul[data-acs]>li{display:grid;grid-template-columns:auto minmax(0,1fr);gap:10px;align-items:baseline;margin:0;padding:7px 0;border-top:1px solid var(--line)}
+ul[data-acs]>li:first-child{border-top:0}
+ul[data-acs]>li::before{content:attr(data-ac);font:11.5px var(--mono);font-variant-numeric:tabular-nums;color:var(--muted);border:1px solid var(--line);border-radius:4px;padding:1px 6px;white-space:nowrap}
+table{width:100%;border-collapse:collapse;margin:0 0 14px;font-size:14.5px;font-variant-numeric:tabular-nums}
+th,td{text-align:left;vertical-align:top;padding:7px 10px;border-bottom:1px solid var(--line)}
+th{color:var(--muted);font-weight:600;font-size:13.5px}
+figure{margin:16px 0 18px}
+figure svg{display:block;width:100%;height:auto}
+figcaption{color:var(--muted);font-size:14px;margin-top:6px}
+@media (max-width:560px){dl{grid-template-columns:1fr}dt{border-top:1px solid var(--line)}dd{border-top:0}dt:first-of-type{border-top:0}}
 /* contents: keep verbatim; it reads only the tokens above */
 .shell{display:grid;grid-template-columns:minmax(0,1fr)}
 .toc{position:sticky;top:0;z-index:2;font-size:14px}
@@ -208,11 +373,12 @@ section,article,section h3{scroll-margin-top:16px}}
 <body>
 <div class="shell">
 <nav class="toc" data-prd-toc data-conductor-skip aria-label="Contents">
-<a href="#problem">Problem</a><a href="#glossary">Glossary</a><a href="#goals">Goals</a><a href="#non-goals">Non-Goals</a><a href="#users">Users</a><a href="#reference-patterns">Reference Patterns</a><a href="#features">Features</a><a href="#out-of-scope">Out of Scope</a><a href="#open-questions">Open Questions</a><a href="#supporting-documents">Supporting Documents</a>
+<a href="#problem">Problem</a><a href="#glossary">Glossary</a><a href="#goals">Goals</a><a href="#non-goals">Non-Goals</a><a href="#users">Users</a><a href="#reference-patterns">Reference Patterns</a><a href="#features">Features</a><a href="#decisions">Decisions</a><a href="#testing-decisions">Testing decisions</a><a href="#security-privacy">Security &amp; privacy</a><a href="#risks">Risks</a><a href="#open-questions">Open Questions</a><a href="#supporting-documents">Supporting Documents</a>
 </nav>
 <main>
 <h1>{title}</h1>
-<p class="sub">PRD · {issueId}</p>
+<p class="byline">{YYYY-MM-DD} · {author} · {displayId}</p>
+<p class="lead">{One sentence: what ships, for whom, and the result it should produce.}</p>
 
 <section id="problem" data-prd-section="problem"><h2>Problem</h2>
 <p>{2-3 sentences: what hurts, for whom, and how we know}</p></section>
@@ -222,7 +388,7 @@ section,article,section h3{scroll-margin-top:16px}}
 <!-- nothing to define: replace the <dl> with <p><em>None.</em></p> --></section>
 
 <section id="goals" data-prd-section="goals"><h2>Goals</h2>
-<ul><li>{Measurable outcome}</li></ul></section>
+<ul><li>{Outcome}: {metric} from {baseline} to {target}, measured by {method}</li></ul></section>
 
 <section id="non-goals" data-prd-section="non-goals"><h2>Non-Goals</h2>
 <ul><li>{Explicit exclusion}</li></ul></section>
@@ -231,7 +397,7 @@ section,article,section h3{scroll-margin-top:16px}}
 <p>{Target users and their primary needs, 2-4 sentences}</p></section>
 
 <section id="reference-patterns" data-prd-section="reference-patterns"><h2>Reference Patterns</h2>
-<ul><li><strong>{Aspect}</strong>: {existing file or convention to mirror}</li></ul>
+<ul><li><strong>{Aspect}</strong>: {existing file or convention to mirror, or code to reuse} (<code>{path}</code>)</li></ul>
 <!-- none apply: replace the <ul> with <p><em>None.</em></p> --></section>
 
 <section id="features" data-prd-section="features"><h2>Features</h2>
@@ -242,12 +408,27 @@ section,article,section h3{scroll-margin-top:16px}}
 <dt>Not</dt><dd>{explicit exclusions, or <em>None.</em>}</dd>
 <dt>Inputs</dt><dd>{what triggers this / what data flows in}</dd>
 <dt>Outputs</dt><dd>{artifact, response or state change}</dd>
-<dt>Invariants</dt><dd>{properties that must always hold}</dd>
+<dt>Invariants</dt><dd>{properties that must always hold, with numbers for any limit}</dd>
 </dl>
 <ul data-acs>
 <li data-ac="AC-P0-1.1">{Given/When/Then or measurable threshold}</li>
 <li data-ac="AC-P0-1.2">{testable criterion}</li>
-</ul></article>
+</ul>
+<!-- a diagram, only where the feature changes how parts interact:
+<figure>
+<svg viewBox="0 0 640 112" role="img" aria-labelledby="p01-flow-title p01-flow-desc" font-family="system-ui,sans-serif" font-size="13">
+<title id="p01-flow-title">{what the diagram shows}</title>
+<desc id="p01-flow-desc">{one sentence listing the nodes and the direction of flow}</desc>
+<path d="M150 56 H250" stroke="var(--fg)" stroke-width="1.5" fill="none" marker-end="url(#p01-flow-arrow)"/>
+<defs><marker id="p01-flow-arrow" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto"><path d="M0 0 L10 5 L0 10 z" fill="var(--fg)"/></marker></defs>
+<rect x="20" y="32" width="130" height="48" rx="6" fill="var(--card)" stroke="var(--line)"/>
+<text x="85" y="60" text-anchor="middle" fill="var(--fg)">{Node}</text>
+<rect x="252" y="32" width="130" height="48" rx="6" fill="var(--card)" stroke="var(--accent)" stroke-width="1.5"/>
+<text x="317" y="60" text-anchor="middle" fill="var(--fg)">{Changed node}</text>
+</svg>
+<figcaption>{One sentence on how to read it.}</figcaption>
+</figure> -->
+</article>
 
 <h3 class="sub">P1: Should Have</h3>
 <article id="P1-1" data-feature="P1-1"><h3>P1-1: {Feature Name}</h3>
@@ -255,8 +436,25 @@ section,article,section h3{scroll-margin-top:16px}}
 <ul data-acs><li data-ac="AC-P1-1.1">{testable criterion}</li></ul></article>
 </section>
 
-<section id="out-of-scope" data-prd-section="out-of-scope"><h2>Out of Scope</h2>
-<ul><li>{Item explicitly deferred}</li></ul></section>
+<section id="decisions" data-prd-section="decisions"><h2>Decisions</h2>
+<ul>
+<li>{YYYY-MM-DD}: {question} → {answer}</li>
+<li>Assumed: {default chosen without asking, and why}</li>
+</ul></section>
+
+<section id="testing-decisions" data-prd-section="testing-decisions"><h2>Testing decisions</h2>
+<ul><li><strong>{Seam}</strong>: covers {AC ids}; catches {what}; misses {what}. Imitate <code>{existing test file}</code>.</li></ul></section>
+
+<section id="security-privacy" data-prd-section="security-privacy"><h2>Security &amp; privacy</h2>
+<table>
+<thead><tr><th>Surface</th><th>Lower-trust actor</th><th>Input</th><th>Control</th><th>Boundary</th><th>At risk</th><th>AC</th></tr></thead>
+<tbody><tr><td>{endpoint or screen}</td><td>{who}</td><td>{what they send}</td><td>{intended check}</td><td>{what it crosses}</td><td>{data or action}</td><td>{AC-P0-n.m}</td></tr></tbody>
+</table></section>
+
+<section id="risks" data-prd-section="risks"><h2>Risks</h2>
+<ul><li><strong>{Rabbit hole}</strong>: {resolved how, or cut}</li></ul>
+<p>Pre-mortem: it is {appetite} from now and this failed. The most likely reasons:</p>
+<ol><li>{reason}: {mitigation}</li></ol></section>
 
 <section id="open-questions" data-prd-section="open-questions"><h2>Open Questions</h2>
 <ul><li>{unresolved item}</li></ul></section>
@@ -413,13 +611,17 @@ section,article,section h3{scroll-margin-top:16px}}
 </html>
 ```
 
-### Markdown fallback (`prd.md`, only when the user asks for markdown)
+Drop any optional section, and its nav link, that the PRD does not need. Add `alternatives` and `out-of-scope` the same way when needed, keeping the order above.
 
-Same content rules. Markdown specifics:
-- Frontmatter MUST include `schemaVersion: 2`
-- If `Glossary` or `Reference Patterns` has nothing to add, write `_None._`
-- Every P0 feature includes all six bold-prefix lines: `**What**`, `**Not**`, `**Inputs**`, `**Outputs**`, `**Invariants**`, `**Acceptance Criteria**` (`**Not**: _None._` when nothing is excluded)
-- Each AC line is `- [ ] \`AC-P0-1.1\` …`
+## Markdown fallback (`prd.md`, only when the user asks for markdown)
+
+Same content rules, saved with `write_document({issueId, filename: "prd.md", content})`. Markdown specifics:
+- Frontmatter MUST include `schemaVersion: 2`.
+- If `Glossary` or `Reference Patterns` has nothing to add, write `_None._`.
+- Every P0 feature includes all six bold-prefix lines: `**What**`, `**Not**`, `**Inputs**`, `**Outputs**`, `**Invariants**`, `**Acceptance Criteria**` (`**Not**: _None._` when nothing is excluded).
+- Each AC line is `- [ ] \`AC-P0-1.1\` …`.
+- Optional sections are H2s with the same names, after Features.
+- Diagrams are fenced `mermaid` blocks following the rules below.
 
 ```markdown
 ---
@@ -431,28 +633,27 @@ schemaVersion: 2
 
 # {title}
 
+{YYYY-MM-DD} · {author} · {displayId}
+
+{One sentence: what ships, for whom, and the result it should produce.}
+
 ## Problem
 {2-3 sentences: what hurts, for whom, and how we know}
 
 ## Glossary
 - **{Term}**: {project-specific definition, distinguishing it from generic usage}
 
-(If truly nothing to define, write `_None._`)
-
 ## Goals
-- {Measurable outcome 1}
-- {Measurable outcome 2}
+- {Outcome}: {metric} from {baseline} to {target}, measured by {method}
 
 ## Non-Goals
-- {Explicit exclusion 1}
+- {Explicit exclusion}
 
 ## Users
-{Target users and their primary needs — 2-4 sentences}
+{Target users and their primary needs, 2-4 sentences}
 
 ## Reference Patterns
-- **{Aspect}**: {existing file or convention to mirror, e.g. "follow `src/commands/doctor.ts` — same Commander registration, `--json` output mode, exit codes"}
-
-(If truly no reference patterns apply, write `_None._`)
+- **{Aspect}**: {existing file or convention to mirror, e.g. "follow `src/commands/doctor.ts`: same Commander registration, `--json` output mode, exit codes"}
 
 ## Features
 
@@ -463,7 +664,7 @@ schemaVersion: 2
 - **Not**: {explicit exclusions, or `_None._` if nothing is excluded}
 - **Inputs**: {what triggers this feature / what data flows in}
 - **Outputs**: {what artifact, response, or state change results}
-- **Invariants**: {properties that must always hold — uniqueness, ordering, idempotency, etc.}
+- **Invariants**: {properties that must always hold: uniqueness, ordering, idempotency, limits with numbers}
 - **Acceptance Criteria**:
   - [ ] `AC-P0-1.1` {Given/When/Then or measurable threshold}
   - [ ] `AC-P0-1.2` {testable criterion}
@@ -475,8 +676,9 @@ schemaVersion: 2
 - **Acceptance Criteria**:
   - [ ] `AC-P1-1.1` {testable criterion}
 
-### Out of Scope
-- {Item explicitly deferred}
+## Decisions
+- {YYYY-MM-DD}: {question} → {answer}
+- Assumed: {default chosen without asking, and why}
 
 ## Open Questions
 - [ ] {unresolved item}
@@ -485,248 +687,18 @@ schemaVersion: 2
 {Links will be added here as supporting documents are created}
 ```
 
-### 3c. Self-Check
+### Mermaid rules (markdown documents only; keep them ASCII-safe)
 
-Before showing the PRD to the user in Step 3d, run through the checklist for the format you wrote and fix any item that fails. Do not skip — this is the gate that keeps schema v2 PRDs deterministic for downstream agents. `conductor lint {issueId}` runs the same checks after saving.
+Conductor renders Mermaid in markdown documents, and its parser rejects several characters that are easy to write by reflex:
 
-**If HTML (`prd.html`):**
-- [ ] `<head>` has `<title>` and the metas `conductor:doc-type` = `prd`, `conductor:schema-version` = `2`, `conductor:issue-id`
-- [ ] Seven `<section id data-prd-section>` elements in order: `problem`, `glossary`, `goals`, `non-goals`, `users`, `reference-patterns`, `features` — each with an `<h2>`
-- [ ] `glossary` and `reference-patterns` hold real entries or exactly `<p><em>None.</em></p>`
-- [ ] Every feature is `<article id="P0-n" data-feature="P0-n">` (numbering restarts per priority) with an `<h3>`
-- [ ] Every P0 feature's `<dl>` has `<dt>`s What, Not, Inputs, Outputs, Invariants, and a `<ul data-acs>` follows (P1 features may omit all but What)
-- [ ] Every criterion is `<li data-ac="AC-P0-1.1">` with an id matching `^AC-P[01]-\d+\.\d+$`
-- [ ] Every AC id is unique, and its feature part matches the enclosing article (`AC-P0-3.2` only inside `P0-3`)
-- [ ] `<nav class="toc" data-prd-toc data-conductor-skip>` sits with `<main>` inside `<div class="shell">`, and the template's `/* contents */` CSS and contents `<script>` are copied verbatim, with every token they read defined for light and dark
-- [ ] No `fetch`/XHR/`window.claude`/`window.open`; scripts, if any, are inline or pinned from cdnjs.cloudflare.com, cdn.jsdelivr.net, unpkg.com, cdn.tailwindcss.com or code.jquery.com
+- **No `;` inside `sequenceDiagram` message labels.** `;` is a statement separator and splits the line. Use a comma: `A->>B: do x, then y`.
+- **No `#` in labels.** Mermaid treats `#` as an HTML-entity escape. Write `Gate 1`, not `Gate #1`.
+- **No `(`, `)`, or `:` in participant aliases.** `participant Web as Founder` is fine; `participant Web as Web app (Founder)` breaks the parser.
+- **No unicode arrows or dashes in labels.** Use `->`/`to` and `-`.
+- **Line breaks in node labels use `<br/>`, never `\n`.**
+- **Give subgraphs the `id ["Title"]` form** when you reference them in edges.
 
-**If markdown (`prd.md`):**
-- [ ] Frontmatter contains `schemaVersion: 2`
-- [ ] All seven H2 sections are present in this exact order: `Problem`, `Glossary`, `Goals`, `Non-Goals`, `Users`, `Reference Patterns`, `Features`
-- [ ] `Glossary` and `Reference Patterns` are non-empty (either real entries, or the literal text `_None._`)
-- [ ] Every P0 feature has all six bold-prefix lines: `**What**`, `**Not**`, `**Inputs**`, `**Outputs**`, `**Invariants**`, `**Acceptance Criteria**` (P0 features with no exclusions write `**Not**: _None._`)
-- [ ] Every feature heading uses a stable ID — `P0-1`, `P0-2`, ... within P0; `P1-1`, `P1-2`, ... within P1 (numbering restarts per priority)
-- [ ] Every acceptance criterion line matches the regex `^- \[[ x]\] \`AC-P[01]-\d+\.\d+\`` (the AC ID is wrapped in backticks immediately after the checkbox)
-- [ ] Every AC ID is unique within the PRD (no two ACs share the same `AC-P{0|1}-{n}.{m}` token)
-- [ ] AC IDs match their feature: a feature `P0-3` only has ACs of the form `AC-P0-3.{m}`
-
-If any check fails, edit the draft until all pass, then proceed to 3d.
-
-### 3d. Review
-
-Present the full PRD and ask via AskUserQuestion:
-- "Save as-is" (Recommended)
-- "Make changes"
-- "Discard and start over"
-
-## Phase 4 — Save
-
-Call MCP tools in this exact sequence:
-
-1. **Resolve the lifecycle Workflow** (discover-then-create — never assume ENGINEERING):
-   `list_workflows({kind: "LIFECYCLE"})`, then pick the Workflow whose allowed `types` include `PRD` (the
-   engineering lifecycle in a default project). Capture its `slug` as `workflow`. If more than one lifecycle
-   Workflow allows `PRD`, use AskUserQuestion to let the user choose which one this PRD belongs to.
-
-2. **Create the Work Item**: `create_work_item({workflow, type: "PRD", title, description})`
-   - Receive: `{issueId, displayId, localPath}`
-   - Then record the appetite from Discovery: `update_work_item({issueId, appetite})`
-
-3. **Scaffold document**: `scaffold_document({issueId, filename: "prd.html"})` (or `"prd.md"` when writing markdown). The filename extension sets the content type.
-   - Receive: `{localPath: ".conductor/issues/{issueId}/prd.html", absolutePath: "/abs/path/to/.conductor/issues/{issueId}/prd.html"}`
-
-4. **Write content**: Use the Write tool with the `absolutePath` from step 3 (Write requires absolute paths) to write the full PRD, with the `issueId` from step 2 in the `conductor:issue-id` meta tag (HTML) or the YAML frontmatter (markdown).
-
-5. **Move to IN_REVIEW** (definition-driven): call `get_available_transitions({issueId})` to confirm `IN_REVIEW` is an available next status from the Workflow's initial status, then `transition_work_item({issueId, toStatus: "IN_REVIEW"})`, signalling the PRD is ready for team review.
-
-6. **Confirm**: "PRD saved — **{displayId}** is now IN_REVIEW. When it is approved, run `/conductor:breakdown {displayId}` to turn it into tasks."
-
-Then offer supporting documents via AskUserQuestion:
-> "Would you like to add any supporting documents?"
-
-Options:
-- **Architecture diagram** (`architecture.md`) — Mermaid system diagram + component table
-- **Wireframes** (`wireframes.md`) — ASCII layouts for desktop and mobile
-- **HTML mock** (`mockup.html`) — standalone HTML prototype
-- None — finish
-
-For each accepted supporting document:
-1. `scaffold_document({issueId, filename: "{doc-filename}"})`
-2. Write the template content (see templates below) using the Write tool with the returned `absolutePath`
-3. **Update the PRD's Supporting Documents section**: Read the saved PRD file (use the `absolutePath` returned from step 3 of the main save sequence), replace the placeholder line with a relative link entry, and write it back.
-   - HTML PRD: add `<li><a href="./architecture.md">Architecture</a> (architecture.md)</li>` inside a `<ul>` in the `supporting-documents` section. Conductor's HTML viewer does not yet turn `./` links into document tabs, so keep the filename visible as text next to the link.
-   - Markdown PRD: `- [Architecture](./architecture.md)` (the markdown viewer opens it as a tab).
-
-**UI/UX quality bar for wireframes and HTML mocks:**
-Before writing any UI artifact, recall the design language catalogued in Phase 2a. All wireframes and mocks must:
-- **Be user-first**: present the user's primary task prominently; avoid burying key actions in menus or below the fold
-- **Be consistent with the existing product**: reuse the same layout skeleton, navigation position, spacing scale, component vocabulary, and color/type tokens found in codebase research — do not invent new patterns when existing ones apply
-- **Show real interaction states**: include empty state, loading, error, and success variants — not just the happy path
-- **Follow progressive disclosure**: surface only what users need at each step; defer advanced options to secondary panels or modals
-- **Apply accessibility basics**: adequate contrast, meaningful labels on controls, keyboard-navigable flows
-- **Annotate decisions**: for non-obvious layout choices, add a brief rationale comment so reviewers understand intent
-
-## Supporting Document Templates
-
-### Mermaid authoring rules (ASCII-safe — follow these to avoid render failures)
-
-Conductor renders Mermaid in the web app, and its parser rejects several characters that are easy to write by reflex. Keep every ```mermaid block ASCII-safe:
-
-- **No `;` inside `sequenceDiagram` message labels** — `;` is a statement separator and splits the line. Use a comma: `A->>B: do x, then y` (not `do x; then y`).
-- **No `#` in labels** — Mermaid treats `#` as an HTML-entity escape. Write `Gate 1`, not `Gate #1`.
-- **No `(`, `)`, or `:` in participant aliases** — `participant Web as Founder` is fine; `participant Web as Web app (Founder)` and `participant S as conductor:video-batch` break the parser. Drop the parens/colon.
-- **No unicode arrows or dashes in labels** — use `->`/`to` and `-`, not `→`, `–`, `—`.
-- **Line breaks in node labels use `<br/>`, never `\n`** — `\n` renders literally. `A["Service<br/>status"]`, not `A["Service\nstatus"]`.
-- **Give subgraphs the `id ["Title"]` form** when you reference them in edges: `subgraph API ["Spring Boot API"]`.
-
-`conductor lint` flags these (errors for `;` / alias chars, warnings for `#` / literal `\n`) — run it after writing supporting docs.
-
-### Architecture Diagram (architecture.md)
-```markdown
----
-issueId: {issueId}
-type: architecture
-title: {title} — Architecture
----
-
-# {title} — Architecture
-
-## System Overview
-
-\`\`\`mermaid
-flowchart TD
-    User([User]) --> Frontend[Next.js Frontend]
-    Frontend --> API[Spring Boot API]
-    API --> DB[(PostgreSQL)]
-    API --> Storage[GCP Cloud Storage]
-\`\`\`
-
-## Component Responsibilities
-
-| Component | Technology | Responsibility |
-|-----------|-----------|----------------|
-| Frontend  | Next.js 14 | UI, auth, API calls |
-| API       | Spring Boot 3.3 | Business logic, data |
-| Database  | PostgreSQL 15 | Persistent storage |
-| Storage   | GCP Cloud Storage | File storage |
-
-## Key Sequence
-
-\`\`\`mermaid
-sequenceDiagram
-    participant U as User
-    participant F as Frontend
-    participant A as API
-    participant D as DB
-    U->>F: User action
-    F->>A: API request
-    A->>D: Query
-    D-->>A: Result
-    A-->>F: Response
-    F-->>U: Updated UI
-\`\`\`
-```
-
-### Wireframes (wireframes.md)
-```markdown
----
-issueId: {issueId}
-type: wireframes
-title: {title} — Wireframes
----
-
-# {title} — Wireframes
-
-> Style notes: mirrors existing product design language — [note the component library, layout skeleton, and navigation model observed in Phase 2a, e.g. "left sidebar nav, shadcn/ui Card + Button primitives, 4px spacing scale"]
-
-## User Flow
-
-\`\`\`
-[Entry point] → [Primary action] → [Confirmation / Result]
-                      ↓ (error path)
-               [Error state] → [Recovery action]
-\`\`\`
-
-## Desktop Layout — {Primary Screen Name}
-
-\`\`\`
-+--------------------+------------------------------------------+
-|  {Nav / Sidebar}   |  {Page Title}          [{Action Button}] |
-|                    +------------------------------------------+
-|  {Nav Item 1}  ◀  |  {Section heading}                       |
-|  {Nav Item 2}      |  +--------------------------------------+ |
-|  {Nav Item 3}      |  |  {Primary Content}                   | |
-|                    |  |                                      | |
-|                    |  |  {Field / Element 1}  [  Action  ]   | |
-|                    |  |  {Field / Element 2}                 | |
-|                    |  +--------------------------------------+ |
-+--------------------+------------------------------------------+
-\`\`\`
-
-## Mobile Layout — {Primary Screen Name}
-
-\`\`\`
-+-----------------------------+
-|  ☰  {App Name}             |
-+-----------------------------+
-|  {Page Title}               |
-|  ─────────────────────────  |
-|  {Primary Content}          |
-|                             |
-|  {Field / Element 1}        |
-|  [      Primary Action    ] |
-+-----------------------------+
-\`\`\`
-
-## State Variants
-
-### Empty State
-\`\`\`
-+------------------------------------------+
-|  {Illustration or icon placeholder}      |
-|  {Heading: "No {items} yet"}             |
-|  {Sub-copy: what user should do next}    |
-|  [  {Primary CTA}  ]                     |
-+------------------------------------------+
-\`\`\`
-
-### Loading State
-\`\`\`
-+------------------------------------------+
-|  ▓▓▓▓▓▓▓▓▓▓▓▓  (skeleton line)          |
-|  ▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓  (skeleton line)    |
-+------------------------------------------+
-\`\`\`
-
-### Error State
-\`\`\`
-+------------------------------------------+
-|  ⚠  {Error message}                      |
-|  {Recovery instruction}    [Retry]        |
-+------------------------------------------+
-\`\`\`
-
-## Element Annotations
-
-| Element | Component | Interaction | Notes |
-|---------|-----------|-------------|-------|
-| {Element 1} | {e.g. Button / Card / Input} | {click / hover / focus behavior} | {any non-obvious rationale} |
-| {Element 2} | ... | ... | ... |
-
-## Accessibility Notes
-- {e.g. "Primary action button must have visible focus ring and aria-label"}
-- {e.g. "Error messages linked to input via aria-describedby"}
-```
-
-### HTML Mock (mockup.html)
-Write a valid standalone HTML file with inline CSS — no external dependencies.
-
-**Style consistency rules for HTML mocks:**
-- Match the color palette, border-radius, and font observed in the existing product (reference the Phase 2a findings; if unknown, use a clean neutral palette — white/gray-50 backgrounds, gray-900 text, a single accent color)
-- Replicate the existing layout skeleton (sidebar, top nav, or other chrome) so the new screen looks like it belongs in the product
-- Use the same component vocabulary: if the product uses card containers with subtle shadows, use that here; if it uses bordered panels, do that instead
-- Show at least two states: the default/happy-path view AND one of empty/loading/error
-- Add a small `<!-- note: ... -->` comment for any placeholder or approximation that differs from the real product
+`conductor lint` flags these.
 
 ## Import Route
 
@@ -736,15 +708,30 @@ Write a valid standalone HTML file with inline CSS — no external dependencies.
    - A `.html` / `.htm` path: Read the file.
    - A claude.ai artifact URL (`claude.ai/artifact/{id}` or `claude.ai/code/artifact/{id}`): call the Artifact tool with `action: "read"` and the URL.
      - If the result is only a summary because the artifact belongs to someone else, **stop**. Say the full page is only readable for artifacts the user owns, and ask them to download the `.html` file and re-run `/conductor:prd import <path>`.
-     - If the result lists declared runtime capabilities (live data, shared state, Claude calls), warn the user: Conductor renders pages in a sandbox that blocks `fetch`/XHR and popups and has no `window.claude`, so those parts will not work there.
-     - For the user's own artifact the result names a saved file that holds the full page: Read that file.
-2. **Detect whether it already meets the HTML PRD contract**: the `conductor:doc-type` = `prd` meta tag plus `data-prd-section` and `data-ac` markers (Grep the content).
-   - **Meets it**: keep the page verbatim. Skip to step 3 and only set `conductor:issue-id` (adding the meta tag if absent) once the Work Item exists. Run the HTML self-check from 3c and report any failures to the user rather than rewriting their page. The one exception: if the page has no `nav[data-prd-toc]`, ask (AskUserQuestion) whether to add the contents outline, and on yes apply the contents upgrade below.
-   - **Does not meet it**: use AskUserQuestion with these options:
-     - "Convert to Conductor PRD (keeps content and styling, adds the structure)" (Recommended) — restructure the page into the seven sections, feature articles and `data-ac` criteria; keep the author's wording, CSS and layout, and apply the contents upgrade below in place of any section index the page had. Do not invent content: put real source material in each section, write "None" where the page has nothing, and draft any missing P0 fields (Not, Inputs, Outputs, Invariants, acceptance criteria) from the page's own content, flagging them for review. Run the 3c self-check, then 3d.
-     - "Attach as-is as a supporting document"
-     - "Cancel" — stop.
-   - **Attach as-is**: ask (AskUserQuestion) which Work Item to attach to — an existing one (`list_work_items`) or a new one (resolve the Workflow and create it as in Phase 4 steps 1-2). Then `scaffold_document({issueId, filename})` with a descriptive `.html` filename that is not `prd.html`, Write the page verbatim to the returned `absolutePath`, and confirm. No status transition.
-3. **Save a PRD** (meets the contract, or converted) with the Phase 4 sequence: resolve the Workflow, `create_work_item` (title from `<title>` or the `<h1>`, description from the Problem section), `scaffold_document({issueId, filename: "prd.html"})`, Write, then the IN_REVIEW transition and confirmation. Offer supporting documents as in Phase 4.
+     - If the result lists declared runtime capabilities (live data, shared state, Claude calls), warn the user. Conductor renders pages in a sandbox that blocks `fetch`/XHR and popups and has no `window.claude`, so those parts will not work there.
+     - For the user's own artifact, the result names a saved file that holds the full page: Read that file.
+2. **Check whether it already meets the HTML PRD contract**: the `conductor:doc-type` = `prd` meta tag plus `data-prd-section` and `data-ac` markers (Grep the content).
+   - **Meets it**: keep the page verbatim. Set `conductor:issue-id` once the Work Item exists, adding the meta tag if absent. Run the HTML self-check and report any failures rather than rewriting the page.
+     - One exception: if the page has no `nav[data-prd-toc]`, ask (AskUserQuestion) whether to add the contents outline. On yes, apply the contents upgrade below.
+   - **Does not meet it**: ask with AskUserQuestion:
+     - **Convert to Conductor PRD (keeps content and styling, adds the structure)** (Recommended): restructure the page into the sections, feature articles and `data-ac` criteria. Keep the author's wording, CSS and layout. Apply the contents upgrade below in place of any section index the page had.
+       - Don't invent content. Put real source material in each section, write "None" where the page has nothing, and draft any missing P0 fields from the page's own content, flagging them in Decisions as "Assumed".
+       - Run Phase 5.
+     - **Attach as-is as a supporting document**
+     - **Cancel**: stop.
+   - **Attach as-is**:
+     1. Ask (AskUserQuestion) which Work Item to attach it to: an existing one (`list_work_items`) or a new one (Phase 1 steps 1-2).
+     2. `write_document({issueId, filename, content})` with the page verbatim and a descriptive `.html` filename that is not `prd.html`.
+     3. Confirm. No status transition.
+3. **Save the PRD** (it met the contract, or was converted):
+   1. Phase 1 steps 1-2. The title comes from `<title>` or the `<h1>`.
+   2. `write_document({issueId, filename: "prd.html", content})`.
+   3. Phase 6.
 
-**Contents upgrade** (adding the outline to an existing `prd.html`, imported or older): replace the page's own section index (`<nav>` of section links, if any) with the template's `<nav class="toc" data-prd-toc data-conductor-skip aria-label="Contents">`; wrap that nav and `<main>` in `<div class="shell">` (if the page already has a two-column wrapper, drop its grid and sticky-nav rules); append the `/* contents */` CSS after the page's own rules and the contents `<script>` before `</body>`; then map the page's colors onto any of `--bg`, `--fg`, `--muted`, `--line`, `--accent`, `--soft`, `--accent-soft`, `--warn`, `--warn-soft`, `--mono` it lacks (e.g. `--line: var(--rule)`), in both its light and dark blocks. Below 960px the outline adds no side padding, so `main` keeps its own (the template's is `24px 16px 64px`). Leave section, feature and AC ids untouched: comments are anchored to them.
+**Contents upgrade** (adding the outline to an existing `prd.html`, imported or older):
+1. Replace the page's own section index (a `<nav>` of section links, if any) with the template's `<nav class="toc" data-prd-toc data-conductor-skip aria-label="Contents">`.
+2. Wrap that nav and `<main>` in `<div class="shell">`. If the page already has a two-column wrapper, drop its grid and sticky-nav rules.
+3. Append the `/* contents */` CSS after the page's own rules, and the contents `<script>` before `</body>`.
+4. Map the page's colours onto any of `--bg`, `--fg`, `--muted`, `--line`, `--accent`, `--soft`, `--accent-soft`, `--warn`, `--warn-soft`, `--mono` that it lacks (e.g. `--line: var(--rule)`), in both its light and dark blocks.
+
+Below 960px the outline adds no side padding, so `main` keeps its own (the template's is `32px 16px 72px`). Leave section, feature and AC ids untouched: comments are anchored to them.

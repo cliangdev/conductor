@@ -45,7 +45,7 @@ Then open Claude Code in your project and run `/conductor:prd` to create your fi
 
 | Command | What it does |
 |---------|-------------|
-| `/conductor:prd` | Guides you through writing a PRD with AI — discovery, research, structured output |
+| `/conductor:prd` | Writes a PRD the way plan mode works: researches the codebase first, asks every open decision in rounds with a recommended answer, and keeps the PRD in Conductor from the first minute |
 | `/conductor:implement` | Takes an approved PRD and implements it — task breakdown, parallel subagents, PR creation |
 | `/conductor:fix` | Fixes bugs and review feedback on an open PR — structured intake, investigation, build validation, and push |
 | `/conductor:comments` | Works through the open comment threads on a document — edits it once, replies on every thread, resolves only on request |
@@ -96,6 +96,17 @@ Once `conductor init` runs, Claude Code gets access to 40 tools via the Conducto
 | Knowledge | `submit_knowledge_source`, `read_knowledge_sources`, `search_knowledge`, `read_knowledge_pages`, `write_knowledge_pages`, `list_knowledge_domains`, `suggest_knowledge_domain` |
 
 Tool descriptions embed the usage contract (discover-then-create, action–verify) — see [docs/mcp-tool-guidelines.md](../docs/mcp-tool-guidelines.md).
+
+## Credits
+
+The `/conductor:prd` interview, the PRD's security, testing and risk sections, and its document and diagram style adapt ideas from these MIT- and Apache-2.0-licensed projects (paraphrased, not copied):
+
+- [mattpocock/skills](https://github.com/mattpocock/skills) (MIT): `grilling` decision-frontier interviews, `domain-modeling`, `to-spec` testing decisions
+- [obra/superpowers](https://github.com/obra/superpowers) (MIT): brainstorming's fresh-eyes builder check
+- [cloudflare/security-audit-skill](https://github.com/cloudflare/security-audit-skill) (MIT): the boundary-and-result threat template
+- [pbakaus/impeccable](https://github.com/pbakaus/impeccable) (Apache-2.0): document craft rules and the design-language capture
+- [Nutlope/hallmark](https://github.com/Nutlope/hallmark) (MIT): dark-mode parity and never-ship rules
+- [cathrynlavery/diagram-design](https://github.com/cathrynlavery/diagram-design) (MIT): inline SVG diagram rules
 
 ## Links
 
