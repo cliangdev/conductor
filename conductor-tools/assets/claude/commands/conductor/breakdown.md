@@ -14,6 +14,13 @@ This command runs when the user invokes `/conductor:breakdown [issueId]`.
 
 ---
 
+## Prerequisites
+
+Run `conductor status`. If it reports `Daemon: not running`, stop and respond:
+> The Conductor sync process isn't running, so the plan's files wouldn't reach Conductor. Run `conductor start`, then run `/conductor:breakdown` again.
+
+---
+
 ## Step 1 — PRD Resolution
 
 **If an explicit argument was provided**, resolve it based on its format:
@@ -33,7 +40,7 @@ Store `issueId` (UUID) and `displayId`.
 ## Step 2 — PRD Context Loading
 
 1. If the PRD content is already in the conversation and nobody has edited it since, skip the read.
-2. Otherwise call `get_work_item({issueId})` and note any `appetite`. Read the PRD from Conductor with `read_document({issueId, filename: "prd.html"})`, or `"prd.md"` when there is no HTML PRD. The server copy is the source of truth; a local file may be stale or missing.
+2. Otherwise call `get_work_item({issueId})`. Note `absolutePath` (the issue directory on disk, used for every Read and Write below) and any `appetite`. Read `{absolutePath}prd.html` if it exists, otherwise `{absolutePath}prd.md`. This is `prdPath`.
 3. **Acceptance-criteria IDs:**
    - `prd.html`: take them from the `data-ac` attributes (`<li data-ac="AC-P0-1.1">`, each inside the `<article data-feature>` it belongs to).
    - `prd.md`: use the checkbox regex ``^- \[[ x]\] `AC-P[01]-\d+\.\d+` ``.
@@ -134,7 +141,7 @@ This is a proposal only. Nothing is created until Step 6.
 ## Step 5 — Critic Review and Granularity
 
 1. **Critic.** Spawn the `conductor-critic` subagent (`subagent_type: "conductor-critic"`) with:
-   - the `issueId` (it reads the PRD itself with `read_document`);
+   - the `issueId` and `prdPath`;
    - the AC list;
    - the appetite (from `get_work_item`, or "none");
    - the proposed tasks: for each one, its title, the AC ids it covers, its `blockedBy`, the layers it touches, and its file hints.
@@ -208,9 +215,8 @@ Use AskUserQuestion with **Continue anyway** / **Abort**.
 
 The Work Item briefs are the source of truth. `/conductor:implement` reads them first and falls back to `tasks.json` for plans made before briefs existed. Always write the mirror too: the sync process uploads it to the task list, and older `/conductor:implement` installs read it.
 
-1. Call `get_work_item({issueId})` and take `absolutePath` (the local issue directory).
-2. If there is no `absolutePath` (a headless run, or no local project), skip this step.
-3. Otherwise write `{absolutePath}tasks.json` with the Write tool. The sync process uploads it.
+1. If there is no `absolutePath` (a headless run, or no local project), skip this step.
+2. Otherwise write `{absolutePath}tasks.json` with the Write tool. The sync process uploads it.
 
 Schema version 3 is the v2 shape plus `workItemId` on every task and epic. Fill `files_owned` from the brief's file hints, `contract` and `test_plan` from the brief, and `covers_acs` from Covers.
 

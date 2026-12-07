@@ -10,9 +10,10 @@ const AGENTS = path.join(here, '..', '..', 'assets', 'claude', 'agents')
 describe('/conductor:breakdown command', () => {
   const md = fs.readFileSync(path.join(COMMANDS, 'breakdown.md'), 'utf8')
 
-  it('reads the PRD from Conductor, not from a local file', () => {
-    expect(md).toContain('read_document({issueId, filename: "prd.html"})')
-    expect(md).not.toContain('Read `{absolutePath}prd.html`')
+  it('reads the PRD from the local file the sync process uploads', () => {
+    expect(md).toContain('Read `{absolutePath}prd.html`')
+    expect(md).not.toContain('read_document(')
+    expect(md).toContain('conductor status')
   })
 
   it('slices vertically and writes a brief into each task description', () => {
@@ -25,7 +26,7 @@ describe('/conductor:breakdown command', () => {
 
   it('gives the critic the inputs its slicing checks need', () => {
     const critic = fs.readFileSync(path.join(AGENTS, 'conductor-critic.md'), 'utf8')
-    expect(critic).toContain('mcp__conductor__read_document')
+    expect(critic).not.toContain('read_document')
     expect(critic).toContain('**Layered task.**')
     expect(critic).toContain('**Security coverage.**')
     expect(md).toContain('the layers it touches, and its file hints')
