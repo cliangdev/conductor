@@ -206,11 +206,11 @@ Use AskUserQuestion with **Continue anyway** / **Abort**.
 
 ## Step 8 — Write the tasks.json Mirror
 
-The Work Item briefs are the source of truth. `/conductor:implement` reads them first and falls back to `tasks.json` for plans made before briefs existed. Keep writing the mirror for one more release, so older `/conductor:implement` installs keep working.
+The Work Item briefs are the source of truth. `/conductor:implement` reads them first and falls back to `tasks.json` for plans made before briefs existed. Always write the mirror too: the sync process uploads it to the task list, and older `/conductor:implement` installs read it.
 
 1. Call `get_work_item({issueId})` and take `absolutePath` (the local issue directory).
 2. If there is no `absolutePath` (a headless run, or no local project), skip this step.
-3. Otherwise write `{absolutePath}tasks.json` with the Write tool. The CLI daemon syncs it.
+3. Otherwise write `{absolutePath}tasks.json` with the Write tool. The sync process uploads it.
 
 Schema version 3 is the v2 shape plus `workItemId` on every task and epic. Fill `files_owned` from the brief's file hints, `contract` and `test_plan` from the brief, and `covers_acs` from Covers.
 
