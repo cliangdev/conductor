@@ -410,12 +410,13 @@ class KnowledgeWorkflowProvisionerIntegrationTest extends AbstractNoneWebIntegra
         assertThat(schemaPage).isPresent();
         assertThat(schemaPage.get().getVersion()).isEqualTo(1);
 
-        // Still exactly the librarian + metrics-analyst agents -- the second provision() call is a
+        // Still exactly the librarian + metrics-analyst + wiki agents -- the second provision() call is a
         // no-op on an existing slug.
         List<Agent> agents = agentRepository.findByProjectId(projectId);
         assertThat(agents).extracting(Agent::getSlug)
                 .containsExactlyInAnyOrder(KnowledgeWorkflowProvisioner.LIBRARIAN_AGENT_SLUG,
-                        KnowledgeWorkflowProvisioner.METRICS_ANALYST_AGENT_SLUG);
+                        KnowledgeWorkflowProvisioner.METRICS_ANALYST_AGENT_SLUG,
+                        com.conductor.agent.DefaultAgentSlugs.WIKI);
 
         // Still exactly 5 domain rows and 5 domain schema pages -- the second call double-provisions nothing.
         assertThat(domainRepository.findByProjectIdOrderBySlugAsc(projectId)).hasSize(5);
@@ -508,7 +509,8 @@ class KnowledgeWorkflowProvisionerIntegrationTest extends AbstractNoneWebIntegra
         List<Agent> agents = agentRepository.findByProjectId(projectId);
         assertThat(agents).extracting(Agent::getSlug)
                 .containsExactlyInAnyOrder(KnowledgeWorkflowProvisioner.LIBRARIAN_AGENT_SLUG,
-                        KnowledgeWorkflowProvisioner.METRICS_ANALYST_AGENT_SLUG);
+                        KnowledgeWorkflowProvisioner.METRICS_ANALYST_AGENT_SLUG,
+                        com.conductor.agent.DefaultAgentSlugs.WIKI);
 
         Optional<KnowledgePage> schemaPage = pageRepository.findByProjectIdAndPath(projectId, "_schema.md");
         assertThat(schemaPage).isPresent();

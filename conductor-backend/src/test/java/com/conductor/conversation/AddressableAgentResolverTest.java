@@ -28,9 +28,32 @@ class AddressableAgentResolverTest {
     }
 
     private AddressableAgentResolver resolverWith(Agent... agents) {
+        return resolverWith(mock(com.conductor.knowledge.KnowledgeWorkflowProvisioner.class),
+                mock(com.conductor.service.ProjectSettingsService.class), agents);
+    }
+
+    private AddressableAgentResolver resolverWith(com.conductor.knowledge.KnowledgeWorkflowProvisioner knowledge,
+                                                  com.conductor.service.ProjectSettingsService settings,
+                                                  Agent... agents) {
         AgentRepository repo = mock(AgentRepository.class);
         when(repo.findByProjectId("p1")).thenReturn(List.of(agents));
-        return new AddressableAgentResolver(repo, mock(CoordinatorProvisioner.class));
+        return new AddressableAgentResolver(repo, mock(CoordinatorProvisioner.class), knowledge, settings);
+    }
+
+    @Test
+    void wikiResolveOnlyEnsuresTheWikiAgentNotFullProvisioning() {
+        var knowledge = mock(com.conductor.knowledge.KnowledgeWorkflowProvisioner.class);
+        var settings = mock(com.conductor.service.ProjectSettingsService.class);
+        when(settings.isKnowledgeEnabled("p1")).thenReturn(true);
+
+        try {
+            resolverWith(knowledge, settings).resolve("p1", "wiki");
+        } catch (AgentNotAddressableException expected) {
+            // no agents in the mocked repo: 404 as before, not a 500
+        }
+
+        org.mockito.Mockito.verify(knowledge).ensureWikiAgent("p1");
+        org.mockito.Mockito.verify(knowledge, org.mockito.Mockito.never()).provision(org.mockito.ArgumentMatchers.anyString());
     }
 
     @Test
@@ -114,5 +137,17 @@ class AddressableAgentResolverTest {
         assertThatThrownBy(() -> resolver.resolve("p1", "Assistant"))
                 .isInstanceOf(AgentNotAddressableException.class)
                 .hasMessageContaining("multiple");
+    }
+
+    @Test
+    void wikiIsRefusedWith409WhenKnowledgeIsDisabled() {
+        var knowledge = mock(com.conductor.knowledge.KnowledgeWorkflowProvisioner.class);
+        var settings = mock(com.conductor.service.ProjectSettingsService.class);
+        when(settings.isKnowledgeEnabled("p1")).thenReturn(false);
+
+        org.assertj.core.api.Assertions.assertThatThrownBy(() -> resolverWith(knowledge, settings).resolve("p1", "wiki"))
+                .isInstanceOf(com.conductor.exception.ConflictException.class)
+                .hasMessage("Knowledge is not set up for this workspace");
+        org.mockito.Mockito.verify(knowledge, org.mockito.Mockito.never()).ensureWikiAgent(org.mockito.ArgumentMatchers.anyString());
     }
 }

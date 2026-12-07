@@ -2,14 +2,14 @@
 
 import { Suspense, useEffect, useState } from 'react'
 import { useParams, usePathname, useRouter, useSearchParams } from 'next/navigation'
-import { HomeIcon, HistoryIcon, RotateCwIcon } from 'lucide-react'
+import { BrainIcon, HomeIcon, HistoryIcon, MessageSquareIcon, RotateCwIcon } from 'lucide-react'
 import { useAuth } from '@/contexts/AuthContext'
 import { KnowledgeSearch } from '@/components/knowledge/KnowledgeSearch'
 import { KnowledgePageTree } from '@/components/knowledge/KnowledgePageTree'
 import { KnowledgeRailFooter } from '@/components/knowledge/KnowledgeRailFooter'
 import { Skeleton } from '@/components/ui/skeleton'
 import { Alert } from '@/components/ui/alert'
-import { getKnowledgeIndex } from '@/lib/knowledge-api'
+import { getKnowledgeIndex, getKnowledgeSourceCounts } from '@/lib/knowledge-api'
 import {
   filterContentPages,
   groupKnowledgePages,
@@ -40,6 +40,23 @@ function KnowledgeRail({ onHasContentChange }: { onHasContentChange: (hasContent
   const [loading, setLoading] = useState(true)
   const [error, setError] = useState(false)
   const [retryCount, setRetryCount] = useState(0)
+  // Ask is hidden until we know Knowledge is on (an older backend omits the flag: enabled).
+  const [knowledgeEnabled, setKnowledgeEnabled] = useState(false)
+
+  useEffect(() => {
+    if (!accessToken) return
+    let cancelled = false
+    getKnowledgeSourceCounts(projectId, accessToken)
+      .then((c) => {
+        if (!cancelled) setKnowledgeEnabled(c.knowledgeEnabled !== false)
+      })
+      .catch(() => {
+        if (!cancelled) setKnowledgeEnabled(false)
+      })
+    return () => {
+      cancelled = true
+    }
+  }, [accessToken, projectId])
 
   useEffect(() => {
     if (!accessToken) return
@@ -71,6 +88,8 @@ function KnowledgeRail({ onHasContentChange }: { onHasContentChange: (hasContent
 
   const onIndex = pathname === `/app/projects/${projectId}/knowledge`
   const onActivity = pathname === `/app/projects/${projectId}/knowledge/activity`
+  const onAsk = pathname === `/app/projects/${projectId}/knowledge/ask`
+  const onMemory = pathname === `/app/projects/${projectId}/knowledge/memory`
   const onPageRoute = pathname === `/app/projects/${projectId}/knowledge/page`
   const activePath = onPageRoute ? searchParams.get('path') ?? '' : ''
 
@@ -104,6 +123,34 @@ function KnowledgeRail({ onHasContentChange }: { onHasContentChange: (hasContent
         >
           <HistoryIcon className="h-3.5 w-3.5 shrink-0 opacity-70" />
           Activity
+        </button>
+        {knowledgeEnabled && (
+          <button
+            onClick={() => router.push(`/app/projects/${projectId}/knowledge/ask`)}
+            aria-current={onAsk ? 'page' : undefined}
+            className={cn(
+              'w-full flex items-center gap-2 px-2 py-1.5 rounded-md text-sm text-left transition-colors',
+              onAsk
+                ? 'bg-sidebar-active text-sidebar-active-text font-medium'
+                : 'text-foreground hover:bg-sidebar-hover'
+            )}
+          >
+            <MessageSquareIcon className="h-3.5 w-3.5 shrink-0 opacity-70" />
+            Ask
+          </button>
+        )}
+        <button
+          onClick={() => router.push(`/app/projects/${projectId}/knowledge/memory`)}
+          aria-current={onMemory ? 'page' : undefined}
+          className={cn(
+            'w-full flex items-center gap-2 px-2 py-1.5 rounded-md text-sm text-left transition-colors',
+            onMemory
+              ? 'bg-sidebar-active text-sidebar-active-text font-medium'
+              : 'text-foreground hover:bg-sidebar-hover'
+          )}
+        >
+          <BrainIcon className="h-3.5 w-3.5 shrink-0 opacity-70" />
+          Agent memory
         </button>
       </div>
 

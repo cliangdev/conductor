@@ -74,8 +74,7 @@ src/
 │   │   │   └── [displayId]/   # Work Item detail: doc viewer + comments + review panel
 │   │   ├── workflows/         # Automation (YAML) list/editor + lifecycle/ statechart editors
 │   │   ├── agents/            # Agent list, creation, settings
-│   │   ├── knowledge/         # Wiki pages + ingestion sources
-│   │   ├── memory/            # Workspace agent-memory browser
+│   │   ├── knowledge/         # Wiki pages + ingestion sources, Ask chat, memory/ (agent memory)
 │   │   ├── integrations/      # Connector catalog + connections
 │   │   ├── docs/              # Project docs (folders, versions)
 │   │   └── settings/          # general, members, api-keys, cli, notifications, secrets

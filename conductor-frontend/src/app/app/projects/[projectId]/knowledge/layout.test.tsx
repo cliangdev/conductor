@@ -4,6 +4,7 @@ import { vi } from 'vitest'
 import type { KnowledgePageView } from '@/lib/knowledge-api'
 
 // Plain (non-vi.fn) stub so rejected-promise paths aren't flagged as unhandled.
+let countsBehavior: () => Promise<{ knowledgeEnabled?: boolean }> = () => Promise.resolve({ knowledgeEnabled: true })
 let getKnowledgeIndexBehavior: () => Promise<KnowledgePageView> = () =>
   Promise.resolve({ path: 'index.md', version: 0, type: 'index', content: '# Index\n' })
 
@@ -26,6 +27,7 @@ vi.mock('@/lib/knowledge-api', async () => ({
   // Preserve real exports (KNOWLEDGE_LIBRARIAN_SLUG etc.) — components under test import
   // constants from this module, not just the network functions overridden below.
   ...(await vi.importActual<typeof import('@/lib/knowledge-api')>('@/lib/knowledge-api')),
+  getKnowledgeSourceCounts: () => countsBehavior(),
   getKnowledgeIndex: (...args: unknown[]) => getKnowledgeIndexBehavior.call(null, ...(args as [])),
 }))
 
@@ -46,6 +48,7 @@ describe('KnowledgeLayout rail', () => {
     push.mockClear()
     pathname = '/app/projects/proj-1/knowledge'
     searchParams.delete('path')
+    countsBehavior = () => Promise.resolve({ knowledgeEnabled: true })
     getKnowledgeIndexBehavior = () =>
       Promise.resolve({ path: 'index.md', version: 0, type: 'index', content: '# Index\n' })
   })
@@ -139,5 +142,17 @@ describe('KnowledgeLayout rail', () => {
 
     await waitFor(() => expect(screen.queryByRole('alert')).not.toBeInTheDocument())
     expect(await screen.findByText('Schema Guide')).toBeInTheDocument()
+  })
+
+  it('shows Ask only while Knowledge is enabled; Agent memory always', async () => {
+    countsBehavior = () => Promise.resolve({ knowledgeEnabled: false })
+    render(<KnowledgeLayout>content</KnowledgeLayout>)
+    await screen.findByRole('button', { name: /agent memory/i })
+    await waitFor(() => expect(screen.queryByRole('button', { name: /^ask$/i })).not.toBeInTheDocument())
+  })
+
+  it('shows Ask when Knowledge is enabled', async () => {
+    render(<KnowledgeLayout>content</KnowledgeLayout>)
+    expect(await screen.findByRole('button', { name: /^ask$/i })).toBeInTheDocument()
   })
 })
