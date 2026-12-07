@@ -3,40 +3,41 @@
 import { Suspense, useCallback, useEffect, useRef, useState } from 'react'
 import Link from 'next/link'
 import { useParams, useRouter, useSearchParams } from 'next/navigation'
-import { InfoIcon, MessageSquareIcon, PlusIcon, SendIcon } from 'lucide-react'
+import { MessageSquareIcon, PlusIcon, SendIcon } from 'lucide-react'
 import { useAuth } from '@/contexts/AuthContext'
 import { Alert } from '@/components/ui/alert'
 import { Button } from '@/components/ui/button'
 import { Skeleton } from '@/components/ui/skeleton'
 import { Textarea } from '@/components/ui/textarea'
 import { MarkdownRenderer } from '@/components/markdown/MarkdownRenderer'
-import { apiErrorMessage, listAgents, listProviderCredentialStatuses, type ApiError } from '@/lib/api'
+import { apiErrorMessage, listProviderCredentialStatuses, type ApiError } from '@/lib/api'
 import {
   createConversation,
+  getConversation,
   listMessages,
   postMessage,
   type ConversationMessage,
 } from '@/lib/conversations-api'
-import { KNOWLEDGE_LIBRARIAN_SLUG } from '@/lib/knowledge-api'
+import { getKnowledgeSourceCounts } from '@/lib/knowledge-api'
+import { linkifyPagePaths } from '@/lib/ask-linkify'
 import { cn } from '@/lib/utils'
 
 export const dynamic = 'force-dynamic'
 
 const WIKI_AGENT_SLUG = 'wiki'
 const POLL_INTERVAL_MS = 3000
+/** Mirrors ConversationService.STALE_PENDING_MINUTES: the backend fails a PENDING reply this old on the next POST. */
+const STALE_PENDING_MS = 10 * 60 * 1000
+
+function isStalePending(m: ConversationMessage | undefined, now: number): boolean {
+  return m?.role === 'ASSISTANT' && m.status === 'PENDING' && now - new Date(m.createdAt).getTime() > STALE_PENDING_MS
+}
 
 const SUGGESTED_QUESTIONS = [
   'What are the main areas this wiki covers?',
   'What decisions have we made recently, and why?',
   'What should a new teammate read first?',
 ]
-
-/** Wiki page paths in a reply (inline code like `engineering/architecture.md`) become markdown links;
- *  MarkdownRenderer's `onWikiLink` then routes them in-app. A pure string rewrite of model output into
- *  markdown the renderer already sanitizes — no raw HTML is ever injected. */
-function linkifyPagePaths(content: string): string {
-  return content.replace(/(?<!`)`([A-Za-z0-9_][A-Za-z0-9_./-]*\.md)`(?!`)/g, '[`$1`](/$1)')
-}
 
 function AskContent() {
   const { projectId } = useParams<{ projectId: string }>()
@@ -46,7 +47,7 @@ function AskContent() {
   const urlConversationId = searchParams.get('c')
 
   const [enabled, setEnabled] = useState<boolean | null>(null)
-  const [claudeMissing, setClaudeMissing] = useState(false)
+  const [claudeMissing, setClaudeMissing] = useState<boolean | null>(null)
   const [conversationId, setConversationId] = useState<string | null>(urlConversationId)
   const [messages, setMessages] = useState<ConversationMessage[]>([])
   const [loadingHistory, setLoadingHistory] = useState(Boolean(urlConversationId))
@@ -54,24 +55,25 @@ function AskContent() {
   const [draft, setDraft] = useState('')
   const [error, setError] = useState<string | null>(null)
   const [notice, setNotice] = useState<string | null>(null)
+  const [now, setNow] = useState(() => Date.now())
 
   // A conversation id we created ourselves: skip the history load the URL change would trigger.
   const ownedConversationRef = useRef<string | null>(null)
   const bottomRef = useRef<HTMLDivElement | null>(null)
 
   const lastMessage = messages[messages.length - 1]
-  const assistantPending = lastMessage?.role === 'ASSISTANT' && lastMessage.status === 'PENDING'
+  const lastStale = isStalePending(lastMessage, now)
+  const assistantPending = lastMessage?.role === 'ASSISTANT' && lastMessage.status === 'PENDING' && !lastStale
   const busy = sending || assistantPending
 
-  // Is Knowledge enabled? The librarian/wiki agents exist only once enabling provisioned them, and
-  // listAgents is a plain membership read — works for every role (see knowledge/page.tsx).
+  // Is Knowledge enabled? The librarian/wiki agents persist after Knowledge is turned off, so ask the
+  // counts endpoint (membership-gated); an older backend omits the flag, which means enabled.
   useEffect(() => {
     if (!accessToken) return
     let cancelled = false
-    listAgents(projectId, accessToken)
-      .then((agents) => {
-        if (cancelled) return
-        setEnabled(agents.some((a) => a.slug === WIKI_AGENT_SLUG || a.slug === KNOWLEDGE_LIBRARIAN_SLUG))
+    getKnowledgeSourceCounts(projectId, accessToken)
+      .then((counts) => {
+        if (!cancelled) setEnabled(counts.knowledgeEnabled !== false)
       })
       .catch(() => {
         if (!cancelled) setEnabled(false)
@@ -90,7 +92,7 @@ function AskContent() {
         if (!cancelled) setClaudeMissing(!statuses.some((s) => s.provider === 'claude' && s.configured))
       })
       .catch(() => {
-        /* best effort: the hint is optional */
+        if (!cancelled) setClaudeMissing(true)
       })
     return () => {
       cancelled = true
@@ -110,9 +112,21 @@ function AskContent() {
     let cancelled = false
     setConversationId(urlConversationId)
     setLoadingHistory(true)
-    listMessages(projectId, urlConversationId, accessToken)
-      .then((items) => {
-        if (!cancelled) setMessages(items)
+    getConversation(projectId, urlConversationId, accessToken)
+      .then(async (conv) => {
+        if (cancelled) return
+        if (conv.agentSlug !== WIKI_AGENT_SLUG) {
+          // Someone else's chat (CEO, Discord…): not resumable here, start fresh.
+          setConversationId(null)
+          setNotice('That link points to a different conversation, so a new chat was started.')
+          router.replace(`/app/projects/${projectId}/knowledge/ask`)
+          return
+        }
+        const items = await listMessages(projectId, urlConversationId, accessToken)
+        if (!cancelled) {
+          setNow(Date.now())
+          setMessages(items)
+        }
       })
       .catch((err) => {
         if (cancelled) return
@@ -125,6 +139,7 @@ function AskContent() {
     return () => {
       cancelled = true
     }
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- router.replace is stable; depending on it re-runs the load
   }, [accessToken, projectId, urlConversationId])
 
   // A reply that outlived the 90s POST budget finishes in the background — poll for it, but only
@@ -133,6 +148,7 @@ function AskContent() {
     if (!accessToken || !conversationId || !assistantPending) return
     let cancelled = false
     const timer = setInterval(() => {
+      setNow(Date.now()) // lets a reply that passes the stale age stop the polling
       if (typeof document !== 'undefined' && document.visibilityState === 'hidden') return
       listMessages(projectId, conversationId, accessToken)
         .then((items) => {
@@ -168,8 +184,8 @@ function AskContent() {
       }
       setMessages((prev) => [...prev, optimistic])
       setDraft('')
+      let id = conversationId
       try {
-        let id = conversationId
         if (!id) {
           const created = await createConversation(projectId, accessToken, WIKI_AGENT_SLUG)
           id = created.id
@@ -178,9 +194,22 @@ function AskContent() {
           router.replace(`/app/projects/${projectId}/knowledge/ask?c=${encodeURIComponent(id)}`)
         }
         const res = await postMessage(projectId, id, content, accessToken)
+        setNow(Date.now())
         setMessages((prev) => [...prev.filter((m) => m.id !== optimistic.id), res.userMessage, res.assistantMessage])
       } catch (err) {
         setMessages((prev) => prev.filter((m) => m.id !== optimistic.id))
+        if (id) {
+          // Resync: the server may have stored our turn (or still be answering) despite the failure.
+          try {
+            const items = await listMessages(projectId, id, accessToken)
+            if (Array.isArray(items)) {
+              setNow(Date.now())
+              setMessages(items)
+            }
+          } catch {
+            /* best effort */
+          }
+        }
         if ((err as Partial<ApiError>).status === 409) {
           setNotice('Still answering your previous question — give it a moment, then try again.')
           setDraft(content)
@@ -209,7 +238,7 @@ function AskContent() {
     router.push(`/app/projects/${projectId}/knowledge/page?path=${encodeURIComponent(path)}`)
   }
 
-  if (enabled === null) {
+  if (enabled === null || claudeMissing === null) {
     return (
       <div className="h-full px-4 sm:px-6 lg:px-8 py-6">
         <div className="max-w-[45rem] mx-auto space-y-3">
@@ -220,18 +249,33 @@ function AskContent() {
     )
   }
 
-  if (!enabled) {
+  // The chat only works once set up: Knowledge on AND a connected Claude key. Otherwise: what's missing.
+  if (!enabled || claudeMissing) {
     return (
       <div className="h-full overflow-y-auto px-4 sm:px-6 lg:px-8 py-6">
-        <div className="max-w-[45rem] mx-auto">
+        <div className="max-w-[45rem] mx-auto space-y-2">
           <h1 className="text-xl font-semibold text-foreground">Ask</h1>
-          <p className="text-sm text-muted-foreground mt-2">
-            Ask needs Knowledge to be enabled.{' '}
-            <Link href={`/app/projects/${projectId}/knowledge`} className="text-primary hover:underline">
-              Enable Knowledge on Home
-            </Link>{' '}
-            to start asking the wiki questions.
-          </p>
+          <p className="text-sm text-muted-foreground">Ask isn&apos;t set up for this workspace yet.</p>
+          <ul className="list-disc pl-5 text-sm text-muted-foreground space-y-1">
+            {!enabled && (
+              <li>
+                Knowledge is off. An admin enables it on{' '}
+                <Link href={`/app/projects/${projectId}/knowledge`} className="text-primary hover:underline">
+                  Knowledge Home
+                </Link>
+                .
+              </li>
+            )}
+            {claudeMissing && (
+              <li>
+                No Claude API key is connected. Add one under{' '}
+                <Link href={`/app/projects/${projectId}/settings/providers`} className="text-primary hover:underline">
+                  Settings → AI Providers
+                </Link>
+                .
+              </li>
+            )}
+          </ul>
         </div>
       </div>
     )
@@ -249,7 +293,7 @@ function AskContent() {
               Answers come only from the wiki and agent memory, with the pages they used.
             </p>
           </div>
-          <Button variant="outline" size="sm" onClick={newChat} disabled={busy || messages.length === 0}>
+          <Button variant="outline" size="sm" onClick={newChat} disabled={sending || messages.length === 0}>
             <PlusIcon className="h-3.5 w-3.5" />
             New chat
           </Button>
@@ -258,19 +302,6 @@ function AskContent() {
 
       <div className="flex-1 overflow-y-auto px-4 sm:px-6 lg:px-8 py-4">
         <div className="max-w-[45rem] mx-auto space-y-4">
-          {claudeMissing && (
-            <div className="flex items-center gap-2 rounded-md border border-border bg-surface-raised px-3 py-2 text-xs text-muted-foreground">
-              <InfoIcon className="h-3.5 w-3.5 shrink-0" />
-              <span>Ask needs a Claude API key to answer.</span>
-              <Link
-                href={`/app/projects/${projectId}/settings/providers`}
-                className="ml-auto shrink-0 text-primary hover:underline"
-              >
-                Settings → AI Providers
-              </Link>
-            </div>
-          )}
-
           {loadingHistory && <Skeleton className="h-16 w-full" />}
 
           {empty && (
@@ -304,6 +335,10 @@ function AskContent() {
                 <div className="max-w-[85%] whitespace-pre-wrap rounded-lg bg-primary/10 px-3 py-2 text-sm text-foreground">
                   {m.content}
                 </div>
+              ) : m.status === 'PENDING' && isStalePending(m, now) ? (
+                <Alert variant="warning" className="text-sm">
+                  Interrupted — this answer never finished. Ask again to continue.
+                </Alert>
               ) : m.status === 'PENDING' ? (
                 <div role="status" className="text-sm text-muted-foreground animate-pulse">
                   Thinking…

@@ -84,7 +84,8 @@ in the project:
 The seeded addressable agents are the `ceo` coordinator and, once Knowledge is enabled, the read-only `wiki`
 agent (`KnowledgeWorkflowProvisioner`; searches and reads the wiki and agent memory, writes nothing). The
 Knowledge → Ask panel talks to `wiki` via `agentName: "wiki"`; it runs on the `api` runtime, so it needs a
-`claude` API key.
+`claude` API key. While Knowledge is disabled for the workspace, resolving `wiki` or posting a message to an
+existing `wiki` conversation returns `409` ("Knowledge is not set up for this workspace").
 
 An agent that is `ACTIVE` but not addressable stays reachable from workflow steps — it just isn't a
 conversation target.

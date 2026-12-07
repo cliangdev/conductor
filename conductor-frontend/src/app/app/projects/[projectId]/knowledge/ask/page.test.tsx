@@ -16,18 +16,22 @@ vi.mock('@/contexts/AuthContext', () => ({
   useAuth: () => ({ accessToken: 'tok' }),
 }))
 
-const mockListAgents = vi.fn()
+const mockCounts = vi.fn()
 const mockListCreds = vi.fn()
 vi.mock('@/lib/api', async () => ({
   ...(await vi.importActual<typeof import('@/lib/api')>('@/lib/api')),
-  listAgents: (...a: unknown[]) => mockListAgents(...a),
   listProviderCredentialStatuses: (...a: unknown[]) => mockListCreds(...a),
 }))
 
 const mockCreate = vi.fn()
 const mockPost = vi.fn()
 const mockList = vi.fn()
+const mockGetConv = vi.fn()
+vi.mock('@/lib/knowledge-api', () => ({
+  getKnowledgeSourceCounts: (...a: unknown[]) => mockCounts(...a),
+}))
 vi.mock('@/lib/conversations-api', () => ({
+  getConversation: (...a: unknown[]) => mockGetConv(...a),
   createConversation: (...a: unknown[]) => mockCreate(...a),
   postMessage: (...a: unknown[]) => mockPost(...a),
   listMessages: (...a: unknown[]) => mockList(...a),
@@ -63,8 +67,10 @@ describe('Knowledge Ask page', () => {
     mockCreate.mockReset()
     mockPost.mockReset()
     mockList.mockReset()
+    mockGetConv.mockReset()
+    mockGetConv.mockResolvedValue({ id: 'c9', agentSlug: 'wiki' })
     searchParams = new URLSearchParams()
-    mockListAgents.mockResolvedValue([{ slug: 'wiki' }])
+    mockCounts.mockResolvedValue({ knowledgeEnabled: true })
     mockListCreds.mockResolvedValue([{ provider: 'claude', configured: true }])
     mockCreate.mockResolvedValue({ id: 'c1' })
   })
@@ -74,19 +80,29 @@ describe('Knowledge Ask page', () => {
   })
 
   it('points to Home when Knowledge is not enabled', async () => {
-    mockListAgents.mockResolvedValue([{ slug: 'ceo' }])
+    mockCounts.mockResolvedValue({ knowledgeEnabled: false })
     render(<KnowledgeAskPage />)
-    expect(await screen.findByText(/enable knowledge on home/i)).toBeInTheDocument()
+    expect(await screen.findByText(/an admin enables it/i)).toBeInTheDocument()
     expect(screen.queryByLabelText('Message')).not.toBeInTheDocument()
   })
 
-  it('hints at AI Providers when no claude key is configured', async () => {
+  it('shows a setup state with no composer when no claude key is connected', async () => {
     mockListCreds.mockResolvedValue([])
-    await renderReady()
+    render(<KnowledgeAskPage />)
     expect(await screen.findByRole('link', { name: /ai providers/i })).toHaveAttribute(
       'href',
       '/app/projects/proj-1/settings/providers',
     )
+    expect(screen.queryByLabelText('Message')).not.toBeInTheDocument()
+    expect(screen.queryByRole('button', { name: /send/i })).not.toBeInTheDocument()
+  })
+
+  it('lists both gaps when Knowledge is off and no key is connected', async () => {
+    mockCounts.mockResolvedValue({ knowledgeEnabled: false })
+    mockListCreds.mockResolvedValue([])
+    render(<KnowledgeAskPage />)
+    expect(await screen.findByText(/an admin enables it/i)).toBeInTheDocument()
+    expect(screen.getByRole('link', { name: /ai providers/i })).toBeInTheDocument()
   })
 
   it('sends a question, creates the conversation, and renders the completed answer with page links', async () => {
@@ -109,7 +125,7 @@ describe('Knowledge Ask page', () => {
   it('polls while the reply is PENDING and shows it once completed', async () => {
     mockPost.mockResolvedValue({
       userMessage: msg({ id: 'u1', role: 'USER', content: 'Q' }),
-      assistantMessage: msg({ id: 'a1', status: 'PENDING' }),
+      assistantMessage: msg({ id: 'a1', status: 'PENDING', createdAt: new Date().toISOString() }),
     })
     mockList.mockResolvedValue([
       msg({ id: 'u1', role: 'USER', content: 'Q' }),
@@ -132,10 +148,12 @@ describe('Knowledge Ask page', () => {
 
   it('shows a still-answering notice on 409 and keeps the draft', async () => {
     mockPost.mockRejectedValue(Object.assign(new Error('busy'), { status: 409 }))
+    mockList.mockResolvedValue([])
     await renderReady()
     ask('Another one')
 
     expect(await screen.findByText(/still answering/i)).toBeInTheDocument()
+    expect(mockList).toHaveBeenCalledWith('proj-1', 'c1', 'tok')
     await waitFor(() => expect(screen.getByLabelText('Message')).toHaveValue('Another one'))
   })
 
@@ -165,5 +183,55 @@ describe('Knowledge Ask page', () => {
     fireEvent.click(screen.getByRole('button', { name: /new chat/i }))
     expect(replace).toHaveBeenCalledWith('/app/projects/proj-1/knowledge/ask')
     expect(screen.queryByText('Earlier answer')).not.toBeInTheDocument()
+  })
+
+  it('treats a missing knowledgeEnabled flag as enabled', async () => {
+    mockCounts.mockResolvedValue({})
+    await renderReady()
+  })
+
+  it('drops ?c= for a non-wiki conversation and starts fresh', async () => {
+    searchParams = new URLSearchParams('c=c9')
+    mockGetConv.mockResolvedValue({ id: 'c9', agentSlug: 'ceo' })
+    render(<KnowledgeAskPage />)
+
+    expect(await screen.findByText(/different conversation/i)).toBeInTheDocument()
+    expect(replace).toHaveBeenCalledWith('/app/projects/proj-1/knowledge/ask')
+    expect(mockList).not.toHaveBeenCalled()
+  })
+
+  it('does not wedge on a PENDING reply older than 10 minutes', async () => {
+    searchParams = new URLSearchParams('c=c9')
+    mockList.mockResolvedValue([
+      msg({ id: 'u1', role: 'USER', content: 'Q', createdAt: new Date(Date.now() - 11 * 60_000).toISOString() }),
+      msg({ id: 'a1', status: 'PENDING', createdAt: new Date(Date.now() - 11 * 60_000).toISOString() }),
+    ])
+    render(<KnowledgeAskPage />)
+
+    expect(await screen.findByText(/interrupted/i)).toBeInTheDocument()
+    expect(screen.getByLabelText('Message')).not.toBeDisabled()
+    expect(screen.getByRole('button', { name: /new chat/i })).not.toBeDisabled()
+  })
+
+  it('stops polling and unlocks once a pending reply passes 10 minutes', async () => {
+    searchParams = new URLSearchParams('c=c9')
+    const created = new Date(Date.now() - 9 * 60_000 - 50_000).toISOString()
+    mockList.mockResolvedValue([msg({ id: 'u1', role: 'USER', content: 'Q', createdAt: created }), msg({ id: 'a1', status: 'PENDING', createdAt: created })])
+    vi.useFakeTimers({ shouldAdvanceTime: true })
+    render(<KnowledgeAskPage />)
+    await screen.findByRole('status')
+    expect(screen.getByLabelText('Message')).toBeDisabled()
+    expect(screen.getByRole('button', { name: /new chat/i })).not.toBeDisabled()
+
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(15_000)
+    })
+    expect(screen.getByText(/interrupted/i)).toBeInTheDocument()
+    expect(screen.getByLabelText('Message')).not.toBeDisabled()
+    const calls = mockList.mock.calls.length
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(10_000)
+    })
+    expect(mockList.mock.calls.length).toBe(calls)
   })
 })

@@ -381,7 +381,10 @@ The same provisioner also seeds a read-only, addressable **`wiki`** agent next t
 `search_memory`, no write tools) that backs the Ask panel. It follows the `CoordinatorProvisioner` discipline:
 insert-if-missing, additive tool and config backfill, prompt refresh only while unmodified. It needs a `claude`
 API key under Settings → AI Providers. `AddressableAgentResolver` also self-heals it when a conversation asks
-for `wiki` in a workspace that enabled Knowledge before it existed.
+for `wiki` in a workspace that enabled Knowledge before it existed (a cheap insert-if-missing, not full
+provisioning). While Knowledge is disabled the `wiki` agent is refused with `409` "Knowledge is not set up for
+this workspace", both when resolving it and when posting to an existing wiki conversation. A pre-existing
+user-created agent with slug `wiki` (no `seededPromptHash`) is never modified and is not flagged default.
 
 | Workflow | Trigger | Purpose |
 |---|---|---|
@@ -708,8 +711,9 @@ Filed / Not filed / Needs attention* (never "dead" or "skipped"), *filing rules*
   [conversations API](conversations.md): answers come only from the wiki and agent memory, with
   page paths cited inline (rendered as links to `knowledge/page?path=`). The conversation id lives in
   `?c=` so a reload resumes it; **New chat** clears it. A reply that outlives the 90s POST budget
-  comes back `PENDING` and the page polls every 3s while the tab is visible. Shows a pointer to Home
-  when Knowledge isn't enabled and a hint linking to AI Providers when no `claude` key is set.
+  comes back `PENDING` and the page polls every 3s while the tab is visible. The chat renders only when set up
+  (Knowledge enabled and a connected `claude` key); otherwise a setup state names what's missing and
+  there is no composer. The **Ask** rail entry is hidden while Knowledge is off (Agent memory stays).
 - **Agent memory** (`knowledge/memory`). The workspace memory browser, see
   [`docs/memory.md`](memory.md#frontend-surface). Independent of Knowledge: it works when Knowledge
   is not enabled. `/memory` redirects here.

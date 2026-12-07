@@ -138,4 +138,16 @@ class AddressableAgentResolverTest {
                 .isInstanceOf(AgentNotAddressableException.class)
                 .hasMessageContaining("multiple");
     }
+
+    @Test
+    void wikiIsRefusedWith409WhenKnowledgeIsDisabled() {
+        var knowledge = mock(com.conductor.knowledge.KnowledgeWorkflowProvisioner.class);
+        var settings = mock(com.conductor.service.ProjectSettingsService.class);
+        when(settings.isKnowledgeEnabled("p1")).thenReturn(false);
+
+        org.assertj.core.api.Assertions.assertThatThrownBy(() -> resolverWith(knowledge, settings).resolve("p1", "wiki"))
+                .isInstanceOf(com.conductor.exception.ConflictException.class)
+                .hasMessage("Knowledge is not set up for this workspace");
+        org.mockito.Mockito.verify(knowledge, org.mockito.Mockito.never()).ensureWikiAgent(org.mockito.ArgumentMatchers.anyString());
+    }
 }
