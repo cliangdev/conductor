@@ -1,0 +1,28 @@
+# Mockups
+
+For a feature with UI, add an HTML mockup unless the user declined one in Phase 3 of SKILL.md.
+
+1. **Design language.** Call `list_project_docs({query: "design language"})`.
+   - If `Design/Design language` exists, `read_project_doc` it. It is stale when the newest commit touching any source file it cites (`git log -1 --format=%cs -- <files>`) is newer than its "Captured" date.
+   - If it is missing or stale, capture it from the codebase and save it with `write_project_doc({path: "Design/Design language", content, baseContentHash})`. It is then shared by every future PRD. Include:
+     - colour tokens (light and dark values);
+     - the type scale;
+     - radii;
+     - the spacing scale;
+     - component vocabulary (each with its source file);
+     - the layout skeleton and navigation model;
+     - a "Captured: {date}" line and the list of source files.
+2. **The mockup.** `scaffold_document({issueId, filename: "mockup.html"})`, then Write the page to the returned `absolutePath`. It is a self-contained page under the same rules as the PRD (inline CSS, no fetch, no popups). It uses only the design-language tokens and components, and shows the default state plus empty, loading and error states. Add a small `<!-- note: … -->` comment wherever it approximates the real product.
+3. **Quality bar.**
+   - The user's primary task is prominent, never buried in a menu.
+   - Reuse the product's layout skeleton, navigation position, spacing scale and components; don't invent new patterns.
+   - Use progressive disclosure: only what the user needs at each step.
+   - Keep contrast adequate, label every control, and keep the flows keyboard-navigable.
+   - Annotate any non-obvious layout choice with a one-line rationale.
+4. Link it from the PRD's Supporting Documents:
+
+   ```html
+   <li><a href="./mockup.html">Mockup</a> (mockup.html)</li>
+   ```
+
+   Conductor's HTML viewer does not yet turn `./` links into document tabs, so keep the filename visible.

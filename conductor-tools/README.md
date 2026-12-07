@@ -45,7 +45,7 @@ Then open Claude Code in your project and run `/conductor:prd` to create your fi
 
 | Command | What it does |
 |---------|-------------|
-| `/conductor:prd` | Writes a PRD the way plan mode works: researches the codebase first, asks every open decision in rounds with a recommended answer, and keeps the PRD in Conductor from the first minute |
+| `/conductor:prd` | Writes a PRD: researches the codebase first, then interviews you with multiple-choice questions (each with a recommended answer) until every decision is made, and keeps the PRD in Conductor from the first minute |
 | `/conductor:implement` | Takes an approved PRD and implements it — task breakdown, parallel subagents, PR creation |
 | `/conductor:fix` | Fixes bugs and review feedback on an open PR — structured intake, investigation, build validation, and push |
 | `/conductor:comments` | Works through the open comment threads on a document — edits it once, replies on every thread, resolves only on request |
