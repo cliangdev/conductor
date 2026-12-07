@@ -25,7 +25,7 @@ export default function SettingsLayout({ children }: { children: React.ReactNode
   return (
     <div className="flex h-full">
       {/* Left rail: settings sections, gated the same way as the Sidebar door and command palette */}
-      <ResizableRail storageKey="rail_width_settings" className="border-r border-border bg-sidebar-bg h-full overflow-y-auto py-2 px-1 space-y-0.5">
+      <ResizableRail storageKey="rail_width_settings" className="border-r border-border bg-sidebar-bg" contentClassName="overflow-y-auto py-2 px-1 space-y-0.5">
         {sections.map(({ key, label, icon: Icon, path }) => {
           const href = path(projectId);
           const isActive = pathname === href;

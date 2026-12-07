@@ -33,7 +33,7 @@ export default function DocsLayout({
       {!railHidden && (
         <div className="flex shrink-0 border-r border-border">
           {/* Scrollable content */}
-          <ResizableRail storageKey="rail_width_docs" className="h-full bg-sidebar-bg overflow-y-auto">
+          <ResizableRail storageKey="rail_width_docs" className="bg-sidebar-bg" contentClassName="overflow-y-auto">
             {accessToken && (
               <>
                 <DocSearch

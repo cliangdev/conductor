@@ -146,7 +146,7 @@ export default function KnowledgeLayout({ children }: { children: React.ReactNod
   return (
     <div className="flex h-full">
       {/* Left rail: search + page tree + fixed shortcuts, footer pinned to the bottom */}
-      <ResizableRail storageKey="rail_width_knowledge" className="border-r border-border bg-sidebar-bg flex flex-col h-full">
+      <ResizableRail storageKey="rail_width_knowledge" className="border-r border-border bg-sidebar-bg" contentClassName="flex flex-col">
         <div className="flex-1 overflow-y-auto">
           <Suspense fallback={<RailSkeleton />}>
             <KnowledgeRail onHasContentChange={setHasContent} />
