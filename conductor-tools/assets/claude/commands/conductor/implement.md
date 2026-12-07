@@ -81,7 +81,7 @@ Call `get_work_item_tree({issueId})`.
 - For a task made before briefs existed, read `contract`, `test_plan` and `files_owned` from `tasks.json` (schema 3, matched by `workItemId`), found under `get_work_item(issueId).absolutePath` when it exists.
 
 **The PRD has no children:** print "No plan yet — run `/conductor:breakdown {displayId}` first" and stop.
-- One exception is a legacy `tasks.json` (schema 1 or 2) at `{absolutePath}tasks.json`. Then run the same loop over its PENDING tasks in dependency order, skip the Conductor task transitions, and update each task's `status` and `met` in the file after its merge.
+- One exception is an older-schema `tasks.json` (schema 1 or 2) at `{absolutePath}tasks.json`. Then run the same loop over its PENDING tasks in dependency order, skip the Conductor task transitions, and update each task's `status` and `met` in the file after its merge.
 
 ---
 
@@ -136,7 +136,7 @@ Spawn `conductor-coder` (`subagent_type: "conductor-coder"`). Send all of a batc
 # Task: {task displayId} - {title}
 
 ## Brief
-{the task's description verbatim, or for legacy tasks: description + contract + test_plan + files_owned}
+{the task's description verbatim, or for tasks made before briefs existed: description + contract + test_plan + files_owned}
 
 ## Acceptance Criteria
 {each: "- [{kind}] {externalRef}: {text}"}
