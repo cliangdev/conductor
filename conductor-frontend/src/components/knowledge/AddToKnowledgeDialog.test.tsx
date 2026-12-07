@@ -66,7 +66,13 @@ describe('AddToKnowledgeDialog', () => {
     expect(submitArgs).toEqual([
       'p1',
       'tok',
-      { title: 'Launch plan', payload: 'Ship on Friday', sourceType: 'conductor.manual.note' },
+      {
+        title: 'Launch plan',
+        payload: 'Ship on Friday',
+        sourceType: 'conductor.manual.note',
+        occurredAt: expect.stringMatching(/^\d{4}-\d{2}-\d{2}T/),
+        dedupKey: expect.stringMatching(/^manual-note:.+/),
+      },
     ])
     expect(mockShowToast).toHaveBeenCalledWith(expect.stringMatching(/waiting for the librarian/i))
   })
@@ -89,5 +95,54 @@ describe('AddToKnowledgeDialog', () => {
     fireEvent.click(screen.getByRole('button', { name: /^add$/i }))
     expect(await screen.findByText(/boom|failed to add/i)).toBeInTheDocument()
     expect(onClose).not.toHaveBeenCalled()
+  })
+
+  it('uses a different dedupKey for each dialog open', async () => {
+    const keys: string[] = []
+    for (let i = 0; i < 2; i++) {
+      const { unmount } = render(<AddToKnowledgeDialog projectId="p1" token="tok" onClose={vi.fn()} />)
+      fill('T', 'N')
+      fireEvent.click(screen.getByRole('button', { name: /^add$/i }))
+      await waitFor(() => expect(submitArgs.length).toBe(3))
+      keys.push((submitArgs[2] as { dedupKey: string }).dedupKey)
+      submitArgs = []
+      unmount()
+    }
+    expect(keys[0]).not.toBe(keys[1])
+  })
+
+  it('toasts "Already added" on DUPLICATE and closes', async () => {
+    submitBehavior = () => Promise.resolve({ sourceId: 's1', status: 'DUPLICATE' })
+    const onClose = vi.fn()
+    render(<AddToKnowledgeDialog projectId="p1" token="tok" onClose={onClose} />)
+    fill('T', 'N')
+    fireEvent.click(screen.getByRole('button', { name: /^add$/i }))
+    await waitFor(() => expect(onClose).toHaveBeenCalled())
+    expect(mockShowToast).toHaveBeenCalledWith(expect.stringMatching(/already added/i))
+  })
+
+  it('shows a 409 detail inline and stays open', async () => {
+    submitBehavior = () =>
+      Promise.reject({ status: 409, detail: 'Knowledge is not enabled for this workspace' })
+    const onClose = vi.fn()
+    render(<AddToKnowledgeDialog projectId="p1" token="tok" onClose={onClose} />)
+    fill('T', 'N')
+    fireEvent.click(screen.getByRole('button', { name: /^add$/i }))
+    expect(await screen.findByText('Knowledge is not enabled for this workspace')).toBeInTheDocument()
+    expect(onClose).not.toHaveBeenCalled()
+  })
+
+  it('ignores Escape while a submit is in flight', async () => {
+    let resolve!: (v: { sourceId: string; status: string }) => void
+    submitBehavior = () => new Promise((r) => { resolve = r })
+    const onClose = vi.fn()
+    render(<AddToKnowledgeDialog projectId="p1" token="tok" onClose={onClose} />)
+    fill('T', 'N')
+    fireEvent.click(screen.getByRole('button', { name: /^add$/i }))
+    await screen.findByRole('button', { name: /adding/i })
+    fireEvent.keyDown(document.activeElement ?? document.body, { key: 'Escape' })
+    expect(onClose).not.toHaveBeenCalled()
+    resolve({ sourceId: 's1', status: 'ACCEPTED' })
+    await waitFor(() => expect(onClose).toHaveBeenCalledTimes(1))
   })
 })

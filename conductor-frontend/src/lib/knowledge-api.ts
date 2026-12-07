@@ -158,6 +158,10 @@ export interface KnowledgeSourceCounts {
   processed: number
   skipped: number
   dead: number
+  /** False when Knowledge is switched off for the workspace (submits return 409). */
+  knowledgeEnabled?: boolean
+  /** True when the knowledge-librarian workflow is disabled; sources wait until it is resumed. */
+  librarianPaused?: boolean
 }
 
 /** Cheap per-status inbox summary — for the pipeline strip's badge/count row. */
@@ -173,6 +177,10 @@ export interface SubmitKnowledgeSourceRequest {
   sourceType: string
   /** Explicit ACTIVE domain slug; omit to let the registry route by sourceType. */
   domain?: string
+  /** ISO timestamp of when the material was produced. */
+  occurredAt?: string
+  /** Idempotency key; the server dedups on it. Omit and the server derives one from the other fields. */
+  dedupKey?: string
 }
 
 /** Submit by-value material to the ingestion inbox; the librarian files it into pages on its next run. */

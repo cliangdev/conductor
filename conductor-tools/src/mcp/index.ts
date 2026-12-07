@@ -1040,7 +1040,7 @@ export const TOOLS = [
   },
   {
     name: 'get_knowledge_status',
-    description: "Knowledge inbox status: counts of sources waiting (pending), being filed (processing), filed (processed), not filed (skipped) and needing attention (dead), plus a one-line summary. Use after submit_knowledge_source to see whether the librarian has caught up. Needs attention means filing failed repeatedly — check the librarian's AI provider credential, then retry from Knowledge > Activity > Inbox.",
+    description: "Knowledge inbox status: counts of sources waiting (pending), being filed (processing), filed (processed), not filed (skipped) and needing attention (dead), plus `enabled` (false = Knowledge is off for the workspace; submit_knowledge_source returns 409), `librarianPaused` (true = nothing is filed until the librarian workflow is resumed) and a one-line summary. Call before submit_knowledge_source, and after it to see whether the librarian has caught up to see whether the librarian has caught up. Needs attention means filing failed repeatedly — check the librarian's AI provider credential, then retry from Knowledge > Activity > Inbox.",
     inputSchema: {
       type: 'object',
       properties: {},

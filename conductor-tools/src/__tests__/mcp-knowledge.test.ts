@@ -312,6 +312,20 @@ describe('knowledge MCP tools', () => {
     expect(result.summary).toBe('3 waiting, 1 filing, 1 needs attention, 2 not filed, 9 filed')
   })
 
+  it('get_knowledge_status says Knowledge is off', async () => {
+    ;(apiGet as ReturnType<typeof vi.fn>).mockResolvedValue({ pending: 0, knowledgeEnabled: false, librarianPaused: false })
+    const result = await getKnowledgeStatus(config)
+    expect(result.enabled).toBe(false)
+    expect(result.summary).toBe('Knowledge is off')
+  })
+
+  it('get_knowledge_status flags a paused librarian', async () => {
+    ;(apiGet as ReturnType<typeof vi.fn>).mockResolvedValue({ pending: 2, knowledgeEnabled: true, librarianPaused: true })
+    const result = await getKnowledgeStatus(config)
+    expect(result).toMatchObject({ enabled: true, librarianPaused: true })
+    expect(result.summary).toBe('librarian paused — nothing will be filed until it is resumed, 2 waiting')
+  })
+
   it('get_knowledge_status reports an empty inbox', async () => {
     ;(apiGet as ReturnType<typeof vi.fn>).mockResolvedValue({})
     const result = await getKnowledgeStatus(config)

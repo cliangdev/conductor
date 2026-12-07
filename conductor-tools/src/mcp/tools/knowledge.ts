@@ -222,6 +222,10 @@ export interface KnowledgeStatus {
   processed: number
   skipped: number
   dead: number
+  /** False when Knowledge is switched off for the workspace (submits are rejected with 409). */
+  enabled: boolean
+  /** True when the knowledge-librarian workflow is disabled: sources wait until it is resumed. */
+  librarianPaused: boolean
   summary: string
 }
 
@@ -239,11 +243,16 @@ export async function getKnowledgeStatus(config: Config): Promise<KnowledgeStatu
     skipped: n('skipped'),
     dead: n('dead'),
   }
+  // Absent flags (an older backend) are treated as on / not paused, so the tool degrades to counts only.
+  const enabled = raw?.['knowledgeEnabled'] !== false
+  const librarianPaused = raw?.['librarianPaused'] === true
   const parts: string[] = []
+  if (!enabled) parts.push('Knowledge is off')
+  if (enabled && librarianPaused) parts.push('librarian paused — nothing will be filed until it is resumed')
   if (counts.pending) parts.push(`${counts.pending} waiting`)
   if (counts.processing) parts.push(`${counts.processing} filing`)
   if (counts.dead) parts.push(`${counts.dead} needs attention`)
   if (counts.skipped) parts.push(`${counts.skipped} not filed`)
   if (counts.processed) parts.push(`${counts.processed} filed`)
-  return { ...counts, summary: parts.length ? parts.join(', ') : 'Inbox is empty' }
+  return { ...counts, enabled, librarianPaused, summary: parts.length ? parts.join(', ') : 'Inbox is empty' }
 }

@@ -36,6 +36,10 @@ export function AddToKnowledgeDialog({
   const [domains, setDomains] = useState<KnowledgeDomainDto[]>([])
   const [submitting, setSubmitting] = useState(false)
   const [error, setError] = useState<string | null>(null)
+  // One key per dialog open: a double-click or retry of this note dedups, while the next note (a new
+  // open) gets a fresh key. The server's derived key ignores title/payload, so without this every
+  // manual note after the first would come back DUPLICATE.
+  const [dedupKey] = useState(() => `manual-note:${crypto.randomUUID()}`)
 
   useEffect(() => {
     let cancelled = false
@@ -63,13 +67,19 @@ export function AddToKnowledgeDialog({
     setError(null)
     setSubmitting(true)
     try {
-      await submitKnowledgeSource(projectId, token, {
+      const receipt = await submitKnowledgeSource(projectId, token, {
         title: trimmedTitle,
         payload: trimmedNote,
         sourceType: MANUAL_NOTE_SOURCE_TYPE,
+        occurredAt: new Date().toISOString(),
+        dedupKey,
         ...(domain ? { domain } : {}),
       })
-      showToast('Added — waiting for the librarian. Follow it in Activity → Inbox.')
+      showToast(
+        receipt.status === 'DUPLICATE'
+          ? 'Already added — this note is already waiting for the librarian'
+          : 'Added — waiting for the librarian. Follow it in Activity → Inbox.',
+      )
       onClose()
     } catch (err) {
       setError(apiErrorMessage(err, 'Failed to add to knowledge'))
@@ -82,7 +92,7 @@ export function AddToKnowledgeDialog({
     <Modal
       open
       onOpenChange={(open) => {
-        if (!open) onClose()
+        if (!open && !submitting) onClose()
       }}
       title="Add to knowledge"
       description="The librarian reads your note and files it into the right wiki pages."
