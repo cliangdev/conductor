@@ -30,7 +30,9 @@ class AddressableAgentResolverTest {
     private AddressableAgentResolver resolverWith(Agent... agents) {
         AgentRepository repo = mock(AgentRepository.class);
         when(repo.findByProjectId("p1")).thenReturn(List.of(agents));
-        return new AddressableAgentResolver(repo, mock(CoordinatorProvisioner.class));
+        return new AddressableAgentResolver(repo, mock(CoordinatorProvisioner.class),
+                mock(com.conductor.knowledge.KnowledgeWorkflowProvisioner.class),
+                mock(com.conductor.service.ProjectSettingsService.class));
     }
 
     @Test

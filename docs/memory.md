@@ -273,11 +273,13 @@ consolidation itself; those stay pipeline-driven (see [The write path](#the-writ
 
 ## Frontend surface
 
-**Memory** (`memory/`, sidebar entry alongside Docs and Knowledge). A single page — simpler than
+**Agent memory** (`knowledge/memory`, a Knowledge rail entry; the old `/memory` route redirects there and
+there is no longer a sidebar entry). It works even when Knowledge is not enabled. Chatting with Wiki (via
+Knowledge → Ask) or the CEO is what feeds memory extraction. A single page — simpler than
 Knowledge's rail-based IA, since there's no schema/curation/domain layer here, just a filtered list plus
 a detail view:
 
-- **Header** — title, a one-line description, and a counts summary from `/memories/counts` (e.g. "42
+- **Header** — title "Agent memory", a one-line description, and a counts summary from `/memories/counts` (e.g. "42
   memories · 3 awaiting consolidation · 1 superseded"), plus an **Add memory** action.
 - **Controls** — a debounced (400ms, 2+ characters) full-text search box, a status filter (All / Raw /
   Active / Superseded), and a type filter (All / Fact / Decision / Preference / Event).

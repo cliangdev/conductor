@@ -2,7 +2,7 @@
 
 import { Suspense, useEffect, useState } from 'react'
 import { useParams, usePathname, useRouter, useSearchParams } from 'next/navigation'
-import { HomeIcon, HistoryIcon, RotateCwIcon } from 'lucide-react'
+import { BrainIcon, HomeIcon, HistoryIcon, MessageSquareIcon, RotateCwIcon } from 'lucide-react'
 import { useAuth } from '@/contexts/AuthContext'
 import { KnowledgeSearch } from '@/components/knowledge/KnowledgeSearch'
 import { KnowledgePageTree } from '@/components/knowledge/KnowledgePageTree'
@@ -70,6 +70,8 @@ function KnowledgeRail({ onHasContentChange }: { onHasContentChange: (hasContent
 
   const onIndex = pathname === `/app/projects/${projectId}/knowledge`
   const onActivity = pathname === `/app/projects/${projectId}/knowledge/activity`
+  const onAsk = pathname === `/app/projects/${projectId}/knowledge/ask`
+  const onMemory = pathname === `/app/projects/${projectId}/knowledge/memory`
   const onPageRoute = pathname === `/app/projects/${projectId}/knowledge/page`
   const activePath = onPageRoute ? searchParams.get('path') ?? '' : ''
 
@@ -103,6 +105,32 @@ function KnowledgeRail({ onHasContentChange }: { onHasContentChange: (hasContent
         >
           <HistoryIcon className="h-3.5 w-3.5 shrink-0 opacity-70" />
           Activity
+        </button>
+        <button
+          onClick={() => router.push(`/app/projects/${projectId}/knowledge/ask`)}
+          aria-current={onAsk ? 'page' : undefined}
+          className={cn(
+            'w-full flex items-center gap-2 px-2 py-1.5 rounded-md text-sm text-left transition-colors',
+            onAsk
+              ? 'bg-sidebar-active text-sidebar-active-text font-medium'
+              : 'text-foreground hover:bg-sidebar-hover'
+          )}
+        >
+          <MessageSquareIcon className="h-3.5 w-3.5 shrink-0 opacity-70" />
+          Ask
+        </button>
+        <button
+          onClick={() => router.push(`/app/projects/${projectId}/knowledge/memory`)}
+          aria-current={onMemory ? 'page' : undefined}
+          className={cn(
+            'w-full flex items-center gap-2 px-2 py-1.5 rounded-md text-sm text-left transition-colors',
+            onMemory
+              ? 'bg-sidebar-active text-sidebar-active-text font-medium'
+              : 'text-foreground hover:bg-sidebar-hover'
+          )}
+        >
+          <BrainIcon className="h-3.5 w-3.5 shrink-0 opacity-70" />
+          Agent memory
         </button>
       </div>
 
