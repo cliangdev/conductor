@@ -47,7 +47,7 @@ Then open Claude Code in your project and run `/conductor:prd` to create your fi
 |---------|-------------|
 | `/conductor:prd` | Writes a PRD the way plan mode works: researches the codebase first, asks every open decision in rounds with a recommended answer, and keeps the PRD in Conductor from the first minute |
 | `/conductor:breakdown` | Turns an approved PRD into vertical-slice tasks, each demoable alone, with a brief a coder can work from and criteria tied to the PRD's acceptance criteria |
-| `/conductor:implement` | Takes an approved PRD and implements it — task breakdown, parallel subagents, PR creation |
+| `/conductor:implement` | Takes a broken-down PRD to a reviewed PR — one worktree per coder, a fresh-eyes reviewer and capped fix loop per task, a whole-branch review and the repo's local gate before the PR |
 | `/conductor:fix` | Fixes bugs and review feedback on an open PR — structured intake, investigation, build validation, and push |
 | `/conductor:comments` | Works through the open comment threads on a document — edits it once, replies on every thread, resolves only on request |
 | `/conductor:workflow` | Designs and creates a Conductor workflow — YAML automation or lifecycle statechart — via guided discovery |
@@ -100,11 +100,12 @@ Tool descriptions embed the usage contract (discover-then-create, action–verif
 
 ## Credits
 
-The `/conductor:prd` interview, the PRD's security, testing and risk sections, its document and diagram style, and `/conductor:breakdown`'s slicing and task briefs adapt ideas from these MIT- and Apache-2.0-licensed projects (paraphrased, not copied):
+The `/conductor:prd` interview, the PRD's security, testing and risk sections, its document and diagram style, `/conductor:breakdown`'s slicing and task briefs, and `/conductor:implement`'s worktrees, reviewer and fix loop adapt ideas from these MIT- and Apache-2.0-licensed projects (paraphrased, not copied):
 
-- [mattpocock/skills](https://github.com/mattpocock/skills) (MIT): `grilling` decision-frontier interviews, `domain-modeling`, `to-spec` testing decisions, `to-tickets` vertical slices and the `AGENT-BRIEF` task brief
-- [obra/superpowers](https://github.com/obra/superpowers) (MIT): brainstorming's fresh-eyes builder check
-- [cloudflare/security-audit-skill](https://github.com/cloudflare/security-audit-skill) (MIT): the boundary-and-result threat template
+- [mattpocock/skills](https://github.com/mattpocock/skills) (MIT): `grilling` decision-frontier interviews, `domain-modeling`, `to-spec` testing decisions, `to-tickets` vertical slices, the `AGENT-BRIEF` task brief, `implement-spec` worktrees, two-axis `code-review`, `tdd`, `retro` and the `pr` door/blast-radius fields
+- [obra/superpowers](https://github.com/obra/superpowers) (MIT): brainstorming's fresh-eyes builder check, the code-reviewer prompt, receiving-code-review, the capped fix loop and systematic-debugging's three-strikes rule
+- [DietrichGebert/ponytail](https://github.com/DietrichGebert/ponytail) (MIT): the reuse ladder, `shortcut:` markers and the concrete-case rule for review findings
+- [cloudflare/security-audit-skill](https://github.com/cloudflare/security-audit-skill) (MIT): the boundary-and-result threat template and the confirmed / needs-validation / rejected review verdicts
 - [pbakaus/impeccable](https://github.com/pbakaus/impeccable) (Apache-2.0): document craft rules and the design-language capture
 - [Nutlope/hallmark](https://github.com/Nutlope/hallmark) (MIT): dark-mode parity and never-ship rules
 - [cathrynlavery/diagram-design](https://github.com/cathrynlavery/diagram-design) (MIT): inline SVG diagram rules

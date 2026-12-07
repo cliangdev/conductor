@@ -20,6 +20,7 @@ const PLUGIN_FILES = [
   'agents/conductor-coder.md',
   'agents/conductor-critic.md',
   'agents/conductor-verifier.md',
+  'agents/conductor-reviewer.md',
   'agents/conductor-marketing-art-director.md',
   'agents/conductor-marketing-creative-director.md',
   'agents/conductor-marketing-ideator.md',
