@@ -7784,6 +7784,16 @@ components:
           type: string
           nullable: true
           description: What this Workflow calls a Work Item's due date (e.g. "Review on").
+        properties:
+          type: array
+          nullable: true
+          uniqueItems: true
+          description: >-
+            The built-in Work Item properties this Workflow's items carry (display-only). Null when the
+            definition does not declare the key (clients infer); an empty list declares none.
+          items:
+            type: string
+            enum: [schedule, priority, milestone, appetite, health, parent, dependencies]
         description:
           type: string
           nullable: true

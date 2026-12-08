@@ -9,6 +9,7 @@ import com.conductor.entity.WorkflowStepRun;
 import com.conductor.entity.WorkflowStepStatus;
 import com.conductor.repository.WorkflowJobRunRepository;
 import com.conductor.repository.WorkflowStepRunRepository;
+import com.conductor.signal.SafeSignalPublish;
 import com.conductor.signal.Signal;
 import com.conductor.signal.SignalBus;
 import com.conductor.signal.SignalOrigin;

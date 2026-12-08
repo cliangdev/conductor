@@ -74,6 +74,12 @@
       "maxItems": 20,
       "items": { "$ref": "#/$defs/field" }
     },
+    "properties": {
+      "description": "Which built-in Work Item properties this Workflow's items carry, so UIs show only those in the detail sidebar. Display-only: it does not restrict what the API accepts. Absent means undeclared (UIs infer); an empty list means none.",
+      "type": "array",
+      "uniqueItems": true,
+      "items": { "enum": ["schedule", "priority", "milestone", "appetite", "health", "parent", "dependencies"] }
+    },
     "dueLabel": {
       "description": "What this Workflow calls a Work Item's due date (e.g. 'Review on'), so UIs can name it. Falls back to 'Due' when absent.",
       "type": "string",

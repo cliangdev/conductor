@@ -40,6 +40,7 @@ export const GROUP_WINDOW_OPTIONS: { minutes: number; label: string }[] = [
 
 /** Events that fold into a channel's rolling message when its delivery mode is Grouped. */
 export const ROLLED_UP_EVENT_TYPES = [
+  'WORK_ITEM_CREATED',
   'WORK_ITEM_STATUS_CHANGED',
   'REVIEW_SUBMITTED',
   'REVIEWER_ASSIGNED',
@@ -77,11 +78,7 @@ export interface NotificationTestResponse {
 }
 
 export const EVENT_TYPE_DESCRIPTIONS: Record<string, string> = {
-  ISSUE_SUBMITTED: 'PRD submitted for review',
-  ISSUE_APPROVED: 'PRD approved',
-  ISSUE_IN_PROGRESS: 'Issue moved to In Progress',
-  ISSUE_IN_CODE_REVIEW: 'Issue moved to Code Review',
-  ISSUE_COMPLETED: 'Issue marked as Done',
+  WORK_ITEM_CREATED: 'Work item created',
   WORK_ITEM_STATUS_CHANGED: 'Any work item status change',
   REVIEWER_ASSIGNED: 'Reviewer assigned',
   REVIEW_SUBMITTED: 'Review submitted (approved/changes requested)',
@@ -100,11 +97,7 @@ export const EVENT_TYPE_DESCRIPTIONS: Record<string, string> = {
 }
 
 export const EVENT_TYPE_SUBTITLES: Record<string, string> = {
-  ISSUE_SUBMITTED: 'When an issue is moved from Draft to In Review',
-  ISSUE_APPROVED: 'When an issue is approved and moved to Ready for Development',
-  ISSUE_IN_PROGRESS: 'When development begins on an issue',
-  ISSUE_IN_CODE_REVIEW: 'When an issue is submitted for code review',
-  ISSUE_COMPLETED: 'When an issue is marked as Done',
+  WORK_ITEM_CREATED: 'When a new work item is created, in its starting status such as Draft',
   WORK_ITEM_STATUS_CHANGED: 'Fires on every status transition (includes from/to status)',
   REVIEWER_ASSIGNED: 'When a reviewer is asked to approve a work item',
   REVIEW_SUBMITTED: 'When a reviewer submits an approval or change request',
@@ -132,12 +125,8 @@ export const CHANNEL_GROUPS: { value: string; label: string; eventTypes: string[
     value: 'ISSUES',
     label: 'Issues',
     eventTypes: [
-      'ISSUE_SUBMITTED',
-      'ISSUE_APPROVED',
-      'ISSUE_IN_PROGRESS',
-      'ISSUE_IN_CODE_REVIEW',
-      'ISSUE_COMPLETED',
       'WORK_ITEM_STATUS_CHANGED',
+      'WORK_ITEM_CREATED',
       'REVIEWER_ASSIGNED',
       'REVIEW_SUBMITTED',
       'COMMENT_ADDED',
@@ -156,6 +145,7 @@ export const CHANNEL_GROUPS: { value: string; label: string; eventTypes: string[
     label: 'Publishing',
     eventTypes: [
       'WORK_ITEM_STATUS_CHANGED',
+      'WORK_ITEM_CREATED',
       'REVIEWER_ASSIGNED',
       'REVIEW_SUBMITTED',
       'POST_AWAITING_MANUAL',

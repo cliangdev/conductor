@@ -107,6 +107,18 @@ class WorkflowDefinitionValidatorTest {
     }
 
     @Test
+    void acceptsDeclaredPropertiesIncludingAnEmptyList() throws Exception {
+        assertThat(validator.validate(PROJECT_ID, miniWith("\"properties\": [\"priority\", \"schedule\"]")).getErrors()).isEmpty();
+        assertThat(validator.validate(PROJECT_ID, miniWith("\"properties\": []")).getErrors()).isEmpty();
+    }
+
+    @Test
+    void rejectsAnUnknownOrDuplicatedProperty() throws Exception {
+        assertThat(validator.validate(PROJECT_ID, miniWith("\"properties\": [\"colour\"]")).getErrors()).isNotEmpty();
+        assertThat(validator.validate(PROJECT_ID, miniWith("\"properties\": [\"priority\", \"priority\"]")).getErrors()).isNotEmpty();
+    }
+
+    @Test
     void rejectsADuplicateFieldKey() throws Exception {
         JsonNode def = miniWith("""
                 "fields": [

@@ -73,4 +73,29 @@ describe('StatechartEditor', () => {
     const next = onChange.mock.calls[0][0]
     expect(next.transitions[0].requireIndependentReviewer).toBe(true)
   })
+
+  describe('Properties', () => {
+    it('shows the inferred default while the key is absent', () => {
+      render(<StatechartEditor value={emptyDefinition()} onChange={vi.fn()} />)
+      expect(screen.getByLabelText('Schedule')).toBeChecked()
+      expect(screen.getByLabelText('Blocked by')).toBeChecked()
+    })
+
+    it('writes the key on the first toggle', () => {
+      const onChange = vi.fn()
+      render(<StatechartEditor value={emptyDefinition()} onChange={onChange} />)
+      fireEvent.click(screen.getByLabelText('Schedule'))
+      expect(onChange).toHaveBeenCalledWith(
+        expect.objectContaining({ properties: ['priority', 'milestone', 'appetite', 'health', 'parent', 'dependencies'] })
+      )
+    })
+
+    it('saves an empty list when the last box is unchecked', () => {
+      const onChange = vi.fn()
+      render(<StatechartEditor value={{ ...emptyDefinition(), properties: ['schedule'] }} onChange={onChange} />)
+      expect(screen.getByLabelText('Priority')).not.toBeChecked()
+      fireEvent.click(screen.getByLabelText('Schedule'))
+      expect(onChange).toHaveBeenCalledWith(expect.objectContaining({ properties: [] }))
+    })
+  })
 })

@@ -57,6 +57,7 @@ public class NotificationSignalMapper {
      */
     private static String toSignalType(EventType eventType) {
         return switch (eventType) {
+            case WORK_ITEM_CREATED -> SignalTypes.CONDUCTOR_WORK_ITEM_CREATED;
             case WORK_ITEM_STATUS_CHANGED -> SignalTypes.CONDUCTOR_WORK_ITEM_STATUS_CHANGED;
             case REVIEWER_ASSIGNED -> SignalTypes.CONDUCTOR_WORK_ITEM_REVIEWER_ASSIGNED;
             case REVIEW_SUBMITTED -> SignalTypes.CONDUCTOR_WORK_ITEM_REVIEW_SUBMITTED;
