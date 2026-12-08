@@ -12565,6 +12565,50 @@ components:
           type: array
           items:
             $ref: "#/components/schemas/PublishMetricSnapshot"
+        audience:
+          nullable: true
+          allOf:
+            - $ref: "#/components/schemas/PostAudience"
+          description: Who watched, from the most recent snapshot that carried an audience read; null when none has.
+
+    PostAudience:
+      type: object
+      required:
+        - observedAt
+        - ageGender
+        - countries
+      properties:
+        observedAt:
+          type: string
+          format: date-time
+        ageGender:
+          type: array
+          items:
+            $ref: "#/components/schemas/PostAudienceAgeGender"
+        countries:
+          type: array
+          items:
+            $ref: "#/components/schemas/PostAudienceCountry"
+
+    PostAudienceAgeGender:
+      type: object
+      properties:
+        ageGroup:
+          type: string
+        gender:
+          type: string
+        pct:
+          type: number
+          format: double
+
+    PostAudienceCountry:
+      type: object
+      properties:
+        country:
+          type: string
+        views:
+          type: integer
+          format: int64
 
     PublishMetricsResponse:
       type: object

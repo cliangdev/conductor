@@ -14,6 +14,9 @@ import java.time.ZoneOffset;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Locale;
+import java.util.Map;
+import java.util.Set;
+import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.atomic.AtomicBoolean;
 
 /**
@@ -33,6 +36,9 @@ final class MetaChannelMetrics {
     static final int WEBSITE_CLICKS_BACKFILL_DAYS = 28;
 
     private static final AtomicBoolean WEBSITE_CLICKS_UNSUPPORTED_LOGGED = new AtomicBoolean();
+
+    static final List<String> AUDIENCE_BREAKDOWNS = List.of("age", "gender", "country");
+    private static final Set<String> AUDIENCE_UNSUPPORTED_LOGGED = ConcurrentHashMap.newKeySet();
 
     private final MetaGraphClient client;
 
@@ -93,6 +99,7 @@ final class MetaChannelMetrics {
                 if (readWebsiteClicks(igId, token, from, to, points)) {
                     readSomething = true;
                 }
+                readAudience(igId, token, to, points);
             } catch (HttpClientErrorException e) {
                 skipOrFail(e, "Instagram account " + igId, refusals);
             }
@@ -139,6 +146,31 @@ final class MetaChannelMetrics {
                 log.warn("Instagram website_clicks refused for {} ({}); skipping it", igId, e.getStatusCode().value());
             }
             return false;
+        }
+    }
+
+    /**
+     * Follower and engaged-audience demographics, one point per bucket under
+     * {@code instagram|<breakdown>:<key>}. Best-effort: an empty answer (under the follower threshold) or a
+     * refused/deprecated metric is skipped and never fails the pull; a 429 still rethrows.
+     */
+    private void readAudience(String igId, String token, LocalDate to, List<ChannelMetricPoint> points) {
+        String[][] metrics = {{"follower_demographics", "audience_followers"},
+                {"engaged_audience_demographics", "audience_engaged"}};
+        for (String[] metric : metrics) {
+            for (String breakdown : AUDIENCE_BREAKDOWNS) {
+                try {
+                    Map<String, Double> buckets = client.readDemographics(igId, metric[0], breakdown, token);
+                    buckets.forEach((key, value) -> points.add(ChannelMetricPoint.of(
+                            metric[1], INSTAGRAM + "|" + breakdown + ":" + key, to, value)));
+                } catch (HttpClientErrorException e) {
+                    if (isTransient(e)) throw e;
+                    if (AUDIENCE_UNSUPPORTED_LOGGED.add(metric[0] + "/" + breakdown)) {
+                        log.info("Instagram {} by {} not readable for {} ({}); recording nothing for it",
+                                metric[0], breakdown, igId, e.getStatusCode().value());
+                    }
+                }
+            }
         }
     }
 

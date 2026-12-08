@@ -2067,8 +2067,9 @@ public class MarketingOverviewQueryService {
         for (Dimension dimension : channel.dimensions()) {
             DimensionTable table = dimensionTable(channel, dimension, rows, connectionIds, build.window,
                     options.apply(dimension));
-            // the in-app tables are optional breakdowns: a feed with no sources or campaigns shows none
-            if (channel.channel() != MetricChannel.PRODUCT || !table.rows().isEmpty()) {
+            // the in-app tables and the audience tables are optional breakdowns: no rows, no table
+            if ((channel.channel() != MetricChannel.PRODUCT && !dimension.key().startsWith("audience_"))
+                    || !table.rows().isEmpty()) {
                 tables.add(table);
             }
         }
@@ -2148,7 +2149,12 @@ public class MarketingOverviewQueryService {
                 label = MetricCatalog.storeSourceLabel(key);
             }
         } else if (channel == MetricChannel.SOCIAL) {
-            label = platformRegistry.labelOf(dimensionKey);
+            if (dimensionKey.startsWith(MetricCatalog.AUDIENCE_PREFIX) && dimension.keyPrefix() != null) {
+                key = dimensionKey.substring(dimension.keyPrefix().length());
+                label = audienceLabel(dimension.keyPrefix(), key);
+            } else {
+                label = platformRegistry.labelOf(dimensionKey);
+            }
         } else if (channel == MetricChannel.PRODUCT && dimension.keyPrefix() != null) {
             // source:{name}, campaign:{id}:{name} or keyword:{id}:{text}; the last two show the name, keyed by id
             String rest = dimensionKey.substring(dimension.keyPrefix().length());
@@ -2163,6 +2169,23 @@ public class MarketingOverviewQueryService {
         }
         List<Double> ordered = dimension.columns().stream().map(c -> values.get(c.key())).toList();
         return new DimensionRowView(key, label, ordered, state == null || state.isEmpty() ? null : state);
+    }
+
+    /** Display label of an Instagram audience bucket: age as written, gender spelled out, country by name. */
+    static String audienceLabel(String keyPrefix, String bucket) {
+        if (keyPrefix.endsWith("|gender:")) {
+            return switch (bucket) {
+                case "F" -> "Female";
+                case "M" -> "Male";
+                case "U" -> "Unknown";
+                default -> bucket;
+            };
+        }
+        if (keyPrefix.endsWith("|country:")) {
+            String name = new java.util.Locale("", bucket).getDisplayCountry(java.util.Locale.ENGLISH);
+            return name == null || name.isBlank() ? bucket : name;
+        }
+        return bucket;
     }
 
     private static Map<String, Double> sumPerKey(List<ChannelMetricDaily> rows, String metric, LocalDate from,
