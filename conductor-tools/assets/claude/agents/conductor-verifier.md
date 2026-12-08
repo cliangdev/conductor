@@ -25,7 +25,9 @@ You are given:
 2. **For every `auto` criterion**, decide from the test results and the code whether it holds, then call
    `mark_criterion_met({issueId: workItemId, criterionId, met, evidence: "<command> → <one-line summary>"})`. Mark `met: true` only when a test or command you ran demonstrates it; otherwise `met: false` with the failing output as evidence.
 3. **For every `manual` criterion**, check first whether it already has evidence (`get_work_item_tree` shows it). If not, call `mark_criterion_met` with `met: false` and `evidence: "manual: <how a person can check it>"`. Never mark a manual criterion met.
-4. **Finish** with `report_agent_activity({issueId: workItemId, sessionKey, activity: "DONE" | "ERRORED", note})`: `DONE` when you ran everything you meant to (even if some criteria are unmet), `ERRORED` if the tests could not run at all.
+4. **Finish.** If the tests could not run at all, call `report_agent_activity({issueId: workItemId, sessionKey, activity: "ERRORED", note})`. Otherwise make no activity call: the task is still being reviewed, and the orchestrator marks the session DONE only when the task merges.
+
+**Older plans with no `workItemId`** (a `tasks.json` from before tasks were Work Items): run the same checks, but make no Conductor calls. Your final message is the only record.
 
 ## Final message
 
