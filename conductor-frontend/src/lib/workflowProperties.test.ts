@@ -25,9 +25,13 @@ describe('workflowProperties', () => {
     expect(s.has('schedule')).toBe(false)
     expect(s.has('priority')).toBe(true)
   })
-  it('hides schedule while the view is loading', () => {
-    const s = workflowProperties(undefined)
-    expect(s.has('schedule')).toBe(false)
+  it('shows nothing optional while the view is loading', () => {
+    expect(workflowProperties(undefined).size).toBe(0)
+    expect(workflowProperties(undefined, false).size).toBe(0)
+  })
+  it('falls back to every property, schedule included, when the view could not be loaded', () => {
+    const s = workflowProperties(undefined, true)
+    expect(s.has('schedule')).toBe(true)
     expect(s.has('priority')).toBe(true)
   })
 })

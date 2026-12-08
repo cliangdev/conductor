@@ -21,17 +21,16 @@ export function inferredProperties(publishing: boolean): Set<WorkItemProperty> {
 /**
  * The optional properties to show for a Workflow's items.
  *
- * A declared list (even `[]`) is exactly what to show. An absent/null key infers today's behaviour. While
- * the view is still loading (undefined) we infer with schedule hidden: showing Schedule first and then
- * removing it flashes a wrong section on a PRD, whereas a Workflow that does use it just gains the row
- * once loaded.
+ * A declared list (even `[]`) is exactly what to show. An absent/null key infers today's behaviour.
+ * While the view is still loading nothing optional is shown, so no section flashes in and out (and the
+ * delivery sections do not fire their requests on Workflows that never use them). If the view could not
+ * be loaded (`settled` with no view), fall back to the inferred set so nothing a Workflow uses goes missing.
  */
-export function workflowProperties(view: WorkflowView | null | undefined): Set<WorkItemProperty> {
-  if (!view) {
-    const set = inferredProperties(false)
-    set.delete('schedule')
-    return set
-  }
+export function workflowProperties(
+  view: WorkflowView | null | undefined,
+  settled = view != null,
+): Set<WorkItemProperty> {
+  if (!view) return settled ? inferredProperties(false) : new Set()
   if (Array.isArray(view.properties)) return new Set(view.properties)
   return inferredProperties(workflowDeclaresPublishTargets(view))
 }
