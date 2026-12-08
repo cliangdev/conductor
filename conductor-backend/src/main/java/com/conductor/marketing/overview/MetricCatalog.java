@@ -351,7 +351,7 @@ public final class MetricCatalog {
     private static Dimension audienceDimension(String key, String label, String breakdown) {
         return new Dimension(key, label, List.of(
                 levelColumn("audience_followers", "Followers"),
-                levelColumn("audience_engaged", "Engaged, 30 days")), AUDIENCE_PREFIX + breakdown + ":");
+                levelColumn("audience_engaged", "Engaged, this month")), AUDIENCE_PREFIX + breakdown + ":");
     }
 
     /** The dimension-key prefix of Instagram audience rows ({@code instagram|age:25-34}). */
@@ -442,8 +442,8 @@ public final class MetricCatalog {
                                     count("Instagram: followers in this age, gender or country bucket, latest reading",
                                             "followers")),
                             defined(hiddenLevel("audience_engaged"),
-                                    count("Instagram: people who engaged in the last 30 days in this age, gender or "
-                                            + "country bucket, latest reading", "followers"))),
+                                    count("Instagram: people who engaged this month (month to date) in this age, gender "
+                                            + "or country bucket, latest reading", "visitors"))),
                     List.of(new Dimension("platforms", "By platform", List.of(
                             levelColumn("followers", "Followers"),
                             levelColumn("media_count", "Posts"),

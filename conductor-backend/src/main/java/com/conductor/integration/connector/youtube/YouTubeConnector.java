@@ -412,7 +412,9 @@ public class YouTubeConnector implements OAuth2Connector, ActionConnector, Chann
      * {@code videos.list} call for counts (a single quota unit however many ids it carries), plus one
      * Analytics API {@code reports} call for watch time and retention. The two are independent reads: a
      * connection missing {@code yt-analytics.readonly} still gets counts from the first call, just with
-     * the retention fields left null — see {@link YouTubeDataClient#listVideoAnalytics}.
+     * the retention fields left null — see {@link YouTubeDataClient#listVideoAnalytics}. Per video it also
+     * makes one best-effort audience (age/gender, country) reports call, skipped once the Analytics API
+     * is known to be forbidden for the batch or has refused an audience read.
      */
     private ActionResult getVideoStatistics(Map<String, Object> input, ConnectionContext ctx) {
         Object raw = input == null ? null : input.get("post_ids");
@@ -429,6 +431,7 @@ public class YouTubeConnector implements OAuth2Connector, ActionConnector, Chann
         }
         Map<String, YouTubeDataClient.VideoAnalytics> analyticsById = new LinkedHashMap<>();
         boolean analyticsForbidden = false;
+        boolean audienceForbidden = false;
         for (YouTubeDataClient.VideoAnalytics analytics : dataClient.listVideoAnalytics(ctx.accessToken(), ids, null)) {
             analyticsById.put(analytics.id(), analytics);
             analyticsForbidden = analyticsForbidden || analytics.forbidden();
@@ -456,16 +459,18 @@ public class YouTubeConnector implements OAuth2Connector, ActionConnector, Chann
                     row.put("engaged_views", Math.round(analytics.engagedViews()));
                 }
             }
-            if (!stats.unavailable()) {
+            if (!stats.unavailable() && !analyticsForbidden && !audienceForbidden) {
                 try {
                     YouTubeDataClient.VideoAudience audience = dataClient.listVideoAudience(ctx.accessToken(), stats.id());
                     if (audience != null) {
                         row.put("audience", audienceMap(audience));
                     }
                 } catch (HttpClientErrorException e) {
-                    // Never costs the counts: a 403 reuses the reconnect hint, anything else is skipped.
+                    // Never costs the counts: a 403 stops audience reads for the batch; the reconnect hint
+                    // comes only from the analytics read itself, so this one is just logged.
                     if (e.getStatusCode().value() == 403) {
-                        analyticsForbidden = true;
+                        audienceForbidden = true;
+                        logAudienceSkipped(stats.id(), e);
                     } else {
                         logAudienceSkipped(stats.id(), e);
                     }

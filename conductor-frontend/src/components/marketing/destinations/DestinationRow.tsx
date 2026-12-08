@@ -168,7 +168,7 @@ export function DestinationRow({
         </div>
       </div>
 
-      {row.metrics?.audience && (
+      {row.metrics?.audience && (row.metrics.audience.ageGender.length > 0 || row.metrics.audience.countries.length > 0) && (
         <div className={cn('px-4 pb-2', picking ? 'sm:pl-[42px]' : 'sm:pl-11')}>
           <DestinationAudience audience={row.metrics.audience} platform={row.metrics.platform} />
         </div>

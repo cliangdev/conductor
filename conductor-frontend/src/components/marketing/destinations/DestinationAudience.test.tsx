@@ -39,7 +39,7 @@ describe('DestinationAudience', () => {
     expect(screen.getByText('Female 54% · Male 44% · Other 2%')).toBeInTheDocument()
     expect(screen.getByText('United States')).toBeInTheDocument()
     expect(screen.getByText('United Kingdom')).toBeInTheDocument()
-    expect(screen.getByText(/Lifetime · Youtube Analytics · updated/)).toBeInTheDocument()
+    expect(screen.getByText(/Lifetime · YouTube Analytics · updated/)).toBeInTheDocument()
   })
 })
 

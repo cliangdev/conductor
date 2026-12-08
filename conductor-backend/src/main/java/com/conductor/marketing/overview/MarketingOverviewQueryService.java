@@ -2092,7 +2092,7 @@ public class MarketingOverviewQueryService {
                 continue;
             }
             Map<String, Double> perKey = column.agg() == Aggregation.LEVEL
-                    ? latestPerSeries(rows, column.source())
+                    ? latestPerSeries(latestSnapshotOnly(rows, column.source()), column.source())
                     : sumPerKey(rows, column.source(), w.from(), w.to());
             perKey.forEach((key, value) -> byKey.computeIfAbsent(key, k -> new HashMap<>()).put(column.key(), value));
         }
@@ -2197,6 +2197,29 @@ public class MarketingOverviewQueryService {
             }
         }
         return sums;
+    }
+
+    /**
+     * Audience demographic rows are whole snapshots: a bucket the platform stopped reporting must not linger, so
+     * only the latest day each (connection, metric) has is kept. Other rows pass through untouched.
+     */
+    static List<ChannelMetricDaily> latestSnapshotOnly(List<ChannelMetricDaily> rows, String metric) {
+        if (!isAudienceMetric(metric)) {
+            return rows;
+        }
+        Map<String, java.time.LocalDate> maxDay = new HashMap<>();
+        for (ChannelMetricDaily row : rows) {
+            if (row.getMetric().equals(metric)) {
+                maxDay.merge(row.getConnectionId(), row.getDay(), (a, b) -> b.isAfter(a) ? b : a);
+            }
+        }
+        return rows.stream()
+                .filter(r -> !r.getMetric().equals(metric) || r.getDay().equals(maxDay.get(r.getConnectionId())))
+                .toList();
+    }
+
+    private static boolean isAudienceMetric(String metric) {
+        return "audience_followers".equals(metric) || "audience_engaged".equals(metric);
     }
 
     /** Latest value per (connection, key) in the window, summed across connections. */

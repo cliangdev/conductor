@@ -249,4 +249,22 @@ class MetaChannelMetricsTest {
         assertThat(keys(points)).containsExactlyInAnyOrder("followers/instagram/2026-10-14=2400",
                 "media_count/instagram/2026-10-14=112");
     }
+
+    @Test
+    void aServerErrorOnOneAudienceCallKeepsTheRestOfThePull() {
+        server.expect(requestTo(igFields()))
+                .andRespond(withSuccess("{\"followers_count\":2400,\"media_count\":112}", MediaType.APPLICATION_JSON));
+        server.expect(requestTo(igInsights())).andRespond(withSuccess("{\"data\":[]}", MediaType.APPLICATION_JSON));
+        for (String metric : DEMO_METRICS) {
+            for (String breakdown : DEMO_BREAKDOWNS) {
+                server.expect(requestTo(demographics(metric, breakdown)))
+                        .andRespond(withStatus(HttpStatus.INTERNAL_SERVER_ERROR));
+            }
+        }
+
+        List<ChannelMetricPoint> points = connector.pullDaily(ctx(Map.of("instagramBusinessAccountId", "222")), FROM, TODAY);
+
+        assertThat(keys(points)).containsExactlyInAnyOrder("followers/instagram/2026-10-14=2400",
+                "media_count/instagram/2026-10-14=112");
+    }
 }

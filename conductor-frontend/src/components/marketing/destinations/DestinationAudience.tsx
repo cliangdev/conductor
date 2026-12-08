@@ -7,6 +7,7 @@
 import { useId, useState } from 'react'
 import { ChevronDown, ChevronRight } from 'lucide-react'
 import { humanizeId } from '@/lib/workflows'
+import { PLATFORM_LABELS } from './publishState'
 import { timeAgo } from '@/lib/format'
 import { compactCount, type PostAudience } from './DestinationMetrics'
 
@@ -92,7 +93,7 @@ export function DestinationAudience({ audience, platform }: { audience: PostAudi
             </ul>
           )}
           <p className="text-muted-foreground">
-            Lifetime · {platform ? `${humanizeId(platform)} Analytics` : 'Platform analytics'} · updated {timeAgo(audience.observedAt)}
+            Lifetime · {platform ? `${(PLATFORM_LABELS as Record<string, string>)[platform] ?? humanizeId(platform)} Analytics` : 'Platform analytics'} · updated {timeAgo(audience.observedAt)}
           </p>
         </div>
       )}

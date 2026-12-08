@@ -80,12 +80,12 @@ public class PublishMetricsController implements PublishMetricsApi {
         List<PostAudienceAgeGender> ageGender = new java.util.ArrayList<>();
         for (com.fasterxml.jackson.databind.JsonNode cell : node.path("ageGender")) {
             ageGender.add(new PostAudienceAgeGender().ageGroup(cell.path("ageGroup").asText(null))
-                    .gender(cell.path("gender").asText(null)).pct(cell.path("pct").asDouble()));
+                    .gender(cell.path("gender").asText(null)).pct(cell.path("pct").isNumber() ? cell.path("pct").asDouble() : null));
         }
         List<PostAudienceCountry> countries = new java.util.ArrayList<>();
         for (com.fasterxml.jackson.databind.JsonNode c : node.path("countries")) {
             countries.add(new PostAudienceCountry().country(c.path("country").asText(null))
-                    .views(c.path("views").asLong()));
+                    .views(c.path("views").isNumber() ? c.path("views").asLong() : null));
         }
         return new PostAudience(observedAt, ageGender, countries);
     }

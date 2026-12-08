@@ -165,9 +165,15 @@ final class MetaChannelMetrics {
                             metric[1], INSTAGRAM + "|" + breakdown + ":" + key, to, value)));
                 } catch (HttpClientErrorException e) {
                     if (isTransient(e)) throw e;
-                    if (AUDIENCE_UNSUPPORTED_LOGGED.add(metric[0] + "/" + breakdown)) {
+                    if (AUDIENCE_UNSUPPORTED_LOGGED.add(igId + "/" + metric[0] + "/" + breakdown)) {
                         log.info("Instagram {} by {} not readable for {} ({}); recording nothing for it",
                                 metric[0], breakdown, igId, e.getStatusCode().value());
+                    }
+                } catch (RuntimeException e) {
+                    // 5xx, network and parse failures cost only this breakdown, never the rest of the pull.
+                    if (AUDIENCE_UNSUPPORTED_LOGGED.add(igId + "/" + metric[0] + "/" + breakdown)) {
+                        log.warn("Instagram {} by {} failed for {} ({}); recording nothing for it",
+                                metric[0], breakdown, igId, e.toString());
                     }
                 }
             }

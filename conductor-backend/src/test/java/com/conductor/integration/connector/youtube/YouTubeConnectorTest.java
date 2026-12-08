@@ -861,7 +861,7 @@ class YouTubeConnectorTest {
     }
 
     @Test
-    void getVideoStatistics_audienceForbiddenReusesTheReconnectHint() {
+    void getVideoStatistics_audienceForbiddenAloneDoesNotAddTheReconnectHintAndStopsAudienceReads() {
         when(dataClient.listVideoStatistics(ACCESS_TOKEN, List.of("vid-1")))
                 .thenReturn(List.of(new YouTubeDataClient.VideoStatistics("vid-1", 500L, 40L, 3L, false)));
         when(dataClient.listVideoAudience(ACCESS_TOKEN, "vid-1")).thenThrow(
@@ -872,10 +872,38 @@ class YouTubeConnectorTest {
         ActionResult result = connector.invoke("get_video_statistics", Map.of("post_ids", List.of("vid-1")), ctx());
 
         assertThat(result.success()).isTrue();
-        assertThat(result.message()).contains("Reconnect YouTube");
+        assertThat(result.message()).isNull();
         @SuppressWarnings("unchecked")
         List<Map<String, Object>> rows = (List<Map<String, Object>>) result.output().get("metrics");
         assertThat(rows.get(0).get("views")).isEqualTo(500L);
+    }
+
+    @Test
+    void getVideoStatistics_audience403StopsAudienceCallsForTheRestOfTheBatch() {
+        when(dataClient.listVideoStatistics(ACCESS_TOKEN, List.of("vid-1", "vid-2")))
+                .thenReturn(List.of(new YouTubeDataClient.VideoStatistics("vid-1", 500L, 40L, 3L, false),
+                        new YouTubeDataClient.VideoStatistics("vid-2", 70L, 4L, 0L, false)));
+        when(dataClient.listVideoAudience(ACCESS_TOKEN, "vid-1")).thenThrow(
+                org.springframework.web.client.HttpClientErrorException.create(
+                        org.springframework.http.HttpStatus.FORBIDDEN, "no", new org.springframework.http.HttpHeaders(),
+                        new byte[0], null));
+
+        connector.invoke("get_video_statistics", Map.of("post_ids", List.of("vid-1", "vid-2")), ctx());
+
+        org.mockito.Mockito.verify(dataClient, org.mockito.Mockito.never()).listVideoAudience(ACCESS_TOKEN, "vid-2");
+    }
+
+    @Test
+    void getVideoStatistics_analyticsForbiddenSkipsAudienceAndKeepsTheReconnectHint() {
+        when(dataClient.listVideoStatistics(ACCESS_TOKEN, List.of("vid-1")))
+                .thenReturn(List.of(new YouTubeDataClient.VideoStatistics("vid-1", 500L, 40L, 3L, false)));
+        when(dataClient.listVideoAnalytics(eq(ACCESS_TOKEN), eq(List.of("vid-1")), isNull()))
+                .thenReturn(List.of(new YouTubeDataClient.VideoAnalytics("vid-1", null, null, null, true)));
+
+        ActionResult result = connector.invoke("get_video_statistics", Map.of("post_ids", List.of("vid-1")), ctx());
+
+        assertThat(result.message()).contains("Reconnect YouTube");
+        org.mockito.Mockito.verify(dataClient, org.mockito.Mockito.never()).listVideoAudience(eq(ACCESS_TOKEN), org.mockito.ArgumentMatchers.anyString());
     }
 
     @Test
