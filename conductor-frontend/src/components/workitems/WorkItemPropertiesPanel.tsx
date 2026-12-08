@@ -19,7 +19,7 @@ import {
   DropdownMenuTrigger,
 } from '@/components/ui/dropdown-menu'
 import type { IssueAssignee, Member } from '@/components/workitems/listTypes'
-import type { WorkItemAsset, WorkItemDeliveryFields } from '@/types/workItem'
+import type { WorkItemAsset, WorkItemDeliveryFields, WorkItemProperty } from '@/types/workItem'
 import type { DetailReview, DetailReviewer } from '@/components/workitems/detailTypes'
 
 function ReviewerRow({
@@ -104,6 +104,7 @@ export function WorkItemPropertiesPanel({
   onDelete,
   noun = 'item',
   showSchedule = true,
+  properties,
   delivery,
   deliveryParent,
   onDeliveryChanged,
@@ -156,6 +157,8 @@ export function WorkItemPropertiesPanel({
   noun?: string
   /** False when the page shows the schedule elsewhere (a Post carries it in its Destinations panel). */
   showSchedule?: boolean
+  /** The optional properties the Workflow declares (see lib/workflowProperties). Omit to show them all. */
+  properties?: ReadonlySet<WorkItemProperty>
   /** Priority, milestone, appetite, parent and progress as the page holds them. Omit to hide those sections. */
   delivery?: WorkItemDeliveryFields
   /** The delivery parent, resolved once by the page. */
@@ -214,7 +217,7 @@ export function WorkItemPropertiesPanel({
         />
       </PanelSection>
 
-      {showSchedule && (
+      {showSchedule && (!properties || properties.has('schedule')) && (
       <PanelSection label="Schedule">
         <WorkItemScheduleField
           projectId={projectId}
@@ -266,6 +269,7 @@ export function WorkItemPropertiesPanel({
           canEdit={canEdit}
           delivery={delivery}
           parent={deliveryParent}
+          properties={properties}
           onChanged={(patch) => onDeliveryChanged?.(patch)}
         />
       )}

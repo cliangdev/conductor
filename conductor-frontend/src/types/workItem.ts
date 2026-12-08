@@ -43,6 +43,16 @@ export interface WorkflowMetricView {
   direction: string
 }
 
+/** An optional Work Item property a Workflow can declare it uses (see lib/workflowProperties). */
+export type WorkItemProperty =
+  | 'schedule'
+  | 'priority'
+  | 'milestone'
+  | 'appetite'
+  | 'health'
+  | 'parent'
+  | 'dependencies'
+
 /** Lean, render-ready projection of a Workflow's statechart (GET .../workflows/by-slug/{slug}). */
 export interface WorkflowView {
   slug: string
@@ -62,6 +72,11 @@ export interface WorkflowView {
   dueLabel?: string | null
   /** One or two plain sentences saying what this Workflow's list page is for; absent shows no line. */
   description?: string | null
+  /**
+   * The optional properties this Workflow's items use. Absent/null = infer (everything, minus schedule on a
+   * publishing Workflow); present, even `[]`, = exactly these.
+   */
+  properties?: WorkItemProperty[] | null
 }
 
 export type WorkflowFieldType = 'text' | 'longtext' | 'date' | 'number' | 'enum' | 'url'

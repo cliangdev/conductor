@@ -30,6 +30,7 @@ import type {
   WorkItemDeliveryFields,
   WorkItemDependencyEntry,
   WorkItemPriority,
+  WorkItemProperty,
 } from '@/types/workItem'
 
 export type DeliveryPatchResult = Partial<WorkItemDeliveryFields>
@@ -41,6 +42,7 @@ export function DeliverySections({
   canEdit,
   delivery,
   parent = NO_REF,
+  properties,
   onChanged,
 }: {
   projectId: string
@@ -50,33 +52,48 @@ export function DeliverySections({
   delivery: WorkItemDeliveryFields
   /** The parent, resolved once by the page (its breadcrumb needs it too). */
   parent?: WorkItemRefState
+  /** The properties the Workflow declares; a section renders only if listed. Omit to show them all. */
+  properties?: ReadonlySet<WorkItemProperty>
   /** The fields that changed, as the server now holds them, for the page to merge into its copy. */
   onChanged: (patch: DeliveryPatchResult) => void
 }) {
+  const shows = (p: WorkItemProperty) => !properties || properties.has(p)
   return (
     <>
-      <PrioritySection projectId={projectId} issueId={issueId} token={token} canEdit={canEdit} priority={delivery.priority} onChanged={onChanged} />
-      <MilestoneSection
-        projectId={projectId}
-        issueId={issueId}
-        token={token}
-        canEdit={canEdit}
-        milestoneId={delivery.milestoneId}
-        milestoneName={delivery.milestoneName}
-        onChanged={onChanged}
-      />
-      <AppetiteSection projectId={projectId} issueId={issueId} token={token} canEdit={canEdit} appetite={delivery.appetite} onChanged={onChanged} />
-      <HealthSection
-        projectId={projectId}
-        issueId={issueId}
-        token={token}
-        canEdit={canEdit}
-        health={delivery.health}
-        childCount={delivery.childCount}
-        onChanged={onChanged}
-      />
-      <ParentSection parent={parent} parentWorkItemId={delivery.parentWorkItemId} childCount={delivery.childCount} />
-      <BlockedBySection projectId={projectId} issueId={issueId} token={token} canEdit={canEdit} />
+      {shows('priority') && (
+        <PrioritySection projectId={projectId} issueId={issueId} token={token} canEdit={canEdit} priority={delivery.priority} onChanged={onChanged} />
+      )}
+      {shows('milestone') && (
+        <MilestoneSection
+          projectId={projectId}
+          issueId={issueId}
+          token={token}
+          canEdit={canEdit}
+          milestoneId={delivery.milestoneId}
+          milestoneName={delivery.milestoneName}
+          onChanged={onChanged}
+        />
+      )}
+      {shows('appetite') && (
+        <AppetiteSection projectId={projectId} issueId={issueId} token={token} canEdit={canEdit} appetite={delivery.appetite} onChanged={onChanged} />
+      )}
+      {shows('health') && (
+        <HealthSection
+          projectId={projectId}
+          issueId={issueId}
+          token={token}
+          canEdit={canEdit}
+          health={delivery.health}
+          childCount={delivery.childCount}
+          onChanged={onChanged}
+        />
+      )}
+      {shows('parent') && (
+        <ParentSection parent={parent} parentWorkItemId={delivery.parentWorkItemId} childCount={delivery.childCount} />
+      )}
+      {shows('dependencies') && (
+        <BlockedBySection projectId={projectId} issueId={issueId} token={token} canEdit={canEdit} />
+      )}
     </>
   )
 }
