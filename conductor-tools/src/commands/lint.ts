@@ -301,6 +301,24 @@ export function validatePrdHtml(content: string): PrdResult {
     }
   }
 
+  // Unfinished: /conductor:prd starts from a skeleton whose sections hold `class="pending"` lines and
+  // whose metas hold brace placeholders. Warnings, so a PRD mid-interview still lints, but never clean.
+  const pending = root
+    .querySelectorAll('section[data-prd-section]')
+    .filter(sec => sec.querySelector('.pending'))
+    .map(sec => sec.getAttribute('data-prd-section') ?? '?')
+  if (pending.length > 0) {
+    warnings.push(`${F}: unfinished — sections still pending: ${pending.join(', ')}`)
+  }
+  if (/[{}]/.test(meta('conductor:issue-id') ?? '')) {
+    warnings.push(`${F}: <meta name="conductor:issue-id"> still holds a placeholder`)
+  }
+  if (seenFeatures.size === 0) {
+    warnings.push(`${F}: no features (<article data-feature>)`)
+  } else if (acIds.length === 0) {
+    warnings.push(`${F}: no acceptance criteria (<li data-ac>)`)
+  }
+
   // Contents: the template's outline is built from a <nav data-prd-toc>; without it a long PRD has no
   // navigation in Conductor's review panel. A warning, not an error: older PRDs predate it.
   if (!root.querySelector('nav[data-prd-toc]')) {

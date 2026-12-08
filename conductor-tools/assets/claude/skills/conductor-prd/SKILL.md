@@ -17,6 +17,9 @@ The PRD lives in Conductor from the first minute. You create the Work Item and a
 
 If the argument starts with `import`, read `references/import.md` and follow it. Otherwise the argument, or the conversation so far, is the request.
 
+- **No request.** If the argument is empty and the conversation holds no request, ask in plain text "What are you trying to build?" and wait for the answer. Create nothing until you have it.
+- **Format.** The PRD is HTML (`prd.html`) unless the request asks for markdown. Decide now, because Phase 1 creates the file.
+
 ## Prerequisites
 
 Read `~/.conductor/config.json`. If it is missing, or lacks `localPath`, `projectId` or `apiKey`, respond:
@@ -28,9 +31,11 @@ Then run `conductor status`. If it reports `Daemon: not running`, stop and respo
 ## Ground rules
 
 - **Facts are your job, decisions are the user's.** Never ask the user something the code, the docs or Conductor can answer. Look it up, or send a subagent to.
-- **Research before asking.** No question dialog before Phase 2, with one exception: choosing between lifecycle Workflows in Phase 1.
+- **Research before asking.** No question dialog before Phase 3, with two exceptions: asking for the request when there is none (Trigger), and choosing between lifecycle Workflows in Phase 1.
 - **Save through the sync process.** Create each document with `scaffold_document`, which returns its local `absolutePath`. Write it with the Write tool and change it with Edit. The sync process uploads every save to Conductor.
-- **Refresh before editing after a change in Conductor.** Sync only uploads, so an edit made in Conductor (in the web app, or by `/conductor:comments`) never reaches the local file, and your next save would overwrite it. When the user says the PRD changed in Conductor, `read_document` it and Write that content to the local file before you edit.
+- **Check Conductor before editing after a pause.** The PRD is visible in Conductor from the first minute, and people can change it there: in the web app, or through an `@agent` comment. Sync only uploads, so your next save would overwrite their change. Before the first edit after any wait for the user (each question round, and every Phase 6 revision):
+  1. `read_document({issueId, filename})` and compare its `contentHash` with `shasum -a 256 "{prdPath}"`.
+  2. If they differ, Write the server's content to `prdPath`, then make your edit on top of it.
 - **Stable ids.** Once a feature id (`P0-2`) or AC id (`AC-P0-2.1`) is written, never renumber it. Review comments and later tasks point at these ids. A removed AC leaves a gap and gets a line in the Decisions section.
 
 ## Phase 1: Work Item and skeleton
@@ -46,7 +51,9 @@ Then run `conductor status`. If it reports `Daemon: not running`, stop and respo
    - Copy the skeleton into it with Bash: `cp "${CLAUDE_SKILL_DIR}/template.html" "{prdPath}"` (`${CLAUDE_SKILL_DIR}` is this skill's base directory, shown as "Base directory for this skill" when it loads). Never retype the template; its styles and contents script stay exactly as shipped.
    - Edit `prdPath` to fill `{issueId}`, `{title}` (in `<title>` and `<h1>`) and the byline.
    - Every section already holds one pending line. As you learn what goes in a section, make its line specific. For example: *Pending: checking how imports are deduplicated today.*
-   - For a markdown PRD (only when the user asks for one), read `references/markdown.md` instead.
+   - **Markdown PRD** (the request asked for one): skip the HTML steps above and follow `references/markdown.md`.
+   - **The user asks for markdown later:** move the content into `prd.md` following `references/markdown.md`, then delete the HTML file with `rm "{prdPath}"`. The sync process removes `prd.html` from Conductor. It must not stay: breakdown and implement read `prd.html` first, and would find the old one. Confirm with `read_document({issueId, filename: "prd.html"})`, which should report it not found.
+   - **Check the upload.** Surface any `warning` that `scaffold_document` returned. Then confirm the daemon synced the file: `grep -F "Synced: {prdPath}" ~/.conductor/daemon.log | tail -1`. If there is no line after a few seconds, the daemon isn't watching this folder: stop and tell the user to run `conductor init` in this repo (it links the folder to the running daemon), then run `/conductor:prd` again.
 4. Tell the user in one line that the PRD exists in Conductor (`displayId`) and fills in as you research. They can watch it there.
 
 ## Phase 2: Research
@@ -199,12 +206,13 @@ Run all four checks before asking for approval, and fix what fails.
 
 1. Print a summary of 6-10 lines: title and `displayId`, the problem in one sentence, P0/P1 feature names, appetite, and the assumptions the user should know about.
 2. Ask once with AskUserQuestion: **Submit for review** (Recommended) / **Keep refining**.
-   - **Keep refining** (or free-text feedback, or Conductor comments): revise `prdPath` in place with Edit, answer their questions, and ask again only when they say they are done. To work through comments left in Conductor, `/conductor:comments` does the same job.
+   - **Keep refining** (or free-text feedback, or Conductor comments): first check Conductor for changes (Ground rules), then revise `prdPath` in place with Edit, answer their questions, and ask again only when they say they are done. To work through comments left in Conductor, `/conductor:comments` does the same job.
    - **Submit for review**:
      1. Set the description to the Problem's first sentence with `update_work_item`.
      2. Call `get_available_transitions({issueId})` to confirm `IN_REVIEW` is available, then `transition_work_item({issueId, toStatus: "IN_REVIEW"})`.
      3. Check each response for a `warning` field and surface it.
      4. Confirm: "PRD **{displayId}** is in review. When it is approved, run `/conductor:breakdown {displayId}` to turn it into tasks."
+3. **Stopping early.** If the user cancels or stops before submitting, say that the draft stays in Conductor as **{displayId}**. Offer to cancel it: `get_available_transitions({issueId})`, then the cancel transition if the Workflow has one. Leave it as it is if they want to come back to it.
 
 ## Self-check
 
