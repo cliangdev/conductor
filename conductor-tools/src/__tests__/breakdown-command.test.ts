@@ -11,7 +11,8 @@ describe('/conductor:breakdown command', () => {
   const md = fs.readFileSync(path.join(COMMANDS, 'breakdown.md'), 'utf8')
 
   it('reads the PRD from the local file the sync process uploads', () => {
-    expect(md).toContain('Read `{absolutePath}prd.html`')
+    expect(md).toContain('`prdPath` is `{absolutePath}prd.html`')
+    expect(md).toContain('Always call `get_work_item({issueId})`')
     expect(md).not.toContain('read_document(')
     expect(md).toContain('conductor status')
   })
@@ -29,6 +30,7 @@ describe('/conductor:breakdown command', () => {
     expect(critic).not.toContain('read_document')
     expect(critic).toContain('**Layered task.**')
     expect(critic).toContain('**Security coverage.**')
+    expect(critic).toContain('A `blockedBy` **cycle**')
     expect(md).toContain('the layers it touches, and its file hints')
   })
 })

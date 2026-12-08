@@ -26,9 +26,11 @@ You are given:
 6. **Slicing.** Each of these is a risk to fix in the plan; none changes the verdict on its own:
    - **Layered task.** A task touches one layer while its feature spans several, so it is not demoable alone (for example "add the tables" or "build all the endpoints").
    - **Gold-plating.** A task covers no AC and is not a prefactor.
-   - **Forward dependency.** A task is blocked by a later task, or the `blockedBy` edges form a cycle.
-   - **Shared files.** Two tasks that could run in parallel (neither blocks the other) share a file hint, so their coders would collide.
+   - **Forward dependency.** A task is blocked by a later task.
+   - **Shared files.** Two tasks that could run in parallel (neither depends on the other, directly or through other tasks) share a file hint, so their coders would collide.
    - **Oversized task.** More than 3 criteria, or so many files it will not fit one coder's context.
+
+A `blockedBy` **cycle** makes the plan impossible to create in dependency order: verdict `CLARIFY`, naming the tasks in the cycle.
 
 Verdict precedence: `SPLIT` over `CLARIFY` over `PROCEED`. Use `PROCEED` when nothing blocks the work; risks may still be listed.
 

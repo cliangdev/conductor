@@ -47,7 +47,7 @@ Then open Claude Code in your project and run `/conductor:prd` to create your fi
 |---------|-------------|
 | `/conductor:prd` | Writes a PRD: researches the codebase first, then interviews you with multiple-choice questions (each with a recommended answer) until every decision is made, and keeps the PRD in Conductor from the first minute |
 | `/conductor:breakdown` | Turns an approved PRD into vertical-slice tasks, each demoable alone, with a brief a coder can work from and criteria tied to the PRD's acceptance criteria |
-| `/conductor:implement` | Takes an approved PRD and implements it — task breakdown, parallel subagents, PR creation |
+| `/conductor:implement` | Works the plan from `/conductor:breakdown` — parallel coding subagents, verification, PR creation |
 | `/conductor:fix` | Fixes bugs and review feedback on an open PR — structured intake, investigation, build validation, and push |
 | `/conductor:comments` | Works through the open comment threads on a document — edits it once, replies on every thread, resolves only on request |
 | `/conductor:workflow` | Designs and creates a Conductor workflow — YAML automation or lifecycle statechart — via guided discovery |
