@@ -19,6 +19,7 @@ import com.conductor.service.publish.tasks.PublishTaskArmer;
 import com.conductor.service.publish.PublishingWorkflow;
 import com.conductor.repository.ProjectRepository;
 import com.conductor.repository.UserRepository;
+import com.conductor.signal.SafeSignalPublish;
 import com.conductor.signal.Signal;
 import com.conductor.signal.SignalBus;
 import com.conductor.signal.SignalOrigin;
@@ -236,10 +237,17 @@ public class WorkItemService {
         workItem.setTags(normalizeTags(tags));
         workItem.setDueOn(dueOn);
         applyDeliveryOnCreate(projectId, workItem, parent, delivery);
+        Statechart statechart = null;
         if (fields != null && !fields.isEmpty()) {
-            Statechart statechart = workItemWorkflowService.statechartFor(projectId, workflow);
+            statechart = workItemWorkflowService.statechartFor(projectId, workflow);
             workItem.setFields(WorkItemFields.merge(statechart, null, fields));
             WorkItemFields.requireFilled(statechart, workItem.getFields(), workItem.getCurrentStatus());
+        }
+
+        // Resolved here, before the sequence lock below, so the created-notification adds no query to the
+        // locked section; reuses the one resolved for the fields above when there was one.
+        if (statechart == null) {
+            statechart = resolveStatechartOrNull(projectId, workItem);
         }
 
         // Serialise display-id allocation per project: without the row lock, concurrent creates read the
@@ -250,16 +258,18 @@ public class WorkItemService {
 
         workItemRepository.save(workItem);
         eventPublisher.publishEvent(new Created(workItem));
-        publishCreated(projectId, workItem, actor);
+        publishCreated(projectId, workItem, actor, statechart);
         return workItem;
     }
 
     /**
      * Announce a new Work Item on the signal bus so channels that opted into {@link EventType#WORK_ITEM_CREATED}
-     * hear about it. Building the metadata is best-effort and never fails the create; the publish itself is not
-     * wrapped, because a delivery failure must propagate (see {@code NotificationDeliveryService}).
+     * hear about it. The metadata is built here from state already in memory (the statechart is resolved by
+     * the caller before the sequence lock), and a failure building it never fails the create. The publish is
+     * deferred to after commit and its errors are caught and logged by {@link SafeSignalPublish}: the signal
+     * sink propagates failures, so an inline publish would let a notification hiccup roll the Work Item back.
      */
-    private void publishCreated(String projectId, WorkItem workItem, ProjectActor actor) {
+    private void publishCreated(String projectId, WorkItem workItem, ProjectActor actor, Statechart statechart) {
         Map<String, Object> meta = new HashMap<>();
         try {
             putIfPresent(meta, "workItemId", workItem.getId());
@@ -270,7 +280,6 @@ public class WorkItemService {
             }
             putIfPresent(meta, "toStatus", workItem.getCurrentStatus());
             meta.put(ChannelGroup.META_PUBLISHES, "false");
-            Statechart statechart = resolveStatechartOrNull(projectId, workItem);
             if (statechart != null) {
                 workItemWorkflowService.stampItemContext(meta, projectId, workItem, statechart, false);
                 meta.put(ChannelGroup.META_PUBLISHES, String.valueOf(declaresPublishTargets(statechart)));
@@ -290,8 +299,8 @@ public class WorkItemService {
             log.warn("Could not fully enrich the created-notification for Work Item {}: {}", workItem.getId(),
                     e.getMessage());
         }
-        signalBus.publish(Signal.of(SignalTypes.CONDUCTOR_WORK_ITEM_CREATED, projectId, workItem.getId(),
-                Instant.now(), meta, new SignalOrigin("work_item", workItem.getId())));
+        SafeSignalPublish.afterCommit(signalBus, Signal.of(SignalTypes.CONDUCTOR_WORK_ITEM_CREATED, projectId,
+                workItem.getId(), Instant.now(), meta, new SignalOrigin("work_item", workItem.getId())), log);
     }
 
     /** Signal payloads are immutable maps that reject nulls, so absent values are left out rather than put. */

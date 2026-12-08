@@ -14,6 +14,7 @@ import java.util.HashSet;
 import java.util.IdentityHashMap;
 import java.util.List;
 import java.util.Objects;
+import java.util.Optional;
 import java.util.Set;
 
 /**
@@ -74,14 +75,22 @@ public class NotificationDeliveryService {
         // set Publishing up — so adding the group cannot take away notifications a project already gets.
         NotificationGroupConfig config = null;
         for (ChannelGroup candidate : candidates) {
-            NotificationGroupConfig found = groupConfigRepository
+            Optional<NotificationGroupConfig> configured = groupConfigRepository
                     .findByProjectIdAndChannelGroup(event.getProjectId(), candidate)
-                    .filter(NotificationGroupConfig::isEnabled)
+                    .filter(NotificationGroupConfig::isEnabled);
+            NotificationGroupConfig found = configured
                     .filter(c -> c.getEnabledEventTypes().contains(event.getEventType().name()))
                     .orElse(null);
             if (found != null) {
                 config = found;
                 break;
+            }
+            // Scoped to creation: it is new, so no project depends on it landing in Issues. A configured,
+            // enabled channel that did not tick it is final; falling through would send every Post
+            // creation to the Issues channel of a project that deliberately keeps Posts out of it. Every
+            // other event keeps the fall-through so existing projects do not lose Post status changes.
+            if (configured.isPresent() && event.getEventType() == EventType.WORK_ITEM_CREATED) {
+                return;
             }
         }
         if (config == null) {

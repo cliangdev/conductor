@@ -415,6 +415,20 @@ class WorkItemServiceTest {
     }
 
     @Test
+    void aFailingSignalBusNeverFailsTheCreate() {
+        when(projectRepository.findById("proj-1")).thenReturn(Optional.of(project));
+        when(workItemRepository.findMaxSequenceNumberByProjectId("proj-1")).thenReturn(0);
+        when(workItemWorkflowService.initialStatus("proj-1", "ENGINEERING")).thenReturn("DRAFT");
+        when(workItemRepository.save(any(WorkItem.class))).thenAnswer(inv -> inv.getArgument(0));
+        doThrow(new IllegalStateException("config lookup down")).when(signalBus).publish(any());
+
+        WorkItem created = workItemService.createWorkItem("proj-1", "PRD", "t", null, null, ProjectActor.agent("A"));
+
+        assertThat(created.getTitle()).isEqualTo("t");
+        verify(signalBus).publish(any());
+    }
+
+    @Test
     void createWorkItemStillPublishesCreatedSignalWhenTheWorkflowCannotBeResolved() {
         when(projectRepository.findById("proj-1")).thenReturn(Optional.of(project));
         when(workItemRepository.findMaxSequenceNumberByProjectId("proj-1")).thenReturn(0);

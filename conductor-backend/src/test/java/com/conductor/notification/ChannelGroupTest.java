@@ -48,6 +48,14 @@ class ChannelGroupTest {
      * never reachable that way — only {@code forEvent} can select it, from the event's own metadata.
      */
     @Test
+    void noEventTypeBelongsToMoreThanOneGeneralGroup() {
+        assertThat(Arrays.stream(ChannelGroup.values())
+                .filter(g -> !g.isSpecialised())
+                .flatMap(g -> g.getEventTypes().stream()))
+                .doesNotHaveDuplicates();
+    }
+
+    @Test
     void workItemCreatedRoutesToPublishingFirstForAPublishingWorkflowAndOtherwiseToIssues() {
         assertThat(ChannelGroup.forEvent(EventType.WORK_ITEM_CREATED, Map.of(ChannelGroup.META_PUBLISHES, "true")))
                 .containsExactly(ChannelGroup.PUBLISHING, ChannelGroup.ISSUES);
@@ -55,14 +63,6 @@ class ChannelGroupTest {
                 .containsExactly(ChannelGroup.ISSUES);
         assertThat(ChannelGroup.forEvent(EventType.WORK_ITEM_CREATED, Map.of()))
                 .containsExactly(ChannelGroup.ISSUES);
-    }
-
-    @Test
-    void noEventTypeBelongsToMoreThanOneGeneralGroup() {
-        assertThat(Arrays.stream(ChannelGroup.values())
-                .filter(g -> !g.isSpecialised())
-                .flatMap(g -> g.getEventTypes().stream()))
-                .doesNotHaveDuplicates();
     }
 
     @Test

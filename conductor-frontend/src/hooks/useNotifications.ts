@@ -40,6 +40,7 @@ export const GROUP_WINDOW_OPTIONS: { minutes: number; label: string }[] = [
 
 /** Events that fold into a channel's rolling message when its delivery mode is Grouped. */
 export const ROLLED_UP_EVENT_TYPES = [
+  'WORK_ITEM_CREATED',
   'WORK_ITEM_STATUS_CHANGED',
   'REVIEW_SUBMITTED',
   'REVIEWER_ASSIGNED',
@@ -124,8 +125,8 @@ export const CHANNEL_GROUPS: { value: string; label: string; eventTypes: string[
     value: 'ISSUES',
     label: 'Issues',
     eventTypes: [
-      'WORK_ITEM_CREATED',
       'WORK_ITEM_STATUS_CHANGED',
+      'WORK_ITEM_CREATED',
       'REVIEWER_ASSIGNED',
       'REVIEW_SUBMITTED',
       'COMMENT_ADDED',
@@ -143,8 +144,8 @@ export const CHANNEL_GROUPS: { value: string; label: string; eventTypes: string[
     value: 'PUBLISHING',
     label: 'Publishing',
     eventTypes: [
-      'WORK_ITEM_CREATED',
       'WORK_ITEM_STATUS_CHANGED',
+      'WORK_ITEM_CREATED',
       'REVIEWER_ASSIGNED',
       'REVIEW_SUBMITTED',
       'POST_AWAITING_MANUAL',
