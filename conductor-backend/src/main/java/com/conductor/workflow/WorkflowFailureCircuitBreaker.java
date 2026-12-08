@@ -8,6 +8,7 @@ import com.conductor.knowledge.KnowledgeIngestScheduler;
 import com.conductor.knowledge.KnowledgeWorkflowProvisioner;
 import com.conductor.repository.WorkflowDefinitionRepository;
 import com.conductor.repository.WorkflowStepRunRepository;
+import com.conductor.signal.SafeSignalPublish;
 import com.conductor.signal.Signal;
 import com.conductor.signal.SignalBus;
 import com.conductor.signal.SignalOrigin;

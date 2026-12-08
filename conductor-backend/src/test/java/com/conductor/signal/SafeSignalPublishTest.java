@@ -1,4 +1,4 @@
-package com.conductor.workflow;
+package com.conductor.signal;
 
 import com.conductor.signal.Signal;
 import com.conductor.signal.SignalBus;

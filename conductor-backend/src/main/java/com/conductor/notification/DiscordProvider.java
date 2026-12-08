@@ -201,6 +201,16 @@ public class DiscordProvider implements NotificationProvider {
         int color = COLOR_DEFAULT;
 
         switch (event.getEventType()) {
+            case WORK_ITEM_CREATED -> {
+                String noun = meta.getOrDefault("noun", "Work Item");
+                String toStatusLabel = meta.getOrDefault("toStatusLabel", humanize(meta.getOrDefault("toStatus", "")));
+                String createdBy = meta.getOrDefault("createdBy", "");
+                title = noun + " created";
+                description = workItemTitle
+                        + (toStatusLabel == null || toStatusLabel.isBlank() ? "" : " \u2014 " + toStatusLabel)
+                        + (createdBy == null || createdBy.isBlank() ? "" : " \u00b7 by " + createdBy);
+                color = colorForCategory(meta.get("toCategory"));
+            }
             case WORK_ITEM_STATUS_CHANGED -> {
                 String noun = meta.getOrDefault("noun", "Work Item");
                 String toStatusLabel = meta.getOrDefault("toStatusLabel", humanize(meta.getOrDefault("toStatus", "")));

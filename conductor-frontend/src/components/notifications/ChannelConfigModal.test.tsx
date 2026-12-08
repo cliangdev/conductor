@@ -30,7 +30,7 @@ const availableGroups = [
   {
     value: 'ISSUES',
     label: 'Issues',
-    eventTypes: ['ISSUE_SUBMITTED', 'ISSUE_APPROVED', 'ISSUE_COMPLETED'],
+    eventTypes: ['WORK_ITEM_CREATED', 'REVIEWER_ASSIGNED', 'WORK_ITEM_STATUS_CHANGED'],
   },
 ]
 
@@ -41,9 +41,9 @@ const existingGroup: NotificationGroupResponse = {
   webhookUrl: 'https://discord.com/api/webhooks/123/abc',
   enabled: true,
   events: [
-    { eventType: 'ISSUE_SUBMITTED', label: 'PRD submitted for review', enabled: true },
-    { eventType: 'ISSUE_APPROVED', label: 'PRD approved', enabled: false },
-    { eventType: 'ISSUE_COMPLETED', label: 'PRD marked as completed', enabled: false },
+    { eventType: 'WORK_ITEM_CREATED', label: 'Work item created', enabled: true },
+    { eventType: 'REVIEWER_ASSIGNED', label: 'Reviewer assigned', enabled: false },
+    { eventType: 'WORK_ITEM_STATUS_CHANGED', label: 'Any work item status change', enabled: false },
   ],
   createdAt: '2024-01-01T00:00:00Z',
   updatedAt: '2024-01-01T00:00:00Z',
@@ -116,10 +116,10 @@ describe('GroupChannelConfigModal', () => {
       />,
     )
     const submittedCheckbox = screen.getByRole('checkbox', {
-      name: /prd submitted for review/i,
+      name: /work item created/i,
     }) as HTMLInputElement
     const approvedCheckbox = screen.getByRole('checkbox', {
-      name: /prd approved/i,
+      name: /reviewer assigned/i,
     }) as HTMLInputElement
     expect(submittedCheckbox.checked).toBe(true)
     expect(approvedCheckbox.checked).toBe(false)
@@ -134,8 +134,8 @@ describe('GroupChannelConfigModal', () => {
         availableGroups={availableGroups}
       />,
     )
-    expect(screen.getByRole('checkbox', { name: /prd submitted for review/i })).toBeInTheDocument()
-    expect(screen.getByRole('checkbox', { name: /prd approved/i })).toBeInTheDocument()
+    expect(screen.getByRole('checkbox', { name: /work item created/i })).toBeInTheDocument()
+    expect(screen.getByRole('checkbox', { name: /reviewer assigned/i })).toBeInTheDocument()
   })
 
   it('shows Discord webhook instructions when Discord selected', () => {
