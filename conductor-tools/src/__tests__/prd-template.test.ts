@@ -23,15 +23,20 @@ function filledPrd(): string {
   const skeleton = read('template.html')
   const open = skeleton.indexOf('<main>\n') + '<main>\n'.length
   const close = skeleton.indexOf('</main>')
-  return skeleton.slice(0, open) + sectionMarkup() + '\n' + skeleton.slice(close)
+  const head = skeleton.slice(0, open).replace('content="{issueId}"', 'content="11111111-2222-3333-4444-555555555555"')
+  return head + sectionMarkup() + '\n' + skeleton.slice(close)
 }
 
 describe('/conductor:prd HTML template', () => {
-  it('ships a skeleton that already passes lint, with every section pending', () => {
+  it('ships a skeleton with no lint errors, which lint still flags as unfinished', () => {
     const skeleton = read('template.html')
     const result = validatePrdHtml(skeleton)
     expect(result.errors).toEqual([])
-    expect(result.warnings).toEqual([])
+    expect(result.warnings).toEqual([
+      expect.stringContaining('unfinished — sections still pending: problem, glossary'),
+      expect.stringContaining('conductor:issue-id"> still holds a placeholder'),
+      expect.stringContaining('no features'),
+    ])
     expect(skeleton).toContain('class="pending"')
     expect(skeleton).not.toContain('data-feature=')
   })
@@ -57,6 +62,19 @@ describe('/conductor:prd HTML template', () => {
     const md = read('SKILL.md')
     expect(md).toContain('conductor status')
     expect(md).toContain('conductor start')
+  })
+
+  it('asks for the request when there is none, and settles the format before creating the file', () => {
+    const md = read('SKILL.md')
+    expect(md).toContain('"What are you trying to build?"')
+    expect(md).toContain('No question dialog before Phase 3')
+    expect(md).toContain('rm "{prdPath}"')
+  })
+
+  it('checks Conductor for changes before editing, and confirms the upload', () => {
+    const md = read('SKILL.md')
+    expect(md).toContain('compare its `contentHash` with `shasum -a 256 "{prdPath}"`')
+    expect(md).toContain('grep -F "Synced: {prdPath}" ~/.conductor/daemon.log')
   })
 
   it('keeps the main skill file under the 500-line guideline', () => {
