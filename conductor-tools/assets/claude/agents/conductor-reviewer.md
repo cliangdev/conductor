@@ -48,7 +48,7 @@ Check the change against the criteria and the PRD:
 - **Untested**: compare the tests with the test plan.
   - A case the task owns with no test, or tested at the wrong layer (a UI case proven only through the API).
   - A surface the diff changes that the test plan doesn't list, when something depends on it (grep its callers, consumers and screens). In `branch` mode, check the whole diff against **Surfaces touched**.
-  - An existing test deleted, skipped or loosened (an assertion removed or widened) without a reason in the brief.
+  - An existing test deleted, skipped or loosened (an assertion removed or widened) with no *Intended change* case naming it.
 
   Each of these is Important. Name the case id or the surface, and the dependent that is now untested.
 

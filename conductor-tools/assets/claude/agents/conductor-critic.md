@@ -27,8 +27,8 @@ You are given:
 6. **Slicing.** Each of these is a risk to fix in the plan; none changes the verdict on its own:
    - **Layered task.** A task touches one layer while its feature spans several, so it is not demoable alone (for example "add the tables" or "build all the endpoints").
    - **Gold-plating.** A task covers no AC and is not a prefactor.
-   - **Forward dependency.** A task is blocked by a later task, or the `blockedBy` edges form a cycle.
-   - **Shared files.** Two tasks that could run in parallel (neither blocks the other) share a file hint, so their coders would collide.
+   - **Forward dependency.** A task is blocked by a later task.
+   - **Shared files.** Two tasks that could run in parallel (neither depends on the other, directly or through other tasks) share a file hint, or a test file named in their cases' How, so their coders would collide.
    - **Oversized task.** More than 3 criteria, or so many files it will not fit one coder's context.
 
 7. **Test plan.** An AC with no test case at all is uncovered: verdict `CLARIFY`, listed in `uncoveredAcs`. Each of these is a risk to fix in the plan:
@@ -37,9 +37,11 @@ You are given:
    - **Missing journey.** A P0 feature with no end-to-end journey.
    - **Thin feature.** A feature with only happy-path cases, where its inputs, failures or UI states clearly need edge, error or state cases.
    - **Security.** A Security & privacy row with no negative case.
-   - **Ownership.** A case with no owning task, or a task that owns no case.
+   - **Ownership.** A case with no owning task, a task that owns no case, or a journey not owned by `branch`.
    - **Avoidable manual case.** A manual case that a framework listed under How tests run here could automate.
    - **Gap.** A layer the feature touches with no test framework. Name it, so the user decides the fallback.
+
+A `blockedBy` **cycle** makes the plan impossible to create in dependency order: verdict `CLARIFY`, naming the tasks in the cycle.
 
 Verdict precedence: `SPLIT` over `CLARIFY` over `PROCEED`. Use `PROCEED` when nothing blocks the work; risks may still be listed.
 

@@ -31,6 +31,20 @@ describe('/conductor:implement command', () => {
     expect(md).toMatch(/Never merge the PR, push to the default branch, or use `--no-verify`/)
   })
 
+  it('undoes a failed merge so a re-merge brings the whole task, and runs git only in worktrees', () => {
+    expect(md).toContain('git -C <integration worktree> reset --hard HEAD~1')
+    expect(md).toContain('revert the revert')
+    expect(md).toContain('git -C <integration worktree> merge --abort')
+    expect(md).not.toMatch(/`git (merge|revert|rebase) /)
+  })
+
+  it('catches up before the gate and survives a re-run', () => {
+    expect(md.indexOf('**Catch up.**')).toBeLessThan(md.indexOf('**Local gate.**'))
+    expect(md).toContain('git -C <repo> remote set-head origin --auto')
+    expect(md).toContain("gh pr view feat/{displayId}")
+    expect(md).toContain('Run CLAUDE.md\'s setup steps (dependency install) in the new worktree')
+  })
+
   it('records decisions and a retro on the PRD', () => {
     expect(md).toContain('Write `{absolutePath}decisions.md`')
     expect(md).toContain('Write `{absolutePath}retro.md`')

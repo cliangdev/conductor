@@ -89,7 +89,10 @@ Call `get_work_item_tree({issueId})`.
 - For a task made before briefs existed, read `contract`, `test_plan` and `files_owned` from `tasks.json` (schema 3, matched by `workItemId`), found under `get_work_item(issueId).absolutePath` when it exists.
 
 **The PRD has no children:** print "No plan yet — run `/conductor:breakdown {displayId}` first" and stop.
-- One exception is an older-schema `tasks.json` (schema 1 or 2) at `{absolutePath}tasks.json`. Then run the same loop over its PENDING tasks in dependency order, skip the Conductor task transitions, and update each task's `status` and `met` in the file after its merge.
+- One exception is an older-schema `tasks.json` (schema 1 or 2) at `{absolutePath}tasks.json`. Then run the same loop over its PENDING tasks in dependency order, with these differences:
+  - These tasks have no Work Item, so skip every Conductor call for them (transitions, `report_agent_activity`, `mark_criterion_met`).
+  - The verifier runs with no `workItemId` and reports in text only. A task may merge when that report shows every `auto` criterion met.
+  - After each merge, update the task's `status` and `met` in the file, set an epic `COMPLETED` when all its tasks are, and set the top-level `status` the same way.
 
 ---
 
@@ -97,7 +100,7 @@ Call `get_work_item_tree({issueId})`.
 
 1. **Find the repository.** It is the git repository the tasks' file hints point at (`git -C <dir> rev-parse --show-toplevel`).
    - If the tasks span several repositories, run Steps 4–9 once per repository. Each gets its own integration branch and PR, and you dispatch only that repository's tasks into it.
-   - Find the default branch: `git -C <repo> symbolic-ref --short refs/remotes/origin/HEAD`, which gives e.g. `origin/main`.
+   - Find the default branch: `git -C <repo> symbolic-ref --short refs/remotes/origin/HEAD`, which gives e.g. `origin/main`. If that ref isn't set (a repo made with `git remote add` rather than `git clone`), run `git -C <repo> remote set-head origin --auto` and try again, or use `gh repo view --json defaultBranchRef -q .defaultBranchRef.name`.
 2. **Read `CLAUDE.md`** (the repo root, and the workspace's, if the repo sits in one). Note:
    - the worktree convention;
    - setup and dependency-install steps;
@@ -108,8 +111,11 @@ Call `get_work_item_tree({issueId})`.
 3. **Create the integration worktree.**
    1. `git -C <repo> fetch origin`.
    2. Its path is CLAUDE.md's convention, or else `<repo parent>/.worktrees/<repo name>-<displayId lower-case>`. Always use an absolute path.
-   3. If branch `feat/{displayId}` already exists, ask **Continue on existing branch** / **Recreate from {default}**.
+   3. If branch `feat/{displayId}` already exists (an earlier run), ask **Continue on existing branch** / **Recreate from {default}**.
+      - **Continue:** if `git -C <repo> worktree list` shows a worktree on `feat/{displayId}`, use it as the integration worktree. Otherwise `git -C <repo> worktree add <path> feat/{displayId}`.
+      - **Recreate:** remove any worktree on the branch (`git -C <repo> worktree remove --force <its path>`), delete the branch (`git -C <repo> branch -D feat/{displayId}`), then create it as in the next step.
    4. Otherwise: `git -C <repo> worktree add <path> -b feat/{displayId} --no-track origin/<default>`.
+   5. Note whether `origin/feat/{displayId}` exists. If it does, the branch is already pushed, which changes how a failed merge is undone (5f).
 4. **Baseline.** In the integration worktree, run CLAUDE.md's setup, then a quick compile or typecheck. If the baseline is red before any change, stop. Report that the default branch is broken; this run didn't cause it.
 5. Print the integration worktree path and branch.
 
@@ -117,7 +123,7 @@ Call `get_work_item_tree({issueId})`.
 
 ## Step 5 — Run the Tasks
 
-Run up to **3 coders at once**, or fewer if CLAUDE.md limits concurrent heavy jobs. Don't start two tasks in the same batch whose file hints overlap; separate worktrees prevent breakage, but overlapping edits make merge conflicts. Keep a **ledger** in the conversation of every task's status, rounds, findings and rulings. After a context compaction, trust the ledger plus `git log` on the integration branch.
+Run up to **3 coders at once**, or fewer if CLAUDE.md limits concurrent heavy jobs. Don't start two tasks in the same batch whose file hints, or the test files named in their cases, overlap; separate worktrees prevent breakage, but overlapping edits make merge conflicts. Keep a **ledger** in the conversation of every task's status, rounds, findings and rulings. After a context compaction, trust the ledger plus `git log` on the integration branch.
 
 For each task:
 
@@ -128,11 +134,15 @@ transition_work_item({issueId: <task>, toStatus: "IN_PROGRESS"})
 report_agent_activity({issueId: <task>, sessionKey: "implement-{displayId}-{task displayId}", mode: "DELEGATE", activity: "WORKING"})
 ```
 
-Create the coder's worktree from the integration branch's current tip, beside the integration worktree:
+Create the coder's worktree from the integration branch's current tip, beside the integration worktree. A task left over from an earlier run may still have its worktree or branch; remove them first:
 
 ```bash
+git -C <integration worktree> worktree remove --force <integration worktree>--{task displayId lower}   # only if it exists
+git -C <integration worktree> branch -D feat/{displayId}--{task displayId}                            # only if it exists
 git -C <integration worktree> worktree add <integration worktree>--{task displayId lower} -b feat/{displayId}--{task displayId} feat/{displayId}
 ```
+
+Run CLAUDE.md's setup steps (dependency install) in the new worktree, because gitignored dependencies such as `node_modules` don't come with it. Do the same for every fix worktree below.
 
 Record the base commit (`git -C <integration worktree> rev-parse HEAD`) as the task's `base`.
 
@@ -167,7 +177,7 @@ Handle the coder's status:
 - **BLOCKED**:
   - If the blocker is a missing decision, the coder has already reported NEEDS_INPUT.
   - Otherwise call `report_agent_activity({…, activity: "ERRORED", note: <blocker>})`.
-  - Leave the task IN_PROGRESS, list it under Known gaps, and remove its worktree. Never retry a blocked task unchanged.
+  - Leave the task IN_PROGRESS, list it under Known gaps, and remove its worktree with `git worktree remove --force` (it may hold uncommitted changes). Never retry a blocked task unchanged.
 
 ### 5c. Verifier
 
@@ -176,7 +186,7 @@ Spawn `conductor-verifier` with:
 - the criteria;
 - the task's test cases (or, for tasks made before test plans existed, the brief's Verify commands or `test_plan`).
 
-It runs every case there, records evidence on the criteria with `mark_criterion_met`, and returns a result per case. Write each result into the case's Result cell in `testPlanPath` with Edit. Any case the coder added for a surface the plan missed gets a new row first.
+It runs every case there, records evidence on the criteria with `mark_criterion_met`, and returns a result per case. It doesn't mark the session DONE; only a merge does (5f). Write each result into the case's Result cell in `testPlanPath` with Edit. Any case the coder added for a surface the plan missed gets a new row first.
 
 ### 5d. Reviewer
 
@@ -212,8 +222,10 @@ When every `auto` criterion is met, every case the task owns passes (manual case
    git -C <integration worktree> merge --no-ff feat/{displayId}--{task displayId} -m "Merge {task displayId}: {title}"
    ```
 
-   - **On a conflict:** `git merge --abort`. Spawn a fresh `conductor-coder` in the task's worktree to rebase its branch onto `feat/{displayId}`, resolve the conflicts, keep its tests green and report. Then merge again. If the rebase fails, treat the task as BLOCKED.
-2. In the integration worktree, run a quick compile or typecheck, then the merged task's cases and every regression case for the surfaces it changed. This catches tasks that break each other before the end. If anything fails, revert the merge commit (`git revert -m 1 HEAD`) and run a fix round on the task.
+   - **On a conflict:** `git -C <integration worktree> merge --abort`. Spawn a fresh `conductor-coder` in the task's worktree to rebase its branch onto `feat/{displayId}`, resolve the conflicts, keep its tests green and report. The resolution is new code, so re-run the verifier and a `fix`-mode review (base: the head before the rebase) before merging again. If the rebase fails, treat the task as BLOCKED.
+2. In the integration worktree, run a quick compile or typecheck, then the merged task's own cases and the regression cases for the surfaces it changed **whose owning task has already merged**. A regression case owned by a task still in progress may test a file that doesn't exist yet; it runs at the gate. This catches tasks that break each other before the end. If anything fails, **undo the merge** and run a fix round on the task:
+   - Branch not pushed yet (the usual case): `git -C <integration worktree> reset --hard HEAD~1`. The task's commits stay unmerged, so the next merge brings all of them.
+   - Branch already pushed (an earlier run opened the PR): `git -C <integration worktree> revert -m 1 HEAD`, and note the revert's hash. Before merging the task again, revert the revert (`git -C <integration worktree> revert --no-edit <revert hash>`). Otherwise git treats the task's original commits as merged and brings only the fix.
 3. `transition_work_item({issueId: <task>, toStatus: "DONE"})`, then `report_agent_activity({…, activity: "DONE"})`.
 4. Remove the task worktree and branch:
 
@@ -222,7 +234,7 @@ When every `auto` criterion is met, every case the task owns passes (manual case
    git -C <integration worktree> branch -D feat/{displayId}--{task displayId}
    ```
 
-A task that doesn't merge stays IN_PROGRESS with its reason under Known gaps, and its worktree is removed.
+A task that doesn't merge stays IN_PROGRESS with its reason under Known gaps, and its worktree is removed (`git worktree remove --force`). Set every criterion the verifier marked met back to unmet, `mark_criterion_met({…, met: false, evidence: "not merged: {reason}"})`, so Conductor doesn't show work that isn't on the branch.
 
 Re-query the ready queue after each merge, and start newly unblocked tasks as slots free up. Continue until the queue is empty or holds only blocked tasks.
 
@@ -242,16 +254,20 @@ Re-query the ready queue after each merge, and start newly unblocked tasks as sl
      3. Merge it as in 5f.
    - Whatever is still open goes under Known gaps.
    - **A confirmed critical or high security finding that is still open blocks the PR.** Stop, report it to the user, and leave the integration worktree in place.
-2. **Local gate.** In the integration worktree, run CLAUDE.md's full local gate (for example `make verify`, `npm run gate`), through its heavy-job wrapper if it names one. Then run every regression and non-functional case not yet run on this tip.
+2. **Catch up.** Bring in the latest default branch before the gate, so the gate checks exactly what gets pushed. `git -C <integration worktree> fetch origin`. If `origin/<default>` moved:
+   - Branch not pushed yet: rebase `feat/{displayId}` onto it in the integration worktree.
+   - Branch already pushed: merge `origin/<default>` into it instead, so the push needs no force.
+   - **On a conflict:** spawn a fresh `conductor-coder` in the integration worktree to finish the rebase or merge, keeping the intent of both sides, then run a `fix`-mode review of the files it resolved.
+3. **Local gate.** In the integration worktree, run CLAUDE.md's full local gate (for example `make verify`, `npm run gate`), through its heavy-job wrapper if it names one. Then run every regression and non-functional case not yet run on this tip.
    - If CLAUDE.md names none, run the full test suite plus lint and typecheck for the stack.
    - **Red:** one fix wave on the failures (a coder in a fix worktree, then a review and a merge), then re-run the gate. Still red: stop, report the failing output, and don't push.
-3. **End-to-end journeys.** Run every journey case, and every case owned by `branch`, against the running app.
-   1. Start the app or stack the way CLAUDE.md documents (its dev stack, a simulator or emulator build, a local server), through its heavy-job wrapper and with its rules for long-running processes.
-   2. Run each case's How: its end-to-end suite, or drive the browser or simulator through the steps when the case says so. Record each result in `testPlanPath`, with a screenshot or log path as evidence where the tool gives one.
-   3. Stop everything you started.
-   - **A journey fails:** one fix wave, as for the gate, then re-run the failing journeys. Still failing: list them under Known gaps.
+4. **End-to-end journeys.** Journey cases are owned by `branch`: they run here, once, against the running app, together with any other case owned by `branch`.
+   1. **Missing specs.** When a journey's How names a spec file that doesn't exist yet, write the missing specs first: one coder in a fix worktree writes all of them, then a review and a merge as in 5f. This doesn't count as the journey fix wave.
+   2. Start the app or stack the way CLAUDE.md documents (its dev stack, a simulator or emulator build, a local server), through its heavy-job wrapper and with its rules for long-running processes.
+   3. Run each case's How: its end-to-end suite, or drive the browser or simulator through the steps when the case says so. Record each result in `testPlanPath`, with a screenshot or log path as evidence where the tool gives one.
+   4. Stop everything you started.
+   - **A journey fails:** one fix wave, as for the gate. Then re-run the local gate (the fix may break something else) and the failing journeys. Still failing: list them under Known gaps.
    - **The app can't run here** (CLAUDE.md documents no way to run it, or it won't start): mark the journeys `not run: {reason}`, list them under Known gaps and continue. Never mark a journey `pass` without driving it.
-4. **Catch up.** `git fetch origin`. If `origin/<default>` moved, rebase `feat/{displayId}` onto it in the integration worktree, re-run the tests for the files the rebase touched, and resolve conflicts as in 5f.
 
 ---
 
@@ -280,6 +296,8 @@ Re-query the ready queue after each merge, and start newly unblocked tasks as sl
    EOF
    )"
    ```
+
+   If `gh pr view feat/{displayId} --json url,state` finds an open PR (an earlier run), don't create another: update its body with `gh pr edit feat/{displayId} --body-file <file>`.
 4. Show the PR URL.
 
 ---

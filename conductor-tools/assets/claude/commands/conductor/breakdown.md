@@ -16,8 +16,9 @@ This command runs when the user invokes `/conductor:breakdown [issueId]`.
 
 ## Prerequisites
 
-Run `conductor status`. If it reports `Daemon: not running`, stop and respond:
-> The Conductor sync process isn't running, so the plan's files wouldn't reach Conductor. Run `conductor start`, then run `/conductor:breakdown` again.
+- **Headless run** (no local project: `~/.conductor/config.json` has no `localPath`, as in a workflow container): skip this check. The Work Items are created over MCP; only the local plan files are skipped (Step 8).
+- **Otherwise** run `conductor status`. If it reports `Daemon: not running`, stop and respond:
+  > The Conductor sync process isn't running, so the plan's files wouldn't reach Conductor. Run `conductor start`, then run `/conductor:breakdown` again.
 
 ---
 
@@ -39,8 +40,8 @@ Store `issueId` (UUID) and `displayId`.
 
 ## Step 2 — PRD Context Loading
 
-1. If the PRD content is already in the conversation and nobody has edited it since, skip the read.
-2. Otherwise call `get_work_item({issueId})`. Note `absolutePath` (the issue directory on disk, used for every Read and Write below) and any `appetite`. Read `{absolutePath}prd.html` if it exists, otherwise `{absolutePath}prd.md`. This is `prdPath`.
+1. Always call `get_work_item({issueId})`. Note `absolutePath` (the issue directory on disk, used for every Read and Write below) and any `appetite`. `prdPath` is `{absolutePath}prd.html` if it exists, otherwise `{absolutePath}prd.md`. Later steps need all three, even when the PRD is already in the conversation.
+2. Read `prdPath`, unless the PRD's content is already in the conversation and nobody has edited it since.
 3. **Acceptance-criteria IDs:**
    - `prd.html`: take them from the `data-ac` attributes (`<li data-ac="AC-P0-1.1">`, each inside the `<article data-feature>` it belongs to).
    - `prd.md`: use the checkbox regex ``^- \[[ x]\] `AC-P[01]-\d+\.\d+` ``.
@@ -169,7 +170,7 @@ This is a proposal only. Nothing is created until Step 6.
 
 2. **Granularity check.** Show the slices as a compact table: title, covers, blocked by, one-line desired behaviour, and its number of test cases. Under it, one line counting the test plan's cases (new behaviour, regression, journeys, non-functional, manual) and its **Gaps** line.
    - **High confidence (>80%)**: show the table and proceed. High confidence means a clear P0 list, obvious slices, standard stack patterns, a PROCEED verdict with no risks left, no test-plan gaps, and no conflicts.
-   - **Otherwise**: ask one AskUserQuestion: **Create these tasks** (Recommended) / **Merge or split some** / **Stop**. On "Merge or split some", take the user's changes, re-run the critic only if coverage changed, then create.
+   - **Otherwise**: ask one AskUserQuestion: **Create these tasks** (Recommended) / **Merge or split some** / **Stop**. On "Merge or split some", take the user's changes, re-run the critic (merging or splitting changes what its slicing checks see, even when coverage doesn't), then create.
 
 When confident, announce and proceed:
 
@@ -201,7 +202,7 @@ create_work_item({
 })
 ```
 
-Priority follows the highest feature tier the task covers (a P0 feature gives `P0`, P1 gives `P1`). Record each returned `id` and `displayId`.
+Priority follows the highest feature tier the task covers (a P0 feature gives `P0`, P1 gives `P1`). A prefactor task covers no AC, so it takes the highest priority of the tasks it unblocks. Record each returned `id` and `displayId`.
 
 After each call, check for a `warning` field. If present, surface it and pause:
 
@@ -215,6 +216,8 @@ Use AskUserQuestion with **Continue anyway** / **Abort**.
 ## Step 6b — Write the Test Plan
 
 Replace each case's task number with the created task's `displayId`, then save the plan as the `conductor-test-plan` skill's **Saving the plan** says: `scaffold_document({issueId, filename: "test-plan.md"})`, then Write it to the returned `absolutePath`. The sync process uploads it.
+- **A plan already exists** (this PRD was broken down before): refresh it and Edit it. Keep every existing row and result, give new cases the next free ids, and mark rows owned by cancelled tasks `dropped: task cancelled`.
+- **Headless run:** save it with `write_document`, as the skill says.
 
 If a task's brief lists different cases from the plan, fix the brief with `update_work_item` so the two agree.
 
@@ -235,7 +238,7 @@ If a task's brief lists different cases from the plan, fix the brief with `updat
 
 ## Step 8 — Write the tasks.json Mirror
 
-The Work Item briefs are the source of truth. `/conductor:implement` reads them first and falls back to `tasks.json` for plans made before briefs existed. Always write the mirror too: the sync process uploads it to the task list, and older `/conductor:implement` installs read it.
+The Work Item briefs are the source of truth. Always write the mirror too: the sync process uploads it to the task list, and `/conductor:implement` reads each task's `files_owned` and `test_plan` from it.
 
 1. If there is no `absolutePath` (a headless run, or no local project), skip this step.
 2. Otherwise write `{absolutePath}tasks.json` with the Write tool. The sync process uploads it.
@@ -295,7 +298,7 @@ Valid values:
 report_step_run({
   issueId, stepKind: "skill", skill: "conductor:breakdown", status: "SUCCEEDED",
   inputBrief: "<one line: what the PRD asked for and the appetite>",
-  produced: [{kind: "document", ref: "critique.md"}, {kind: "document", ref: "test-plan.md"}]
+  produced: [{kind: "document", ref: "critique.md"}, {kind: "document", ref: "test-plan.md"}, {kind: "document", ref: "tasks.json"}]  // tasks.json only when Step 8 wrote it
 })
 ```
 

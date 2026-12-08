@@ -32,7 +32,10 @@ describe('conductor-test-plan skill', () => {
 
   it('saves through the sync process, and only the orchestrator edits it', () => {
     expect(skill).toContain('scaffold_document({issueId: <PRD id>, filename: "test-plan.md"})')
-    expect(skill).not.toMatch(/write_document\(/)
+    // write_document only for a headless run, where there is no local file to sync.
+    expect(skill.split('write_document(').length - 1).toBe(1)
+    expect(skill).toContain('**Headless run** (no local project')
+    expect(skill).toContain('Never write a fresh plan over an existing one.')
     expect(skill).toContain('**Only the orchestrator edits `test-plan.md`.**')
   })
 })
@@ -57,11 +60,19 @@ describe('test plan wiring', () => {
   it('implement runs cases per task, regression after each merge, and journeys on the running app', () => {
     const md = read('commands/conductor/implement.md')
     expect(md).toContain('## Test cases (from test-plan.md)')
-    expect(md).toContain('every regression case for the surfaces it changed')
+    expect(md).toContain('the regression cases for the surfaces it changed')
     expect(md).toContain('**End-to-end journeys.**')
     expect(md).toContain('Never mark a journey `pass` without driving it.')
     expect(md).toContain('a link to `test-plan.md` on the PRD')
     expect(md).toMatch(/^allowed-tools:.*\bSkill\b.*\bEdit\b/m)
+  })
+
+  it('runs journeys once on the merged branch, and only regression cases whose owner has merged', () => {
+    const md = read('commands/conductor/implement.md')
+    expect(md).toContain('**whose owning task has already merged**')
+    expect(md).toContain('Journey cases are owned by `branch`')
+    expect(md).toContain('Then re-run the local gate (the fix may break something else)')
+    expect(read('skills/conductor-test-plan/SKILL.md')).toContain('Its task is always `branch`')
   })
 
   it('coder, verifier and reviewer work from the cases', () => {

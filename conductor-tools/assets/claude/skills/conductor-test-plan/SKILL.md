@@ -46,8 +46,8 @@ Gaps: {a layer this feature touches with no test framework, and the fallback; or
 |---|---|---|---|---|---|---|---|
 | TP-1 | Backend API | Happy | A valid URL returns 201 and the parsed recipe | AC-P0-1.1 | `mvn -q -Dtest=RecipeImportIT test` | T2 | — |
 | TP-2 | UI (mobile) | Happy | Pasting a URL shows the imported recipe | AC-P0-1.1 | `npx jest RecipeImport.test.tsx` | T2 | — |
-| TP-3 | UI (mobile) | State | Loading spinner, then the error message with Retry when the import fails | AC-P0-1.2 | `npx jest RecipeImport.test.tsx` | T4 | — |
-| TP-4 | Backend API | Security | User A gets 404 importing into user B's cookbook | AC-P0-2.1 | `mvn -q -Dtest=RecipeImportIT test` | T5 | — |
+| TP-3 | UI (mobile) | State | Loading spinner, then the error message with Retry when the import fails | AC-P0-1.2 | `npx jest RecipeImportErrors.test.tsx` | T4 | — |
+| TP-4 | Backend API | Security | User A gets 404 importing into user B's cookbook | AC-P0-2.1 | `mvn -q -Dtest=RecipeImportAccessIT test` | T5 | — |
 
 ## Regression
 
@@ -55,6 +55,7 @@ Gaps: {a layer this feature touches with no test framework, and the fallback; or
 |---|---|---|---|---|---|---|---|
 | TP-10 | Backend API | Existing test | Recipe search still finds recipes (shares `RecipeRepository`) | Recipe search | existing `RecipeSearchIT` | T1 | — |
 | TP-11 | UI (mobile) | New characterization test | The detail screen still renders recipes with no source URL | Recipe detail | new test before the change: `RecipeDetail.test.tsx` | T2 | — |
+| TP-12 | Backend API | Intended change | `GET /api/recipes/{id}` now includes `sourceUrl`; the old exact-shape assertion is updated | AC-P0-1.3 | update `RecipeControllerTest` | T2 | — |
 
 ## End-to-end journeys
 
@@ -71,7 +72,8 @@ Gaps: {a layer this feature touches with no test framework, and the fallback; or
 
 - **IDs never change.** New cases take the next free id. A case no longer needed stays, with Result `dropped: {reason}`.
 - **Result** is `—` (not run yet), `pass {YYYY-MM-DD}: {command} → {one line}`, `fail: {one line}`, or `not run: {reason}`.
-- **Task** is a task id from the plan (the brief's task number until the Work Items exist, then its `displayId`), or `branch` for a case run once before the PR.
+- **Task** is a task id from the plan (the brief's task number until the Work Items exist, then its `displayId`), or `branch` for a case run once before the PR. Journeys are always `branch`.
+- **Test files.** Two tasks that can run in parallel never share a test file in How: their coders would both edit it. Give each its own file, or make one task depend on the other.
 - Omit a section that has no cases; keep its heading with `None.`
 
 ## Writing the plan
@@ -109,9 +111,10 @@ Research before writing. The plan is only as good as what you find in the code.
    Give each dependent the change can reach one case:
    - **Existing test**: name the test, after checking it really exercises that behaviour.
    - **New characterization test**: when nothing covers it. The owning task writes it **before** changing the code, so it passes on the old code and pins the behaviour.
+   - **Intended change**: when an acceptance criterion deliberately changes behaviour an existing test asserts. Name the test and the AC that changes it. This is the only way a coder may change or remove an existing assertion.
 
    List only dependents the change can reach. The full suite still runs at the gate.
-5. **End-to-end journeys.** One journey per P0 feature's main user flow, plus its most likely failure, driven through the UI on the running stack. Its task is the last task in the flow, or `branch`.
+5. **End-to-end journeys.** One journey per P0 feature's main user flow, plus its most likely failure, driven through the UI on the running stack. Its task is always `branch`: a journey needs every task merged and the app running, so it runs once before the PR. When its How names a spec file, implement writes the missing specs then.
 6. **Non-functional**, only when it applies:
    - a migration on existing data, and its rollback if the repo supports one;
    - compatibility: older clients or app versions against the new API, and older data with the new code;
@@ -122,9 +125,13 @@ Research before writing. The plan is only as good as what you find in the code.
 ## Saving the plan
 
 The plan is saved like every issue document, through the sync process:
-1. `scaffold_document({issueId: <PRD id>, filename: "test-plan.md"})`. Keep `absolutePath` as `testPlanPath`.
+1. `scaffold_document({issueId: <PRD id>, filename: "test-plan.md"})`. Keep `absolutePath` as `testPlanPath`. If it reports `alreadyExists`, or `read_document` finds a plan in Conductor, there is already a plan: refresh it (step 3) and edit it. Never write a fresh plan over an existing one.
 2. Write the plan to `testPlanPath` with the Write tool. Later changes are Edits on that file. The sync process uploads each save.
 3. If someone may have edited it in Conductor since you last read it, refresh first: `read_document({issueId, filename: "test-plan.md"})`, write that content to `testPlanPath`, then edit.
+
+**Headless run** (no local project, so `scaffold_document` gives no usable path, as in a workflow container): there is no sync process to upload a local file. Save with `write_document({issueId, filename: "test-plan.md", content})` instead, and revise with `read_document`, then `write_document` with its `baseContentHash`.
+
+**Adding to an existing plan** (breakdown run again with "Add missing" or "Replace"): keep every existing row and its result. New cases take the next free ids. Rows owned by a task that was cancelled get Result `dropped: task cancelled`.
 
 ## Running the plan
 

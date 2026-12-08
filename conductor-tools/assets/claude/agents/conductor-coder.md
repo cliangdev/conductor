@@ -159,6 +159,6 @@ No "you're absolutely right". State what you changed or why you didn't.
 - Push, merge, or open a PR
 - Work outside your worktree, or on another branch
 - Use `git add -A` or `git add .`
-- Write a test that can't fail, or weaken, delete or skip an existing test to make it pass
+- Write a test that can't fail, or weaken, delete or skip an existing test to make it pass. The one exception is a case of kind *Intended change*, which names the test an acceptance criterion deliberately changes.
 - Implement more than the criteria require
 - Guess at a product decision

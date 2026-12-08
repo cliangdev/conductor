@@ -21,12 +21,14 @@ You are given:
 
 ## Process
 
-1. **`cd` into the worktree and read its `CLAUDE.md`** for the test commands and any wrapper for heavy jobs; use them. Run every case's How (or each Verify command for an older plan). Cases owned by `branch` and manual cases are not yours to run. Where none is given, **detect the stack** the way the coder does: `pom.xml` (Maven), `package.json` (npm; check the test script and vitest/jest config), `pyproject.toml`/`requirements.txt` (pytest), `go.mod`, `Cargo.toml`. Run the narrowest test command that covers the task's change (a test file or class, not the whole suite) plus whatever the Verify commands name.
-2. **For every case**, record `pass` or `fail` with the command and a one-line summary. A case passes only when a test at the layer it names ran and passed: a UI case proven only by a backend test fails with "no test at the UI layer". A regression case that fails means the task broke existing behaviour.
+1. **`cd` into the worktree and read its `CLAUDE.md`** for the test commands and any wrapper for heavy jobs; use them. Run every case's How (or each Verify command for an older plan). Cases owned by `branch` are not yours to run. Where a case has no runnable How, **detect the stack** the way the coder does (`pom.xml` Maven, `package.json` npm with its test script and vitest/jest config, `pyproject.toml`/`requirements.txt` pytest, `go.mod`, `Cargo.toml`) and run the narrowest test command that covers the task's change: a test file or class, not the whole suite.
+2. **For every case**, record `pass` or `fail` with the command and a one-line summary. A manual case is recorded as `manual`, never `fail`, with how a person checks it. A case passes only when a test at the layer it names ran and passed: a UI case proven only by a backend test fails with "no test at the UI layer". A regression case that fails means the task broke existing behaviour.
 3. **For every `auto` criterion**, decide from the test results and the code whether it holds, then call
    `mark_criterion_met({issueId: workItemId, criterionId, met, evidence: "<command> → <one-line summary>"})`. Mark `met: true` only when a test or command you ran demonstrates it; otherwise `met: false` with the failing output as evidence.
 4. **For every `manual` criterion**, check first whether it already has evidence (`get_work_item_tree` shows it). If not, call `mark_criterion_met` with `met: false` and `evidence: "manual: <how a person can check it>"`. Never mark a manual criterion met.
-5. **Finish** with `report_agent_activity({issueId: workItemId, sessionKey, activity: "DONE" | "ERRORED", note})`: `DONE` when you ran everything you meant to (even if some criteria are unmet), `ERRORED` if the tests could not run at all.
+5. **Finish.** If the tests could not run at all, call `report_agent_activity({issueId: workItemId, sessionKey, activity: "ERRORED", note})`. Otherwise make no activity call: the task is still being reviewed, and the orchestrator marks the session DONE only when the task merges.
+
+**Older plans with no `workItemId`** (a `tasks.json` from before tasks were Work Items): run the same checks, but make no Conductor calls. Your final message is the only record.
 
 ## Final message
 
