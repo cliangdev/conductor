@@ -250,7 +250,55 @@ public class WorkItemService {
 
         workItemRepository.save(workItem);
         eventPublisher.publishEvent(new Created(workItem));
+        publishCreated(projectId, workItem, actor);
         return workItem;
+    }
+
+    /**
+     * Announce a new Work Item on the signal bus so channels that opted into {@link EventType#WORK_ITEM_CREATED}
+     * hear about it. Building the metadata is best-effort and never fails the create; the publish itself is not
+     * wrapped, because a delivery failure must propagate (see {@code NotificationDeliveryService}).
+     */
+    private void publishCreated(String projectId, WorkItem workItem, ProjectActor actor) {
+        Map<String, Object> meta = new HashMap<>();
+        try {
+            putIfPresent(meta, "workItemId", workItem.getId());
+            putIfPresent(meta, "workItemTitle", workItem.getTitle());
+            meta.put("projectId", projectId);
+            if (workItem.getWorkflow() != null) {
+                meta.put("workflow", workItem.getWorkflow());
+            }
+            putIfPresent(meta, "toStatus", workItem.getCurrentStatus());
+            meta.put(ChannelGroup.META_PUBLISHES, "false");
+            Statechart statechart = resolveStatechartOrNull(projectId, workItem);
+            if (statechart != null) {
+                workItemWorkflowService.stampItemContext(meta, projectId, workItem, statechart, false);
+                meta.put(ChannelGroup.META_PUBLISHES, String.valueOf(declaresPublishTargets(statechart)));
+                statechart.status(String.valueOf(workItem.getCurrentStatus())).ifPresent(s -> {
+                    meta.put("toStatusLabel", s.displayLabel());
+                    if (s.category() != null) {
+                        meta.put("toCategory", s.category());
+                    }
+                });
+            }
+            String createdBy = actor.label() != null && !actor.label().isBlank() ? actor.label()
+                    : actor.displayName();
+            if (createdBy != null && !createdBy.isBlank()) {
+                meta.put("createdBy", createdBy);
+            }
+        } catch (RuntimeException e) {
+            log.warn("Could not fully enrich the created-notification for Work Item {}: {}", workItem.getId(),
+                    e.getMessage());
+        }
+        signalBus.publish(Signal.of(SignalTypes.CONDUCTOR_WORK_ITEM_CREATED, projectId, workItem.getId(),
+                Instant.now(), meta, new SignalOrigin("work_item", workItem.getId())));
+    }
+
+    /** Signal payloads are immutable maps that reject nulls, so absent values are left out rather than put. */
+    private static void putIfPresent(Map<String, Object> meta, String key, Object value) {
+        if (value != null) {
+            meta.put(key, value);
+        }
     }
 
     /**

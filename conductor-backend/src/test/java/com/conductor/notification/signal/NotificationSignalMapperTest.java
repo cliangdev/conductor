@@ -95,6 +95,7 @@ class NotificationSignalMapperTest {
         // size is derived rather than written twice: the bijection is the property under test, and a
         // literal count in two places is a thing to edit on every addition rather than a thing to prove.
         assertThat(mappedSignalTypes).hasSize(EventType.values().length).containsExactlyInAnyOrder(
+                SignalTypes.CONDUCTOR_WORK_ITEM_CREATED,
                 SignalTypes.CONDUCTOR_WORK_ITEM_STATUS_CHANGED,
                 SignalTypes.CONDUCTOR_WORK_ITEM_REVIEWER_ASSIGNED,
                 SignalTypes.CONDUCTOR_WORK_ITEM_REVIEW_SUBMITTED,

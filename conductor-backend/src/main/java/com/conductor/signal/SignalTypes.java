@@ -17,6 +17,8 @@ package com.conductor.signal;
  */
 public final class SignalTypes {
 
+    /** A Work Item was created, in its Workflow's initial status. Not a status change: no transition fired. */
+    public static final String CONDUCTOR_WORK_ITEM_CREATED = "conductor.work_item.created";
     public static final String CONDUCTOR_WORK_ITEM_STATUS_CHANGED = "conductor.work_item.status_changed";
     public static final String CONDUCTOR_WORK_ITEM_REVIEWER_ASSIGNED = "conductor.work_item.reviewer_assigned";
     public static final String CONDUCTOR_WORK_ITEM_REVIEW_SUBMITTED = "conductor.work_item.review_submitted";

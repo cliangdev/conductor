@@ -2,6 +2,16 @@ package com.conductor.notification;
 
 public enum EventType {
     /**
+     * A Work Item was created, in its Workflow's starting status (e.g. an Issue in Draft). Opt-in per channel:
+     * creation is not a status change, so {@link #WORK_ITEM_STATUS_CHANGED} never fires for it.
+     *
+     * <p>Required metadata keys: {@code workItemId}, {@code workItemTitle}, {@code toStatus}
+     * <p>Optional metadata keys: {@code noun}, {@code toStatusLabel}, {@code toCategory}, {@code createdBy},
+     * {@code publishes}, {@code area}, {@code displayId}
+     */
+    WORK_ITEM_CREATED("Work Item created"),
+
+    /**
      * A Work Item's status has changed from one value to another. This is the single, Workflow-agnostic
      * status event (the legacy per-status events were collapsed into it so any Workflow's statuses notify
      * uniformly). The notification provider formats it from the enriched metadata.

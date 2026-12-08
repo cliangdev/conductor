@@ -9,6 +9,7 @@ import java.util.Optional;
 public enum ChannelGroup {
 
     ISSUES("Issues", List.of(
+            EventType.WORK_ITEM_CREATED,
             EventType.WORK_ITEM_STATUS_CHANGED,
             EventType.REVIEWER_ASSIGNED,
             EventType.REVIEW_SUBMITTED,
@@ -28,6 +29,7 @@ public enum ChannelGroup {
      * declaration order here.
      */
     PUBLISHING("Publishing", true, List.of(
+            EventType.WORK_ITEM_CREATED,
             EventType.WORK_ITEM_STATUS_CHANGED,
             EventType.REVIEWER_ASSIGNED,
             EventType.REVIEW_SUBMITTED,
