@@ -92,7 +92,7 @@ public final class MetricCatalog {
             "redownloads", "total_downloads", "downloads_of_record", "tap_installs", "tap_new_downloads",
             "view_through_installs", "taps", "spend", "visitors", "sessions", "pageviews", "conversion_sessions",
             "conversion_events", "clicks", "followers", "posts", "likes", "channel_views", "website_clicks",
-            "rating_count", "rating_avg", "position");
+            "rating_count", "rating_avg", "position", "engaged_accounts");
 
     /** The prefix of a measure that names a product feed's own metric. */
     public static final String PRODUCT_MEASURE_PREFIX = "product:";
@@ -443,7 +443,7 @@ public final class MetricCatalog {
                                             "followers")),
                             defined(hiddenLevel("audience_engaged"),
                                     count("Instagram: people who engaged this month (month to date) in this age, gender "
-                                            + "or country bucket, latest reading", "visitors"))),
+                                            + "or country bucket, latest reading", "engaged_accounts"))),
                     List.of(new Dimension("platforms", "By platform", List.of(
                             levelColumn("followers", "Followers"),
                             levelColumn("media_count", "Posts"),
