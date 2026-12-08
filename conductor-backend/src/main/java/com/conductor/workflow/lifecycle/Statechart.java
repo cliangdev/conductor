@@ -33,6 +33,7 @@ public final class Statechart {
     private final String publishesFrom;
     private final List<StatechartField> fields;
     private final String dueLabel;
+    private final List<String> properties;
     private final String description;
     private final Map<String, StatechartStatus> statusById;
 
@@ -40,7 +41,7 @@ public final class Statechart {
                        String noun, String defaultView, List<String> types, List<String> assetTypes,
                        List<StatechartStatus> statuses, List<StatechartTransition> transitions,
                        StatechartMetric metric, String publishesFrom,
-                       List<StatechartField> fields, String dueLabel, String description) {
+                       List<StatechartField> fields, String dueLabel, List<String> properties, String description) {
         this.slug = slug;
         this.area = area;
         this.version = version;
@@ -56,6 +57,7 @@ public final class Statechart {
         this.publishesFrom = publishesFrom;
         this.fields = List.copyOf(fields);
         this.dueLabel = dueLabel;
+        this.properties = properties == null ? null : List.copyOf(properties);
         this.description = description;
         Map<String, StatechartStatus> byId = new LinkedHashMap<>();
         for (StatechartStatus s : statuses) {
@@ -98,6 +100,7 @@ public final class Statechart {
                 Json.text(def, "publishes_from"),
                 fields,
                 Json.text(def, "dueLabel"),
+                def.get("properties") != null && def.get("properties").isArray() ? Json.stringList(def, "properties") : null,
                 Json.text(def, "description"));
     }
 
@@ -126,6 +129,8 @@ public final class Statechart {
     public List<StatechartField> fields() { return fields; }
     /** What this Workflow calls a Work Item's due date, or null when it does not say. */
     public String dueLabel() { return dueLabel; }
+    /** The built-in Work Item properties this Workflow declares (display-only), or null when the key is absent; empty means none. */
+    public List<String> properties() { return properties; }
     /** One or two plain sentences saying what this Workflow's list page is for, or null when it does not say. */
     public String description() { return description; }
 
