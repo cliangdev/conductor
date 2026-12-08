@@ -46,8 +46,8 @@ Then open Claude Code in your project and run `/conductor:prd` to create your fi
 | Command | What it does |
 |---------|-------------|
 | `/conductor:prd` | Writes a PRD: researches the codebase first, then interviews you with multiple-choice questions (each with a recommended answer) until every decision is made, and keeps the PRD in Conductor from the first minute |
-| `/conductor:breakdown` | Turns an approved PRD into vertical-slice tasks, each demoable alone, with a brief a coder can work from and criteria tied to the PRD's acceptance criteria |
-| `/conductor:implement` | Takes a broken-down PRD to a reviewed PR — one worktree per coder, a fresh-eyes reviewer and capped fix loop per task, a whole-branch review and the repo's local gate before the PR |
+| `/conductor:breakdown` | Turns an approved PRD into vertical-slice tasks, each demoable alone, with a brief a coder can work from and criteria tied to the PRD's acceptance criteria, plus the feature's test plan: new behaviour at every layer, what the change could break, and end-to-end journeys |
+| `/conductor:implement` | Takes a broken-down PRD to a reviewed PR — one worktree per coder, a fresh-eyes reviewer and capped fix loop per task, the test plan run case by case (including end-to-end journeys on the running app), a whole-branch review and the repo's local gate before the PR |
 | `/conductor:fix` | Fixes bugs and review feedback on an open PR — structured intake, investigation, build validation, and push |
 | `/conductor:comments` | Works through the open comment threads on a document — edits it once, replies on every thread, resolves only on request |
 | `/conductor:workflow` | Designs and creates a Conductor workflow — YAML automation or lifecycle statechart — via guided discovery |

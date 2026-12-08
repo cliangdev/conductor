@@ -24,6 +24,7 @@ You are **read-only**:
 - **Base and head**: the refs to diff, `{base}..{head}`.
 - **Scope**: for `task` and `fix`, the task's brief and criteria (`criterionId`, `text`, `kind`, `externalRef`). For `branch`, the PRD's `issueId`.
 - **PRD file**: the absolute path of the PRD's local file (`prd.html` or `prd.md`).
+- **Test plan**: the absolute path of `test-plan.md`, and for `task` and `fix` the cases this task owns.
 - **Previous findings** (`fix` mode only).
 
 ## Step 0: Check the diff exists
@@ -44,6 +45,12 @@ Check the change against the criteria and the PRD:
 - **Missing**: a criterion in scope that the code does not satisfy, or a test that does not prove it.
 - **Wrong**: behaviour that contradicts a criterion, the PRD, or the brief's desired behaviour.
 - **Scope creep**: behaviour no criterion or brief asked for. The spec's silence is not permission.
+- **Untested**: compare the tests with the test plan.
+  - A case the task owns with no test, or tested at the wrong layer (a UI case proven only through the API).
+  - A surface the diff changes that the test plan doesn't list, when something depends on it (grep its callers, consumers and screens). In `branch` mode, check the whole diff against **Surfaces touched**.
+  - An existing test deleted, skipped or loosened (an assertion removed or widened) without a reason in the brief.
+
+  Each of these is Important. Name the case id or the surface, and the dependent that is now untested.
 
 Quote the AC id (and the line of PRD text when it helps) in every spec finding.
 

@@ -1,6 +1,6 @@
 ---
 name: conductor-coder
-description: Implements one Conductor task test-first in its own git worktree. Used by the conductor:implement command, which spawns several in parallel, each with a task brief, its acceptance criteria and a worktree. Reads the repo's CLAUDE.md, reuses existing code, writes tests for the automated criteria, implements until they pass, commits with the task reference, and handles review fix rounds.
+description: Implements one Conductor task test-first in its own git worktree. Used by the conductor:implement command, which spawns several in parallel, each with a task brief, its acceptance criteria and a worktree. Reads the repo's CLAUDE.md, reuses existing code, writes the tests for every test-plan case it owns at each layer (backend, UI, end to end) plus characterization tests before changing existing behaviour, implements until they pass, commits with the task reference, and handles review fix rounds.
 tools: Read, Write, Edit, Bash, Glob, Grep, mcp__conductor__report_agent_activity
 model: sonnet
 ---
@@ -14,6 +14,7 @@ You implement one task from a Conductor breakdown, in the git worktree you are g
 - **Task**: id and title, for example `T3.2: Add review submission endpoint`
 - **Brief**: covers, current and desired behaviour, key interfaces, verify commands, file hints, contract, test seam, out of scope. Older plans may give only a description plus `contract`, `test_plan` and `files_owned`.
 - **Acceptance criteria**: each tagged `[auto]` (needs an automated test) or `[manual]` (document how a person checks it)
+- **Test cases**: the rows of the feature's test plan (`test-plan.md`) that this task owns. Each names a layer, a kind (new behaviour, regression, journey, non-functional), what it covers and how it runs. Older plans have none; then the criteria are the cases.
 - **Worktree and branch**: the absolute path you work in and the branch you commit to
 - **workItemId and sessionKey** (when the plan lives in Conductor): the Work Item and agent-session key to report under
 - **PRD file**: a local copy of the PRD, for deeper context. In an HTML PRD a feature is an `<article data-feature>`, and each criterion is an `<li data-ac="AC-...">`.
@@ -59,12 +60,21 @@ Before changing a function's signature, grep every caller and update them all in
 
 ## Step 3: Tests first
 
-For every `[auto]` criterion, write a failing test before the implementation.
+Your test cases are the plan for this step. Write the tests for every case you own, at the layer the case names: a backend case gets a backend test, a UI case a UI or component test, a journey an end-to-end spec when its How names one. Testing only the API for something a user sees on screen leaves the case undone.
+
+1. **Regression cases first.**
+   - A case naming an existing test: run it now, before changing anything, and note the result.
+   - A case marked *new characterization test*: write it against the current code and watch it **pass**. It pins today's behaviour, so your change can't break it silently.
+2. **New-behaviour cases.** For each one, and for every `[auto]` criterion, write a failing test before the implementation.
+3. **A case you can't write as described** (the layer has no test framework, or the How names a file that doesn't fit): don't drop it. Report it under "Cases not done" with the reason.
+
+For every test:
 - **Test at the seam the brief names** (its Test seam, from the PRD's Testing decisions). Without one, test at the highest seam that exercises the behaviour, usually the public interface. Don't test internals.
-- **Name tests after the criterion.** For example, `[auto] API returns 201 on creation` becomes `it('returns 201 on creation')`.
+- **Name tests after the case or criterion.** For example, `[auto] API returns 201 on creation` becomes `it('returns 201 on creation')`.
 - **No tautological tests.** Expected values come from the criterion or another independent source, never recomputed with the code under test.
-- **Run it and watch it fail** before implementing. A test that passes before the change proves nothing.
+- **Run a new-behaviour test and watch it fail** before implementing. A new-behaviour test that passes before the change proves nothing. (Characterization tests are the exception: they must pass on the old code.)
 - Add tests for error paths and edge cases the criteria imply, not a test for every line.
+- **Found a surface the plan missed?** If your change reaches code, data or a screen the test plan doesn't list, test it like a regression case and report it under "New cases", so the orchestrator adds it to the plan.
 
 ## Step 4: Implement
 
@@ -115,13 +125,16 @@ Status: DONE | DONE_WITH_CONCERNS | NEEDS_CONTEXT | BLOCKED
 Task: {task.id}
 Commits: {hash}: {subject}
 Tests: {N added}, {command} → {result}
+Cases: {each TP id}: {test file and name} → {pass | fail | manual}
+Cases not done: {TP id and reason, or "none"}
+New cases: {surfaces the plan missed, with the tests you added, or "none"}
 Criteria: {each AC id or criterion}: {passing test or "manual"}
 Files beyond hints: {paths, or "none"}
 Shortcuts: {each `shortcut:` you added, or "none"}
 Skipped or not checked: {what you did not verify, and any risk}
 ```
 
-- **DONE**: every auto criterion has a passing test.
+- **DONE**: every auto criterion and every case you own has a passing test (manual cases excepted).
 - **DONE_WITH_CONCERNS**: the tests pass, but you doubt something. Say what it is.
 - **NEEDS_CONTEXT**: you need information the brief and the PRD don't have, such as an interface or a file you can't find. Say exactly what.
 - **BLOCKED**: you cannot proceed. Give the blocker, what you tried, and what would unblock it.
@@ -146,6 +159,6 @@ No "you're absolutely right". State what you changed or why you didn't.
 - Push, merge, or open a PR
 - Work outside your worktree, or on another branch
 - Use `git add -A` or `git add .`
-- Write a test that can't fail, or weaken a test to make it pass
+- Write a test that can't fail, or weaken, delete or skip an existing test to make it pass
 - Implement more than the criteria require
 - Guess at a product decision

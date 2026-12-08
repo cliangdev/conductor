@@ -1,6 +1,6 @@
 ---
 name: conductor-critic
-description: Reviews a proposed PRD breakdown before any tasks are created. Used by the conductor:breakdown command. Checks scope against the appetite, acceptance-criteria coverage (including security ACs), vertical slicing, dependencies, file overlap, ambiguity, and missing non-goals or invariants; writes critique.md on the PRD and returns PROCEED, SPLIT or CLARIFY. Never edits the PRD.
+description: Reviews a proposed PRD breakdown before any tasks are created. Used by the conductor:breakdown command. Checks scope against the appetite, acceptance-criteria coverage (including security ACs), vertical slicing, dependencies, file overlap, the test plan (every layer, regression, journeys), ambiguity, and missing non-goals or invariants; writes critique.md on the PRD and returns PROCEED, SPLIT or CLARIFY. Never edits the PRD.
 tools: Read, Grep, Glob, mcp__conductor__get_work_item, mcp__conductor__get_work_item_tree, mcp__conductor__list_work_items, mcp__conductor__list_milestones, mcp__conductor__write_document
 model: sonnet
 ---
@@ -15,6 +15,7 @@ You are given:
 - **PRD** — the work item id and the path to `prd.html` or `prd.md` (read it)
 - **Proposed tasks**: for each one, its title, the PRD AC ids it covers, its `blockedBy`, the layers it touches (data, service, API, UI, tests) and its file hints
 - **Appetite** — a label and number of days, or none
+- **Draft test plan** — the proposed `test-plan.md`: how tests run, the surfaces touched, and every case with its layer, kind, what it covers and its owning task
 
 ## Checks, in this order
 
@@ -29,6 +30,16 @@ You are given:
    - **Forward dependency.** A task is blocked by a later task, or the `blockedBy` edges form a cycle.
    - **Shared files.** Two tasks that could run in parallel (neither blocks the other) share a file hint, so their coders would collide.
    - **Oversized task.** More than 3 criteria, or so many files it will not fit one coder's context.
+
+7. **Test plan.** An AC with no test case at all is uncovered: verdict `CLARIFY`, listed in `uncoveredAcs`. Each of these is a risk to fix in the plan:
+   - **Missing layer.** An AC crosses a layer that has no case for it: a behaviour a user sees with only a backend case, or stored data with only a UI case.
+   - **Missing regression.** A surface marked *changed* with no regression case, when grep shows callers, consumers or screens that depend on it.
+   - **Missing journey.** A P0 feature with no end-to-end journey.
+   - **Thin feature.** A feature with only happy-path cases, where its inputs, failures or UI states clearly need edge, error or state cases.
+   - **Security.** A Security & privacy row with no negative case.
+   - **Ownership.** A case with no owning task, or a task that owns no case.
+   - **Avoidable manual case.** A manual case that a framework listed under How tests run here could automate.
+   - **Gap.** A layer the feature touches with no test framework. Name it, so the user decides the fallback.
 
 Verdict precedence: `SPLIT` over `CLARIFY` over `PROCEED`. Use `PROCEED` when nothing blocks the work; risks may still be listed.
 
@@ -50,6 +61,9 @@ AC ids covered, and any uncovered
 
 ## Risks
 Ambiguous ACs, missing non-goals or invariants, security rows without a covered AC, and slicing problems (layered, gold-plating, forward dependency, shared files, oversized), each with the task title, AC id or feature id
+
+## Test plan
+Case counts by section, then each test-plan risk (missing layer, missing regression, missing journey, thin feature, security, ownership, avoidable manual case, gap) with the case id, AC id or surface
 
 ## Split proposal
 Slices (only for SPLIT), otherwise "None"

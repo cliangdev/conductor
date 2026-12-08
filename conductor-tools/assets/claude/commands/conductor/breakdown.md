@@ -1,12 +1,12 @@
 ---
 name: conductor:breakdown
-description: Break a Conductor PRD into vertical-slice child tasks. Each task is demoable on its own, carries a brief (behaviour, key interfaces, verify commands, file hints) and acceptance criteria tied to the PRD's AC ids, and passes a critic review of scope and coverage. Also sets the milestone and appetite and writes the tasks.json mirror.
-allowed-tools: mcp__conductor__*, AskUserQuestion, Agent, Read, Write, Glob, Grep, Bash
+description: Break a Conductor PRD into vertical-slice child tasks. Each task is demoable on its own, carries a brief (behaviour, key interfaces, its test cases, file hints) and acceptance criteria tied to the PRD's AC ids, and passes a critic review of scope, coverage and testing. Writes the feature's test plan (new behaviour at every layer, regression, end-to-end journeys), sets the milestone and appetite, and writes the tasks.json mirror.
+allowed-tools: mcp__conductor__*, AskUserQuestion, Agent, Skill, Read, Write, Glob, Grep, Bash
 ---
 
 # /conductor:breakdown
 
-You turn an approved PRD into a plan: child Work Items with dependencies, acceptance criteria and a brief a coder can work from alone. The plan lives in Conductor (the Plan tab, the ready queue, the forecast). Each task's brief lives in its Work Item description. `tasks.json` is only a mirror.
+You turn an approved PRD into a plan: child Work Items with dependencies, acceptance criteria and a brief a coder can work from alone, plus the feature's **test plan** (`test-plan.md`), where every test case has an owning task. The plan lives in Conductor (the Plan tab, the ready queue, the forecast). Each task's brief lives in its Work Item description. `tasks.json` is only a mirror.
 
 ## Trigger
 
@@ -117,9 +117,11 @@ Every task's Work Item `description` is its brief, in this markdown shape. Coder
 
 **Key interfaces:** {the signatures, endpoints, events or components this task consumes and produces, e.g. `POST /api/recipes/{id}/import` → `RecipeDto`; `useRecipeImport(id)`}
 
-**Verify:**
-- AC-P0-1.1: `{narrowest command that proves it, e.g. mvn -Dtest=RecipeImportIT test}`
-- AC-P0-1.2: manual: {how a person checks it}
+**Verify:** (this task's cases in `test-plan.md`)
+- TP-1 · AC-P0-1.1 · Backend API: `{narrowest command, e.g. mvn -Dtest=RecipeImportIT test}`
+- TP-2 · AC-P0-1.1 · UI (mobile): `{e.g. npx jest RecipeImport.test.tsx}`
+- TP-11 · regression, Recipe detail · UI (mobile): new characterization test before the change: `{command}`
+- TP-6 · AC-P0-1.2: manual: {how a person checks it, and why no tool can}
 
 **Files (hints):** {paths likely to change, from research; a guide, not a fence}
 
@@ -134,6 +136,17 @@ Every task's Work Item `description` is its brief, in this markdown shape. Coder
 - Never put code in a brief. A signature or a value the PRD pins down is fine.
 - When a brief names a Reference Pattern path to reuse, name it under Key interfaces or Files.
 
+### The test plan
+
+Load the `conductor-test-plan` skill (`Skill(skill: "conductor-test-plan")`) and draft the plan alongside the slices, following its **Writing the plan** steps:
+- how tests run here, for every layer the feature touches, and any gaps;
+- the surfaces touched;
+- new-behaviour cases at every layer each AC crosses;
+- regression cases for what the changed surfaces can break;
+- end-to-end journeys, and non-functional cases when they apply.
+
+Assign every case to the task that builds what it tests (a journey can be `branch`), and list each task's cases under its brief's Verify. A slice whose cases span layers is a good slice; a task with no case is a gap.
+
 This is a proposal only. Nothing is created until Step 6.
 
 ---
@@ -144,17 +157,18 @@ This is a proposal only. Nothing is created until Step 6.
    - the `issueId` and `prdPath`;
    - the AC list;
    - the appetite (from `get_work_item`, or "none");
-   - the proposed tasks: for each one, its title, the AC ids it covers, its `blockedBy`, the layers it touches, and its file hints.
+   - the proposed tasks: for each one, its title, the AC ids it covers, its `blockedBy`, the layers it touches, and its file hints;
+   - the draft test plan.
 
    Show the verdict and mention that `critique.md` is now on the PRD.
 
    - **PROCEED**: continue.
    - **SPLIT**: show the split proposal and use AskUserQuestion: **Stop and split the PRD** / **Continue with one PRD**. On stop, end here and suggest one PRD per proposed slice.
    - **CLARIFY**: list the questions or uncovered ACs. Stop unless the user says to continue. If the gap was only a missing or malformed task, revise the proposal first and re-run the critic.
-   - Fix every **Risks** item the critic lists that you can fix in the plan (a layered task, a forward dependency, a shared file between parallel tasks, a gold-plating task), then continue.
+   - Fix every **Risks** item the critic lists that you can fix in the plan (a layered task, a forward dependency, a shared file between parallel tasks, a gold-plating task, a missing or misplaced test case), then continue.
 
-2. **Granularity check.** Show the slices as a compact table: title, covers, blocked by, one-line desired behaviour.
-   - **High confidence (>80%)**: show the table and proceed. High confidence means a clear P0 list, obvious slices, standard stack patterns, a PROCEED verdict with no risks left, and no conflicts.
+2. **Granularity check.** Show the slices as a compact table: title, covers, blocked by, one-line desired behaviour, and its number of test cases. Under it, one line counting the test plan's cases (new behaviour, regression, journeys, non-functional, manual) and its **Gaps** line.
+   - **High confidence (>80%)**: show the table and proceed. High confidence means a clear P0 list, obvious slices, standard stack patterns, a PROCEED verdict with no risks left, no test-plan gaps, and no conflicts.
    - **Otherwise**: ask one AskUserQuestion: **Create these tasks** (Recommended) / **Merge or split some** / **Stop**. On "Merge or split some", take the user's changes, re-run the critic only if coverage changed, then create.
 
 When confident, announce and proceed:
@@ -198,6 +212,14 @@ Use AskUserQuestion with **Continue anyway** / **Abort**.
 
 ---
 
+## Step 6b — Write the Test Plan
+
+Replace each case's task number with the created task's `displayId`, then save the plan as the `conductor-test-plan` skill's **Saving the plan** says: `scaffold_document({issueId, filename: "test-plan.md"})`, then Write it to the returned `absolutePath`. The sync process uploads it.
+
+If a task's brief lists different cases from the plan, fix the brief with `update_work_item` so the two agree.
+
+---
+
 ## Step 7 — Milestone and Appetite
 
 1. Call `list_milestones`.
@@ -218,7 +240,7 @@ The Work Item briefs are the source of truth. `/conductor:implement` reads them 
 1. If there is no `absolutePath` (a headless run, or no local project), skip this step.
 2. Otherwise write `{absolutePath}tasks.json` with the Write tool. The sync process uploads it.
 
-Schema version 3 is the v2 shape plus `workItemId` on every task and epic. Fill `files_owned` from the brief's file hints, `contract` and `test_plan` from the brief, and `covers_acs` from Covers.
+Schema version 3 is the v2 shape plus `workItemId` on every task and epic. Fill `files_owned` from the brief's file hints, `contract` from the brief, `test_plan` from the task's cases, and `covers_acs` from Covers.
 
 ```json
 {
@@ -248,7 +270,7 @@ Schema version 3 is the v2 shape plus `workItemId` on every task and epic. Fill 
           "files_owned": ["path/relative/to/repo"],
           "covers_acs": ["AC-P0-1.1"],
           "contract": {"input": "...", "output": "...", "invariant": "..."},
-          "test_plan": ["The Verify command for each auto criterion"],
+          "test_plan": ["TP-1: the How of each case this task owns"],
           "criteria": [{"text": "Specific verifiable outcome", "type": "auto", "met": false}]
         }
       ]
@@ -273,7 +295,7 @@ Valid values:
 report_step_run({
   issueId, stepKind: "skill", skill: "conductor:breakdown", status: "SUCCEEDED",
   inputBrief: "<one line: what the PRD asked for and the appetite>",
-  produced: [{kind: "document", ref: "critique.md"}]
+  produced: [{kind: "document", ref: "critique.md"}, {kind: "document", ref: "test-plan.md"}]
 })
 ```
 
@@ -284,6 +306,7 @@ Then print a summary and suggest `/conductor:implement {displayId}`:
 
 PRD: {displayId} — {title}   Milestone: {name | none}   Appetite: {label | none}
 Critic: {PROCEED | SPLIT | CLARIFY} (critique.md)
+Test plan: {N} cases ({a} new behaviour, {b} regression, {c} journeys, {d} non-functional, {e} manual) (test-plan.md)
 
 | Task | ID | Priority | Blocked by | Covers |
 |---|---|---|---|---|

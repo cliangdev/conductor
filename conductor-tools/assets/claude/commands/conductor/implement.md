@@ -1,7 +1,7 @@
 ---
 name: conductor:implement
-description: Take a Conductor PRD to a reviewed PR. Advances it to IN_PROGRESS, works the plan from /conductor:breakdown with one git worktree per coder, runs each task through coder, verifier and a fresh-eyes reviewer with a capped fix loop, merges into one integration branch, reviews the whole branch, runs the repo's local gate, opens the PR, records decisions and a retro, and marks it CODE_REVIEW.
-allowed-tools: mcp__conductor__*, AskUserQuestion, Agent, SendMessage, Read, Write, Glob, Grep, Bash, ScheduleWakeup, TaskCreate, TaskUpdate
+description: Take a Conductor PRD to a reviewed PR. Advances it to IN_PROGRESS, works the plan from /conductor:breakdown with one git worktree per coder, runs each task through coder, verifier and a fresh-eyes reviewer with a capped fix loop, runs the feature's test plan (new behaviour at every layer, regression, end-to-end journeys on the running app), merges into one integration branch, reviews the whole branch, runs the repo's local gate, opens the PR, records decisions and a retro, and marks it CODE_REVIEW.
+allowed-tools: mcp__conductor__*, AskUserQuestion, Agent, Skill, SendMessage, Read, Write, Edit, Glob, Grep, Bash, ScheduleWakeup, TaskCreate, TaskUpdate
 ---
 
 # /conductor:implement
@@ -17,7 +17,7 @@ This command runs when the user invokes `/conductor:implement [issueId]`.
 ## Prerequisites
 
 Run `conductor status`. If it reports `Daemon: not running`, stop and respond:
-> The Conductor sync process isn't running, so the decision log and retro wouldn't reach Conductor. Run `conductor start`, then run `/conductor:implement` again.
+> The Conductor sync process isn't running, so the test plan's results, the decision log and the retro wouldn't reach Conductor. Run `conductor start`, then run `/conductor:implement` again.
 
 ## Ground rules
 
@@ -58,6 +58,9 @@ Store `issueId` and `displayId`.
    - `prd.html`: from the `data-ac` attributes.
    - `prd.md`: from the checkbox regex ``^- \[[ x]\] `AC-P[01]-\d+\.\d+` ``.
 3. Note whether the PRD has a **Security & privacy** section. It switches on the reviewer's security axis.
+4. **Test plan.** Load the `conductor-test-plan` skill (`Skill(skill: "conductor-test-plan")`); it defines the plan's format and how cases run. Read `{absolutePath}test-plan.md`; this path is `testPlanPath`.
+   - If the file isn't on disk, or may have been edited in Conductor, refresh it as the skill's **Saving the plan** step 3 says.
+   - If the PRD has no test plan (a plan made before test plans existed), write one now with the skill's **Writing the plan** and **Saving the plan** steps, assigning each case to an existing task, before Step 5.
 
 ---
 
@@ -81,6 +84,7 @@ Call `get_work_item_tree({issueId})`.
 - Epics (tasks with children) are closed by the system once their children finish; never dispatch them.
 - For each task, `get_work_item({issueId: task})` gives:
   - its **brief** in the description (Covers, behaviour, Key interfaces, Verify, Files (hints), Contract, Test seam, Out of scope);
+  - its **test cases**: the rows of `test-plan.md` whose Task is this task;
   - its **criteria** (`criterionId`, `text`, `kind`, `externalRef`).
 - For a task made before briefs existed, read `contract`, `test_plan` and `files_owned` from `tasks.json` (schema 3, matched by `workItemId`), found under `get_work_item(issueId).absolutePath` when it exists.
 
@@ -145,12 +149,16 @@ Spawn `conductor-coder` (`subagent_type: "conductor-coder"`). Send all of a batc
 ## Acceptance Criteria
 {each: "- [{kind}] {externalRef}: {text}"}
 
+## Test cases (from test-plan.md)
+{the header row and this task's rows, verbatim}
+
 ## Context
 - Worktree: {absolute coder worktree path}   Branch: feat/{displayId}--{task displayId}
 - Repo CLAUDE.md: {path}; follow its build, test and heavy-job rules
 - Issue: {displayId} - {PRD title}
 - workItemId: {task id}   sessionKey: implement-{displayId}-{task displayId}
 - PRD: {prdPath}
+- Test plan: {testPlanPath}
 ```
 
 Handle the coder's status:
@@ -166,23 +174,23 @@ Handle the coder's status:
 Spawn `conductor-verifier` with:
 - the coder worktree path, `workItemId` and `sessionKey`;
 - the criteria;
-- the brief's Verify commands (or `test_plan`).
+- the task's test cases (or, for tasks made before test plans existed, the brief's Verify commands or `test_plan`).
 
-It runs the checks there and records evidence with `mark_criterion_met`.
+It runs every case there, records evidence on the criteria with `mark_criterion_met`, and returns a result per case. Write each result into the case's Result cell in `testPlanPath` with Edit. Any case the coder added for a surface the plan missed gets a new row first.
 
 ### 5d. Reviewer
 
 Spawn `conductor-reviewer` with:
 - `mode: "task"`, the coder worktree, base `{base}` and head `feat/{displayId}--{task displayId}`;
-- the brief and criteria, and `prdPath`;
+- the brief and criteria, `prdPath`, and the task's test cases with `testPlanPath`;
 - the coder's concerns.
 
 Turn on its security axis when the PRD has a Security & privacy section; it also decides from the diff. Its last line is a JSON verdict.
 
 ### 5e. Fix loop (at most 5 rounds)
 
-Run a fix round when the verifier left an `auto` criterion unmet, or the reviewer's verdict is `FIX`. A round:
-1. Send the open Critical and Important findings verbatim, plus the unmet criteria with the verifier's evidence.
+Run a fix round when the verifier left an `auto` criterion unmet or a case failing, or the reviewer's verdict is `FIX`. A round:
+1. Send the open Critical and Important findings verbatim, plus the unmet criteria and failing cases with the verifier's evidence.
    - Rounds 1–3: resume the same coder with `SendMessage`.
    - Rounds 4–5: spawn a fresh `conductor-coder` with `model: "opus"` (a more capable model) in the same worktree. Give it the brief, the criteria and the open findings.
 2. Re-run the verifier.
@@ -196,7 +204,7 @@ Rules:
 
 ### 5f. Merge
 
-When every `auto` criterion is met and no Critical or Important finding is open:
+When every `auto` criterion is met, every case the task owns passes (manual cases excepted), and no Critical or Important finding is open:
 
 1. **Merge into the integration branch:**
 
@@ -205,7 +213,7 @@ When every `auto` criterion is met and no Critical or Important finding is open:
    ```
 
    - **On a conflict:** `git merge --abort`. Spawn a fresh `conductor-coder` in the task's worktree to rebase its branch onto `feat/{displayId}`, resolve the conflicts, keep its tests green and report. Then merge again. If the rebase fails, treat the task as BLOCKED.
-2. Run a quick compile or typecheck in the integration worktree. If it breaks, revert the merge commit (`git revert -m 1 HEAD`) and run a fix round on the task.
+2. In the integration worktree, run a quick compile or typecheck, then the merged task's cases and every regression case for the surfaces it changed. This catches tasks that break each other before the end. If anything fails, revert the merge commit (`git revert -m 1 HEAD`) and run a fix round on the task.
 3. `transition_work_item({issueId: <task>, toStatus: "DONE"})`, then `report_agent_activity({…, activity: "DONE"})`.
 4. Remove the task worktree and branch:
 
@@ -225,19 +233,25 @@ Re-query the ready queue after each merge, and start newly unblocked tasks as sl
 1. **Whole-branch review.** Spawn `conductor-reviewer` with:
    - `mode: "branch"`, the integration worktree;
    - base `$(git merge-base origin/<default> feat/{displayId})`, head `feat/{displayId}`;
-   - the PRD's `issueId` and `prdPath`.
+   - the PRD's `issueId`, `prdPath` and `testPlanPath`.
 
-   This review always looks at security.
+   This review always looks at security, and compares the whole diff with the test plan's surfaces: a changed surface with no case, or a case with no test, is a finding. Add a row to `testPlanPath` for every missing case before the fix wave writes its test.
    - **One fix wave** for its Critical and Important findings:
      1. Create a fix worktree from the integration tip, as in 5a, named `--branch-fix`.
      2. Run one coder on all the findings, then a `fix`-mode review.
      3. Merge it as in 5f.
    - Whatever is still open goes under Known gaps.
    - **A confirmed critical or high security finding that is still open blocks the PR.** Stop, report it to the user, and leave the integration worktree in place.
-2. **Local gate.** In the integration worktree, run CLAUDE.md's full local gate (for example `make verify`, `npm run gate`), through its heavy-job wrapper if it names one.
+2. **Local gate.** In the integration worktree, run CLAUDE.md's full local gate (for example `make verify`, `npm run gate`), through its heavy-job wrapper if it names one. Then run every regression and non-functional case not yet run on this tip.
    - If CLAUDE.md names none, run the full test suite plus lint and typecheck for the stack.
    - **Red:** one fix wave on the failures (a coder in a fix worktree, then a review and a merge), then re-run the gate. Still red: stop, report the failing output, and don't push.
-3. **Catch up.** `git fetch origin`. If `origin/<default>` moved, rebase `feat/{displayId}` onto it in the integration worktree, re-run the tests for the files the rebase touched, and resolve conflicts as in 5f.
+3. **End-to-end journeys.** Run every journey case, and every case owned by `branch`, against the running app.
+   1. Start the app or stack the way CLAUDE.md documents (its dev stack, a simulator or emulator build, a local server), through its heavy-job wrapper and with its rules for long-running processes.
+   2. Run each case's How: its end-to-end suite, or drive the browser or simulator through the steps when the case says so. Record each result in `testPlanPath`, with a screenshot or log path as evidence where the tool gives one.
+   3. Stop everything you started.
+   - **A journey fails:** one fix wave, as for the gate, then re-run the failing journeys. Still failing: list them under Known gaps.
+   - **The app can't run here** (CLAUDE.md documents no way to run it, or it won't start): mark the journeys `not run: {reason}`, list them under Known gaps and continue. Never mark a journey `pass` without driving it.
+4. **Catch up.** `git fetch origin`. If `origin/<default>` moved, rebase `feat/{displayId}` onto it in the integration worktree, re-run the tests for the files the rebase touched, and resolve conflicts as in 5f.
 
 ---
 
@@ -248,9 +262,11 @@ Re-query the ready queue after each merge, and start newly unblocked tasks as sl
 3. **Body:** follow `.github/pull_request_template.md` and CLAUDE.md's PR rules (length, diagrams) when present. In any case include:
    - **What**: one bullet per task (its desired behaviour).
    - **Testing**:
-     - the number of automated criteria met;
+     - a link to `test-plan.md` on the PRD, and a count of its cases by section (new behaviour, regression, journeys, non-functional): passed, failed, not run;
+     - the layers covered (for example backend API, database, mobile UI, end to end);
      - the local gate command and its result;
-     - manual checks as `- [ ] {criterion} → {steps}`.
+     - every failed or not-run case, with its reason;
+     - manual cases as `- [ ] TP-{n} {case} → {steps}`.
    - **Door and blast radius**: is this a one-way door (hard to undo: a migration, a public API, data deletion) or a two-way door? What could it break, and for whom?
    - **Rulings**: every decision taken without asking, as `{decision} — {why} — {cost if wrong}`.
    - **Deferred**: the Minor findings, one line each.
@@ -284,6 +300,7 @@ Re-query the ready queue after each merge, and start newly unblocked tasks as sl
    - **What slowed us**: navigation dead ends, missing context in briefs, flaky commands.
    - **Mistakes that repeated**: for each one, propose a deterministic check (a lint rule, a test or a hook) rather than a prose rule.
    - **Brief or PRD gaps**: what breakdown or the PRD should have said.
+   - **Bugs no case caught**: each bug a reviewer, the gate or a journey found that no planned case anticipated, and the case that would have caught it, so the next test plan includes it.
 
    These are proposals only; change no configuration.
 4. **Step run:**
@@ -294,11 +311,11 @@ Re-query the ready queue after each merge, and start newly unblocked tasks as sl
      reportedBy: <your conductor user/email>, fromStatus: "IN_PROGRESS", toStatus: "CODE_REVIEW",
      inputBrief: "<one line: what this issue asked you to implement>",
      produced: [{kind: "asset", ref: <pr_url>, label: "PR", assetType: "github_pr"},
-                {kind: "document", ref: "retro.md"}]
+                {kind: "document", ref: "retro.md"}, {kind: "document", ref: "test-plan.md"}]
    })
    ```
 
-5. **Health:** `draft_health_update({issueId, health: "ON_TRACK" | "AT_RISK", note: "<what is done, what is not, and why>"})`. Use `ON_TRACK` only when every task reached DONE and nothing is under Known gaps.
+5. **Health:** `draft_health_update({issueId, health: "ON_TRACK" | "AT_RISK", note: "<what is done, what is not, and why>"})`. Use `ON_TRACK` only when every task reached DONE, every automated case passed, and nothing is under Known gaps.
 6. **CODE_REVIEW:** `get_available_transitions({issueId})`, then `transition_work_item({issueId, toStatus: "CODE_REVIEW"})`. **Stop there.** `CODE_REVIEW → DONE` is a server-enforced Review gate: a person approves the PR, and the merge completes it.
 
 ---
@@ -329,6 +346,7 @@ PR: {pr_url}
 
 Tasks: {N} done, {M} open (see Known gaps)
 Review: {open findings: 0 critical, 0 important, K minor deferred}
+Test plan: {P} passed, {F} failed, {R} not run of {N} cases (test-plan.md)
 Local gate: {command} → {pass}
 CI: {green | not run on push | still running}
 ```
