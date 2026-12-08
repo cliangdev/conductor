@@ -138,8 +138,10 @@ export default function PrivacyPage() {
       <p>
         For posts Conductor itself published, we read back the permalink and publish status, and on
         a schedule the performance counts: on Facebook, likes, comments and shares; on Instagram,
-        likes, comments, views, reach, saves, shares and total interactions. We do not read comment
-        text, your other posts, followers, audience demographics or messages.
+        likes, comments, views, reach, saves, shares and total interactions. We also read aggregated
+        audience breakdowns (age band, gender and country) for the connected account and for the
+        videos we published, never information about individual viewers or followers. We do not
+        read comment text, your other posts or messages.
       </p>
       <p>
         These readings are shown only to members of the workspace, on its Insights page and in a

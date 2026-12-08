@@ -823,6 +823,90 @@ class YouTubeConnectorTest {
     }
 
     @Test
+    void getVideoStatistics_putsAudienceOnTheRow() {
+        when(dataClient.listVideoStatistics(ACCESS_TOKEN, List.of("vid-1")))
+                .thenReturn(List.of(new YouTubeDataClient.VideoStatistics("vid-1", 500L, 40L, 3L, false)));
+        when(dataClient.listVideoAudience(ACCESS_TOKEN, "vid-1")).thenReturn(new YouTubeDataClient.VideoAudience(
+                List.of(new YouTubeDataClient.AgeGender("age18-24", "female", 12.5)),
+                List.of(new YouTubeDataClient.CountryViews("US", 300L))));
+
+        ActionResult result = connector.invoke("get_video_statistics", Map.of("post_ids", List.of("vid-1")), ctx());
+
+        @SuppressWarnings("unchecked")
+        List<Map<String, Object>> rows = (List<Map<String, Object>>) result.output().get("metrics");
+        assertThat(rows).singleElement().satisfies(row -> assertThat(row.get("audience")).isEqualTo(Map.of(
+                "ageGender", List.of(Map.of("ageGroup", "age18-24", "gender", "female", "pct", 12.5)),
+                "countries", List.of(Map.of("country", "US", "views", 300L)))));
+    }
+
+    @Test
+    void getVideoStatistics_audienceFailureForOneVideoKeepsItsCountsAndTheBatch() {
+        when(dataClient.listVideoStatistics(ACCESS_TOKEN, List.of("vid-1", "vid-2")))
+                .thenReturn(List.of(new YouTubeDataClient.VideoStatistics("vid-1", 500L, 40L, 3L, false),
+                        new YouTubeDataClient.VideoStatistics("vid-2", 70L, 4L, 0L, false)));
+        when(dataClient.listVideoAudience(ACCESS_TOKEN, "vid-1")).thenThrow(new IllegalStateException("boom"));
+        when(dataClient.listVideoAudience(ACCESS_TOKEN, "vid-2")).thenReturn(new YouTubeDataClient.VideoAudience(
+                List.of(), List.of(new YouTubeDataClient.CountryViews("DE", 5L))));
+
+        ActionResult result = connector.invoke("get_video_statistics",
+                Map.of("post_ids", List.of("vid-1", "vid-2")), ctx());
+
+        assertThat(result.success()).isTrue();
+        @SuppressWarnings("unchecked")
+        List<Map<String, Object>> rows = (List<Map<String, Object>>) result.output().get("metrics");
+        assertThat(rows).hasSize(2);
+        assertThat(rows.get(0).get("views")).isEqualTo(500L);
+        assertThat(rows.get(0)).doesNotContainKey("audience");
+        assertThat(rows.get(1)).containsKey("audience");
+    }
+
+    @Test
+    void getVideoStatistics_audienceForbiddenAloneDoesNotAddTheReconnectHintAndStopsAudienceReads() {
+        when(dataClient.listVideoStatistics(ACCESS_TOKEN, List.of("vid-1")))
+                .thenReturn(List.of(new YouTubeDataClient.VideoStatistics("vid-1", 500L, 40L, 3L, false)));
+        when(dataClient.listVideoAudience(ACCESS_TOKEN, "vid-1")).thenThrow(
+                org.springframework.web.client.HttpClientErrorException.create(
+                        org.springframework.http.HttpStatus.FORBIDDEN, "no", new org.springframework.http.HttpHeaders(),
+                        new byte[0], null));
+
+        ActionResult result = connector.invoke("get_video_statistics", Map.of("post_ids", List.of("vid-1")), ctx());
+
+        assertThat(result.success()).isTrue();
+        assertThat(result.message()).isNull();
+        @SuppressWarnings("unchecked")
+        List<Map<String, Object>> rows = (List<Map<String, Object>>) result.output().get("metrics");
+        assertThat(rows.get(0).get("views")).isEqualTo(500L);
+    }
+
+    @Test
+    void getVideoStatistics_audience403StopsAudienceCallsForTheRestOfTheBatch() {
+        when(dataClient.listVideoStatistics(ACCESS_TOKEN, List.of("vid-1", "vid-2")))
+                .thenReturn(List.of(new YouTubeDataClient.VideoStatistics("vid-1", 500L, 40L, 3L, false),
+                        new YouTubeDataClient.VideoStatistics("vid-2", 70L, 4L, 0L, false)));
+        when(dataClient.listVideoAudience(ACCESS_TOKEN, "vid-1")).thenThrow(
+                org.springframework.web.client.HttpClientErrorException.create(
+                        org.springframework.http.HttpStatus.FORBIDDEN, "no", new org.springframework.http.HttpHeaders(),
+                        new byte[0], null));
+
+        connector.invoke("get_video_statistics", Map.of("post_ids", List.of("vid-1", "vid-2")), ctx());
+
+        org.mockito.Mockito.verify(dataClient, org.mockito.Mockito.never()).listVideoAudience(ACCESS_TOKEN, "vid-2");
+    }
+
+    @Test
+    void getVideoStatistics_analyticsForbiddenSkipsAudienceAndKeepsTheReconnectHint() {
+        when(dataClient.listVideoStatistics(ACCESS_TOKEN, List.of("vid-1")))
+                .thenReturn(List.of(new YouTubeDataClient.VideoStatistics("vid-1", 500L, 40L, 3L, false)));
+        when(dataClient.listVideoAnalytics(eq(ACCESS_TOKEN), eq(List.of("vid-1")), isNull()))
+                .thenReturn(List.of(new YouTubeDataClient.VideoAnalytics("vid-1", null, null, null, true)));
+
+        ActionResult result = connector.invoke("get_video_statistics", Map.of("post_ids", List.of("vid-1")), ctx());
+
+        assertThat(result.message()).contains("Reconnect YouTube");
+        org.mockito.Mockito.verify(dataClient, org.mockito.Mockito.never()).listVideoAudience(eq(ACCESS_TOKEN), org.mockito.ArgumentMatchers.anyString());
+    }
+
+    @Test
     void getVideoStatistics_unavailableVideo_neverAppliesAnalyticsToIt() {
         when(dataClient.listVideoStatistics(ACCESS_TOKEN, List.of("gone")))
                 .thenReturn(List.of(new YouTubeDataClient.VideoStatistics("gone", null, null, null, true)));

@@ -10,6 +10,9 @@ import com.conductor.generated.v2.model.InsightsCoverage;
 import com.conductor.generated.v2.model.InsightsGroup;
 import com.conductor.generated.v2.model.InsightsTagGroup;
 import com.conductor.generated.v2.model.PlaybookEffect;
+import com.conductor.generated.v2.model.PostAudience;
+import com.conductor.generated.v2.model.PostAudienceAgeGender;
+import com.conductor.generated.v2.model.PostAudienceCountry;
 import com.conductor.generated.v2.model.PlaybookEffectSide;
 import com.conductor.marketing.insights.PostBaselineService;
 import com.conductor.generated.v2.model.InsightsMover;
@@ -63,10 +66,28 @@ public class PublishMetricsController implements PublishMetricsApi {
                 .map(t -> new PublishMetricsTarget(t.targetId(), t.platform(), toSnapshot(t.latest()),
                         t.series().stream().map(PublishMetricsController::toSnapshot).toList())
                         .accountLabel(t.accountLabel())
-                        .permalink(t.permalink()))
+                        .permalink(t.permalink())
+                        .audience(toAudience(t.audience(), t.audienceObservedAt())))
                 .toList();
         return ResponseEntity.ok(new PublishMetricsResponse(metrics.workItemId(), targets)
                 .totals(metrics.totals() == null ? null : toSnapshot(metrics.totals())));
+    }
+
+    private static PostAudience toAudience(com.fasterxml.jackson.databind.JsonNode node, OffsetDateTime observedAt) {
+        if (node == null || node.isNull() || observedAt == null) {
+            return null;
+        }
+        List<PostAudienceAgeGender> ageGender = new java.util.ArrayList<>();
+        for (com.fasterxml.jackson.databind.JsonNode cell : node.path("ageGender")) {
+            ageGender.add(new PostAudienceAgeGender().ageGroup(cell.path("ageGroup").asText(null))
+                    .gender(cell.path("gender").asText(null)).pct(cell.path("pct").isNumber() ? cell.path("pct").asDouble() : null));
+        }
+        List<PostAudienceCountry> countries = new java.util.ArrayList<>();
+        for (com.fasterxml.jackson.databind.JsonNode c : node.path("countries")) {
+            countries.add(new PostAudienceCountry().country(c.path("country").asText(null))
+                    .views(c.path("views").isNumber() ? c.path("views").asLong() : null));
+        }
+        return new PostAudience(observedAt, ageGender, countries);
     }
 
     @Override

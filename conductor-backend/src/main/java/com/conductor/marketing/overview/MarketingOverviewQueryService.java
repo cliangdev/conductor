@@ -2067,8 +2067,9 @@ public class MarketingOverviewQueryService {
         for (Dimension dimension : channel.dimensions()) {
             DimensionTable table = dimensionTable(channel, dimension, rows, connectionIds, build.window,
                     options.apply(dimension));
-            // the in-app tables are optional breakdowns: a feed with no sources or campaigns shows none
-            if (channel.channel() != MetricChannel.PRODUCT || !table.rows().isEmpty()) {
+            // the in-app tables and the audience tables are optional breakdowns: no rows, no table
+            if ((channel.channel() != MetricChannel.PRODUCT && !dimension.key().startsWith("audience_"))
+                    || !table.rows().isEmpty()) {
                 tables.add(table);
             }
         }
@@ -2091,7 +2092,7 @@ public class MarketingOverviewQueryService {
                 continue;
             }
             Map<String, Double> perKey = column.agg() == Aggregation.LEVEL
-                    ? latestPerSeries(rows, column.source())
+                    ? latestPerSeries(latestSnapshotOnly(rows, column.source()), column.source())
                     : sumPerKey(rows, column.source(), w.from(), w.to());
             perKey.forEach((key, value) -> byKey.computeIfAbsent(key, k -> new HashMap<>()).put(column.key(), value));
         }
@@ -2148,7 +2149,12 @@ public class MarketingOverviewQueryService {
                 label = MetricCatalog.storeSourceLabel(key);
             }
         } else if (channel == MetricChannel.SOCIAL) {
-            label = platformRegistry.labelOf(dimensionKey);
+            if (dimensionKey.startsWith(MetricCatalog.AUDIENCE_PREFIX) && dimension.keyPrefix() != null) {
+                key = dimensionKey.substring(dimension.keyPrefix().length());
+                label = audienceLabel(dimension.keyPrefix(), key);
+            } else {
+                label = platformRegistry.labelOf(dimensionKey);
+            }
         } else if (channel == MetricChannel.PRODUCT && dimension.keyPrefix() != null) {
             // source:{name}, campaign:{id}:{name} or keyword:{id}:{text}; the last two show the name, keyed by id
             String rest = dimensionKey.substring(dimension.keyPrefix().length());
@@ -2165,6 +2171,23 @@ public class MarketingOverviewQueryService {
         return new DimensionRowView(key, label, ordered, state == null || state.isEmpty() ? null : state);
     }
 
+    /** Display label of an Instagram audience bucket: age as written, gender spelled out, country by name. */
+    static String audienceLabel(String keyPrefix, String bucket) {
+        if (keyPrefix.endsWith("|gender:")) {
+            return switch (bucket) {
+                case "F" -> "Female";
+                case "M" -> "Male";
+                case "U" -> "Unknown";
+                default -> bucket;
+            };
+        }
+        if (keyPrefix.endsWith("|country:")) {
+            String name = new java.util.Locale("", bucket).getDisplayCountry(java.util.Locale.ENGLISH);
+            return name == null || name.isBlank() ? bucket : name;
+        }
+        return bucket;
+    }
+
     private static Map<String, Double> sumPerKey(List<ChannelMetricDaily> rows, String metric, LocalDate from,
                                                  LocalDate to) {
         Map<String, Double> sums = new LinkedHashMap<>();
@@ -2174,6 +2197,29 @@ public class MarketingOverviewQueryService {
             }
         }
         return sums;
+    }
+
+    /**
+     * Audience demographic rows are whole snapshots: a bucket the platform stopped reporting must not linger, so
+     * only the latest day each (connection, metric) has is kept. Other rows pass through untouched.
+     */
+    static List<ChannelMetricDaily> latestSnapshotOnly(List<ChannelMetricDaily> rows, String metric) {
+        if (!isAudienceMetric(metric)) {
+            return rows;
+        }
+        Map<String, java.time.LocalDate> maxDay = new HashMap<>();
+        for (ChannelMetricDaily row : rows) {
+            if (row.getMetric().equals(metric)) {
+                maxDay.merge(row.getConnectionId(), row.getDay(), (a, b) -> b.isAfter(a) ? b : a);
+            }
+        }
+        return rows.stream()
+                .filter(r -> !r.getMetric().equals(metric) || r.getDay().equals(maxDay.get(r.getConnectionId())))
+                .toList();
+    }
+
+    private static boolean isAudienceMetric(String metric) {
+        return "audience_followers".equals(metric) || "audience_engaged".equals(metric);
     }
 
     /** Latest value per (connection, key) in the window, summed across connections. */
