@@ -19,10 +19,12 @@ For a feature with UI, add an HTML mockup unless the user declined one in Phase 
    - Use progressive disclosure: only what the user needs at each step.
    - Keep contrast adequate, label every control, and keep the flows keyboard-navigable.
    - Annotate any non-obvious layout choice with a one-line rationale.
-4. Link it from the PRD's Supporting Documents:
+4. Link it from the PRD's Supporting Documents. Replace the placeholder paragraph ("Links are added here…") with a list, or add an item to the list if one is already there:
 
    ```html
-   <li><a href="./mockup.html">Mockup</a> (mockup.html)</li>
+   <ul>
+     <li><a href="./mockup.html">Mockup</a> (mockup.html)</li>
+   </ul>
    ```
 
    Conductor's HTML viewer does not yet turn `./` links into document tabs, so keep the filename visible.
