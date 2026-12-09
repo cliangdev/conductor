@@ -173,7 +173,7 @@
     "slashCommands": [
       {
         "name": "conductor:prd",
-        "description": "Create a PRD for the current project through guided discovery, research, and writing. Writes HTML by default; `import` turns an existing HTML page or claude.ai artifact into a PRD."
+        "description": "Write a PRD for a Conductor project: research the codebase, interview you with multiple-choice questions until every decision is made, then write, check and submit the PRD. Hands off to the conductor-prd skill. `import` turns an existing HTML page or claude.ai artifact into a PRD."
       },
       {
         "name": "conductor:breakdown",
@@ -243,6 +243,10 @@
       }
     ],
     "skills": [
+      {
+        "name": "conductor-prd",
+        "description": "The PRD flow behind /conductor:prd: research, a multiple-choice interview until every decision is made, an HTML PRD copied from a shipped skeleton and uploaded by the sync process, a fresh-reader check, and submission for review."
+      },
       {
         "name": "conductor-marketing-create",
         "description": "Makes the artwork for a social post. Direct mode: from a headline, photo, clip or finished images, sets up the Brand Kit if unconfigured, previews a draft locally and shows it for approval before anything is saved, then commits it. Team mode: from a goal, a team of agents brainstorms, judges, scripts and directs a post, runs pre-publish checks and renders a draft with a publish pack. Never creates a Post."
