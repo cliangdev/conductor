@@ -1,6 +1,6 @@
 import Link from 'next/link';
 import { MoreHorizontal } from 'lucide-react';
-import { Button } from '@/components/ui/button';
+import { Button, buttonVariants } from '@/components/ui/button';
 import {
   DropdownMenu,
   DropdownMenuContent,
@@ -47,9 +47,13 @@ function OverflowActions({ actions }: { actions: PageHeaderAction[] }) {
       </DropdownMenu>
       {actions.map((a) =>
         a.href ? (
-          <Button key={a.label} variant="outline" asChild className="hidden md:inline-flex">
-            <Link href={a.href}>{a.label}</Link>
-          </Button>
+          <Link
+            key={a.label}
+            href={a.href}
+            className={cn(buttonVariants({ variant: 'outline' }), 'hidden md:inline-flex')}
+          >
+            {a.label}
+          </Link>
         ) : (
           <Button
             key={a.label}
