@@ -1,5 +1,6 @@
 package com.conductor.integration.connector.tiktok;
 
+import com.conductor.integration.ConnectionEnvironment;
 import com.conductor.integration.ActionConnector;
 import com.conductor.integration.ActionResult;
 import com.conductor.integration.ChannelMetricPoint;
@@ -416,11 +417,11 @@ public class TikTokConnector implements OAuth2Connector, ActionConnector, Channe
         if (config == null || !(config.get(CONFIG_CREATOR_USERNAME) instanceof String value) || value.isBlank()) {
             return Optional.empty();
         }
-        Object environment = config.get(APP_ENVIRONMENT_KEY);
-        if (environment == null || ENVIRONMENT_PRODUCTION.equals(environment)) {
-            return Optional.of(value);
-        }
-        return ENVIRONMENT_SANDBOX.equals(environment) ? Optional.of(ENVIRONMENT_SANDBOX + ":" + value) : Optional.empty();
+        return switch (ConnectionEnvironment.of(config)) {
+            case PRODUCTION -> Optional.of(value);
+            case SANDBOX -> Optional.of(ENVIRONMENT_SANDBOX + ":" + value);
+            case UNKNOWN -> Optional.empty();
+        };
     }
 
     // ---- ChannelMetricsSource: account-level social stats -------------------------------------------
@@ -491,9 +492,11 @@ public class TikTokConnector implements OAuth2Connector, ActionConnector, Channe
 
     /** A connection with no recorded environment predates the Sandbox switch and is production; anything unrecognised throws. */
     private static String environmentOf(ConnectionContext ctx) {
-        Object env = ctx == null || ctx.config() == null ? null : ctx.config().get(APP_ENVIRONMENT_KEY);
-        String value = env == null ? "" : String.valueOf(env);
-        return value.isBlank() ? ENVIRONMENT_PRODUCTION : value;
+        ConnectionEnvironment env = ConnectionEnvironment.of(ctx == null ? null : ctx.config());
+        if (env == ConnectionEnvironment.UNKNOWN) {
+            return String.valueOf(ctx.config().get(APP_ENVIRONMENT_KEY));
+        }
+        return env.wire();
     }
 
     private static boolean isScopeError(String code) {

@@ -10,6 +10,7 @@ import com.conductor.entity.User;
 import com.conductor.entity.WorkItem;
 import com.conductor.exception.BusinessException;
 import com.conductor.exception.ConflictException;
+import com.conductor.integration.ConnectionEnvironment;
 import com.conductor.integration.OAuth2Connector;
 import com.conductor.repository.AssetRepository;
 import com.conductor.repository.ConnectionRepository;
@@ -1205,10 +1206,9 @@ public class PublishTargetService {
                 (Integer) creatorFlags[3], appEnvironment);
     }
 
-    /** Which platform app authorized a TikTok connection; no stored value is a production one. */
+    /** Which platform app authorized a TikTok connection; no stored value is a production one, an unrecognised one is null. */
     private static String tiktokAppEnvironment(Map<String, Object> config) {
-        return OAuth2Connector.ENVIRONMENT_SANDBOX.equals(config.get(OAuth2Connector.APP_ENVIRONMENT_KEY))
-                ? OAuth2Connector.ENVIRONMENT_SANDBOX : OAuth2Connector.ENVIRONMENT_PRODUCTION;
+        return ConnectionEnvironment.of(config).wire();
     }
 
     /** The formats this platform publishes, on the wire (feed, reel, story) in enum order. */

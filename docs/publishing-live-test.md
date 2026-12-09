@@ -64,6 +64,22 @@ Keep the workspace to the people doing the test. Every automated destination pub
    `docs/publishing.md`), and enter the origin under Settings → General → Publishing. Without it every
    photo post fails with a message naming this; video posts upload their bytes and are unaffected.
 
+#### TikTok Sandbox app
+
+A second TikTok developer app in Sandbox mode lets a workspace try TikTok publishing and account stats
+before the production app is approved. Its figures are test data, so they never count in benchmarks.
+
+- **Credentials.** The deployment reads the Sandbox app's pair from `TIKTOK_SANDBOX_CLIENT_KEY` and
+  `TIKTOK_SANDBOX_CLIENT_SECRET`. Binding them in `backend-cd.yml` happens later, once the secrets exist.
+  The connector catalog reports `sandboxAvailable` as true only when both are set.
+- **Connecting.** Only a workspace ADMIN can start a Sandbox authorization; a CREATOR gets 403. The
+  environment is recorded by the OAuth callback and cannot be changed through the connection's config.
+  A Sandbox connection is badged "Sandbox" everywhere it appears and is refreshed with the Sandbox pair.
+- **Scopes.** Scopes TikTok has not yet approved for the production app (for example `user.info.stats`)
+  are requested in Sandbox only. Once TikTok approves them, set `TIKTOK_PRODUCTION_APPROVED_SCOPES` to
+  the comma-separated list; they are then requested for Production connections too, and a connection made
+  before that must be reconnected to grant them.
+
 ### YouTube
 
 1. A Google Cloud project dedicated to this app (not the one behind `GOOGLE_OAUTH_*`), with the

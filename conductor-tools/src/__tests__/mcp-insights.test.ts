@@ -414,6 +414,24 @@ describe('get_marketing_insights include channels', () => {
     expect(d.dimensions[0].columns).toEqual(['visits'])
   })
 
+  it('keeps the Sandbox flag on a By platform row so two TikTok rows stay distinguishable', async () => {
+    const d = detail()
+    d.dimensions = [
+      {
+        key: 'platform', label: 'By platform', columns: [{ key: 'followers', label: 'Followers', unit: 'COUNT' }],
+        rows: [
+          { key: 'tiktok', label: 'TikTok', values: [10] },
+          { key: 'tiktok:sandbox', label: 'TikTok', values: [3], sandbox: true },
+        ],
+      },
+    ] as any
+    mocked(apiGet).mockImplementation(async (path: string) => (path.includes('/channels/') ? d : overview()))
+    const result = await getMarketingInsights(config, { include: ['channels'], channel: 'WEB', window: '28d' })
+    const rows = (result['marketing'] as Record<string, any>).channelDetail.dimensions[0].rows
+    expect(rows[0]).toEqual({ label: 'TikTok', values: [10] })
+    expect(rows[1]).toEqual({ label: 'TikTok', values: [3], sandbox: true })
+  })
+
   it('90d with a channel reads only the detail endpoint', async () => {
     mocked(apiGet).mockResolvedValue(detail())
     const result = await getMarketingInsights(config, { include: ['channels'], channel: 'WEB', window: '90d' })

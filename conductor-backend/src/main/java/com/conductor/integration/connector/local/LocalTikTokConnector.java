@@ -1,5 +1,6 @@
 package com.conductor.integration.connector.local;
 
+import com.conductor.integration.ConnectionEnvironment;
 import com.conductor.integration.ActionConnector;
 import com.conductor.integration.ActionResult;
 import com.conductor.integration.ChannelMetricPoint;
@@ -247,11 +248,11 @@ public class LocalTikTokConnector implements OAuth2Connector, ActionConnector, C
         if (config == null || !(config.get(CONFIG_CREATOR_USERNAME) instanceof String value) || value.isBlank()) {
             return Optional.empty();
         }
-        Object environment = config.get(APP_ENVIRONMENT_KEY);
-        if (environment == null || ENVIRONMENT_PRODUCTION.equals(environment)) {
-            return Optional.of(value);
-        }
-        return ENVIRONMENT_SANDBOX.equals(environment) ? Optional.of(ENVIRONMENT_SANDBOX + ":" + value) : Optional.empty();
+        return switch (ConnectionEnvironment.of(config)) {
+            case PRODUCTION -> Optional.of(value);
+            case SANDBOX -> Optional.of(ENVIRONMENT_SANDBOX + ":" + value);
+            case UNKNOWN -> Optional.empty();
+        };
     }
 
     // -- ChannelMetricsSource: deterministic account stats for the local stack ----------------------
