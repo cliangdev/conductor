@@ -1,5 +1,7 @@
-import { describe, it, expect } from 'vitest';
+import { describe, it, expect, vi } from 'vitest';
 import { render, screen } from '@testing-library/react';
+import userEvent from '@testing-library/user-event';
+import { PageTitleProvider, usePageTitle } from '@/contexts/PageTitleContext';
 import { PageHeader, Breadcrumb } from './PageHeader';
 
 describe('Breadcrumb', () => {
@@ -45,5 +47,51 @@ describe('PageHeader', () => {
     expect(screen.getByText('All runs')).toBeInTheDocument();
     expect(screen.getByRole('button', { name: 'Run Now' })).toBeInTheDocument();
     expect(screen.getByRole('link', { name: 'Workflows' })).toHaveAttribute('href', '/workflows');
+  });
+});
+
+describe('PageHeader responsive actions', () => {
+  const overflow = [
+    { label: 'Export', onSelect: vi.fn() },
+    { label: 'Archive', onSelect: vi.fn() },
+  ];
+
+  it('keeps the primary action visible and puts the rest in an overflow menu below md', async () => {
+    const user = userEvent.setup();
+    render(
+      <PageHeader title="Runs" primaryAction={<button>New run</button>} overflowActions={overflow} />
+    );
+    expect(screen.getByRole('button', { name: 'New run' })).toBeInTheDocument();
+    const trigger = screen.getByRole('button', { name: 'More actions' });
+    expect(trigger.className).toContain('md:hidden');
+    await user.click(trigger);
+    const item = await screen.findByRole('menuitem', { name: 'Archive' });
+    await user.click(item);
+    expect(overflow[1].onSelect).toHaveBeenCalled();
+  });
+
+  it('renders overflow actions inline from md up', () => {
+    render(<PageHeader title="Runs" primaryAction={<button>New run</button>} overflowActions={overflow} />);
+    const inline = screen.getByRole('button', { name: 'Export' });
+    expect(inline.className).toContain('hidden');
+    expect(inline.className).toContain('md:inline-flex');
+  });
+
+  it('wraps plain actions so callers that do not opt in never overflow', () => {
+    render(<PageHeader title="Runs" actions={<button>Run</button>} />);
+    expect(screen.getByRole('button', { name: 'Run' }).parentElement?.className).toContain('flex-wrap');
+  });
+
+  it('publishes a string title for the navbar', () => {
+    function Probe() {
+      return <span data-testid="t">{usePageTitle()}</span>;
+    }
+    render(
+      <PageTitleProvider>
+        <PageHeader title="Runs" />
+        <Probe />
+      </PageTitleProvider>
+    );
+    expect(screen.getByTestId('t')).toHaveTextContent('Runs');
   });
 });

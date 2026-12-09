@@ -1,5 +1,70 @@
 import Link from 'next/link';
+import { MoreHorizontal } from 'lucide-react';
+import { Button } from '@/components/ui/button';
+import {
+  DropdownMenu,
+  DropdownMenuContent,
+  DropdownMenuItem,
+  DropdownMenuTrigger,
+} from '@/components/ui/dropdown-menu';
+import { useSetPageTitle } from '@/contexts/PageTitleContext';
 import { cn } from '@/lib/utils';
+
+export interface PageHeaderAction {
+  label: string;
+  onSelect?: () => void;
+  href?: string;
+  disabled?: boolean;
+}
+
+function PublishPageTitle({ title }: { title: string }) {
+  useSetPageTitle(title);
+  return null;
+}
+
+function OverflowActions({ actions }: { actions: PageHeaderAction[] }) {
+  return (
+    <>
+      <DropdownMenu>
+        <DropdownMenuTrigger asChild>
+          <Button variant="outline" size="icon" aria-label="More actions" className="md:hidden">
+            <MoreHorizontal className="h-4 w-4" />
+          </Button>
+        </DropdownMenuTrigger>
+        <DropdownMenuContent align="end">
+          {actions.map((a) =>
+            a.href ? (
+              <DropdownMenuItem key={a.label} asChild disabled={a.disabled}>
+                <Link href={a.href}>{a.label}</Link>
+              </DropdownMenuItem>
+            ) : (
+              <DropdownMenuItem key={a.label} disabled={a.disabled} onSelect={() => a.onSelect?.()}>
+                {a.label}
+              </DropdownMenuItem>
+            ),
+          )}
+        </DropdownMenuContent>
+      </DropdownMenu>
+      {actions.map((a) =>
+        a.href ? (
+          <Button key={a.label} variant="outline" asChild className="hidden md:inline-flex">
+            <Link href={a.href}>{a.label}</Link>
+          </Button>
+        ) : (
+          <Button
+            key={a.label}
+            variant="outline"
+            disabled={a.disabled}
+            onClick={a.onSelect}
+            className="hidden md:inline-flex"
+          >
+            {a.label}
+          </Button>
+        ),
+      )}
+    </>
+  );
+}
 
 export interface Crumb {
   label: string;
@@ -60,6 +125,8 @@ export function PageHeader({
   status,
   description,
   actions,
+  primaryAction,
+  overflowActions,
   className,
 }: {
   breadcrumbs?: Crumb[];
@@ -67,12 +134,17 @@ export function PageHeader({
   status?: React.ReactNode;
   description?: React.ReactNode;
   actions?: React.ReactNode;
+  /** Opt-in: stays visible at every width. */
+  primaryAction?: React.ReactNode;
+  /** Opt-in: secondary actions; a "More actions" menu below md, inline buttons from md up. */
+  overflowActions?: PageHeaderAction[];
   className?: string;
 }) {
   return (
     <div className={cn('mb-6', className)}>
+      {typeof title === 'string' && <PublishPageTitle title={title} />}
       {breadcrumbs && breadcrumbs.length > 0 && <Breadcrumb items={breadcrumbs} className="mb-2" />}
-      <div className="flex flex-wrap items-start justify-between gap-3">
+      <div className="flex flex-col gap-3 md:flex-row md:flex-wrap md:items-start md:justify-between">
         <div className="min-w-0">
           <div className="flex items-center gap-3 flex-wrap">
             <h1 className="text-xl sm:text-2xl font-semibold text-foreground">{title}</h1>
@@ -80,7 +152,13 @@ export function PageHeader({
           </div>
           {description && <p className="text-sm text-muted-foreground mt-1">{description}</p>}
         </div>
-        {actions && <div className="flex max-w-full items-center gap-2 shrink-0">{actions}</div>}
+        {actions && <div className="flex max-w-full flex-wrap items-center gap-2 md:shrink-0">{actions}</div>}
+        {(primaryAction || (overflowActions && overflowActions.length > 0)) && (
+          <div className="flex max-w-full items-center gap-2 md:shrink-0">
+            {primaryAction}
+            {overflowActions && overflowActions.length > 0 && <OverflowActions actions={overflowActions} />}
+          </div>
+        )}
       </div>
     </div>
   );
