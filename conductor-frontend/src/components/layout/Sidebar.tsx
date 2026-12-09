@@ -557,6 +557,8 @@ function MobileDrawer({ onClose }: { onClose: () => void }) {
   }, [pathname])
 
   function onKeyDown(e: React.KeyboardEvent) {
+    // Events bubbling through React portals (dialogs, dropdown menus) are not the drawer's.
+    if (e.defaultPrevented || !panelRef.current?.contains(e.target as Node)) return
     if (e.key === 'Escape') {
       e.stopPropagation()
       onClose()

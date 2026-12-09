@@ -176,6 +176,15 @@ describe('CreativeEditor below md (AC-P0-5.3)', () => {
     expect(screen.queryByRole('button', { name: 'Save as variant' })).not.toBeInTheDocument()
   })
 
+  it('opens the full-size viewer on a plain tap of a placement', async () => {
+    mockGetsFor(creative())
+    render(<CreativeEditor projectId="proj-1" creativeId="cr-1" token="tok" />)
+    await screen.findByTestId('placement-board-4x5')
+    fireEvent.click(screen.getByRole('button', { name: /View 4:5 Instagram feed full size/ }))
+    const dialog = await screen.findByRole('dialog')
+    expect(within(dialog).getByText('4:5 Instagram feed')).toBeInTheDocument()
+  })
+
   it('still renders the editor on desktop', async () => {
     isDesktop.mockReturnValue(true)
     mockGetsFor(creative())

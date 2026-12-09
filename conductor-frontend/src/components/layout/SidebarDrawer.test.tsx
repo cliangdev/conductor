@@ -103,6 +103,26 @@ describe('Sidebar mobile drawer', () => {
     expect(btn).toHaveFocus()
   })
 
+  it('ignores keys from outside the panel (portaled dialogs and menus) and already-handled keys', () => {
+    render(<Harness />)
+    openDrawer()
+    const drawer = screen.getByRole('dialog')
+    const outside = drawer.parentElement as HTMLElement
+    const items = drawer.querySelectorAll<HTMLElement>('a[href], button:not([disabled])')
+    const last = items[items.length - 1]
+    last.focus()
+    fireEvent.keyDown(outside, { key: 'Tab' })
+    expect(last).toHaveFocus()
+    fireEvent.keyDown(outside, { key: 'Escape' })
+    expect(screen.getByRole('dialog')).toBeInTheDocument()
+
+    const prevent = (e: Event) => e.preventDefault()
+    last.addEventListener('keydown', prevent)
+    fireEvent.keyDown(last, { key: 'Escape' })
+    last.removeEventListener('keydown', prevent)
+    expect(screen.getByRole('dialog')).toBeInTheDocument()
+  })
+
   it('traps focus inside the drawer on Tab', () => {
     render(<Harness />)
     openDrawer()
