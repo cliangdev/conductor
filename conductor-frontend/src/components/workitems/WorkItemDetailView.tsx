@@ -13,7 +13,7 @@ import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { markPageReady } from '@/lib/perf'
 import { useRouter } from 'next/navigation'
 import { useAuth } from '@/contexts/AuthContext'
-import { apiGet, apiPost, apiPut, apiDelete, apiErrorMessage } from '@/lib/api'
+import { apiGet, apiPost, apiPut, apiPatch, apiDelete, apiErrorMessage } from '@/lib/api'
 import { Alert } from '@/components/ui/alert'
 import { Button } from '@/components/ui/button'
 import { Skeleton } from '@/components/ui/skeleton'
@@ -33,13 +33,21 @@ import { PostDetailBody } from '@/components/marketing/post-detail/PostDetailBod
 import { changedSinceLastReview, getContentChanges, type PostContentChange } from '@/components/marketing/post-detail/contentChanges'
 import { PostHeaderActions } from '@/components/marketing/post-detail/PostHeaderActions'
 import { WorkItemMoreMenu } from '@/components/workitems/WorkItemMoreMenu'
-import { DropdownMenuItem } from '@/components/ui/dropdown-menu'
+import {
+  DropdownMenu,
+  DropdownMenuContent,
+  DropdownMenuItem,
+  DropdownMenuSeparator,
+  DropdownMenuTrigger,
+} from '@/components/ui/dropdown-menu'
+import { useAvailableTransitions } from '@/components/issues/useAvailableTransitions'
+import { useIsDesktop } from '@/lib/useBreakpoint'
 import { TikTokPublishGateProvider } from '@/components/marketing/TikTokConsentStep'
 import { ActivityTab } from '@/components/workitems/ActivityTab'
 import { PlanTab } from '@/components/workitems/plan/PlanTab'
 import { useWorkItemRef } from '@/components/workitems/plan/useWorkItemRef'
 import { toastError, toastSuccess } from '@/components/ui/toast'
-import { FileX2, Minimize2 } from 'lucide-react'
+import { FileX2, Minimize2, MoreHorizontal } from 'lucide-react'
 import { CommentableDocument } from '@/components/comments/CommentableDocument'
 import { useCommentDeepLink } from '@/components/comments/useCommentDeepLink'
 import { ReviewBar } from '@/components/reviews/ReviewBar'
@@ -198,6 +206,129 @@ function fullViewTabId(documentId: string): string {
   return `wi-fullview-tab-${documentId}`
 }
 
+interface PhoneHeaderMenuProps {
+  projectId: string
+  issueId: string
+  status: string
+  canEdit: boolean
+  token: string
+  workflowView: ReturnType<typeof useWorkflowViewSettled>['view']
+  blockedMoves: Record<string, string>
+  /** The reviewer's own verdict move, offered first (it is withheld from available-transitions). */
+  reviewVerdict?: { toStatus: string; label: string; submit: () => Promise<void> }
+  onStatusChanged: (status: string) => void
+  onMissingFields: (keys: string[]) => void
+  onAssign: () => void
+}
+
+/**
+ * Below md the status control, assignee and link live in the properties panel behind the Details tab.
+ * This puts the same moves in the header so a Work Item can be moved, assigned and shared without
+ * leaving the document. Mounted on phones only; desktop keeps the header it has.
+ */
+function PhoneHeaderMenu({
+  projectId,
+  issueId,
+  status,
+  canEdit,
+  token,
+  workflowView,
+  blockedMoves,
+  reviewVerdict,
+  onStatusChanged,
+  onMissingFields,
+  onAssign,
+}: PhoneHeaderMenuProps) {
+  const [busy, setBusy] = useState(false)
+  const transitions = useAvailableTransitions(projectId, issueId, status, canEdit, token)
+
+  async function move(toStatus: string, label: string) {
+    const blocked = blockedMoves[toStatus]
+    if (blocked) {
+      toastError(blocked)
+      return
+    }
+    setBusy(true)
+    try {
+      await apiPatch(`/api/v2/projects/${projectId}/work-items/${issueId}`, { status: toStatus }, token)
+      onStatusChanged(toStatus)
+      onMissingFields([])
+      toastSuccess(`${label}: now ${statusMeta(workflowView, toStatus).label}`)
+    } catch (err) {
+      const missing = (err as { missingFields?: string[] })?.missingFields
+      if (missing?.length) onMissingFields(missing)
+      toastError(apiErrorMessage(err, 'Failed to update status'))
+    } finally {
+      setBusy(false)
+    }
+  }
+
+  async function verdict() {
+    if (!reviewVerdict) return
+    setBusy(true)
+    try {
+      await reviewVerdict.submit()
+    } catch (err) {
+      toastError(apiErrorMessage(err, 'Could not record your approval'))
+    } finally {
+      setBusy(false)
+    }
+  }
+
+  async function copyLink() {
+    try {
+      await navigator.clipboard.writeText(window.location.href)
+      toastSuccess('Link copied')
+    } catch {
+      toastError('Could not copy the link')
+    }
+  }
+
+  const hasMoves = canEdit && (transitions.length > 0 || !!reviewVerdict)
+  return (
+    <DropdownMenu>
+      <DropdownMenuTrigger asChild>
+        <Button variant="outline" size="icon" aria-label="More actions" disabled={busy} className="max-md:min-h-11 max-md:min-w-11">
+          <MoreHorizontal className="h-4 w-4" aria-hidden />
+        </Button>
+      </DropdownMenuTrigger>
+      <DropdownMenuContent align="end">
+        {reviewVerdict && (
+          <DropdownMenuItem onSelect={() => void verdict()} className="max-md:min-h-11">
+            {reviewVerdict.label}
+          </DropdownMenuItem>
+        )}
+        {canEdit &&
+          transitions.map((t) => {
+            const meta = statusMeta(workflowView, t.toStatus)
+            const blocked = blockedMoves[t.toStatus]
+            return (
+              <DropdownMenuItem
+                key={t.toStatus}
+                disabled={!!blocked}
+                title={blocked}
+                onSelect={() => void move(t.toStatus, t.label || meta.label)}
+                className="max-md:min-h-11"
+              >
+                <StatusBadge status={t.toStatus} category={meta.category} label={t.label || meta.label} className="mr-2" />
+                {blocked && <span className="text-xs text-muted-foreground">{blocked}</span>}
+              </DropdownMenuItem>
+            )
+          })}
+        {hasMoves && <DropdownMenuSeparator />}
+        {canEdit && (
+          <DropdownMenuItem onSelect={onAssign} className="max-md:min-h-11">
+            Assign
+          </DropdownMenuItem>
+        )}
+        <DropdownMenuItem onSelect={() => void copyLink()} className="max-md:min-h-11">
+          Copy link
+        </DropdownMenuItem>
+      </DropdownMenuContent>
+    </DropdownMenu>
+  )
+}
+
 /**
  * Work Item detail view, keyed by the Work Item UUID. The bound Workflow slug is passed in (drives the
  * status badge, the review bar, and the breadcrumb trail).
@@ -226,6 +357,7 @@ export function WorkItemDetailView({
   // Keep the legacy internal name — all /api/v1 sub-resource fetches are UUID-keyed on this id.
   const issueId = workItemId
   const { accessToken, user } = useAuth()
+  const isDesktop = useIsDesktop()
 
   const seedItem = initialItem && initialItem.id === workItemId ? initialItem : null
   const [issue, setIssue] = useState<DetailIssue | null>(seedItem)
@@ -846,7 +978,9 @@ export function WorkItemDetailView({
     }
   }
 
-  async function handleSubmitReview(verdict: Verdict, summary: string) {
+  // `inline`: the ReviewBar calls this and shows its own inline error with a Retry, so a failure is
+  // thrown to it rather than also toasted.
+  async function handleSubmitReview(verdict: Verdict, summary: string, opts?: { inline?: boolean }) {
     if (!accessToken) return
     setReviewSubmitting(true)
     try {
@@ -889,6 +1023,7 @@ export function WorkItemDetailView({
       }
 
       if (failed.length > 0) {
+        if (opts?.inline) throw new Error('Some comments failed to post')
         toastError(
           `${failed.length} of ${toSubmit.length} comment${toSubmit.length !== 1 ? 's' : ''} failed to post — they're still pending`
         )
@@ -909,6 +1044,7 @@ export function WorkItemDetailView({
       // the old status until a reload. refreshIssueStatus re-reads the reviews too.
       await Promise.all([fetchReviewers(), refreshIssueStatus()])
     } catch (err) {
+      if (opts?.inline) throw err
       toastError(apiErrorMessage(err, 'Failed to submit review'))
     } finally {
       setReviewSubmitting(false)
@@ -1009,6 +1145,13 @@ export function WorkItemDetailView({
       claimFocus={fullViewOpen || fullViewClosed}
     />
   )
+
+  // The reviewer's approve, where the doer's moves are. Outside review mode only: in it the bar at the
+  // bottom is the place, with the pending comments and the summary.
+  const approveVerdict =
+    reviewActive && isAssignedReviewer && !reviewMode && !authorBlocked && reviewGate && reviewOutcomes?.includes('approve')
+      ? { toStatus: reviewGate.to, label: 'Approve', submit: () => handleSubmitReview('APPROVED', '') }
+      : undefined
 
   let mainContent: React.ReactNode
   // A document gets the full width of the main column rather than the 45rem reading cap: documents are
@@ -1141,7 +1284,10 @@ export function WorkItemDetailView({
     mainContent = <p className="text-sm text-muted-foreground">Select a document to view its contents.</p>
   }
 
-  const reviewBar = (
+  // The bar offers Approve / Request changes by who the reviewer is and what the gate allows; mounting
+  // it before the role, the Workflow and the assignment are known would flash the wrong set.
+  const reviewerStateKnown = !membersLoading && workflowViewSettled
+  const reviewBar = !reviewerStateKnown ? null : (
     <>
       {authorBlocked && (
         <p className="px-4 py-1 text-xs text-muted-foreground">{authorBlockedReason}</p>
@@ -1151,7 +1297,7 @@ export function WorkItemDetailView({
       commentable={documents.length > 0}
       reviewOutcomes={authorBlocked ? reviewOutcomes?.filter((o) => o !== 'approve') : reviewOutcomes}
       submitting={reviewSubmitting}
-      onSubmit={handleSubmitReview}
+      onSubmit={(verdict, summary) => handleSubmitReview(verdict, summary, { inline: true })}
       onCancel={handleCancelReview}
     />
     </>
@@ -1233,7 +1379,22 @@ export function WorkItemDetailView({
       }
     />
   ) : null
-  const hasHeaderActions = Boolean(docReviewAction) || Boolean(noDocReviewActions)
+  const phoneMenu = !isDesktop && !publishing ? (
+    <PhoneHeaderMenu
+      projectId={projectId}
+      issueId={issueId}
+      status={issue.status}
+      canEdit={canEdit}
+      token={accessToken!}
+      workflowView={workflowView}
+      blockedMoves={gateBlock}
+      reviewVerdict={approveVerdict}
+      onStatusChanged={(s) => setIssue((prev) => (prev ? { ...prev, status: s } : prev))}
+      onMissingFields={setMissingFields}
+      onAssign={() => openPanelTrigger(assigneeTriggerRef)}
+    />
+  ) : null
+  const hasHeaderActions = Boolean(docReviewAction) || Boolean(noDocReviewActions) || Boolean(phoneMenu)
   const headerActions = publishing ? (
     <PostHeaderActions
       readiness={readiness}
@@ -1248,6 +1409,7 @@ export function WorkItemDetailView({
     <div className="flex flex-wrap items-center gap-2">
       {docReviewAction}
       {noDocReviewActions}
+      {phoneMenu}
     </div>
   ) : undefined
 
@@ -1298,7 +1460,7 @@ export function WorkItemDetailView({
           role="tablist"
           aria-label="Work item content"
           onKeyDown={(e) => handleTabListKeyDown(e, activateTab)}
-          className="flex flex-1 min-w-0 items-center gap-1 border-b border-border"
+          className="flex flex-1 min-w-0 items-center gap-1 border-b border-border max-md:overflow-x-auto max-md:overflow-y-hidden max-md:[scrollbar-width:none] max-md:[&::-webkit-scrollbar]:hidden"
         >
           {showContentTab && (
             <button
@@ -1377,7 +1539,7 @@ export function WorkItemDetailView({
         )}
         </div>
 
-        <div className="flex gap-6 items-start">
+        <div className="flex gap-6 items-start max-md:pb-[var(--review-bar-h,0px)]">
           <div
             id="wi-tabpanel-main"
             role="tabpanel"
@@ -1415,6 +1577,9 @@ export function WorkItemDetailView({
                     Close it
                   </Button>
                 </p>
+              ) : documentShown ? (
+                // Edge to edge on a phone: the page gutters would leave a 343px strip at 375px.
+                <div className="max-md:-mx-4 max-md:sm:-mx-6">{mainContent}</div>
               ) : (
                 mainContent
               )}
@@ -1543,13 +1708,7 @@ export function WorkItemDetailView({
               onStatusChanged={(s) => setIssue((prev) => (prev ? { ...prev, status: s } : prev))}
               onMissingFields={setMissingFields}
               blockedMoves={gateBlock}
-              reviewVerdict={
-                // The reviewer's approve, where the doer's moves are. Outside review mode only: in it
-                // the bar at the bottom is the place, with the pending comments and the summary.
-                reviewActive && isAssignedReviewer && !reviewMode && !authorBlocked && reviewGate && reviewOutcomes?.includes('approve')
-                  ? { toStatus: reviewGate.to, label: 'Approve', submit: () => handleSubmitReview('APPROVED', '') }
-                  : undefined
-              }
+              reviewVerdict={approveVerdict}
               statusTriggerRef={statusTriggerRef}
               assignee={issue.assignee}
               members={allMembers}
