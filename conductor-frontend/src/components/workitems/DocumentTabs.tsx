@@ -161,12 +161,12 @@ export function DocumentTabs({ documents, activeId, keepVisibleId = activeId, on
     document.fonts?.ready.then(() => {
       if (live) setMeasured(null)
     })
-    const wide = window.matchMedia?.('(min-width: 640px)')
     const remeasure = () => setMeasured(null)
-    wide?.addEventListener('change', remeasure)
+    const queries = ['(min-width: 640px)', '(min-width: 768px)'].map((q) => window.matchMedia?.(q))
+    queries.forEach((m) => m?.addEventListener('change', remeasure))
     return () => {
       live = false
-      wide?.removeEventListener('change', remeasure)
+      queries.forEach((m) => m?.removeEventListener('change', remeasure))
     }
   }, [])
 
@@ -228,9 +228,10 @@ export function DocumentTabs({ documents, activeId, keepVisibleId = activeId, on
             aria-controls={panelId}
             tabIndex={active ? 0 : -1}
             onClick={() => onSelect(doc.id)}
-            // Measured at full width; after that min-w-0 lets the one tab left on a phone truncate its
+            // Measured at full width, but with the same phone minimum it renders with, so the measured
+            // widths match what fitTabs is fitting; after that min-w-0 lets the one tab left on a phone truncate its
             // name rather than push "+N more" out of the strip.
-            className={cn(TAB_CLASSES, measuring ? 'shrink-0' : 'min-w-0 overflow-hidden max-md:min-w-[calc(10ch+1.5rem)]', tabStateClasses(active))}
+            className={cn(TAB_CLASSES, 'max-md:min-w-[calc(10ch+1.5rem)]', measuring ? 'shrink-0' : 'min-w-0 overflow-hidden', tabStateClasses(active))}
             title={label}
             aria-label={label}
           >

@@ -150,4 +150,15 @@ describe('DocumentTabs', () => {
     expect(strip.className).not.toContain('--doc-more-w')
     expect(strip.style.getPropertyValue('--doc-more-w')).toBe('')
   })
+
+  it('measures tabs with the phone minimum width they render with, so measured widths match rendered ones', () => {
+    const measuredClasses: string[] = []
+    vi.spyOn(HTMLElement.prototype, 'offsetWidth', 'get').mockImplementation(function (this: HTMLElement) {
+      if (this.getAttribute('role') === 'tab' && this.className.includes('shrink-0')) measuredClasses.push(this.className)
+      return 100
+    })
+    render(<Harness />)
+    expect(measuredClasses.length).toBeGreaterThan(0)
+    for (const c of measuredClasses) expect(c).toContain('max-md:min-w-[calc(10ch+1.5rem)]')
+  })
 })
