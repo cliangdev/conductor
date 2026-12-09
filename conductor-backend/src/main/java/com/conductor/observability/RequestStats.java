@@ -23,11 +23,18 @@ public final class RequestStats {
 
     private static final ThreadLocal<RequestStats> CURRENT = new ThreadLocal<>();
 
-    private static final Pattern STRING_LITERAL = Pattern.compile("'(?:[^']|'')*'");
+    // Every repetition below is a character class or an unrolled loop, never a repeated group per item.
+    // java.util.regex recurses once per iteration of a repeated group, so "(?:\\s*,\\s*\\?)*" over an
+    // IN list of a few hundred binds overflowed the request thread's stack and failed the request
+    // (seen in prod on a workspace's marketing insights, 2026-12-08). Possessive groups ("*+", "++")
+    // run as loops, so they are safe.
+    private static final Pattern STRING_LITERAL = Pattern.compile("'[^']*+(?:''[^']*+)*+'");
     private static final Pattern NUMBER_LITERAL = Pattern.compile("(?<![\\w$.])-?\\d+(?:\\.\\d+)?(?![\\w$])");
-    private static final Pattern IN_LIST = Pattern.compile("(?i)\\bin\\s*\\(\\s*\\?(?:\\s*,\\s*\\?)*\\s*\\)");
+    private static final Pattern IN_LIST = Pattern.compile("(?i)\\bin\\s*\\(\\s*\\?[\\s,?]*+\\)");
     private static final Pattern VALUES_LIST = Pattern.compile(
-            "(?i)\\bvalues\\s*\\(\\s*\\?(?:\\s*,\\s*\\?)*\\s*\\)(?:\\s*,\\s*\\(\\s*\\?(?:\\s*,\\s*\\?)*\\s*\\))+");
+            "(?i)\\bvalues\\s*\\(\\s*\\?[\\s,?]*+\\)(?:\\s*+,\\s*+\\(\\s*+\\?[\\s,?]*+\\))++");
+    /** What a statement is counted under if normalizing it fails: never the raw text, which holds literals. */
+    static final String UNNORMALIZED_SQL = "(unnormalized statement)";
     private static final Pattern WHITESPACE = Pattern.compile("\\s+");
 
     private int dbQueries;
@@ -73,11 +80,16 @@ public final class RequestStats {
 
     /** A further row of a JDBC batch already counted as one query: listed in the SQL counts, not in dbQueries. */
     public static void recordBatchedRow(String sql) {
+        recordBatchedRows(sql, 1);
+    }
+
+    /** {@code rows} further rows of one JDBC batch sharing one statement: normalized once, counted {@code rows} times. */
+    public static void recordBatchedRows(String sql, int rows) {
         RequestStats s = CURRENT.get();
-        if (s == null) {
+        if (s == null || rows <= 0) {
             return;
         }
-        s.countSql(normalizeSql(sql), 1);
+        s.countSql(normalizeSql(sql), rows);
     }
 
     public static void recordConnectionCheckout(long nanos) {
@@ -124,12 +136,18 @@ public final class RequestStats {
         if (sql == null) {
             return "";
         }
-        String s = STRING_LITERAL.matcher(sql).replaceAll("?");
-        s = NUMBER_LITERAL.matcher(s).replaceAll("?");
-        s = VALUES_LIST.matcher(s).replaceAll("values (?)");
-        s = IN_LIST.matcher(s).replaceAll("in (?)");
-        s = WHITESPACE.matcher(s).replaceAll(" ").trim();
-        return s.length() > MAX_SQL_LENGTH ? s.substring(0, MAX_SQL_LENGTH) + "..." : s;
+        // Mask over the whole statement, then cut: cutting first can split a literal and leave it unmasked.
+        try {
+            String s = STRING_LITERAL.matcher(sql).replaceAll("?");
+            s = NUMBER_LITERAL.matcher(s).replaceAll("?");
+            s = VALUES_LIST.matcher(s).replaceAll("values (?)");
+            s = IN_LIST.matcher(s).replaceAll("in (?)");
+            s = WHITESPACE.matcher(s).replaceAll(" ").trim();
+            return s.length() > MAX_SQL_LENGTH ? s.substring(0, MAX_SQL_LENGTH) + "..." : s;
+        } catch (RuntimeException | StackOverflowError e) {
+            // Metrics must never fail the request they measure. No further work at this stack depth.
+            return UNNORMALIZED_SQL;
+        }
     }
 
     public int dbQueries() { return dbQueries; }

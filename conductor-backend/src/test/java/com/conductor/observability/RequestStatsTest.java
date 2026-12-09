@@ -110,4 +110,52 @@ class RequestStatsTest {
             assertThat(scope.stats().dbQueries()).isEqualTo(2);
         }
     }
+
+    @Test
+    void hugeInAndValuesListsDoNotOverflowTheStack() throws Exception {
+        // A repeated regex group recursed once per bind and overflowed the request thread on a few hundred
+        // binds (prod, 2026-12-08). Run on a small stack so a regression fails here, not in production.
+        String in = "select * from t where id in (?" + ", ?".repeat(5_000) + ") and x = 'it''s'";
+        String values = "insert into t (a, b) values (?, ?)" + ", (?, ?)".repeat(2_000);
+        String[] out = new String[2];
+        Throwable[] failure = new Throwable[1];
+        Thread thread = new Thread(null, () -> {
+            try {
+                out[0] = RequestStats.normalizeSql(in);
+                out[1] = RequestStats.normalizeSql(values);
+            } catch (Throwable t) {
+                failure[0] = t;
+            }
+        }, "small-stack", 256 * 1024);
+        thread.start();
+        thread.join();
+
+        assertThat(failure[0]).isNull();
+        assertThat(out[0]).isEqualTo("select * from t where id in (?) and x = ?");
+        assertThat(out[1]).isEqualTo("insert into t (a, b) values (?)");
+    }
+
+    @Test
+    void masksEveryLiteralInALongStatementBeforeCuttingIt() {
+        StringBuilder sql = new StringBuilder("insert into users (id, email) values (0, 'user0@example.com')");
+        for (int i = 1; i < 2_000; i++) {
+            sql.append(", (").append(i).append(", 'user").append(i).append("@example.com')");
+        }
+        String out = RequestStats.normalizeSql(sql.toString());
+
+        assertThat(out).isEqualTo("insert into users (id, email) values (?)");
+        assertThat(out).doesNotContain("@");
+    }
+
+    @Test
+    void collapsesAHugeInListAndKeepsTheRestOfTheStatement() {
+        String sql = "select * from t where id in (?" + ", ?".repeat(7_000) + ") and tenant = ?";
+        assertThat(RequestStats.normalizeSql(sql)).isEqualTo("select * from t where id in (?) and tenant = ?");
+    }
+
+    @Test
+    void keepsParenthesesBalancedAroundAValuesSubquery() {
+        assertThat(RequestStats.normalizeSql("select * from (values (?, ?), (?, ?)) as v(a, b) where x = 1"))
+                .isEqualTo("select * from (values (?)) as v(a, b) where x = ?");
+    }
 }
