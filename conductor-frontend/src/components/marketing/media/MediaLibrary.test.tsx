@@ -597,3 +597,23 @@ describe('MediaLibrary paging', () => {
     expect(new Set(tileIds()).size).toBe(99)
   })
 })
+
+describe('MediaLibrary on a phone (T3.4)', () => {
+  it('uses two columns below md, and the select checkbox is visible and has a wide hit area', async () => {
+    setup([photo('a', 'one'), photo('b', 'two')])
+    const grid = await screen.findByTestId('media-grid')
+    expect(grid.className).toContain('grid-cols-2')
+    expect(grid.className).not.toMatch(/(^|\s)sm:grid-cols/)
+    const box = screen.getByRole('checkbox', { name: 'Select one' })
+    expect(box.className).toContain('md:opacity-0')
+    expect(box.className).not.toMatch(/(^|\s)opacity-0/)
+    expect(box.className).toContain('md:group-hover:opacity-100')
+    expect(box.className).toContain('before:-inset-3')
+  })
+
+  it('tapping a tile opens the detail sheet', async () => {
+    setup([photo('a', 'one')])
+    await userEvent.click(await screen.findByRole('button', { name: 'Open one' }))
+    expect(await screen.findByRole('dialog')).toBeInTheDocument()
+  })
+})

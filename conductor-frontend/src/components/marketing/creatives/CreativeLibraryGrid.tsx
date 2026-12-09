@@ -170,7 +170,7 @@ function CreativeThumb({
 
 function GridSkeleton() {
   return (
-    <div data-testid="creative-grid-skeleton" className="grid grid-cols-2 gap-4 sm:grid-cols-3 lg:grid-cols-4" aria-hidden>
+    <div data-testid="creative-grid-skeleton" className="grid grid-cols-2 gap-4 md:grid-cols-3 lg:grid-cols-4" aria-hidden>
       {Array.from({ length: 8 }, (_, i) => (
         <div key={i} className="overflow-hidden rounded-lg border border-border">
           <Skeleton className="aspect-[4/5] rounded-none" />
@@ -476,7 +476,7 @@ export function CreativeLibraryGrid({ projectId }: CreativeLibraryGridProps) {
           />
         )
       ) : (
-        <div data-testid="creative-grid" className="grid grid-cols-2 gap-4 sm:grid-cols-3 lg:grid-cols-4">
+        <div data-testid="creative-grid" className="grid grid-cols-2 gap-4 md:grid-cols-3 lg:grid-cols-4">
           {families.map(({ members, used }) => {
             const root = members[0]
             const variants = members.slice(1)
@@ -553,8 +553,8 @@ export function CreativeLibraryGrid({ projectId }: CreativeLibraryGridProps) {
                     onCheckedChange={() => {}}
                     onClick={(e) => selection.select(root.id, e.shiftKey)}
                     label={<span className="sr-only">Select {root.displayId}</span>}
-                    className={`absolute left-1.5 top-1.5 transition-opacity focus-within:opacity-100 group-hover:opacity-100 max-md:opacity-100 [@media(hover:none)]:opacity-100 ${
-                      selection.selected.length === 0 && !isSelected ? 'opacity-0' : ''
+                    className={`absolute left-1.5 top-1.5 transition-opacity focus-within:opacity-100 before:absolute before:-inset-3 before:content-[''] md:group-hover:opacity-100 [@media(hover:none)]:opacity-100 ${
+                      selection.selected.length === 0 && !isSelected ? 'md:opacity-0' : ''
                     }`}
                   />
                 )}

@@ -409,8 +409,8 @@ describe('CreativeLibraryGrid', () => {
       mockGets({ creatives: family() })
       render(<CreativeLibraryGrid projectId="proj-1" />)
       const wrapper = (await screen.findByLabelText('Select 3a')).closest('div[class*="absolute"]') as HTMLElement
-      expect(wrapper.className).toContain('group-hover:opacity-100')
-      expect(wrapper.className).toContain('max-md:opacity-100')
+      expect(wrapper.className).toContain('md:group-hover:opacity-100')
+      expect(wrapper.className).not.toMatch(/(^|\s)opacity-0/)
       expect(wrapper.className).toContain('[@media(hover:none)]:opacity-100')
     })
 
@@ -543,5 +543,26 @@ describe('CreativeLibraryGrid', () => {
         expect((apiDelete as Mock).mock.calls[0]![0]).toMatch(/\/creatives\/r\/family$/)
       })
     })
+  })
+})
+
+describe('CreativeLibraryGrid on a phone (T3.4)', () => {
+  beforeEach(() => {
+    vi.clearAllMocks()
+    mockCan.mockReturnValue(true)
+  })
+
+  it('uses two columns below md, links each tile to its Creative, and keeps the select checkbox reachable', async () => {
+    mockGets({ creatives: [creative()] })
+    render(<CreativeLibraryGrid projectId="proj-1" />)
+    const grid = await screen.findByTestId('creative-grid')
+    expect(grid.className).toContain('grid-cols-2')
+    expect(grid.className).not.toMatch(/(^|\s)sm:grid-cols/)
+    const tile = screen.getByTestId('creative-tile-cr-1')
+    expect(tile.querySelector('a')!.getAttribute('href')).toBe('/app/projects/proj-1/marketing/creatives/cr-1')
+    const box = tile.querySelector('[class*="before:-inset-3"]') as HTMLElement
+    expect(box).not.toBeNull()
+    expect(box.className).toContain('md:opacity-0')
+    expect(box.className).not.toMatch(/(^|\s)opacity-0/)
   })
 })

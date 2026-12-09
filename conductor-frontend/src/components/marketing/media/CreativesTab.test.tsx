@@ -2,6 +2,9 @@ import { describe, it, expect, vi, beforeEach, afterEach, type Mock } from 'vite
 import { render as rtl, screen, waitFor, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 
+const isDesktop = vi.hoisted(() => ({ value: true }))
+vi.mock('@/lib/useBreakpoint', () => ({ useIsDesktop: () => isDesktop.value }))
+
 vi.mock('@/components/marketing/creatives/types', async (importOriginal) => ({
   ...(await importOriginal<typeof import('@/components/marketing/creatives/types')>()),
   getCreative: vi.fn(),
@@ -233,14 +236,11 @@ describe('CreativesTab', () => {
 
   describe('on a phone', () => {
     function narrow(matches: boolean) {
-      vi.stubGlobal('matchMedia', (query: string) => ({
-        matches,
-        media: query,
-        addEventListener: () => {},
-        removeEventListener: () => {},
-      }))
+      isDesktop.value = !matches
     }
-    afterEach(() => vi.unstubAllGlobals())
+    afterEach(() => {
+      isDesktop.value = true
+    })
 
     it('shows the per-destination preview below the grid once a Creative is chosen, with the footer still there', async () => {
       narrow(true)

@@ -16,9 +16,9 @@ Hover-revealed controls in `conductor-frontend/src`. Pattern for fixes: `md:opac
 | 10 | components/marketing/creatives/RendersPanel.tsx:408 | expand hint icon (decorative) | T1.7 | visible below md |
 | 11 | components/layout/Sidebar.tsx:155 | workspace chevron (opacity-50) | T1.3 | done |
 | 12 | components/comments/CommentableDocument | hover affordances | T2.2 | pending |
-| 13 | components/marketing/media/MediaChooser.tsx:279 | remove/select X | T3.4 | pending |
-| 14 | components/marketing/media/MediaLibrary.tsx:350 | select checkbox | T3.4 | pending |
-| 15 | components/marketing/creatives/CreativeLibraryGrid.tsx:556 | select checkbox | T3.4 | pending |
+| 13 | components/marketing/media/MediaChooser.tsx:279 | remove/select X | T3.4 | done (T3.4) |
+| 14 | components/marketing/media/MediaLibrary.tsx:350 | select checkbox | T3.4 | done (T3.4) |
+| 15 | components/marketing/creatives/CreativeLibraryGrid.tsx:556 | select checkbox | T3.4 | done (T3.4) |
 | 16 | components/marketing/creatives/CreativeEditor.tsx:485 | frame action button | T4.1 | pending |
 
 No `invisible group-hover`, `hidden group-hover`, `group-hover:flex` or `group-hover:block` patterns exist in `src/`.

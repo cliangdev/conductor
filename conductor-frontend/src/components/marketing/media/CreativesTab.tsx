@@ -5,7 +5,8 @@
 // renders, not a file, so this tab brings its own footer ("Use Creative 18a") rather than the Library's
 // "Add N".
 
-import { useEffect, useMemo, useState, useSyncExternalStore } from 'react'
+import { useEffect, useMemo, useState } from 'react'
+import { useIsDesktop } from '@/lib/useBreakpoint'
 import { AlertTriangleIcon, ChevronDownIcon, FilmIcon } from 'lucide-react'
 import { Alert } from '@/components/ui/alert'
 import { Button } from '@/components/ui/button'
@@ -108,20 +109,6 @@ function matchesQuery(c: Creative, q: string): boolean {
   return [c.name, c.displayId, c.headline].some((s) => (s ?? '').toLowerCase().includes(needle))
 }
 
-/** True under the `md` breakpoint (768px), where the side panel is not shown. False when it can't be known. */
-function useIsNarrow(): boolean {
-  return useSyncExternalStore(
-    (notify) => {
-      if (typeof window === 'undefined' || typeof window.matchMedia !== 'function') return () => {}
-      const mq = window.matchMedia('(max-width: 767px)')
-      mq.addEventListener('change', notify)
-      return () => mq.removeEventListener('change', notify)
-    },
-    () => typeof window !== 'undefined' && typeof window.matchMedia === 'function' && window.matchMedia('(max-width: 767px)').matches,
-    () => false,
-  )
-}
-
 export interface CreativesTabProps {
   creatives: Creative[] | null
   loadError?: string | null
@@ -159,7 +146,7 @@ export function CreativesTab({
   const [selectedId, setSelectedId] = useState<string | null>(null)
   const [details, setDetails] = useState<Record<string, Detail>>({})
   const [useCaption, setUseCaption] = useState(captionEmpty)
-  const narrow = useIsNarrow()
+  const narrow = !useIsDesktop()
   const [previewOpen, setPreviewOpen] = useState(true)
 
   const visible = useMemo(
@@ -274,7 +261,7 @@ export function CreativesTab({
                 }
               />
             ) : (
-              <ul className="grid grid-cols-2 gap-3 sm:grid-cols-3" data-testid="creatives-grid">
+              <ul className="grid grid-cols-2 gap-3 md:grid-cols-3" data-testid="creatives-grid">
                 {visible.map((c) => {
                   const rendered = canUseInPost(c)
                   const isSelected = c.id === selectedId

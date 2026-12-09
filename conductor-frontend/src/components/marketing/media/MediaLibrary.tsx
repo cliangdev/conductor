@@ -298,7 +298,7 @@ export function MediaLibrary({ projectId }: { projectId: string }) {
       {notice && <Alert variant="info">{notice}</Alert>}
 
       {items == null ? (
-        <div data-testid="media-grid-skeleton" className="grid grid-cols-2 gap-3 sm:grid-cols-4 lg:grid-cols-6" aria-hidden>
+        <div data-testid="media-grid-skeleton" className="grid grid-cols-2 gap-3 md:grid-cols-4 lg:grid-cols-6" aria-hidden>
           {Array.from({ length: 12 }, (_, i) => (
             <Skeleton key={i} className="aspect-square" />
           ))}
@@ -314,7 +314,7 @@ export function MediaLibrary({ projectId }: { projectId: string }) {
           }
         />
       ) : (
-        <ul data-testid="media-grid" className="grid grid-cols-2 gap-3 sm:grid-cols-4 lg:grid-cols-6">
+        <ul data-testid="media-grid" className="grid grid-cols-2 gap-3 md:grid-cols-4 lg:grid-cols-6">
           {visible.map((item) => {
             const isSelected = selected.includes(item.id)
             return (
@@ -346,9 +346,10 @@ export function MediaLibrary({ projectId }: { projectId: string }) {
                     onClick={(e) => selection.select(item.id, e.shiftKey)}
                     className={cn(
                       'absolute left-1.5 top-1.5 h-4 w-4 cursor-pointer appearance-none rounded border border-border-strong bg-background',
+                      "before:absolute before:-inset-3 before:content-['']",
                       'checked:border-primary checked:bg-primary focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring',
-                      'transition-opacity group-hover:opacity-100 focus-visible:opacity-100 checked:opacity-100',
-                      selected.length === 0 && 'opacity-0',
+                      'transition-opacity md:group-hover:opacity-100 focus-visible:opacity-100 checked:opacity-100',
+                      selected.length === 0 && 'md:opacity-0',
                     )}
                   />
                 )}
