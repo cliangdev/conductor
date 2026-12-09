@@ -5,6 +5,7 @@
   "version": 1,
   "state": "PUBLISHED",
   "noun": "Post",
+  "properties": ["schedule"],
   "description": "Posts that are scheduled and published without a review step.",
   "default_view": "calendar",
   "types": ["POST"],

@@ -79,6 +79,11 @@ public class KnowledgeController implements KnowledgeApi {
     public ResponseEntity<KnowledgeSourceReceipt> submitKnowledgeSource(String projectId,
                                                                          KnowledgeSourceSubmitRequest request) {
         Caller caller = requireProjectAccess(projectId);
+        if (!ingestionService.isKnowledgeEnabled(projectId)) {
+            // The scheduler never dispatches for a project with Knowledge off, so an accepted source would
+            // sit PENDING forever. Internal producers gate themselves before calling the service.
+            throw new com.conductor.exception.ConflictException("Knowledge is not enabled for this workspace");
+        }
         KnowledgeSubmission submission = new KnowledgeSubmission(
                 projectId, request.getSourceType(), request.getSourceRef(), request.getTitle(),
                 request.getContentType(), request.getPayload(), request.getOccurredAt(), request.getDedupKey(),
@@ -106,7 +111,8 @@ public class KnowledgeController implements KnowledgeApi {
     @Override
     public ResponseEntity<KnowledgeSourceCounts> getKnowledgeSourceCounts(String projectId) {
         requireProjectAccess(projectId);
-        return ResponseEntity.ok(toDto(ingestionService.getSourceCounts(projectId)));
+        return ResponseEntity.ok(toDto(ingestionService.getSourceCounts(projectId),
+                ingestionService.isKnowledgeEnabled(projectId), ingestionService.isLibrarianPaused(projectId)));
     }
 
     @Override
@@ -335,13 +341,15 @@ public class KnowledgeController implements KnowledgeApi {
         return dto;
     }
 
-    private KnowledgeSourceCounts toDto(KnowledgeSourceCountsView v) {
+    private KnowledgeSourceCounts toDto(KnowledgeSourceCountsView v, boolean knowledgeEnabled, boolean librarianPaused) {
         KnowledgeSourceCounts dto = new KnowledgeSourceCounts();
         dto.setPending(v.pending());
         dto.setProcessing(v.processing());
         dto.setProcessed(v.processed());
         dto.setSkipped(v.skipped());
         dto.setDead(v.dead());
+        dto.setKnowledgeEnabled(knowledgeEnabled);
+        dto.setLibrarianPaused(librarianPaused);
         return dto;
     }
 

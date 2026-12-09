@@ -74,8 +74,7 @@ src/
 │   │   │   └── [displayId]/   # Work Item detail: doc viewer + comments + review panel
 │   │   ├── workflows/         # Automation (YAML) list/editor + lifecycle/ statechart editors
 │   │   ├── agents/            # Agent list, creation, settings
-│   │   ├── knowledge/         # Wiki pages + ingestion sources
-│   │   ├── memory/            # Workspace agent-memory browser
+│   │   ├── knowledge/         # Wiki pages + ingestion sources, Ask chat, memory/ (agent memory)
 │   │   ├── integrations/      # Connector catalog + connections
 │   │   ├── docs/              # Project docs (folders, versions)
 │   │   └── settings/          # general, members, api-keys, cli, notifications, secrets
@@ -137,7 +136,7 @@ A **`project` is the single top-level "Workspace"** — "Workspace" is the user-
 
 `.claude/` at the repo root provides skills and agents for Claude Code users:
 
-- `commands/conductor/` — the `/conductor:*` slash commands: `prd` (hands off to the `conductor-prd` skill), `breakdown`, `implement`, `fix`, `workflow`, `marketing` (routes to the `conductor-marketing-create`/`-publish`/`-report` skills) (installed via `conductor init`)
+- `commands/conductor/` — the `/conductor:*` slash commands: `prd` (hands off to the `conductor-prd` skill), `breakdown`, `implement`, `fix`, `comments`, `knowledge`, `workflow`, `marketing` (routes to the `conductor-marketing-create`/`-publish`/`-report` skills) (installed via `conductor init`)
 - `skills/` — `conductor-prd` (the PRD flow, its `template.html` skeleton and `references/`), `conductor-test-plan` (the feature test plan breakdown writes and implement runs), `conductor-marketing-create` (router + `references/direct.md`, `team-run.md`), `conductor-marketing-publish`, `conductor-marketing-report`
 - `agents/` — subagents: `conductor-coder`, `conductor-researcher`, `conductor-critic` (scope, coverage and slicing check before breakdown), `conductor-verifier` (per-task criteria evidence), `conductor-reviewer` (read-only spec/standards/security review before each merge and the PR), and the marketing team (`conductor-marketing-strategist`, `-ideator`, `-creative-director`, `-scriptwriter`, `-art-director`)
 

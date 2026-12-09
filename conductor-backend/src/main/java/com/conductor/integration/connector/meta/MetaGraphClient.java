@@ -939,6 +939,39 @@ public class MetaGraphClient {
         return data != null && data.isArray() && data.size() > 0 ? data.get(0).path("values") : null;
     }
 
+    /**
+     * An Instagram account's audience breakdown ({@code follower_demographics} or
+     * {@code engaged_audience_demographics}) by one dimension (age, gender, country, city), as
+     * dimension value to count. Empty when Graph answers without results (an account under the
+     * 100-follower threshold). 4xx propagates so the caller can skip a refused metric.
+     */
+    public java.util.Map<String, Double> readDemographics(String igId, String metric, String breakdown,
+                                                          String token) {
+        URI uri = requireGraphUri(UriComponentsBuilder.fromUriString(GRAPH_BASE + "/" + igId + "/insights")
+                .queryParam("metric", metric)
+                .queryParam("metric_type", "total_value")
+                .queryParam("period", "lifetime")
+                .queryParam("timeframe", "this_month")
+                .queryParam("breakdown", breakdown)
+                .encode().build().toUri());
+        ResponseEntity<String> response = restTemplate.exchange(
+                uri, HttpMethod.GET, new HttpEntity<>(bearer(token)), String.class);
+        JsonNode root = parseJson(response.getBody());
+        JsonNode results = root == null ? null
+                : root.path("data").path(0).path("total_value").path("breakdowns").path(0).path("results");
+        java.util.Map<String, Double> out = new java.util.LinkedHashMap<>();
+        if (results != null && results.isArray()) {
+            for (JsonNode r : results) {
+                String key = r.path("dimension_values").path(0).asText(null);
+                JsonNode value = r.path("value");
+                if (key != null && value.isNumber()) {
+                    out.put(key, value.asDouble());
+                }
+            }
+        }
+        return out;
+    }
+
     // ---- Instagram publishing ---------------------------------------------------------------------
 
     /**

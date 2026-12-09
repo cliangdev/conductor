@@ -56,6 +56,16 @@ class ChannelGroupTest {
     }
 
     @Test
+    void workItemCreatedRoutesToPublishingFirstForAPublishingWorkflowAndOtherwiseToIssues() {
+        assertThat(ChannelGroup.forEvent(EventType.WORK_ITEM_CREATED, Map.of(ChannelGroup.META_PUBLISHES, "true")))
+                .containsExactly(ChannelGroup.PUBLISHING, ChannelGroup.ISSUES);
+        assertThat(ChannelGroup.forEvent(EventType.WORK_ITEM_CREATED, Map.of(ChannelGroup.META_PUBLISHES, "false")))
+                .containsExactly(ChannelGroup.ISSUES);
+        assertThat(ChannelGroup.forEvent(EventType.WORK_ITEM_CREATED, Map.of()))
+                .containsExactly(ChannelGroup.ISSUES);
+    }
+
+    @Test
     void aSpecialisedGroupIsNeverResolvedFromAnEventTypeAlone() {
         // Publishing shares WORK_ITEM_STATUS_CHANGED with Issues. Without this rule, which of the two you
         // got would depend on the order they happen to be declared in.

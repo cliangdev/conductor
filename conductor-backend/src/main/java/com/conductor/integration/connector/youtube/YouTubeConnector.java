@@ -23,6 +23,8 @@ import com.conductor.service.ActionInvocationService;
 import com.conductor.service.StorageService;
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.beans.factory.ObjectProvider;
 import org.springframework.context.annotation.Profile;
@@ -120,6 +122,8 @@ import java.util.Optional;
 @Component
 @Profile("!local")
 public class YouTubeConnector implements OAuth2Connector, ActionConnector, ChannelMetricsSource {
+
+    private static final Logger log = LoggerFactory.getLogger(YouTubeConnector.class);
 
     static final String CONFIG_CHANNEL_ID = "channelId";
     static final String CONFIG_CHANNEL_TITLE = "channelTitle";
@@ -408,7 +412,9 @@ public class YouTubeConnector implements OAuth2Connector, ActionConnector, Chann
      * {@code videos.list} call for counts (a single quota unit however many ids it carries), plus one
      * Analytics API {@code reports} call for watch time and retention. The two are independent reads: a
      * connection missing {@code yt-analytics.readonly} still gets counts from the first call, just with
-     * the retention fields left null — see {@link YouTubeDataClient#listVideoAnalytics}.
+     * the retention fields left null — see {@link YouTubeDataClient#listVideoAnalytics}. Per video it also
+     * makes one best-effort audience (age/gender, country) reports call, skipped once the Analytics API
+     * is known to be forbidden for the batch or has refused an audience read.
      */
     private ActionResult getVideoStatistics(Map<String, Object> input, ConnectionContext ctx) {
         Object raw = input == null ? null : input.get("post_ids");
@@ -425,6 +431,7 @@ public class YouTubeConnector implements OAuth2Connector, ActionConnector, Chann
         }
         Map<String, YouTubeDataClient.VideoAnalytics> analyticsById = new LinkedHashMap<>();
         boolean analyticsForbidden = false;
+        boolean audienceForbidden = false;
         for (YouTubeDataClient.VideoAnalytics analytics : dataClient.listVideoAnalytics(ctx.accessToken(), ids, null)) {
             analyticsById.put(analytics.id(), analytics);
             analyticsForbidden = analyticsForbidden || analytics.forbidden();
@@ -452,6 +459,25 @@ public class YouTubeConnector implements OAuth2Connector, ActionConnector, Chann
                     row.put("engaged_views", Math.round(analytics.engagedViews()));
                 }
             }
+            if (!stats.unavailable() && !analyticsForbidden && !audienceForbidden) {
+                try {
+                    YouTubeDataClient.VideoAudience audience = dataClient.listVideoAudience(ctx.accessToken(), stats.id());
+                    if (audience != null) {
+                        row.put("audience", audienceMap(audience));
+                    }
+                } catch (HttpClientErrorException e) {
+                    // Never costs the counts: a 403 stops audience reads for the batch; the reconnect hint
+                    // comes only from the analytics read itself, so this one is just logged.
+                    if (e.getStatusCode().value() == 403) {
+                        audienceForbidden = true;
+                        logAudienceSkipped(stats.id(), e);
+                    } else {
+                        logAudienceSkipped(stats.id(), e);
+                    }
+                } catch (RuntimeException e) {
+                    logAudienceSkipped(stats.id(), e);
+                }
+            }
             rows.add(row);
         }
         // Counts still flow even when the Analytics API is forbidden (a connection that predates
@@ -461,6 +487,32 @@ public class YouTubeConnector implements OAuth2Connector, ActionConnector, Chann
                 ? "Reconnect YouTube to read watch time and retention (missing the yt-analytics.readonly permission)"
                 : null;
         return new ActionResult(true, message, Map.of("metrics", rows));
+    }
+
+    private static Map<String, Object> audienceMap(YouTubeDataClient.VideoAudience audience) {
+        List<Map<String, Object>> ageGender = new java.util.ArrayList<>();
+        for (YouTubeDataClient.AgeGender cell : audience.ageGender()) {
+            Map<String, Object> m = new LinkedHashMap<>();
+            m.put("ageGroup", cell.ageGroup());
+            m.put("gender", cell.gender());
+            m.put("pct", cell.pct());
+            ageGender.add(m);
+        }
+        List<Map<String, Object>> countries = new java.util.ArrayList<>();
+        for (YouTubeDataClient.CountryViews c : audience.countries()) {
+            Map<String, Object> m = new LinkedHashMap<>();
+            m.put("country", c.country());
+            m.put("views", c.views());
+            countries.add(m);
+        }
+        Map<String, Object> out = new LinkedHashMap<>();
+        out.put("ageGender", ageGender);
+        out.put("countries", countries);
+        return out;
+    }
+
+    private static void logAudienceSkipped(String videoId, Exception e) {
+        log.warn("YouTube audience read skipped for video {}: {}", videoId, e.getMessage());
     }
 
     private ActionResult getVideoStatus(Map<String, Object> input, ConnectionContext ctx) {

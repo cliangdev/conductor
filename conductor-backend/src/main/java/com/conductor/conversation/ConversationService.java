@@ -26,6 +26,8 @@ public class ConversationService {
     private final ConversationRepository conversationRepository;
     private final ConversationMessageRepository messageRepository;
     private final CoordinatorProvisioner coordinatorProvisioner;
+    private final com.conductor.agent.AgentRepository agentRepository;
+    private final com.conductor.service.ProjectSettingsService projectSettingsService;
 
     /** Self-reference so the {@code REQUIRES_NEW} insert in {@link #findOrCreateByChannelKey} runs
      *  through the Spring proxy -- see {@code LibrarianDispatchService}/{@code KnowledgeIngestionService}
@@ -36,7 +38,11 @@ public class ConversationService {
 
     public ConversationService(ConversationRepository conversationRepository,
                                ConversationMessageRepository messageRepository,
-                               CoordinatorProvisioner coordinatorProvisioner) {
+                               CoordinatorProvisioner coordinatorProvisioner,
+                               com.conductor.agent.AgentRepository agentRepository,
+                               com.conductor.service.ProjectSettingsService projectSettingsService) {
+        this.agentRepository = agentRepository;
+        this.projectSettingsService = projectSettingsService;
         this.conversationRepository = conversationRepository;
         this.messageRepository = messageRepository;
         this.coordinatorProvisioner = coordinatorProvisioner;
@@ -196,6 +202,14 @@ public class ConversationService {
                                           String authorLabel, String externalMessageId, ProjectActor actor) {
         Conversation conversation = conversationRepository.findWithLockByIdAndProjectId(conversationId, projectId)
                 .orElseThrow(() -> new ConversationNotFoundException(projectId, conversationId));
+
+        // An existing wiki chat goes quiet while Knowledge is off (the agent outlives disabling it).
+        agentRepository.findById(conversation.getAgentId())
+                .filter(a -> com.conductor.agent.DefaultAgentSlugs.WIKI.equals(a.getSlug()))
+                .filter(a -> !projectSettingsService.isKnowledgeEnabled(projectId))
+                .ifPresent(a -> {
+                    throw new ConflictException(AddressableAgentResolver.KNOWLEDGE_NOT_SET_UP);
+                });
 
         messageRepository.findTopByConversationIdOrderByCreatedAtDesc(conversationId).ifPresent(latest -> {
             if (latest.getRole() != ConversationMessage.Role.ASSISTANT

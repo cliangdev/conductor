@@ -20,7 +20,11 @@ import com.fasterxml.jackson.databind.ObjectMapper;
 import jakarta.persistence.EntityNotFoundException;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
+import org.springframework.beans.factory.annotation.Autowired;
+import org.springframework.context.annotation.Lazy;
+import org.springframework.dao.DataIntegrityViolationException;
 import org.springframework.stereotype.Service;
+import org.springframework.transaction.annotation.Propagation;
 import org.springframework.transaction.annotation.Transactional;
 
 import java.io.IOException;
@@ -109,6 +113,18 @@ public class KnowledgeWorkflowProvisioner {
             "knowledge:list_knowledge_domains", "knowledge:suggest_knowledge_domain");
     /** Shared by the librarian seed here and by {@code KnowledgeDomainService#createSpecialist}. */
     public static final int LIBRARIAN_MAX_TOOL_TURNS = 40;
+    private static final String WIKI_SYSTEM_PROMPT_RESOURCE = "/knowledge/wiki-assistant-system-prompt.md";
+    private static final String WIKI_AGENT_NAME = "Wiki";
+    private static final String WIKI_AGENT_DESCRIPTION = "Ask me anything the wiki knows";
+    private static final int WIKI_MAX_TOOL_TURNS = 12;
+    /** Read-only: the wiki agent searches and reads the wiki and agent memory, never writes. */
+    public static final List<String> WIKI_TOOL_IDS = List.of(
+            "knowledge:search_knowledge", "knowledge:read_knowledge_pages",
+            "knowledge:list_knowledge_domains", "memory:search_memory");
+    /** SHA-256 of every {@code wiki-assistant-system-prompt.md} ever shipped, mirroring
+     *  {@link #HISTORICAL_LIBRARIAN_PROMPT_HASHES}. Empty: first shipped prompt. Append the outgoing
+     *  hash in the same commit as every rewrite; never remove an entry. */
+    static final Set<String> HISTORICAL_WIKI_PROMPT_HASHES = Set.of();
     private static final Actor PROVISIONER_ACTOR = new Actor("system", "knowledge-provisioner", null);
 
     /** {@code configJson} key stamped onto a librarian or specialist agent with the SHA-256 hex digest
@@ -186,6 +202,11 @@ public class KnowledgeWorkflowProvisioner {
     private final KnowledgeDomainRepository domainRepository;
     private final ObjectMapper objectMapper;
 
+    /** Self-reference so the {@code REQUIRES_NEW} wiki-agent insert runs through the Spring proxy. */
+    @Autowired
+    @Lazy
+    KnowledgeWorkflowProvisioner self;
+
     public KnowledgeWorkflowProvisioner(WorkflowDefinitionRepository workflowRepository,
                                         ProjectRepository projectRepository,
                                         KnowledgePageRepository pageRepository,
@@ -202,6 +223,17 @@ public class KnowledgeWorkflowProvisioner {
         this.objectMapper = objectMapper;
     }
 
+    /** True if the project's {@code knowledge-librarian} workflow exists and is disabled -- most
+     *  commonly {@link com.conductor.workflow.WorkflowFailureCircuitBreaker} auto-pausing it after
+     *  repeated failures. An unprovisioned workflow (empty) is NOT treated as disabled -- the dispatch
+     *  path still needs to run once to self-heal provisioning. Shared by the ingest scheduler and the
+     *  source-counts endpoint so the two never disagree about "paused". */
+    public static boolean isLibrarianDisabled(WorkflowDefinitionRepository repo, String projectId) {
+        return repo.findByProjectIdAndName(projectId, LIBRARIAN_WORKFLOW_NAME)
+                .map(wf -> !wf.isEnabled())
+                .orElse(false);
+    }
+
     /**
      * Creates whatever is missing (workflows, schema page, librarian agent) for {@code projectId}; a
      * no-op for anything that already exists, so re-provisioning (e.g. a repeated enable/disable/
@@ -213,6 +245,7 @@ public class KnowledgeWorkflowProvisioner {
                 .orElseThrow(() -> new EntityNotFoundException("Project not found: " + projectId));
         seedLibrarianAgent(projectId);
         seedMetricsAnalystAgent(projectId);
+        seedWikiAgent(projectId);
         upsertWorkflow(project, LIBRARIAN_WORKFLOW_NAME, LIBRARIAN_RESOURCE);
         upsertWorkflow(project, BOOTSTRAP_WORKFLOW_NAME, BOOTSTRAP_RESOURCE);
         upsertWorkflow(project, NARRATOR_WORKFLOW_NAME, NARRATOR_RESOURCE);
@@ -289,6 +322,149 @@ public class KnowledgeWorkflowProvisioner {
         agent.setAvatarColor(METRICS_ANALYST_AVATAR_COLOR);
         agentRepository.save(agent);
         log.info("Provisioned '{}' agent for project {}", METRICS_ANALYST_AGENT_SLUG, projectId);
+    }
+
+    /**
+     * Seeds the read-only, addressable {@value DefaultAgentSlugs#WIKI} agent that answers questions from
+     * the wiki and agent memory (the Knowledge "Ask" chat). Same discipline as {@code
+     * CoordinatorProvisioner}: insert-if-missing in a {@code REQUIRES_NEW} transaction tolerating the
+     * unique {@code (project_id, slug)} race, then additive tool-id/config backfill and a prompt refresh
+     * only while the stored prompt is still one Conductor shipped.
+     */
+    private void seedWikiAgent(String projectId) {
+        Optional<Agent> existing = agentRepository.findByProjectIdAndSlug(projectId, DefaultAgentSlugs.WIKI);
+        if (existing.isPresent()) {
+            Agent agent = existing.get();
+            if (!isSeededWikiAgent(agent)) {
+                // A member's own agent that happens to use the reserved slug: never touch it.
+                log.info("Leaving user-created '{}' agent in project {} untouched (no seed marker)",
+                        DefaultAgentSlugs.WIKI, projectId);
+                return;
+            }
+            backfillWikiToolIds(agent);
+            backfillWikiConfig(agent);
+            backfillWikiPrompt(agent);
+            return;
+        }
+        insertWikiAgentTolerantOfRace(projectId);
+    }
+
+    /**
+     * Cheap hot-path self-heal for the Ask chat: inserts the wiki agent only when the slug is free, with
+     * no backfill and none of {@link #provision}'s workflow/page work. Fail-soft -- a seeding failure is
+     * logged and resolution carries on (and 404s as it did before the agent existed).
+     */
+    public void ensureWikiAgent(String projectId) {
+        try {
+            if (agentRepository.findByProjectIdAndSlug(projectId, DefaultAgentSlugs.WIKI).isPresent()) {
+                return;
+            }
+            insertWikiAgentTolerantOfRace(projectId);
+        } catch (RuntimeException e) {
+            log.warn("Could not seed '{}' agent for project {}", DefaultAgentSlugs.WIKI, projectId, e);
+        }
+    }
+
+    private void insertWikiAgentTolerantOfRace(String projectId) {
+        try {
+            self.insertWikiAgentInNewTx(projectId);
+        } catch (DataIntegrityViolationException e) {
+            // Lost the race to a concurrent provision; the winner's row is all we promise.
+            agentRepository.findByProjectIdAndSlug(projectId, DefaultAgentSlugs.WIKI).orElseThrow(() -> e);
+        }
+    }
+
+    /** True when Conductor seeded this agent: the insert path stamps {@code seededPromptHash}. */
+    public static boolean isSeededWikiAgent(Agent agent) {
+        String json = agent.getConfigJson();
+        return json != null && json.contains("\"" + SEEDED_PROMPT_HASH_CONFIG_KEY + "\"");
+    }
+
+    @Transactional(propagation = Propagation.REQUIRES_NEW)
+    public void insertWikiAgentInNewTx(String projectId) {
+        Agent agent = new Agent();
+        agent.setProjectId(projectId);
+        agent.setName(WIKI_AGENT_NAME);
+        agent.setSlug(DefaultAgentSlugs.WIKI);
+        agent.setDescription(WIKI_AGENT_DESCRIPTION);
+        agent.setProvider(LIBRARIAN_AGENT_PROVIDER);
+        String systemPrompt = readResource(WIKI_SYSTEM_PROMPT_RESOURCE);
+        agent.setSystemPrompt(systemPrompt);
+        agent.setConfigJson(writeJson(Map.of(
+                "runtime", "api",
+                "maxToolTurns", WIKI_MAX_TOOL_TURNS,
+                "addressable", true,
+                SEEDED_PROMPT_HASH_CONFIG_KEY, sha256Hex(systemPrompt))));
+        agent.setToolIds(writeJson(WIKI_TOOL_IDS));
+        agent.setState("ACTIVE");
+        agent.setAvatarEmoji(AgentAvatarDefaults.defaultEmoji(DefaultAgentSlugs.WIKI));
+        agent.setAvatarColor(AgentAvatarDefaults.defaultColor(DefaultAgentSlugs.WIKI));
+        agentRepository.save(agent);
+        log.info("Provisioned '{}' agent for project {}", DefaultAgentSlugs.WIKI, projectId);
+    }
+
+    private void backfillWikiToolIds(Agent agent) {
+        List<String> current;
+        try {
+            current = objectMapper.readValue(agent.getToolIds(), new com.fasterxml.jackson.core.type.TypeReference<List<String>>() { });
+        } catch (Exception e) {
+            current = new ArrayList<>();
+        }
+        java.util.LinkedHashSet<String> merged = new java.util.LinkedHashSet<>(current);
+        if (!merged.addAll(WIKI_TOOL_IDS)) {
+            return;
+        }
+        agent.setToolIds(writeJson(new ArrayList<>(merged)));
+        agentRepository.save(agent);
+    }
+
+    private void backfillWikiConfig(Agent agent) {
+        Map<String, Object> updated = new LinkedHashMap<>(readConfig(agent));
+        boolean changed = false;
+        if (!updated.containsKey("runtime")) {
+            updated.put("runtime", "api");
+            changed = true;
+        }
+        if (!updated.containsKey("maxToolTurns")) {
+            updated.put("maxToolTurns", WIKI_MAX_TOOL_TURNS);
+            changed = true;
+        }
+        if (!updated.containsKey("addressable")) {
+            updated.put("addressable", true);
+            changed = true;
+        }
+        if (!changed) {
+            return;
+        }
+        agent.setConfigJson(writeJson(updated));
+        agentRepository.save(agent);
+    }
+
+    private void backfillWikiPrompt(Agent agent) {
+        String stored = agent.getSystemPrompt();
+        if (stored == null) {
+            return;
+        }
+        String current = readResource(WIKI_SYSTEM_PROMPT_RESOURCE);
+        String currentHash = sha256Hex(current);
+        Map<String, Object> config = readConfig(agent);
+        boolean identical = current.equals(stored);
+        if (!identical) {
+            String storedHash = sha256Hex(stored);
+            boolean isOurs = HISTORICAL_WIKI_PROMPT_HASHES.contains(storedHash)
+                    || storedHash.equals(config.get(SEEDED_PROMPT_HASH_CONFIG_KEY));
+            if (!isOurs) {
+                return; // operator-edited: permanently theirs
+            }
+            agent.setSystemPrompt(current);
+        }
+        if (identical && currentHash.equals(config.get(SEEDED_PROMPT_HASH_CONFIG_KEY))) {
+            return;
+        }
+        Map<String, Object> updated = new LinkedHashMap<>(config);
+        updated.put(SEEDED_PROMPT_HASH_CONFIG_KEY, currentHash);
+        agent.setConfigJson(writeJson(updated));
+        agentRepository.save(agent);
     }
 
     /** Backfills the avatar on a pre-existing librarian seeded before {@code avatarEmoji} existed. */

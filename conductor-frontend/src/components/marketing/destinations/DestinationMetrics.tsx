@@ -18,6 +18,12 @@ export interface PublishMetricSnapshot {
   unavailable?: boolean
 }
 
+export interface PostAudience {
+  observedAt: string
+  ageGender: { ageGroup: string; gender: string; pct: number }[]
+  countries: { country: string; views: number }[]
+}
+
 export interface PublishMetricsTarget {
   targetId: string
   platform: string
@@ -25,6 +31,7 @@ export interface PublishMetricsTarget {
   permalink?: string | null
   latest: PublishMetricSnapshot
   series: PublishMetricSnapshot[]
+  audience?: PostAudience | null
 }
 
 export interface PublishMetricsResponse {

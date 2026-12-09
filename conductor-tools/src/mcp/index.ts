@@ -57,6 +57,7 @@ import {
   writeKnowledgePages,
   listKnowledgeDomains,
   suggestKnowledgeDomain,
+  getKnowledgeStatus,
   type KnowledgePageWrite,
   type KnowledgeSkippedSource,
 } from './tools/knowledge.js'
@@ -1038,6 +1039,15 @@ export const TOOLS = [
     },
   },
   {
+    name: 'get_knowledge_status',
+    description: "Knowledge inbox status: counts of sources waiting (pending), being filed (processing), filed (processed), not filed (skipped) and needing attention (dead), plus `enabled` (false = Knowledge is off for the workspace; submit_knowledge_source returns 409), `librarianPaused` (true = nothing is filed until the librarian workflow is resumed) and a one-line summary. Call before submit_knowledge_source, and after it to see whether the librarian has caught up to see whether the librarian has caught up. Needs attention means filing failed repeatedly — check the librarian's AI provider credential, then retry from Knowledge > Activity > Inbox.",
+    inputSchema: {
+      type: 'object',
+      properties: {},
+      required: [],
+    },
+  },
+  {
     name: 'suggest_knowledge_domain',
     description: 'Raise a gap report for a domain not yet in the registry. Claim-or-return on slug — calling this again for the same slug is safe and returns the existing row instead of erroring or resetting it. A DISMISSED result means an admin already declined this slug — do not call again for it. Verify with list_knowledge_domains.',
     inputSchema: {
@@ -1394,7 +1404,7 @@ export const TOOLS = [
   },
   {
     name: 'get_post_analytics',
-    description: 'What happened to a Post after it went out: views, likes, comments and shares per destination as the platform reports them, with the series of snapshots and the totals. Instagram Reels also give hookRate (share who did not skip in the first 3 s); Instagram, Facebook and YouTube give holdRate (watch time over length) when reported. Missing is null, never 0; TikTok reports neither. Empty until the connection\'s post_metrics feed has read the counters (every six hours after publishing).',
+    description: 'What happened to a Post after it went out: views, likes, comments and shares per destination as the platform reports them, with the series of snapshots and the totals. Instagram Reels also give hookRate (share who did not skip in the first 3 s); Instagram, Facebook and YouTube give holdRate (watch time over length) when reported. Missing is null, never 0; TikTok reports neither. Each target may carry `audience` (YouTube only today): lifetime age x gender as % of viewers and top countries by views; null when the platform withholds it for small audiences. Empty until the connection\'s post_metrics feed has read the counters (every six hours after publishing).',
     inputSchema: {
       type: 'object',
       properties: {
@@ -1516,7 +1526,7 @@ export const TOOLS = [
         sourceUrl: { type: 'string', description: 'http(s) URL of the page you read' },
         checkedOn: { type: 'string', description: 'YYYY-MM-DD, the day you read the source (not in the future)' },
         notes: { type: 'string', description: 'Caveats (optional)' },
-        numerator: { type: 'string', description: 'What the benchmark counts (optional): impressions, unique_impressions, page_views, unique_page_views, first_time_downloads, redownloads, total_downloads, downloads_of_record, tap_installs, tap_new_downloads, view_through_installs, taps, spend, visitors, sessions, pageviews, conversion_sessions, conversion_events, clicks, followers, posts, likes, channel_views, website_clicks, rating_count, rating_avg, position, or product:<key> for an in-app metric. AppFollow example: total_downloads' },
+        numerator: { type: 'string', description: 'What the benchmark counts (optional): impressions, unique_impressions, page_views, unique_page_views, first_time_downloads, redownloads, total_downloads, downloads_of_record, tap_installs, tap_new_downloads, view_through_installs, taps, spend, visitors, sessions, pageviews, conversion_sessions, conversion_events, clicks, followers, posts, likes, channel_views, website_clicks, rating_count, rating_avg, position, engaged_accounts, or product:<key> for an in-app metric. AppFollow example: total_downloads' },
         denominator: { type: 'string', description: 'What the numerator is divided by (optional; same names as numerator; omit for a count; needs numerator). AppFollow example: unique_impressions' },
         sourceType: { type: 'string', description: 'The traffic source it covers (optional; needs numerator): ALL (default), APP_STORE_SEARCH, APP_STORE_BROWSE, APP_REFERRER, WEB_REFERRER, APP_CLIP, INSTITUTIONAL_PURCHASE or OTHER. AppFollow example: APP_STORE_SEARCH' },
       },
@@ -3087,6 +3097,10 @@ export async function runMcpServer(): Promise<void> {
         }
         case 'list_knowledge_domains': {
           const result = await listKnowledgeDomains(config)
+          return successResponse(result)
+        }
+        case 'get_knowledge_status': {
+          const result = await getKnowledgeStatus(config)
           return successResponse(result)
         }
         case 'suggest_knowledge_domain': {

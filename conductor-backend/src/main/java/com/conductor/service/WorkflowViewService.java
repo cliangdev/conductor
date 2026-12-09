@@ -173,6 +173,11 @@ public class WorkflowViewService {
             view.setFields(statechart.fields().stream().map(this::toFieldView).toList());
         }
         view.setDueLabel(statechart.dueLabel());
+        if (statechart.properties() != null) {
+            view.setProperties(statechart.properties().stream()
+                    .map(WorkflowView.PropertiesEnum::fromValue)
+                    .collect(java.util.stream.Collectors.toCollection(java.util.LinkedHashSet::new)));
+        }
         view.setDescription(statechart.description());
         StatechartMetric metric = statechart.metric();
         if (metric != null) {

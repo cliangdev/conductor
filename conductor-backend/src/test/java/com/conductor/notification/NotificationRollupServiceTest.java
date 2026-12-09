@@ -51,7 +51,7 @@ class NotificationRollupServiceTest {
         config.setProvider(ProviderType.DISCORD);
         config.setWebhookUrl(WEBHOOK);
         config.setEnabledEventTypes(new java.util.HashSet<>(java.util.List.of(
-                "WORK_ITEM_STATUS_CHANGED", "REVIEW_SUBMITTED", "REVIEWER_ASSIGNED")));
+                "WORK_ITEM_CREATED", "WORK_ITEM_STATUS_CHANGED", "REVIEW_SUBMITTED", "REVIEWER_ASSIGNED")));
         lenient().when(repository.lockChannel(CONFIG_ID)).thenReturn(Optional.of(CONFIG_ID));
         lenient().when(configRepository.findById(CONFIG_ID)).thenReturn(Optional.of(config));
     }
@@ -90,6 +90,19 @@ class NotificationRollupServiceTest {
         m.put("toStatusLabel", label);
         m.put("toCategory", "in_progress");
         return NotificationMessage.of(EventType.WORK_ITEM_STATUS_CHANGED, PROJECT_ID, m);
+    }
+
+    private NotificationMessage created(String itemId, String toStatus, String label, String by) {
+        Map<String, String> m = new HashMap<>();
+        m.put("workItemId", itemId);
+        m.put("workItemTitle", "Title " + itemId);
+        m.put("noun", "Post");
+        m.put("displayId", "RE-" + itemId);
+        m.put("toStatus", toStatus);
+        m.put("toStatusLabel", label);
+        m.put("toCategory", "draft");
+        if (by != null) m.put("createdBy", by);
+        return NotificationMessage.of(EventType.WORK_ITEM_CREATED, PROJECT_ID, m);
     }
 
     private NotificationMessage review(String itemId, String verdict) {
@@ -210,6 +223,56 @@ class NotificationRollupServiceTest {
         assertThat(r.getLines().get("1").statusLabel()).isEqualTo("Approved");
         // one item: rendered as today's single message
         verify(discord).editMessage(WEBHOOK, "msg-1", "SINGLE");
+    }
+
+    @Test
+    void aBurstOfThreeCreationsIsOneRollupWithThreeLines() {
+        when(repository.findById(CONFIG_ID)).thenReturn(Optional.empty());
+        when(discord.buildRollupPayload(any())).thenReturn("ROLLUP");
+        when(discord.postReturningId(WEBHOOK, "ROLLUP")).thenReturn(posted("m-1"));
+
+        assertThat(rollup(List.of(created("1", "DRAFT", "Draft", "Bryan"), created("2", "DRAFT", "Draft", null),
+                created("3", "DRAFT", "Draft", "Agent")))).isTrue();
+
+        ArgumentCaptor<NotificationRollup> saved = ArgumentCaptor.forClass(NotificationRollup.class);
+        verify(repository).save(saved.capture());
+        assertThat(saved.getValue().getLines()).containsOnlyKeys("1", "2", "3");
+        RollupLine one = saved.getValue().getLines().get("1");
+        assertThat(one.moved()).isFalse();
+        assertThat(one.statusLabel()).isEqualTo("Draft");
+        assertThat(one.verdictNote()).isEqualTo("created by Bryan");
+        assertThat(saved.getValue().getLines().get("2").verdictNote()).isEqualTo("created");
+        verify(discord).postReturningId(WEBHOOK, "ROLLUP");
+    }
+
+    @Test
+    void aSingleCreationRendersAsThePlainCreatedMessage() {
+        when(repository.findById(CONFIG_ID)).thenReturn(Optional.empty());
+        NotificationMessage event = created("1", "DRAFT", "Draft", "Bryan");
+        when(discord.format(event)).thenReturn("PLAIN");
+        when(discord.postReturningId(WEBHOOK, "PLAIN")).thenReturn(posted("m-1"));
+
+        assertThat(rollup(event)).isTrue();
+
+        verify(discord).format(event);
+        verify(discord, never()).buildSinglePayload(any());
+    }
+
+    @Test
+    void createThenMoveInOneBatchIsOneMovedLineThatKeepsTheCreatedNote() {
+        when(repository.findById(CONFIG_ID)).thenReturn(Optional.empty());
+        when(discord.buildSinglePayload(any())).thenReturn("COMBINED");
+        when(discord.postReturningId(WEBHOOK, "COMBINED")).thenReturn(posted("m-1"));
+
+        rollup(List.of(created("1", "DRAFT", "Draft", "Bryan"), status("1", "IN_REVIEW", "In Review")));
+
+        ArgumentCaptor<NotificationRollup> saved = ArgumentCaptor.forClass(NotificationRollup.class);
+        verify(repository).save(saved.capture());
+        RollupLine l = saved.getValue().getLines().get("1");
+        assertThat(saved.getValue().getLines()).hasSize(1);
+        assertThat(l.statusLabel()).isEqualTo("In Review");
+        assertThat(l.moved()).isTrue();
+        assertThat(l.verdictNote()).isEqualTo("created by Bryan");
     }
 
     @Test

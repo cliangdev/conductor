@@ -13,6 +13,8 @@ import { Input } from '@/components/ui/input'
 import { Select } from '@/components/ui/select'
 import { Label } from '@/components/ui/label'
 import { cn } from '@/lib/utils'
+import { WORK_ITEM_PROPERTIES, inferredProperties } from '@/lib/workflowProperties'
+import { workflowDeclaresPublishTargets } from '@/components/marketing/destinations/publishState'
 import {
   CATEGORY_OPTIONS,
   DEFAULT_VIEW_OPTIONS,
@@ -32,7 +34,7 @@ import {
   type StepKind,
   type StepMode,
 } from '@/lib/workflowDefinition'
-import type { ReviewOutcome, WorkflowStatusCategory } from '@/types/workItem'
+import type { ReviewOutcome, WorkflowStatusCategory, WorkflowView, WorkItemProperty } from '@/types/workItem'
 
 function Section({ title, hint, children }: { title: string; hint?: string; children: React.ReactNode }) {
   return (
@@ -162,6 +164,9 @@ export function StatechartEditor({
   creating?: boolean
 }) {
   const update = (patch: Partial<StatechartDefinition>) => onChange({ ...value, ...patch })
+  const shownProperties: Set<WorkItemProperty> = value.properties
+    ? new Set(value.properties)
+    : inferredProperties(workflowDeclaresPublishTargets({ assetTypes: value.asset_types ?? [] } as WorkflowView))
 
   // ── Statuses ──────────────────────────────────────────────────────────────
   const updateStatus = (i: number, patch: Partial<StatechartStatus>) =>
@@ -261,6 +266,29 @@ export function StatechartEditor({
             onChange={(e) => update({ description: e.target.value || undefined })}
           />
         </Field>
+
+        {/* Optional item properties. While the key is absent the boxes show the inferred default; the first
+            toggle writes the key. Unchecking every box saves `[]` (none). */}
+        <fieldset className="space-y-2">
+          <legend className="text-xs font-medium text-muted-foreground">Properties (what an item on this Workflow shows)</legend>
+          <div className="flex flex-wrap gap-x-5 gap-y-2">
+            {WORK_ITEM_PROPERTIES.map((p) => (
+              <Checkbox
+                key={p.value}
+                label={p.label}
+                checked={shownProperties.has(p.value)}
+                onCheckedChange={(on) => {
+                  const next = new Set(shownProperties)
+                  if (on) next.add(p.value)
+                  else next.delete(p.value)
+                  update({
+                    properties: WORK_ITEM_PROPERTIES.map((o) => o.value).filter((v) => next.has(v)),
+                  })
+                }}
+              />
+            ))}
+          </div>
+        </fieldset>
 
         <Field label="Types (allowed Work Item types)">
           <TagInput values={value.types} onChange={(types) => update({ types })} />

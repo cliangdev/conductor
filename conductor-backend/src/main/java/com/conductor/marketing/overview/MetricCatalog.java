@@ -92,7 +92,7 @@ public final class MetricCatalog {
             "redownloads", "total_downloads", "downloads_of_record", "tap_installs", "tap_new_downloads",
             "view_through_installs", "taps", "spend", "visitors", "sessions", "pageviews", "conversion_sessions",
             "conversion_events", "clicks", "followers", "posts", "likes", "channel_views", "website_clicks",
-            "rating_count", "rating_avg", "position");
+            "rating_count", "rating_avg", "position", "engaged_accounts");
 
     /** The prefix of a measure that names a product feed's own metric. */
     public static final String PRODUCT_MEASURE_PREFIX = "product:";
@@ -343,6 +343,20 @@ public final class MetricCatalog {
         return new Metric(key, label, Unit.COUNT, Aggregation.LEVEL, Good.UP, false, optional, true, null, null, null);
     }
 
+    private static Metric hiddenLevel(String key) {
+        return new Metric(key, key, Unit.COUNT, Aggregation.LEVEL, Good.UP, true, true, true, null, null, null);
+    }
+
+    /** An Instagram audience table: rows keyed {@code instagram|<breakdown>:<bucket>}, two level columns. */
+    private static Dimension audienceDimension(String key, String label, String breakdown) {
+        return new Dimension(key, label, List.of(
+                levelColumn("audience_followers", "Followers"),
+                levelColumn("audience_engaged", "Engaged, this month")), AUDIENCE_PREFIX + breakdown + ":");
+    }
+
+    /** The dimension-key prefix of Instagram audience rows ({@code instagram|age:25-34}). */
+    public static final String AUDIENCE_PREFIX = "instagram|";
+
     private static Metric derived(String key, String label, Unit unit, Good good, String numerator, String denominator) {
         return new Metric(key, label, unit, Aggregation.DERIVED, good, false, false, false, numerator, denominator, null);
     }
@@ -421,13 +435,24 @@ public final class MetricCatalog {
                             defined(optionalSum("website_clicks", "Website clicks", Unit.COUNT, Good.UP, true),
                                     count("Meta: taps on the profile's website link", "website_clicks")),
                             defined(level("likes", "Likes", true),
-                                    count("TikTok: total likes the account has received, latest reading", "likes"))),
+                                    count("TikTok: total likes the account has received, latest reading", "likes")),
+                            // Audience demographics ride dimension rows (instagram|age:25-34); hidden so they never
+                            // join the headline or the totals, and read only by the audience tables below.
+                            defined(hiddenLevel("audience_followers"),
+                                    count("Instagram: followers in this age, gender or country bucket, latest reading",
+                                            "followers")),
+                            defined(hiddenLevel("audience_engaged"),
+                                    count("Instagram: people who engaged this month (month to date) in this age, gender "
+                                            + "or country bucket, latest reading", "engaged_accounts"))),
                     List.of(new Dimension("platforms", "By platform", List.of(
                             levelColumn("followers", "Followers"),
                             levelColumn("media_count", "Posts"),
                             levelColumn("channel_views", "Channel views"),
                             sumColumn("website_clicks", "website_clicks", "Website clicks", Unit.COUNT),
-                            levelColumn("likes", "Likes")))),
+                            levelColumn("likes", "Likes"))),
+                            audienceDimension("audience_age", "Audience by age", "age"),
+                            audienceDimension("audience_gender", "Audience by gender", "gender"),
+                            audienceDimension("audience_country", "Audience by country", "country")),
                     4),
             new Channel(MetricChannel.STORE, "App Store", List.of("app-store-connect"),
                     append(List.of(

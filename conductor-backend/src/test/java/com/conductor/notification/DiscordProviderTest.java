@@ -69,6 +69,24 @@ class DiscordProviderTest {
     // --- WORK_ITEM_STATUS_CHANGED: the single, Workflow-agnostic status event ---
 
     @Test
+    void workItemCreatedFormatsTitleStatusAndCreator() {
+        Map<String, String> meta = statusChangedMeta("Issue", "DRAFT", "Draft", "draft");
+        meta.put("createdBy", "Alice");
+        String result = discordProvider.format(NotificationMessage.of(EventType.WORK_ITEM_CREATED, PROJECT_ID, meta));
+
+        assertThat(result).contains("\"title\":\"Issue created\"");
+        assertThat(result).contains(ISSUE_TITLE).contains("Draft").contains("by Alice");
+    }
+
+    @Test
+    void workItemCreatedDefaultsNounAndHumanizesStatusWithoutCreator() {
+        String result = discordProvider.format(NotificationMessage.of(EventType.WORK_ITEM_CREATED, PROJECT_ID,
+                statusChangedMeta(null, "DRAFT", null, null)));
+
+        assertThat(result).contains("Work Item created").contains("Draft").doesNotContain("by ");
+    }
+
+    @Test
     void statusChangedTitleUsesNounAndToStatusLabel() {
         NotificationMessage event = NotificationMessage.of(EventType.WORK_ITEM_STATUS_CHANGED, PROJECT_ID,
                 statusChangedMeta("Issue", "IN_REVIEW", "In Review", "in_progress"));

@@ -58,6 +58,16 @@ final class LocalMetrics {
                     row.put("watch_time_seconds", base * 30 + tick * 5);
                     row.put("avg_view_pct", 35.0 + (base % 40));
                     row.put("avg_view_duration_s", 12.0 + (base % 20));
+                    row.put("audience", Map.of(
+                            "ageGender", List.of(
+                                    Map.of("ageGroup", "age18-24", "gender", "female", "pct", 14.0 + (base % 5)),
+                                    Map.of("ageGroup", "age25-34", "gender", "female", "pct", 22.0 + (base % 7)),
+                                    Map.of("ageGroup", "age25-34", "gender", "male", "pct", 18.0 + (base % 6)),
+                                    Map.of("ageGroup", "age35-44", "gender", "male", "pct", 9.0 + (base % 4))),
+                            "countries", List.of(
+                                    Map.of("country", "US", "views", base * 12 + tick),
+                                    Map.of("country", "GB", "views", base * 3 + tick / 4),
+                                    Map.of("country", "CA", "views", base * 2))));
                 }
                 rows.add(row);
             }
