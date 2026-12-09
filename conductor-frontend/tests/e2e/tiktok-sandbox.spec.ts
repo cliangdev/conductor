@@ -97,10 +97,17 @@ test.describe.serial('TikTok Sandbox journeys', () => {
     await expect(page.getByTestId('sandbox-badge')).toHaveCount(0)
     await expect(page.getByRole('radio', { name: 'Production' })).toBeChecked()
     await page.getByRole('radio', { name: 'Sandbox' }).check()
+    // The page is already on an /integrations URL, so wait for the callback itself, not a URL match,
+    // or the next goto aborts the round trip still in flight.
+    const callbackDone = page.waitForResponse((res) => res.url().includes('/api/v1/oauth/callback'), {
+      timeout: 30000,
+    })
     await page.getByRole('button', { name: 'Authorize' }).click()
 
     // 2. The stub's consent round trip completes in the browser and comes back to the app.
+    await callbackDone
     await page.waitForURL(/\/app\/projects\/[^/]+\/integrations/, { timeout: 30000 })
+    await page.waitForLoadState('load')
     await expect(page).not.toHaveURL(/oauth\/callback/)
 
     // 3. Both connections are listed on the TikTok page; only the Sandbox one is badged.
@@ -167,7 +174,7 @@ test.describe.serial('TikTok Sandbox journeys', () => {
     await expect
       .poll(
         async () => {
-          const res = await request.get(`${BACKEND}/api/v2/projects/${projectId}/marketing/overview/social?window=28d`, {
+          const res = await request.get(`${BACKEND}/api/v2/projects/${projectId}/marketing/channels/SOCIAL?window=28d`, {
             headers: adminHeaders,
           })
           return res.ok() ? JSON.stringify(await res.json()).includes('"sandbox":true') : false
