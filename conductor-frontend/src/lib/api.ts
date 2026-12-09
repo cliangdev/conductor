@@ -237,6 +237,8 @@ export interface ConnectorAppCredentialStatus {
   missingProperties: string[]
   /** Where the platform app behind this connector's consent flow may live. See {@link ConnectorAppOwnership}. */
   appOwnership: ConnectorAppOwnership
+  /** True only for a connector with a sandbox app configured on the deployment (TikTok); absent otherwise. */
+  sandboxAvailable?: boolean
   updatedBy?: string | null
   updatedAt?: string | null
 }

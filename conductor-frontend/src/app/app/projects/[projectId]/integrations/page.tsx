@@ -21,6 +21,7 @@ import { PageHeader } from '@/components/layout/PageHeader';
 import { Button } from '@/components/ui/button';
 import { Modal } from '@/components/ui/modal';
 import { Tabs } from '@/components/ui/tabs';
+import { TikTokConnectChoice } from '@/components/integrations/TikTokConnectChoice';
 import { Can } from '@/components/auth/Can';
 
 type Tab = 'connected' | 'browse';
@@ -46,6 +47,8 @@ export default function IntegrationsPage() {
   const [disconnecting, setDisconnecting] = useState<string | null>(null);
 
   const canMutate = can('integration.manage');
+  const isAdmin = can('integration.appCredential.manage');
+  const [tiktokChoice, setTiktokChoice] = useState<IntegrationListItem | null>(null);
 
   const loadIntegrations = async () => {
     if (!accessToken || !projectId) return;
@@ -319,7 +322,15 @@ export default function IntegrationsPage() {
                       icon={<Icon item={item} />}
                       name={item.name}
                       description={item.description}
-                      onClick={() => (item.authType === 'OAUTH2' ? handleOAuth(item) : openConnectModal(item))}
+                      onClick={() => {
+                        if (item.connectorId === 'tiktok' && item.appCredential?.sandboxAvailable && isAdmin) {
+                          setTiktokChoice(item);
+                        } else if (item.authType === 'OAUTH2') {
+                          handleOAuth(item);
+                        } else {
+                          openConnectModal(item);
+                        }
+                      }}
                       trailing={
                         <span className="text-xs font-medium text-primary flex-shrink-0">
                           {item.authType === 'OAUTH2' ? 'Authorize' : 'Add'}
@@ -346,6 +357,24 @@ export default function IntegrationsPage() {
           )}
         </div>
       )}
+
+      <Modal
+        open={!!tiktokChoice}
+        onOpenChange={(o) => { if (!o) setTiktokChoice(null); }}
+        title="Connect TikTok"
+        description={tiktokChoice?.description}
+      >
+        {tiktokChoice && (
+          <TikTokConnectChoice
+            projectId={projectId}
+            connectorId={tiktokChoice.connectorId}
+            accessToken={accessToken}
+            sandboxAvailable={tiktokChoice.appCredential?.sandboxAvailable}
+            isAdmin={isAdmin}
+            onError={(m) => showToast(m, 'error')}
+          />
+        )}
+      </Modal>
 
       {/* Connect Modal (API Key / Basic) */}
       <Modal
