@@ -147,50 +147,31 @@ class TikTokConnectorTest {
     }
 
     @Test
-    void statsFlagOff_scopesAreExactlyTheApprovedFour() {
+    void defaultScopes_areExactlyTheApprovedFour() {
         assertThat(connector.oauthScopes())
-                .containsExactly("user.info.basic", "video.publish", "video.upload", "video.list");
-        assertThat(new TikTokConnector(client, null, false).oauthScopes())
                 .containsExactly("user.info.basic", "video.publish", "video.upload", "video.list");
         assertThat(new TikTokConnector().oauthScopes()).doesNotContain("user.info.stats");
     }
 
     @Test
-    void statsFlagOff_authorizeUrlIsByteForByteWhatItWasBeforeTheFlagExisted() {
-        String url = authorizeUrlFor(new TikTokConnector(client, null, false));
+    void productionAuthorizeUrl_isByteForByteTheApprovedFour() {
+        String url = authorizeUrlFor(new TikTokConnector(client, null, ""));
 
         assertThat(url).startsWith(BASE_AUTHORIZE_URL_PREFIX + "&state=");
-        assertThat(url).doesNotContain("user.info.stats");
         assertThat(url.substring(0, url.indexOf("&state="))).isEqualTo(BASE_AUTHORIZE_URL_PREFIX);
     }
 
     @Test
-    void statsFlagOn_scopeListAddsUserInfoStatsAfterTheApprovedFour() {
-        TikTokConnector enabled = new TikTokConnector(client, null, true);
-
-        assertThat(enabled.oauthScopes())
-                .containsExactly("user.info.basic", "video.publish", "video.upload", "video.list", "user.info.stats");
-        assertThat(String.join(enabled.scopeDelimiter(), enabled.oauthScopes()))
-                .isEqualTo("user.info.basic,video.publish,video.upload,video.list,user.info.stats");
-    }
-
-    @Test
-    void statsFlagOn_authorizeUrlCarriesTheStatsScope() {
-        String url = authorizeUrlFor(new TikTokConnector(client, null, true));
-
-        assertThat(url).startsWith(BASE_AUTHORIZE_URL_PREFIX + ",user.info.stats&state=");
-    }
-
-    @Test
-    void statsFlag_isDeclaredOffInApplicationProperties() throws Exception {
+    void oldStatsFlag_isGoneFromApplicationProperties() throws Exception {
         java.util.Properties main = new java.util.Properties();
         try (java.io.InputStream in = java.nio.file.Files.newInputStream(
                 java.nio.file.Path.of("src/main/resources/application.properties"))) {
             main.load(in);
         }
 
-        assertThat(main.getProperty("conductor.integrations.tiktok.stats-scope-enabled"))
-                .matches("false|\\$\\{[A-Z_]+:false}");
+        assertThat(main.getProperty("conductor.integrations.tiktok.stats-scope-enabled")).isNull();
+        assertThat(main.getProperty("conductor.integrations.tiktok.production-approved-scopes"))
+                .isEqualTo("${TIKTOK_PRODUCTION_APPROVED_SCOPES:}");
     }
 
     @Test

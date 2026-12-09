@@ -104,9 +104,9 @@ public class OAuthFlowService {
     }
 
     /** Scopes for the consent URL: the connector's own declaration, else the legacy default. */
-    private List<String> scopesFor(String connectorId) {
+    private List<String> scopesFor(String connectorId, String environment) {
         return connectorRegistry.findOAuth2(connectorId)
-                .map(OAuth2Connector::oauthScopes)
+                .map(c -> c.oauthScopes(environment))
                 .filter(scopes -> !scopes.isEmpty())
                 .orElse(DEFAULT_GOOGLE_SCOPES);
     }
@@ -232,7 +232,7 @@ public class OAuthFlowService {
                     .build().toUriString();
         }
 
-        String scopes = String.join(connector.scopeDelimiter(), scopesFor(connectorId));
+        String scopes = String.join(connector.scopeDelimiter(), scopesFor(connectorId, appEnvironment));
         UriComponentsBuilder builder = UriComponentsBuilder.fromUriString(connector.authorizationUrl())
                 .queryParam(connector.clientIdParamName(), creds.clientId())
                 .queryParam("redirect_uri", redirectUri)
