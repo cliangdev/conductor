@@ -123,6 +123,21 @@ export function anchorFromRange(container: Element, range: Range): TextQuoteAnch
   return anchor
 }
 
+/** The part of the window an element can be seen in: the window, narrowed by its nearest scrolling ancestor (the document pane). */
+function visibleBounds(el: Element | null): { top: number; bottom: number } {
+  let top = 0
+  let bottom = window.innerHeight
+  for (let n = el?.parentElement; n; n = n.parentElement) {
+    const overflowY = getComputedStyle(n).overflowY
+    if (overflowY !== 'auto' && overflowY !== 'scroll') continue
+    const r = n.getBoundingClientRect()
+    top = Math.max(top, r.top)
+    bottom = Math.min(bottom, r.bottom)
+    break
+  }
+  return { top, bottom }
+}
+
 /**
  * Finds each thread's words in the rendered markdown and paints them with the CSS Custom Highlight API,
  * without touching the DOM (so react-markdown's output is left alone). Reports where each highlight
@@ -321,10 +336,12 @@ export function useDocumentAnchors(
       const range = ranges.current.get(id)
       if (!range) return
       const rect = typeof range.getBoundingClientRect === 'function' ? range.getBoundingClientRect() : null
-      const comfortable = rect && rect.top >= 96 && rect.bottom <= window.innerHeight - 96
+      const el =
+        range.startContainer.nodeType === 1 ? (range.startContainer as Element) : range.startContainer.parentElement
+      const view = visibleBounds(el)
+      const margin = Math.min(96, (view.bottom - view.top) / 4)
+      const comfortable = rect && rect.top >= view.top + margin && rect.bottom <= view.bottom - margin
       if (!comfortable) {
-        const el =
-          range.startContainer.nodeType === 1 ? (range.startContainer as Element) : range.startContainer.parentElement
         el?.scrollIntoView?.({ block: 'center', behavior: 'smooth' })
       }
       if (flash.current) clearTimeout(flash.current.timer)

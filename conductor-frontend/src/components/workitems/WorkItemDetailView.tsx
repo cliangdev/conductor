@@ -1217,6 +1217,7 @@ export function WorkItemDetailView({
     documentShown = true
     mainContent = (
       <CommentableDocument
+        paned
         fullView={fullViewOpen}
         toolbarAction={fullViewToggle}
         content={selectedDoc.content}

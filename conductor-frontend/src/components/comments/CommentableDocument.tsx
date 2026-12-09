@@ -64,6 +64,11 @@ interface Props {
   toolbarAction?: React.ReactNode
   /** The document is in full view: the pane takes the full-view height. */
   fullView?: boolean
+  /**
+   * Put the text in a fixed-height, self-scrolling pane with the comment rail beside it (Work Item
+   * documents). Off, the text flows with the page and the rail sticks beside it (project docs).
+   */
+  paned?: boolean
 }
 
 interface Spot {
@@ -117,7 +122,7 @@ function AlignedRail({
 }) {
   const alignedRef = useRef<HTMLDivElement>(null)
   // Cards are laid out in the text's coordinates; this is how far the top of the rail's card area sits
-  // below the top of the text, which changes as the page scrolls past the sticky rail.
+  // below the top of the text, which changes as the text scrolls (inside its pane, or with the page).
   const [offset, setOffset] = useState(0)
 
   useEffect(() => {
@@ -133,7 +138,8 @@ function AlignedRail({
       if (frame === null) frame = requestAnimationFrame(measure)
     }
     measure()
-    // The page scrolls inside some ancestor, and scroll events do not bubble: listen in the capture phase.
+    // The text scrolls inside the document pane (or the page inside some ancestor), and scroll events do
+    // not bubble: listen in the capture phase.
     document.addEventListener('scroll', schedule, { capture: true, passive: true })
     window.addEventListener('resize', schedule)
     const ro = typeof ResizeObserver === 'undefined' ? null : new ResizeObserver(schedule)
@@ -184,6 +190,7 @@ export function CommentableDocument({
   tasksReadOnly,
   toolbarAction,
   fullView = false,
+  paned = false,
 }: Props) {
   const api = useComments(target, {
     token,
@@ -195,6 +202,9 @@ export function CommentableDocument({
 
   const wrapperRef = useRef<HTMLDivElement>(null)
   const contentRef = useRef<HTMLDivElement>(null)
+  // Where the Comment button and the compose popover are placed from. In the pane they live inside its
+  // scrolled content, so they travel with the text.
+  const scrollContentRef = useRef<HTMLDivElement>(null)
 
   const [selection, setSelection] = useState<Spot | null>(null)
   const [composing, setComposing] = useState<Spot | null>(null)
@@ -385,7 +395,7 @@ export function CommentableDocument({
   // ── Selecting text ─────────────────────────────────────────────────────────
   const evaluateSelection = useCallback(() => {
     const container = contentRef.current
-    const wrapper = wrapperRef.current
+    const wrapper = (paned ? scrollContentRef : wrapperRef).current
     const sel = typeof window.getSelection === 'function' ? window.getSelection() : null
     if (!container || !wrapper || !sel || sel.rangeCount === 0 || sel.isCollapsed) {
       setSelection(null)
@@ -419,7 +429,7 @@ export function CommentableDocument({
       selLeft: r.left - box.left,
       bottom: r.bottom - box.top,
     })
-  }, [])
+  }, [paned])
 
   // A selection that collapses (a click elsewhere, Escape) takes the button away at once. One that
   // changes is evaluated once it has settled: touch has no mouseup or keyup to wait for, the selection
@@ -451,7 +461,7 @@ export function CommentableDocument({
       setSelection(null)
       return
     }
-    const box = wrapperRef.current?.getBoundingClientRect()
+    const box = (paned ? scrollContentRef : wrapperRef).current?.getBoundingClientRect()
     const maxLeft = box ? Math.max(0, box.width - FORM_WIDTH - 8) : selection.selLeft
     setComposing({
       ...selection,
@@ -638,92 +648,8 @@ export function CommentableDocument({
     setActiveId(null)
   }
 
-  return (
-    <CommentsFeaturesProvider
-      target={target}
-      token={token}
-      canAcceptSuggestions={canAcceptSuggestions}
-      decideSuggestion={api.decideSuggestion}
-    >
-    <div ref={wrapperRef} className="relative space-y-2">
-      <div className="flex min-h-8 items-center justify-between gap-3">
-        <p className="text-xs text-muted-foreground">Select text in the document to comment on it.</p>
-        <div className="flex items-center gap-1">
-          {!docked && (
-            <Button variant="ghost" size="sm" onClick={() => setSheetView('list')}>
-              <MessageSquare className="mr-1.5 h-4 w-4" />
-              Comments · {total}
-            </Button>
-          )}
-          {toolbarAction}
-        </div>
-      </div>
-
-      <div className={cn('relative flex gap-4 max-md:gap-1', docPaneClasses(fullView))}>
-        <div
-          data-testid="document-pane"
-          className="min-w-0 flex-1 overflow-y-auto overscroll-contain rounded-lg border border-border"
-        >
-          <div
-            ref={contentRef}
-            className="px-4 py-4 md:px-6"
-            onMouseUp={evaluateSelection}
-            onKeyUp={evaluateSelection}
-          >
-            {markdown}
-          </div>
-        </div>
-
-        {mode === 'phone' && bubbleItems.length > 0 && (
-          <aside
-            id="document-comment-markers"
-            aria-label="Comments"
-            className="flex h-full w-11 shrink-0 flex-col"
-          >
-            <AlignedRail
-              contentRef={contentRef}
-              render={(offset) => (
-                <ThreadMarkers
-                  items={bubbleItems}
-                  activeId={activeId}
-                  offset={offset}
-                  onSelect={(id) => focusThreadRef.current(id, false)}
-                />
-              )}
-            />
-          </aside>
-        )}
-
-        {mode !== 'phone' && (docked || bubbleItems.length > 0) && (
-          <aside
-            id="document-comment-rail"
-            aria-label="Comments"
-            className={cn(
-              'flex h-full shrink-0 flex-col',
-              docked ? 'w-80 pr-1' : 'w-8'
-            )}
-          >
-            {docked ? (
-              railBody
-            ) : (
-              <AlignedRail
-                contentRef={contentRef}
-                render={(offset) => (
-                  <CountBubbles
-                    items={bubbleItems}
-                    activeId={activeId}
-                    offset={offset}
-                    onSelect={(id) => focusThreadRef.current(id, false)}
-                  />
-                )}
-              />
-            )}
-          </aside>
-        )}
-      </div>
-
-      {composing && docked && <div className="fixed inset-0 z-40" onClick={closeCompose} aria-hidden="true" />}
-
+  const overlays = (
+    <>
       {selection && !composing && (
         <SelectionCommentButton
           left={selection.left}
@@ -753,6 +679,114 @@ export function CommentableDocument({
           />
         </div>
       )}
+    </>
+  )
+
+  return (
+    <CommentsFeaturesProvider
+      target={target}
+      token={token}
+      canAcceptSuggestions={canAcceptSuggestions}
+      decideSuggestion={api.decideSuggestion}
+    >
+    <div ref={wrapperRef} className="relative space-y-2">
+      <div className="flex min-h-8 items-center justify-between gap-3">
+        <p className="text-xs text-muted-foreground">Select text in the document to comment on it.</p>
+        <div className="flex items-center gap-1">
+          {!docked && (
+            <Button variant="ghost" size="sm" onClick={() => setSheetView('list')}>
+              <MessageSquare className="mr-1.5 h-4 w-4" />
+              Comments · {total}
+            </Button>
+          )}
+          {toolbarAction}
+        </div>
+      </div>
+
+      <div className={cn('relative flex gap-4 max-md:gap-1', paned && docPaneClasses(fullView))}>
+        {paned ? (
+          <div
+            data-testid="document-pane"
+            className="min-w-0 flex-1 overflow-y-auto rounded-lg border border-border md:overscroll-contain"
+          >
+            <div ref={scrollContentRef} className="relative">
+              <div
+                ref={contentRef}
+                className="px-4 py-4 md:px-6"
+                onMouseUp={evaluateSelection}
+                onKeyUp={evaluateSelection}
+              >
+                {markdown}
+              </div>
+              {overlays}
+            </div>
+          </div>
+        ) : (
+          <div
+            ref={contentRef}
+            className="min-w-0 flex-1"
+            onMouseUp={evaluateSelection}
+            onKeyUp={evaluateSelection}
+          >
+            {markdown}
+          </div>
+        )}
+
+        {mode === 'phone' && (!paned || bubbleItems.length > 0) && (
+          <aside
+            id="document-comment-markers"
+            aria-label="Comments"
+            className={cn(
+              'flex w-11 shrink-0 flex-col',
+              paned ? 'h-full' : 'sticky top-2 h-[calc(100vh-7rem)] self-start'
+            )}
+          >
+            <AlignedRail
+              contentRef={contentRef}
+              render={(offset) => (
+                <ThreadMarkers
+                  items={bubbleItems}
+                  activeId={activeId}
+                  offset={offset}
+                  onSelect={(id) => focusThreadRef.current(id, false)}
+                />
+              )}
+            />
+          </aside>
+        )}
+
+        {mode !== 'phone' && (docked || !paned || bubbleItems.length > 0) && (
+          <aside
+            id="document-comment-rail"
+            aria-label="Comments"
+            className={cn(
+              'flex shrink-0 flex-col',
+              paned ? 'h-full' : 'sticky top-2 h-[calc(100vh-7rem)] self-start',
+              docked ? 'w-80 pr-1' : 'w-8'
+            )}
+          >
+            {docked ? (
+              railBody
+            ) : (
+              <AlignedRail
+                contentRef={contentRef}
+                render={(offset) => (
+                  <CountBubbles
+                    items={bubbleItems}
+                    activeId={activeId}
+                    offset={offset}
+                    onSelect={(id) => focusThreadRef.current(id, false)}
+                  />
+                )}
+              />
+            )}
+          </aside>
+        )}
+      </div>
+
+      {composing && docked && <div className="fixed inset-0 z-40" onClick={closeCompose} aria-hidden="true" />}
+
+      {!paned && overlays}
 
       {!docked && (
         <CommentSheet

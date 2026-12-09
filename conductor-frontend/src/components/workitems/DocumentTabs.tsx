@@ -205,7 +205,7 @@ export function DocumentTabs({ documents, activeId, keepVisibleId = activeId, on
       className={cn(
         'flex flex-1 min-w-0 items-center gap-1 overflow-x-clip',
         hidden.length > 0 && !measuring
-          ? 'max-md:min-w-[calc(10ch+1.75rem+var(--doc-more-w,0px))]'
+          ? 'max-md:min-w-[calc(10ch+1.5rem+var(--doc-more-w,0px))]'
           : 'max-md:min-w-[calc(10ch+1.75rem)]',
       )}
       style={hidden.length > 0 && !measuring ? ({ '--doc-more-w': `${measured.more}px` } as React.CSSProperties) : undefined}

@@ -139,7 +139,7 @@ describe('DocumentTabs', () => {
   it('keeps room for "+N more" in the strip\'s phone minimum width when documents are hidden', () => {
     render(<Harness />)
     const strip = screen.getAllByRole('tab')[0].parentElement!
-    expect(strip.className).toContain('max-md:min-w-[calc(10ch+1.75rem+var(--doc-more-w,0px))]')
+    expect(strip.className).toContain('max-md:min-w-[calc(10ch+1.5rem+var(--doc-more-w,0px))]')
     expect(strip.style.getPropertyValue('--doc-more-w')).toBe('104px')
   })
 

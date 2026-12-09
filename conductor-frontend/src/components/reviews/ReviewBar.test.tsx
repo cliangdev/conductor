@@ -106,6 +106,14 @@ describe('ReviewBar on phones', () => {
     expect(bar.className).toContain('pb-safe')
     expect(document.documentElement.style.getPropertyValue('--review-bar-h')).toBe('0px')
   })
+
+  it('publishes its height at desktop width too, for the full-view document pane', async () => {
+    bp.desktop = true
+    render(
+      <ReviewBar pendingCount={0} reviewOutcomes={['approve']} submitting={false} onSubmit={vi.fn()} onCancel={vi.fn()} />
+    )
+    expect(document.documentElement.style.getPropertyValue('--review-bar-h')).toBe('0px')
+  })
 })
 
 async function renderMobile(onSubmit = vi.fn()) {

@@ -182,10 +182,11 @@ describe('CommentableDocument on a phone (markdown)', () => {
 
   it('scrolls the text inside a bordered pane that has the shared height', async () => {
     media()
-    await renderDoc()
+    await renderDoc([], { paned: true })
     const pane = screen.getByTestId('document-pane')
     expect(pane.className).toContain('overflow-y-auto')
-    expect(pane.className).toContain('overscroll-contain')
+    expect(pane.className).toContain('md:overscroll-contain')
+    expect(pane.className).not.toMatch(/(^|\s)overscroll-contain/)
     expect(pane.className).toContain('border-border')
     expect(pane.parentElement!.className).toContain(docPaneClasses(false))
     expect(pane.contains(screen.getByTestId('markdown'))).toBe(true)
@@ -193,27 +194,61 @@ describe('CommentableDocument on a phone (markdown)', () => {
 
   it('uses the full-view height in full view', async () => {
     media()
-    await renderDoc([], { fullView: true })
-    expect(screen.getByTestId('document-pane').parentElement!.className).toContain('h-[calc(100dvh-9rem)]')
+    await renderDoc([], { fullView: true, paned: true })
+    const cls = screen.getByTestId('document-pane').parentElement!.className
+    expect(cls).toContain('--review-bar-h')
+    expect(cls).toContain('100dvh-9rem')
   })
 
   it('reserves no markers column on a phone and no bubbles column on a tablet when there are no threads', async () => {
     media(PHONE)
-    await renderDoc()
+    await renderDoc([], { paned: true })
     expect(document.getElementById('document-comment-markers')).toBeNull()
     cleanup()
     media('max-width: 1023px')
-    await renderDoc()
+    await renderDoc([], { paned: true })
     expect(document.getElementById('document-comment-rail')).toBeNull()
   })
 
   it('shows the markers column on a phone and the bubbles column on a tablet once there is a thread', async () => {
     media(PHONE)
-    await renderDoc([comment({ id: 'c1', anchor: { exact: 'Ship the thing' } })])
+    await renderDoc([comment({ id: 'c1', anchor: { exact: 'Ship the thing' } })], { paned: true })
     expect(document.getElementById('document-comment-markers')).not.toBeNull()
     cleanup()
     media('max-width: 1023px')
-    await renderDoc([comment({ id: 'c1', anchor: { exact: 'Ship the thing' } })])
+    await renderDoc([comment({ id: 'c1', anchor: { exact: 'Ship the thing' } })], { paned: true })
     expect(document.getElementById('document-comment-rail')).not.toBeNull()
+  })
+
+  it('renders exactly as before without paned: no pane, text flows with the page, rail sticks', async () => {
+    media()
+    await renderDoc()
+    expect(screen.queryByTestId('document-pane')).toBeNull()
+    expect(document.getElementById('document-comment-rail')!.className).toContain('sticky')
+  })
+
+  it('keeps the unpaned phone markers column even with no threads, as before', async () => {
+    media(PHONE)
+    await renderDoc()
+    expect(document.getElementById('document-comment-markers')!.className).toContain('sticky')
+  })
+
+  it('renders the Comment button inside the pane\'s scrolled content so it moves with the text', async () => {
+    media()
+    await renderDoc([], { paned: true })
+    selectInParagraph('the thing')
+    const button = await screen.findByRole('button', { name: 'Comment on selection' })
+    expect(screen.getByTestId('document-pane').contains(button)).toBe(true)
+    expect(screen.getByTestId('markdown').parentElement!.contains(button)).toBe(false)
+  })
+
+  it('renders the compose popover inside the pane\'s scrolled content, outside the anchored text', async () => {
+    media()
+    await renderDoc([], { paned: true })
+    selectInParagraph('the thing')
+    fireEvent.click(await screen.findByRole('button', { name: 'Comment on selection' }))
+    const popover = await screen.findByTestId('comment-popover')
+    expect(screen.getByTestId('document-pane').contains(popover)).toBe(true)
+    expect(screen.getByTestId('markdown').parentElement!.contains(popover)).toBe(false)
   })
 })

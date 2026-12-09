@@ -72,11 +72,11 @@ export function ReviewBar({
 
   const barRef = useRef<HTMLDivElement>(null)
 
-  // Publishes the bar's height (--review-bar-h) so overlays keep clear of it. It is sticky, in flow, so
-  // the page needs no padding for it.
+  // Publishes the bar's height (--review-bar-h) so overlays and the document pane keep clear of it. It is
+  // sticky, in flow, so the page needs no padding for it.
   useEffect(() => {
     const el = barRef.current
-    if (!el || isDesktop) return
+    if (!el) return
     const bar = registerPinnedBar({ fixed: false })
     const publish = () => bar.update(Math.ceil(el.getBoundingClientRect().height))
     publish()
@@ -86,7 +86,7 @@ export function ReviewBar({
       ro?.disconnect()
       bar.release()
     }
-  }, [isDesktop])
+  }, [])
 
   // The bar only mounts once review mode starts (see WorkItemDetailView) — move focus into it right
   // away so a keyboard user isn't left wherever they were when the sticky bar appeared underneath them.
