@@ -23,6 +23,8 @@ export const FIXTURE_IDS: Record<string, string> = {
 export interface RouteEntry {
   route: string
   skip?: string
+  /** A page error the route throws on `main` today (an app bug, not a fixture gap): the crash guard tolerates a match, and only that. */
+  knownPageError?: { pattern: RegExp; reason: string }
 }
 
 const P = '/app/projects/[projectId]'
@@ -38,7 +40,10 @@ export const ROUTE_MANIFEST: RouteEntry[] = [
   { route: `${P}/roadmap` },
   { route: `${P}/memory` },
   { route: `${P}/agents` },
-  { route: `${P}/agents/new` },
+  {
+    route: `${P}/agents/new`,
+    knownPageError: { pattern: /Minified React error #418/, reason: 'AgentForm seeds a random avatar in useState, so server and client render different emoji (hydration mismatch)' },
+  },
   { route: `${P}/agents/[agentId]` },
   { route: `${P}/agents/[agentId]/overview` },
   { route: `${P}/agents/[agentId]/settings` },
@@ -74,9 +79,9 @@ export const ROUTE_MANIFEST: RouteEntry[] = [
   { route: `${P}/settings/providers` },
   { route: `${P}/settings/secrets` },
   { route: `${P}/workflows` },
-  { route: `${P}/workflows/new` },
+  { route: `${P}/workflows/new`, knownPageError: { pattern: /^Event$/, reason: 'the YAML editor loads Monaco from a CDN, which the harness blocks (the script load fails with a bare Event)' }, },
   { route: `${P}/workflows/[workflowId]` },
-  { route: `${P}/workflows/[workflowId]/definition` },
+  { route: `${P}/workflows/[workflowId]/definition`, knownPageError: { pattern: /^Event$/, reason: 'the YAML editor loads Monaco from a CDN, which the harness blocks (the script load fails with a bare Event)' }, },
   { route: `${P}/workflows/[workflowId]/runs` },
   { route: `${P}/workflows/[workflowId]/runs/[runId]` },
   { route: `${P}/workflows/lifecycle/new` },

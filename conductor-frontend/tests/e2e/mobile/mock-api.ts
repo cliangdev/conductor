@@ -128,6 +128,173 @@ const RUNS = [
   completedAt: status === 'RUNNING' ? undefined : `2026-12-0${i + 1}T09:04:00.000Z`,
 }))
 
+
+// --- Fixtures for pages that crashed on empty data (project home plans, agents, memory, marketing, runs) ---
+
+const MILESTONES = [
+  { id: 'ms-1', projectId: PID, name: 'Mobile-friendly Conductor UI GA', description: 'Phone read-and-act', targetOn: '2027-01-07', state: 'OPEN', sortOrder: 1, progress: { topLevelTotal: 4, topLevelDone: 1, leafTotal: 25, leafDone: 16 }, createdAt: NOW, updatedAt: NOW },
+  { id: 'ms-2', projectId: PID, name: 'Q1 tidy-up of legacy settings routes and redirects', targetOn: '2027-03-31', state: 'OPEN', sortOrder: 2, progress: { topLevelTotal: 2, topLevelDone: 0, leafTotal: 6, leafDone: 1 }, createdAt: NOW, updatedAt: NOW },
+]
+const deliverySummary = (i: number, title: string, status: string, extra: Record<string, unknown> = {}) => ({
+  id: `wi-${i}`, displayId: `COND-${i}`, title, type: i === 1 ? 'PRD' : 'ISSUE', status, statusLabel: status.replace('_', ' ').toLowerCase(),
+  workflow: 'ENGINEERING', priority: i % 2 ? 'P1' : 'P2', milestoneId: 'ms-1', milestoneName: MILESTONES[0].name,
+  appetite: '2w', appetiteDays: 14, createdAt: NOW, startedAt: NOW, blockedByCount: 0, ...extra,
+})
+const deliveryActive = (i: number, title: string, status: string, health: 'ON_TRACK' | 'AT_RISK' | 'OFF_TRACK', percent: number) => ({
+  item: deliverySummary(i, title, status),
+  progress: { total: 25, done: Math.round(percent / 4), percent, criteriaTotal: 12, criteriaMet: Math.round(percent / 10) },
+  health: { health, note: 'Tracking the plan; one review still open.', updatedAt: NOW, stale: false, atRisk: health !== 'ON_TRACK', pendingDraft: null },
+  forecast: { state: 'OK', mode: 'THROUGHPUT', remaining: 9, samples: 6, needed: 2, weeklyThroughputMedian: 5, p50Date: '2027-01-05', p85Date: '2027-01-12', appetiteEndsOn: '2027-01-07', appetiteFit: 'TIGHT', milestoneFit: 'FITS' },
+  signals: { blocked: false, blockedBy: [], ready: true, stale: false, needsInput: false },
+})
+const DELIVERY_OVERVIEW = {
+  activeItems: [
+    deliveryActive(1, 'Mobile-friendly Conductor UI', 'IN_REVIEW', 'ON_TRACK', 64),
+    deliveryActive(2, 'Fix sidebar flicker on project switch when switching between very long workspace names', 'IN_PROGRESS', 'AT_RISK', 30),
+    deliveryActive(3, 'Add CSV export to the members page', 'OPEN', 'OFF_TRACK', 5),
+  ],
+  milestones: MILESTONES,
+  attention: {
+    blocked: [deliverySummary(3, 'Add CSV export to the members page', 'OPEN', { blockedByCount: 1 })],
+    stale: [deliverySummary(2, 'Fix sidebar flicker on project switch when switching between very long workspace names', 'IN_PROGRESS')],
+    needsInput: [deliverySummary(1, 'Mobile-friendly Conductor UI', 'IN_REVIEW')],
+  },
+}
+
+const AGENT = {
+  id: 'agent-1', projectId: PID, name: 'Knowledge librarian for the whole product wiki', slug: 'knowledge-librarian',
+  description: 'Keeps the wiki current from ingested sources, merging duplicates and flagging stale pages for a person to review.',
+  provider: 'anthropic', model: null, systemPrompt: 'You maintain the wiki.', config: { temperature: 0.2, maxTokens: 4096, maxToolTurns: 12, addressable: true },
+  toolIds: ['conductor:search_pages', 'conductor:write_page'], state: 'ACTIVE', avatarEmoji: '📚', avatarColor: 'blue',
+  isDefault: true, addressable: true, tag: 'system', createdAt: NOW, updatedAt: NOW,
+}
+const AGENTS = [
+  AGENT,
+  { ...AGENT, id: 'agent-2', name: 'Release notes writer', slug: 'release-notes', description: null, isDefault: false, addressable: false, state: 'DRAFT', avatarEmoji: '📝', avatarColor: 'green', tag: null },
+]
+
+const MEMORY_TYPES = ['fact', 'decision', 'preference', 'event'] as const
+const MEMORIES = Array.from({ length: 8 }, (_, i) => ({
+  id: `mem-${i + 1}`,
+  content: i % 3 === 0
+    ? 'The team decided that phone layouts keep editors desktop-only, and that every list below the md breakpoint becomes a card stack with the status badge on the first line.'
+    : `Reviewers prefer short summaries (${i + 1}); Sam approves on Tuesdays.`,
+  type: MEMORY_TYPES[i % 4], status: i === 7 ? 'superseded' : i % 2 ? 'raw' : 'active', importance: 3 + (i % 6),
+  agentId: i % 2 ? 'agent-1' : null, sourceConversationId: null, validFrom: NOW, validTo: i === 7 ? NOW : null, supersededBy: null,
+  promotedAt: null, accessCount: i, lastAccessedAt: NOW, createdAt: NOW,
+}))
+
+const overviewMetric = (metric: string, label: string, unit: string, value: number, previous: number) => ({
+  metric, label, unit, goodDirection: 'UP', value, previous, change: value - previous, changePct: (value - previous) / previous,
+  noise: false, aggregation: 'SUM', status: 'ON_TRACK', missPct: 0, sampleSize: 120, definition: { source: 'Platform report', numerator: metric },
+  target: null, series: Array.from({ length: 7 }, (_, d) => ({ day: `2026-11-${String(24 + d).padStart(2, '0')}`, value: Math.round(value / 7) + d })),
+})
+const overviewChannel = (channel: string, label: string, status: string, metrics: unknown[]) => ({
+  channel, label, status, lastFetchedAt: NOW, dataCompleteThrough: '2026-11-30', noDataYet: false, targetsEditable: true,
+  mismatches: [], partial: false, connections: status === 'LIVE' ? [{ id: `conn-${channel}`, connectorId: channel.toLowerCase(), name: `${label} connection`, status: 'LIVE' }] : [],
+  connectHint: status === 'NOT_CONNECTED' ? { connectors: [{ connectorId: 'ga4', name: 'Google Analytics 4' }] } : null, metrics,
+})
+const MARKETING_OVERVIEW = {
+  window: { from: '2026-11-03', to: '2026-11-30', dataCompleteThroughMin: '2026-11-30', previousFrom: '2026-10-06', previousTo: '2026-11-02' },
+  funnel: [
+    { key: 'visits', label: 'Website visits', value: 18200, previous: 15100, change: 3100, source: 'GA4', path: 'WEB', available: true },
+    { key: 'downloads', label: 'App downloads from the store listing', value: 1240, previous: 1010, change: 230, source: 'App Store Connect', path: 'STORE', conversionFromKey: 'visits', available: true },
+    { key: 'activations', label: 'Activations', value: null, previous: null, source: 'Product metrics', path: 'PRODUCT', available: false, unavailableReason: 'Not connected' },
+  ],
+  funnelBasis: 'EVENT',
+  channels: [
+    overviewChannel('WEB', 'Website', 'LIVE', [overviewMetric('visitors', 'Visitors', 'COUNT', 18200, 15100), overviewMetric('signups', 'Sign-ups', 'COUNT', 410, 380)]),
+    overviewChannel('SOCIAL', 'Social', 'LIVE', [overviewMetric('views', 'Views', 'COUNT', 48200, 40100), overviewMetric('engagement', 'Engagement rate', 'PERCENT', 0.052, 0.057)]),
+    overviewChannel('SEARCH', 'Search', 'STALE', [overviewMetric('clicks', 'Clicks', 'COUNT', 2100, 2300)]),
+    overviewChannel('ADS', 'Paid ads', 'NOT_CONNECTED', []),
+    overviewChannel('PRODUCT', 'In-app', 'COMING_SOON', []),
+  ],
+}
+
+const verificationRow = (metric: string, label: string, verdict: string, extra: Record<string, unknown> = {}) => ({
+  channel: 'SOCIAL', metric, metricRef: `SOCIAL.${metric}`, label, unit: 'COUNT', definition: { source: 'Platform insights API', numerator: metric },
+  windowFrom: '2026-11-03', windowTo: '2026-11-30', conductorValue: 48200, backend: null, platformRead: null, verdict,
+  mismatch: false, readStale: false, trustNote: 'Only one source reports this metric.', ...extra,
+})
+const MARKETING_VERIFICATION = {
+  window: { from: '2026-11-03', to: '2026-11-30' },
+  rows: [
+    verificationRow('views', 'Views', 'BOTH', {
+      backend: { value: 48100, conductorValue: 48200, daysCompared: 28, source: 'Acme product metrics', from: '2026-11-03', to: '2026-11-30', matches: true },
+      platformRead: { id: 'read-1', value: 48200, from: '2026-11-03', to: '2026-11-30', sourceName: 'Instagram Insights dashboard, Professional account', recordedAt: '2026-11-29T10:00:00.000Z', conductorValueOverReadDays: 48200, matches: true },
+      trustNote: 'Every second source agrees.',
+    }),
+    verificationRow('installs', 'App installs reported by the store listing and the ads console', 'PLATFORM', {
+      mismatch: true, readStale: true, conductorValue: 1240,
+      platformRead: { id: 'read-2', value: 1010, from: '2026-11-03', to: '2026-11-30', sourceName: 'Apple Ads console', recordedAt: '2026-11-10T10:00:00.000Z', conductorValueOverReadDays: 1240, matches: false },
+      trustNote: 'The platform read disagrees with every other source.',
+    }),
+    verificationRow('followers', 'Followers', 'UNCHECKED', { conductorValue: null }),
+  ],
+  summary: { both: 1, connector: 0, backend: 0, platform: 1, unchecked: 1, mismatched: 1, staleReads: 1 },
+}
+
+const RUN_YAML = `name: nightly
+on:
+  workflow_dispatch: {}
+jobs:
+  build:
+    steps:
+      - id: fetch
+        type: http
+        url: https://example.com/build
+      - id: notify
+        type: http
+        url: https://example.com/notify
+  report:
+    needs: [build]
+    steps:
+      - id: summarise
+        type: http
+        url: https://example.com/summary
+`
+const RUN_DETAIL = {
+  id: 'run-1', workflowId: 'wf-1', workflowYaml: RUN_YAML, triggerType: 'MANUAL', status: 'FAILED',
+  startedAt: '2026-12-01T09:00:00.000Z', completedAt: '2026-12-01T09:04:00.000Z',
+  jobs: [
+    { id: 'job-1', jobId: 'build', status: 'SUCCESS', iteration: 1, startedAt: '2026-12-01T09:00:00.000Z', completedAt: '2026-12-01T09:02:00.000Z', steps: [
+      { id: 'sr-1', stepId: 'fetch', stepName: 'Fetch the build artefacts from the release bucket', stepType: 'http', status: 'SUCCESS', log: 'GET https://example.com/build 200\n'.repeat(4), startedAt: NOW, completedAt: NOW },
+      { id: 'sr-2', stepId: 'notify', stepName: 'notify', stepType: 'http', status: 'SUCCESS', log: 'ok', startedAt: NOW, completedAt: NOW },
+    ] },
+    { id: 'job-2', jobId: 'report', status: 'FAILED', iteration: 1, startedAt: '2026-12-01T09:02:00.000Z', completedAt: '2026-12-01T09:04:00.000Z', steps: [
+      { id: 'sr-3', stepId: 'summarise', stepName: 'summarise', stepType: 'http', status: 'FAILED', errorReason: 'HTTP 502 from https://example.com/summary after 3 attempts', explanation: 'The summary endpoint was unavailable.', remediation: 'Retry the run once the endpoint is back.', startedAt: NOW, completedAt: NOW },
+    ] },
+  ],
+}
+
+const CLI_MANIFEST = {
+  package: { name: '@cliangdev/conductor', version: '0.65.0', bin: 'conductor', installCommand: 'npm install -g @cliangdev/conductor' },
+  commands: [
+    { name: 'login', syntax: 'conductor login', description: 'Sign in to Conductor from the terminal.', category: 'auth' },
+    { name: 'init', syntax: 'conductor init [--project <id>] [--force]', description: 'Install the Claude assets and link this directory to a workspace.', category: 'project', options: [
+      { flag: '--project <id>', description: 'Workspace to link, skipping the picker' }, { flag: '--force', description: 'Overwrite existing Claude assets in this directory' },
+    ] },
+    { name: 'start', syntax: 'conductor start', description: 'Start the background sync daemon.', category: 'daemon' },
+    { name: 'mcp', syntax: 'conductor mcp', description: 'Run the MCP server over stdio.', category: 'mcp' },
+    { name: 'doctor', syntax: 'conductor doctor', description: 'Check the local setup and report anything that needs fixing.', category: 'debug' },
+    { name: 'config', syntax: 'conductor config set <key> <value>', description: 'Read or change CLI configuration.', category: 'config' },
+  ],
+  claudeIntegration: {
+    description: 'Conductor installs slash commands, agents and skills into .claude/ so Claude Code can work your plans.',
+    mcpConfig: '{\n  "mcpServers": {\n    "conductor": { "command": "conductor", "args": ["mcp"] }\n  }\n}',
+    slashCommands: [{ name: '/conductor:prd', description: 'Write a PRD from an idea' }, { name: '/conductor:implement', description: 'Implement a Work Item end to end' }],
+    agents: [{ name: 'conductor-coder', description: 'Implements one task from a breakdown' }],
+    skills: [{ name: 'conductor-marketing-create', description: 'Create marketing content' }],
+  },
+  mcpTools: [
+    { name: 'create_work_item', description: 'Create a Work Item in a workflow.', category: 'issues', requiredParams: ['title', 'workflow'] },
+    { name: 'list_documents', description: 'List the documents attached to a Work Item.', category: 'documents', requiredParams: ['workItemId'] },
+    { name: 'add_comment', description: 'Comment on a Work Item or document.', category: 'comments' },
+    { name: 'list_workflows', description: 'List the workspace workflows.', category: 'workflows' },
+  ],
+}
+export const CLI_MANIFEST_URL = 'https://unpkg.com/@cliangdev/conductor@latest/assets/cli-manifest.json'
+
 const SEEDED: Rule[] = [
   [/^\/api\/v1\/projects$/, [PROJECT]],
   [new RegExp(`^/api/v1/projects/${PID}$`), PROJECT],
@@ -141,6 +308,7 @@ const SEEDED: Rule[] = [
   [/\/workflows$/, [WORKFLOW_DTO, MARKETING_DTO]],
   [/\/workflows\/wf-1$/, { ...WORKFLOW_DTO, id: 'wf-1', name: 'Nightly build', slug: undefined, kind: 'AUTOMATION', yaml: 'name: nightly\non: manual\n', definition: null }],
   [/\/workflows\/wf-1\/runs$/, RUNS],
+  [/\/workflows\/wf-1\/runs\/run-1$/, RUN_DETAIL],
   [/\/work-items$/, ISSUES],
   [/\/work-items\/by-display\/COND-5$/, REVIEW_ITEM],
   [/\/work-items\/wi-5$/, REVIEW_ITEM],
@@ -161,6 +329,20 @@ const SEEDED: Rule[] = [
   [/\/work-items\/wi-1\/comments$/, [
     { id: 'c-1', body: 'Can we cap the tab bar at four items?', authorId: 'user-2', authorName: 'Sam Reviewer', createdAt: NOW, replies: [], resolved: false },
   ]],
+  [/\/workflows\/wf-1\/versions$/, { activeVersion: 2, totalWorkItems: 4, versions: [
+    { version: 2, schemaVersion: 1, publishedAt: NOW, publishedBy: 'Pat Example', active: true, workItemCount: 3, changeSummary: { statusesAdded: ['IN_REVIEW'], statusesRemoved: [] } },
+    { version: 1, schemaVersion: 1, publishedAt: '2026-11-01T10:00:00.000Z', publishedBy: 'Sam Reviewer', active: false, workItemCount: 1, changeSummary: { statusesAdded: [], statusesRemoved: [] } },
+  ] }],
+  [/\/delivery-overview$/, DELIVERY_OVERVIEW],
+  [/\/work-items\/issue-1$/, { ...ISSUES[0], id: 'issue-1' }],
+  [/\/agents$/, AGENTS],
+  [/\/agents\/providers$/, [{ id: 'anthropic', defaultModel: 'claude-sonnet-5-5', defaultModelIsLive: false }, { id: 'openai', defaultModel: null, defaultModelIsLive: true }]],
+  [/\/agents\/providers\/[^/]+\/models$/, { models: [{ id: 'claude-sonnet-5-5', latest: true }, { id: 'claude-haiku-5', latest: false }] }],
+  [/\/agents\/agent-1$/, AGENT],
+  [/\/memories\/counts$/, { liveTotal: 7, raw: 4, consolidated: 3, superseded: 1 }],
+  [/\/memories$/, { items: MEMORIES, total: MEMORIES.length }],
+  [/\/marketing\/overview$/, MARKETING_OVERVIEW],
+  [/\/marketing\/verification$/, MARKETING_VERIFICATION],
   [/\/invites$/, [{ id: 'inv-1', email: 'new@example.com', role: 'CREATOR', status: 'PENDING', createdAt: NOW }]],
 ]
 
@@ -216,9 +398,28 @@ export async function installMockApp(context: BrowserContext, baseURL: string, o
       opts.log?.push(`${route.request().method()} ${url.pathname}`)
       return fulfillJson(route, respondFor(route.request().method(), url.pathname, url.search))
     }
+    if (url.href === CLI_MANIFEST_URL) return fulfillJson(route, CLI_MANIFEST)
     if (url.hostname === host || url.protocol === 'data:' || url.protocol === 'blob:') return route.continue()
     return route.abort()
   })
+}
+
+const ERROR_BOUNDARY = /couldn.t load|Something went wrong|Application error/i
+
+/** Collects uncaught page errors so a crash cannot hide behind a passing layout check. */
+export function trackPageErrors(page: Page): string[] {
+  const errors: string[] = []
+  page.on('pageerror', (e) => errors.push(e.message))
+  return errors
+}
+
+/** Throws (with the page error message) when the app rendered its error boundary or threw. */
+export async function assertNoCrash(page: Page, pageErrors: string[], route: string, allowedErrors: RegExp[] = []) {
+  pageErrors = pageErrors.filter((m) => !allowedErrors.some((re) => re.test(m)))
+  const boundary = await page.getByText(ERROR_BOUNDARY).filter({ visible: true }).count()
+  if (boundary > 0 || pageErrors.length > 0) {
+    throw new Error(`${route} crashed: ${boundary > 0 ? 'error boundary visible; ' : ''}${pageErrors.join(' | ') || 'no pageerror captured'}`)
+  }
 }
 
 export async function openRoute(page: Page, url: string, opts: { dark?: boolean } = {}) {

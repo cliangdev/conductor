@@ -1,6 +1,6 @@
 import { expect, test } from '@playwright/test'
 import { ROUTE_MANIFEST, resolveRoute } from '../routes.manifest'
-import { installMockApp, openRoute } from './mock-api'
+import { assertNoCrash, installMockApp, openRoute, trackPageErrors } from './mock-api'
 import { measureOverflow } from './overflow'
 
 test.describe('overflow check itself', () => {
@@ -26,10 +26,12 @@ for (const mode of ['light', 'dark'] as const) {
       await installMockApp(context, baseURL!)
     })
 
-    for (const { route, skip } of ROUTE_MANIFEST) {
+    for (const { route, skip, knownPageError } of ROUTE_MANIFEST) {
       test(route, async ({ page }, testInfo) => {
         test.skip(!!skip, skip)
+        const pageErrors = trackPageErrors(page)
         await openRoute(page, resolveRoute(route), { dark: mode === 'dark' })
+        await assertNoCrash(page, pageErrors, route, knownPageError ? [knownPageError.pattern] : [])
         const m = await measureOverflow(page)
         if (!m.ok) {
           await testInfo.attach('overflow-screenshot', {
