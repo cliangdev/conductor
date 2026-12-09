@@ -1,7 +1,7 @@
 'use client'
 
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
-import { MessageSquare, MessageSquarePlus } from 'lucide-react'
+import { MessageSquare } from 'lucide-react'
 import { cn } from '@/lib/utils'
 import { Button } from '@/components/ui/button'
 import { MarkdownRenderer } from '@/components/markdown/MarkdownRenderer'
@@ -11,6 +11,8 @@ import { CommentsFeaturesProvider } from './CommentsFeatures'
 import { involvesUser } from './commentBody'
 import { CommentSheet, type CommentSheetView } from './CommentSheet'
 import { CountBubbles, type CountBubbleItem } from './CountBubbles'
+import { SelectionCommentButton } from './SelectionCommentButton'
+import { ThreadMarkers } from './ThreadMarkers'
 import { MarginRail, type MarginRailItem } from './MarginRail'
 import { RailHeader, type RailFilter } from './RailHeader'
 import { WholeDocumentSection, legacyLineNote, unplacedNote } from './WholeDocumentSection'
@@ -647,7 +649,7 @@ export function CommentableDocument({
         )}
       </div>
 
-      <div className="relative flex gap-4">
+      <div className="relative flex gap-4 max-md:gap-1">
         <div
           ref={contentRef}
           className="min-w-0 flex-1"
@@ -656,6 +658,26 @@ export function CommentableDocument({
         >
           {markdown}
         </div>
+
+        {mode === 'phone' && (
+          <aside
+            id="document-comment-markers"
+            aria-label="Comments"
+            className="sticky top-2 flex h-[calc(100vh-7rem)] w-11 shrink-0 flex-col self-start"
+          >
+            <AlignedRail
+              contentRef={contentRef}
+              render={(offset) => (
+                <ThreadMarkers
+                  items={bubbleItems}
+                  activeId={activeId}
+                  offset={offset}
+                  onSelect={(id) => focusThreadRef.current(id, false)}
+                />
+              )}
+            />
+          </aside>
+        )}
 
         {mode !== 'phone' && (
           <aside
@@ -688,18 +710,13 @@ export function CommentableDocument({
       {composing && docked && <div className="fixed inset-0 z-40" onClick={closeCompose} aria-hidden="true" />}
 
       {selection && !composing && (
-        <Button
-          size="sm"
-          className="absolute z-30 shadow-md"
-          aria-label="Comment on selection"
-          style={{ left: selection.left, top: selection.top }}
-          // Keeps the text selected while the button is pressed.
-          onMouseDown={(e) => e.preventDefault()}
+        <SelectionCommentButton
+          left={selection.left}
+          top={selection.top}
+          ariaLabel="Comment on selection"
+          keepSelection
           onClick={openCompose}
-        >
-          <MessageSquarePlus className="mr-1.5 h-4 w-4" />
-          Comment
-        </Button>
+        />
       )}
 
       {composing && docked && (

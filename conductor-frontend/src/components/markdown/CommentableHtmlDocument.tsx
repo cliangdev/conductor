@@ -1,7 +1,7 @@
 'use client'
 
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
-import { MessageSquare, MessageSquarePlus } from 'lucide-react'
+import { MessageSquare } from 'lucide-react'
 import { cn } from '@/lib/utils'
 import { Button } from '@/components/ui/button'
 import { CommentCard, PendingCommentCard } from '@/components/comments/CommentCard'
@@ -10,6 +10,8 @@ import { CommentsFeaturesProvider } from '@/components/comments/CommentsFeatures
 import { involvesUser } from '@/components/comments/commentBody'
 import { CommentSheet, type CommentSheetView } from '@/components/comments/CommentSheet'
 import { CountBubbles, type CountBubbleItem } from '@/components/comments/CountBubbles'
+import { SelectionCommentButton } from '@/components/comments/SelectionCommentButton'
+import { ThreadMarkers } from '@/components/comments/ThreadMarkers'
 import { MarginRail, type MarginRailItem } from '@/components/comments/MarginRail'
 import { RailHeader, type RailFilter } from '@/components/comments/RailHeader'
 import { WholeDocumentSection, legacyLineNote, unplacedNote } from '@/components/comments/WholeDocumentSection'
@@ -688,7 +690,7 @@ function HtmlDocumentFrame({
 
       <div
         className={cn(
-          'relative flex min-h-[28rem] gap-4',
+          'relative flex min-h-[28rem] gap-4 max-md:gap-1',
           fullView ? 'h-[calc(100vh-9rem)]' : 'h-[70vh] lg:h-[calc(100vh-17rem)]'
         )}
       >
@@ -709,15 +711,7 @@ function HtmlDocumentFrame({
           />
 
           {selection && !composing && (
-            <Button
-              size="sm"
-              className="absolute z-30 shadow-md"
-              style={{ left: selection.left, top: selection.top }}
-              onClick={openCompose}
-            >
-              <MessageSquarePlus className="mr-1.5 h-4 w-4" />
-              Comment
-            </Button>
+            <SelectionCommentButton left={selection.left} top={selection.top} onClick={openCompose} />
           )}
 
           {composing && docked && (
@@ -749,6 +743,22 @@ function HtmlDocumentFrame({
             className="flex w-80 max-w-[calc(100%-2rem)] shrink-0 flex-col pr-1"
           >
             {railBody}
+          </aside>
+        )}
+
+        {mode === 'phone' && (
+          <aside id="html-comment-markers" aria-label="Comments" className="flex w-11 shrink-0 flex-col">
+            <div className="relative min-h-0 flex-1">
+              <ThreadMarkers
+                items={bubbleItems}
+                activeId={activeId}
+                offset={layout.scrollY}
+                onSelect={(id) => {
+                  setActiveId(id)
+                  setSheetView('thread')
+                }}
+              />
+            </div>
           </aside>
         )}
 
