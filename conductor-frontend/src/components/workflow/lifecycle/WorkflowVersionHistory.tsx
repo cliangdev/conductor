@@ -73,8 +73,8 @@ export function WorkflowVersionHistory({
       <ul className="divide-y divide-border border border-border rounded-lg overflow-hidden">
         {data.versions.map((v) => (
           <li key={v.version} className="px-4 py-3 text-sm bg-card">
-            <div className="flex items-center justify-between gap-3">
-              <div className="flex items-center gap-2">
+            <div className="flex flex-col gap-1 md:flex-row md:items-center md:justify-between md:gap-3">
+              <div className="flex items-center gap-2 min-w-0">
                 <span className="font-medium">Version {v.version}</span>
                 {v.active && (
                   <Badge variant="status-done" className="text-xs px-1.5 py-0">
@@ -82,7 +82,7 @@ export function WorkflowVersionHistory({
                   </Badge>
                 )}
               </div>
-              <div className="text-right text-xs text-muted-foreground space-y-0.5">
+              <div className="md:text-right text-xs text-muted-foreground space-y-0.5">
                 <div>
                   {formatDate(v.publishedAt)}
                   {v.publishedBy && ` · ${v.publishedBy}`}
@@ -97,12 +97,12 @@ export function WorkflowVersionHistory({
             v.changeSummary.statusesRemoved.length > 0 ? (
               <div className="mt-1.5 text-xs space-y-0.5">
                 {v.changeSummary.statusesAdded.length > 0 && (
-                  <div className="text-status-done">
+                  <div className="text-status-done break-words">
                     + {v.changeSummary.statusesAdded.join(', ')}
                   </div>
                 )}
                 {v.changeSummary.statusesRemoved.length > 0 && (
-                  <div className="text-status-failed">
+                  <div className="text-status-failed break-words">
                     − {v.changeSummary.statusesRemoved.join(', ')}
                   </div>
                 )}

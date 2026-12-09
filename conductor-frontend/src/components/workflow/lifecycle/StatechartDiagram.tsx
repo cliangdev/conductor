@@ -118,7 +118,14 @@ export function StatechartDiagram({
     )
   }
 
-  return <FlowCanvas nodes={nodes} edges={edges} nodeTypes={nodeTypes} />
+  return (
+    <div
+      data-testid="statechart-diagram-container"
+      className="relative h-full w-full min-w-0 max-w-full overflow-hidden md:contents"
+    >
+      <FlowCanvas nodes={nodes} edges={edges} nodeTypes={nodeTypes} />
+    </div>
+  )
 }
 
 export default StatechartDiagram

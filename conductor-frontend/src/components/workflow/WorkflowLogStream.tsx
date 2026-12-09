@@ -48,7 +48,7 @@ export function WorkflowLogStream({ runId, isRunning, staticLog }: WorkflowLogSt
   }, [lines]);
 
   return (
-    <div className="bg-black text-green-400 font-mono text-xs rounded-lg p-3 h-48 overflow-y-auto">
+    <div className="bg-black text-green-400 font-mono text-xs rounded-lg p-3 h-48 overflow-y-auto min-w-0 max-w-full max-md:whitespace-pre-wrap max-md:break-all">
       {lines.length === 0 && !completed && (
         <span className="text-gray-500">Waiting for logs...</span>
       )}
