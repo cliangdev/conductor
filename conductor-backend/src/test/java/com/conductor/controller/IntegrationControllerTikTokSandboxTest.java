@@ -239,4 +239,45 @@ class IntegrationControllerTikTokSandboxTest {
 
         assertThat(result).doesNotContain(SANDBOX_SECRET);
     }
+
+    @Test
+    void connectionListAndDetail_carryAppEnvironmentForTikTokOnly_andNullForAnUnrecognisedValue() throws Exception {
+        when(projectMemberRepository.existsByProjectIdAndUserId(PROJECT_ID, "member-user-id")).thenReturn(true);
+        Connection odd = new Connection();
+        odd.setId("c-odd");
+        odd.setConnectorId("tiktok");
+        odd.setStatus("ACTIVE");
+        odd.setConfigJson("{\"appEnvironment\":\"Sandbox\"}");
+        when(connectionService.list(PROJECT_ID, "tiktok")).thenReturn(List.of(odd));
+        when(objectMapper.readValue(eq("{\"appEnvironment\":\"Sandbox\"}"),
+                any(com.fasterxml.jackson.core.type.TypeReference.class)))
+                .thenReturn(Map.of("appEnvironment", "Sandbox"));
+
+        mockMvc.perform(get("/api/v1/projects/" + PROJECT_ID + "/integrations/tiktok/connections")
+                        .header("Authorization", "Bearer member-token"))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$[0].appEnvironment").doesNotExist());
+    }
+
+    @Test
+    void nonTikTokConnections_haveNoAppEnvironmentInTheList() throws Exception {
+        when(projectMemberRepository.existsByProjectIdAndUserId(PROJECT_ID, "member-user-id")).thenReturn(true);
+        role(MemberRole.ADMIN);
+        Connector other = mock(Connector.class);
+        when(other.getSpec()).thenReturn(ConnectorSpec.none(false));
+        when(connectorRegistry.getById("posthog")).thenReturn(Optional.of(other));
+        when(connectorRegistry.findOAuth2("posthog")).thenReturn(Optional.empty());
+        Connection c = new Connection();
+        c.setId("c-ph");
+        c.setProjectId(PROJECT_ID);
+        c.setConnectorId("posthog");
+        c.setStatus("ACTIVE");
+        c.setConfigJson("{\"appEnvironment\":\"sandbox\"}");
+        when(connectionService.list(PROJECT_ID, "posthog")).thenReturn(List.of(c));
+
+        mockMvc.perform(get("/api/v1/projects/" + PROJECT_ID + "/integrations/posthog/connections")
+                        .header("Authorization", "Bearer member-token"))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$[0].appEnvironment").doesNotExist());
+    }
 }

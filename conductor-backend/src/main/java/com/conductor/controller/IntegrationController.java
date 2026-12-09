@@ -41,6 +41,7 @@ import com.conductor.generated.model.WebhookEventSummary;
 import com.conductor.integration.AuthType;
 import com.conductor.integration.Capability;
 import com.conductor.integration.ConnectionContext;
+import com.conductor.integration.ConnectionEnvironment;
 import com.conductor.integration.Connector;
 import com.conductor.integration.ConnectorConfigField;
 import com.conductor.integration.ConnectorData;
@@ -355,6 +356,7 @@ public class IntegrationController implements IntegrationsApi {
         Connector connector = requireConnector(connectorId);
         ConnectorSpec spec = connector.getSpec();
         String label = request != null ? request.getLabel() : null;
+        refuseEnvironmentChange(request != null ? request.getConfigJson() : null, null);
 
         // Opt-in credential check: a connector that can prove the credentials work refuses bad ones here,
         // before anything is saved, with a plain message the connect form shows inline.
@@ -414,6 +416,7 @@ public class IntegrationController implements IntegrationsApi {
             String projectId, String connectorId, String connectionId, UpdateConnectionRequest request) {
         requireAdminOrCreator(projectId);
         Connection conn = requireConnection(projectId, connectorId, connectionId);
+        refuseEnvironmentChange(request != null ? request.getConfig() : null, conn);
         boolean configChanged = request != null && request.getConfig() != null && !request.getConfig().isEmpty();
         String newKey = request != null && request.getApiKey() != null && !request.getApiKey().isBlank()
                 ? request.getApiKey().trim() : null;
@@ -1117,7 +1120,8 @@ public class IntegrationController implements IntegrationsApi {
 
     /**
      * The platform app a connection was authorized under, for a connector that has a sandbox app
-     * (no stored value reads as production); null for every other connector so nothing changes there.
+     * (no stored value reads as production, an unrecognised one is null rather than production); null for
+     * every other connector so nothing changes there.
      */
     private String appEnvironmentOf(Connection conn) {
         boolean hasSandboxApp = connectorRegistry.findOAuth2(conn.getConnectorId())
@@ -1125,10 +1129,29 @@ public class IntegrationController implements IntegrationsApi {
         if (!hasSandboxApp) {
             return null;
         }
-        Map<String, Object> config = parseJson(conn.getConfigJson());
-        Object stored = config == null ? null : config.get(OAuth2Connector.APP_ENVIRONMENT_KEY);
-        return OAuth2Connector.ENVIRONMENT_SANDBOX.equals(stored)
-                ? OAuth2Connector.ENVIRONMENT_SANDBOX : OAuth2Connector.ENVIRONMENT_PRODUCTION;
+        return ConnectionEnvironment.of(conn).wire();
+    }
+
+    /**
+     * The app environment is server-owned: only the OAuth callback records which platform app authorized a
+     * connection, because it decides which credentials refresh and whether figures count as production. A
+     * client config that carries the key is refused, unless it repeats the value already stored (a form that
+     * echoes the whole config back); a PATCH that omits it leaves the stored value untouched.
+     */
+    private void refuseEnvironmentChange(Map<String, Object> clientConfig, Connection existing) {
+        if (clientConfig == null || !clientConfig.containsKey(OAuth2Connector.APP_ENVIRONMENT_KEY)) {
+            return;
+        }
+        Object sent = clientConfig.get(OAuth2Connector.APP_ENVIRONMENT_KEY);
+        if (existing != null) {
+            Map<String, Object> stored = parseJson(existing.getConfigJson());
+            if (stored != null && stored.containsKey(OAuth2Connector.APP_ENVIRONMENT_KEY)
+                    && java.util.Objects.equals(sent, stored.get(OAuth2Connector.APP_ENVIRONMENT_KEY))) {
+                return;
+            }
+        }
+        throw new BusinessException("The " + OAuth2Connector.APP_ENVIRONMENT_KEY
+                + " of a connection is set when it is authorized and cannot be changed through its config");
     }
 
     private User currentUser() {

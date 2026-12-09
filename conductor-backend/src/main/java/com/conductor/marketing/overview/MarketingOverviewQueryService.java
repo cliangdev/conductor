@@ -634,14 +634,14 @@ public class MarketingOverviewQueryService {
     /** Each channel a Sandbox connection feeds, built again from its Production connections only; empty without one. */
     private Map<MetricChannel, SnapshotChannel> productionChannels(Context ctx) {
         Map<MetricChannel, SnapshotChannel> out = new LinkedHashMap<>();
-        if (ctx.sandboxConnectionIds.isEmpty()) {
+        if (ctx.nonProductionConnectionIds.isEmpty()) {
             return out;
         }
         ctx.productionOnly = true;
         try {
             for (MetricCatalog.Channel catalog : MetricCatalog.channels()) {
                 boolean fedBySandbox = ctx.connections.stream().anyMatch(c ->
-                        ctx.sandboxConnectionIds.contains(c.getId()) && catalog.connectorIds().contains(c.getConnectorId()));
+                        ctx.nonProductionConnectionIds.contains(c.getId()) && catalog.connectorIds().contains(c.getConnectorId()));
                 if (fedBySandbox) {
                     ChannelBuild build = build(ctx, catalog);
                     out.put(catalog.channel(), new SnapshotChannel(build.view(false), build.channel, List.of(),
@@ -950,6 +950,8 @@ public class MarketingOverviewQueryService {
         final List<Connection> connections;
         /** Active connections authorized under a platform's sandbox app. */
         final Set<String> sandboxConnectionIds = new HashSet<>();
+        /** Sandbox plus unrecognised-environment connections: only production figures count in benchmarks. */
+        final Set<String> nonProductionConnectionIds = new HashSet<>();
         /** While set, {@link #build} leaves the sandbox connections out (the benchmark view). */
         boolean productionOnly;
         final List<ConnectorFeed> feeds;
@@ -982,8 +984,15 @@ public class MarketingOverviewQueryService {
             this.connections = connectionRepository.findByProjectId(projectId).stream()
                     .filter(c -> "ACTIVE".equals(c.getStatus()))
                     .toList();
-            connections.stream().filter(ConnectionEnvironment::isSandbox)
-                    .forEach(c -> sandboxConnectionIds.add(c.getId()));
+            for (Connection c : connections) {
+                ConnectionEnvironment env = ConnectionEnvironment.of(c);
+                if (env == ConnectionEnvironment.SANDBOX) {
+                    sandboxConnectionIds.add(c.getId());
+                }
+                if (env != ConnectionEnvironment.PRODUCTION) {
+                    nonProductionConnectionIds.add(c.getId());
+                }
+            }
             this.feeds = feedRepository.findByProjectId(projectId).stream()
                     .filter(f -> MetricCatalog.FEED_INGEST_ID.equals(f.getIngestId()))
                     .toList();
@@ -1145,7 +1154,7 @@ public class MarketingOverviewQueryService {
         MetricCatalog.Channel channel = ctx.resolve(catalogChannel);
         List<Connection> connections = ctx.connections.stream()
                 .filter(c -> channel.connectorIds().contains(c.getConnectorId()))
-                .filter(c -> !ctx.productionOnly || !ctx.sandboxConnectionIds.contains(c.getId()))
+                .filter(c -> !ctx.productionOnly || !ctx.nonProductionConnectionIds.contains(c.getId()))
                 .toList();
         if (channel.connectorIds().isEmpty()) {
             return new ChannelBuild(channel, "COMING_SOON", null, List.of(), null, List.of(),

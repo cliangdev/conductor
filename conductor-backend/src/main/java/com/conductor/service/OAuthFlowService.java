@@ -5,6 +5,7 @@ import com.conductor.entity.IntegrationOAuthState;
 import com.conductor.exception.BusinessException;
 import com.conductor.integration.AuthType;
 import com.conductor.integration.ConnectionContext;
+import com.conductor.integration.ConnectionEnvironment;
 import com.conductor.integration.ConnectorRegistry;
 import com.conductor.integration.OAuth2Connector;
 import com.conductor.integration.OAuthReauthRequiredException;
@@ -664,25 +665,15 @@ public class OAuthFlowService {
      * app's secret with the other app's token.
      */
     private String appEnvironmentOf(Connection conn) {
-        String json = conn.getConfigJson();
-        if (json == null || json.isBlank()) {
-            return OAuth2Connector.ENVIRONMENT_PRODUCTION;
+        ConnectionEnvironment environment = ConnectionEnvironment.of(conn);
+        if (environment == ConnectionEnvironment.UNKNOWN) {
+            // A bad environment cannot be refreshed or guessed at, so the connection has to be re-authorized;
+            // callers already degrade on this exception, unlike a bare IllegalStateException.
+            throw new OAuthReauthRequiredException("Connection " + conn.getId()
+                    + " has an unreadable config or an unrecognised appEnvironment; expected 'production' or 'sandbox'"
+                    + " — reconnect the account", null);
         }
-        Object value;
-        try {
-            value = objectMapper.readValue(json, Map.class).get(OAuth2Connector.APP_ENVIRONMENT_KEY);
-        } catch (Exception e) {
-            throw new IllegalStateException("Connection " + conn.getId()
-                    + " has an unreadable config, so its app environment cannot be determined");
-        }
-        if (value == null || (value instanceof String str && str.isBlank())) {
-            return OAuth2Connector.ENVIRONMENT_PRODUCTION;
-        }
-        if (OAuth2Connector.ENVIRONMENT_PRODUCTION.equals(value) || OAuth2Connector.ENVIRONMENT_SANDBOX.equals(value)) {
-            return (String) value;
-        }
-        throw new IllegalStateException("Connection " + conn.getId()
-                + " has an unrecognised appEnvironment; expected 'production' or 'sandbox'");
+        return environment.wire();
     }
 
     /** Google (and most providers) return 400 {@code invalid_grant} both for a genuinely

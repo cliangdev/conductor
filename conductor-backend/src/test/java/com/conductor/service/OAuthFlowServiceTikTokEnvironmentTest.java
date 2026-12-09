@@ -124,9 +124,35 @@ class OAuthFlowServiceTikTokEnvironmentTest {
         for (String json : new String[] {"{\"appEnvironment\":\"Sandbox\"}", "{\"appEnvironment\":\"sandbox \"}",
                 "{\"appEnvironment\":5}", "{not json"}) {
             assertThatThrownBy(() -> service.refreshAccessToken(connection(json), "rt"))
-                    .isInstanceOf(IllegalStateException.class)
+                    .isInstanceOf(com.conductor.integration.OAuthReauthRequiredException.class)
                     .hasMessageContaining("conn-1");
         }
+        verifyNoInteractions(restTemplate);
+    }
+
+    @Test
+    void withFreshTokenRaisesReauthForAnUnrecognisedAppEnvironmentInsteadOfReturningTheStaleToken() {
+        Connection conn = connection("{\"appEnvironment\":\"Sandbox\"}");
+        conn.setAuthType("OAUTH2");
+        com.conductor.integration.ConnectionContext stale = new com.conductor.integration.ConnectionContext(
+                "proj-1", "tiktok", "conn-1", "old", "rt", java.time.Instant.now().minusSeconds(60), Map.of(), null);
+
+        assertThatThrownBy(() -> service.withFreshToken(conn, stale))
+                .isInstanceOf(com.conductor.integration.OAuthReauthRequiredException.class)
+                .hasMessageContaining("conn-1");
+        verifyNoInteractions(restTemplate);
+    }
+
+    @Test
+    void withFreshTokenStillReturnsTheStaleContextWhenNoAppCredentialsAreConfigured() {
+        when(environment.getProperty("TIKTOK_CLIENT_KEY", "")).thenReturn("");
+        when(environment.getProperty("TIKTOK_CLIENT_SECRET", "")).thenReturn("");
+        Connection conn = connection(null);
+        conn.setAuthType("OAUTH2");
+        com.conductor.integration.ConnectionContext stale = new com.conductor.integration.ConnectionContext(
+                "proj-1", "tiktok", "conn-1", "old", "rt", java.time.Instant.now().minusSeconds(60), Map.of(), null);
+
+        assertThat(service.withFreshToken(conn, stale)).isSameAs(stale);
         verifyNoInteractions(restTemplate);
     }
 
