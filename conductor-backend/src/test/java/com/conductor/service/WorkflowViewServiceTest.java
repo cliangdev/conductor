@@ -78,6 +78,26 @@ class WorkflowViewServiceTest {
         assertThat(serviceFor("creators", "CREATORS").getView("p1", "CREATORS", null, "u1").getProperties()).isEmpty();
     }
 
+    @Test
+    void anUnknownDeclaredPropertyIsSkippedNotFatal() throws Exception {
+        WorkflowDefinitionResolver resolver = mock(WorkflowDefinitionResolver.class);
+        ProjectSecurityService security = mock(ProjectSecurityService.class);
+        when(security.isProjectMember(eq("p1"), eq("u1"))).thenReturn(true);
+        com.fasterxml.jackson.databind.node.ObjectNode json;
+        try (InputStream in = getClass().getResourceAsStream("/schema/examples/task.workflow.json")) {
+            json = (com.fasterxml.jackson.databind.node.ObjectNode) new ObjectMapper().readTree(in);
+        }
+        json.putArray("properties").add("priority").add("bogus").add("parent");
+        when(resolver.resolveRequired(eq("p1"), eq("TASK"), any())).thenReturn(Statechart.parse(json));
+        WorkflowViewService service = new WorkflowViewService(resolver, security,
+                mock(WorkflowDefinitionRepository.class), mock(WorkflowDefinitionVersionRepository.class),
+                mock(WorkItemRepository.class));
+
+        WorkflowView view = service.getView("p1", "TASK", null, "u1");
+
+        assertThat(view.getProperties()).extracting(Object::toString).containsExactly("priority", "parent");
+    }
+
     private WorkflowViewService serviceFor(String example, String slug) throws Exception {
         WorkflowDefinitionResolver resolver = mock(WorkflowDefinitionResolver.class);
         ProjectSecurityService security = mock(ProjectSecurityService.class);

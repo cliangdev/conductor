@@ -102,10 +102,11 @@ const BASE_VIEW: WorkflowView = {
 
 // Mutable so a test can exercise a Workflow that declares a different `default_view`; reset per test.
 let VIEW: WorkflowView = BASE_VIEW
+let SETTLED = true
 
 vi.mock('@/lib/workflows', async (importOriginal) => {
   const actual = await importOriginal<typeof import('@/lib/workflows')>()
-  return { ...actual, useWorkflowView: () => VIEW }
+  return { ...actual, useWorkflowView: () => VIEW, useWorkflowViewSettled: () => ({ view: VIEW, settled: SETTLED }) }
 })
 
 import { WorkItemListView } from './WorkItemListView'
@@ -180,6 +181,7 @@ beforeEach(() => {
   issues = baseIssues()
   searchParamsValue = new URLSearchParams()
   VIEW = BASE_VIEW
+  SETTLED = true
 })
 
 describe('lazy status moves', () => {
@@ -1072,5 +1074,26 @@ describe('page description and empty board', () => {
     render(<WorkItemListView projectId="proj-1" slug="OTHER" noun="Lead" />)
     expect(await screen.findByText('No leads yet')).toBeInTheDocument()
     expect(screen.queryByRole('link', { name: 'Creatives' })).not.toBeInTheDocument()
+  })
+
+  it('does not flash the calendar while the Workflow view is still loading', async () => {
+    localStorage.setItem('wv_mode_proj-1_ENGINEERING', 'calendar')
+    localStorage.setItem('wv_mode_explicit_proj-1_ENGINEERING', '1')
+    SETTLED = false
+    await renderList()
+
+    expect(screen.queryByTestId('work-item-calendar-grid')).not.toBeInTheDocument()
+    expect(localStorage.getItem('wv_mode_proj-1_ENGINEERING')).toBe('calendar')
+  })
+
+  it('clears a stored calendar preference once the Workflow is known not to allow it', async () => {
+    VIEW = { ...BASE_VIEW, properties: [] }
+    localStorage.setItem('wv_mode_proj-1_ENGINEERING', 'calendar')
+    localStorage.setItem('wv_mode_explicit_proj-1_ENGINEERING', '1')
+    await renderList()
+
+    expect(screen.queryByTestId('work-item-calendar-grid')).not.toBeInTheDocument()
+    await waitFor(() => expect(localStorage.getItem('wv_mode_proj-1_ENGINEERING')).toBeNull())
+    expect(localStorage.getItem('wv_mode_explicit_proj-1_ENGINEERING')).toBeNull()
   })
 })

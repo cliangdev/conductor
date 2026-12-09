@@ -21,6 +21,8 @@ import com.conductor.workflow.lifecycle.StatechartTransition;
 import com.conductor.workflow.lifecycle.WorkflowDefinitionResolver;
 import com.fasterxml.jackson.databind.JsonNode;
 import jakarta.persistence.EntityNotFoundException;
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
@@ -39,6 +41,9 @@ import java.util.stream.Collectors;
  */
 @Service
 public class WorkflowViewService {
+
+    private static final Logger log = LoggerFactory.getLogger(WorkflowViewService.class);
+    private static final Set<String> WARNED_PROPERTIES = java.util.concurrent.ConcurrentHashMap.newKeySet();
 
     private final WorkflowDefinitionResolver resolver;
     private final ProjectSecurityService projectSecurityService;
@@ -174,9 +179,7 @@ public class WorkflowViewService {
         }
         view.setDueLabel(statechart.dueLabel());
         if (statechart.properties() != null) {
-            view.setProperties(statechart.properties().stream()
-                    .map(WorkflowView.PropertiesEnum::fromValue)
-                    .collect(java.util.stream.Collectors.toCollection(java.util.LinkedHashSet::new)));
+            view.setProperties(declaredProperties(statechart));
         }
         view.setDescription(statechart.description());
         StatechartMetric metric = statechart.metric();
@@ -188,6 +191,26 @@ public class WorkflowViewService {
             view.setMetric(metricView);
         }
         return view;
+    }
+
+    /** Known declared properties in order; an unknown value is skipped (warned once) rather than failing the view. */
+    private Set<WorkflowView.PropertiesEnum> declaredProperties(Statechart statechart) {
+        Set<WorkflowView.PropertiesEnum> out = new LinkedHashSet<>();
+        for (String value : statechart.properties()) {
+            WorkflowView.PropertiesEnum known = null;
+            for (WorkflowView.PropertiesEnum candidate : WorkflowView.PropertiesEnum.values()) {
+                if (candidate.getValue().equals(value)) {
+                    known = candidate;
+                    break;
+                }
+            }
+            if (known != null) {
+                out.add(known);
+            } else if (WARNED_PROPERTIES.add(statechart.slug() + "/" + value)) {
+                log.warn("Workflow {} declares unknown item property '{}'; ignoring it", statechart.slug(), value);
+            }
+        }
+        return out;
     }
 
     private WorkflowFieldView toFieldView(StatechartField f) {

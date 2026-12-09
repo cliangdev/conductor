@@ -1,4 +1,4 @@
-package com.conductor.marketing.creators;
+package com.conductor.workflow.migration;
 
 import org.flywaydb.core.Flyway;
 import org.flywaydb.core.api.configuration.FluentConfiguration;
@@ -18,9 +18,12 @@ import java.util.UUID;
 import static org.assertj.core.api.Assertions.assertThat;
 
 /**
- * V210: built-in lifecycle Workflows gain a description and CREATORS is renamed Creator -> Partner, but only
- * where the row is still exactly as seeded. A private container migrated to V202, rows inserted in the
- * pre-V203 shape, then migrated to latest.
+ * V210: built-in lifecycle Workflows (ENGINEERING, TASK, MARKETING, MARKETING_CHANGES, CREATORS) gain a
+ * `properties` list declaring which built-in Work Item properties their items carry. It matches on
+ * `name = slug` and a missing `properties` key only, with no seeded-state guard, so a customised built-in that kept
+ * its name also received the seeded list (change it back in the Workflow editor's Properties checkboxes). Other
+ * names and rows that already declare `properties` are untouched. A private container is migrated to V209, rows are
+ * inserted in the pre-V210 shape, then migrated to latest.
  */
 class V210DeclareWorkflowPropertiesMigrationTest {
 

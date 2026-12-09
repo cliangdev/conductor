@@ -48,6 +48,7 @@ semantics:
 | `fields` | – | `{key, label, type: text\|longtext\|date\|number\|enum\|url, options?, requiredIn?}`; ≤20. Typed values a Work Item carries; see [`workflows.md`](workflows.md#fields-and-due-dates). |
 | `dueLabel` | – | What the Workflow calls a Work Item's due date (e.g. `Review on`). |
 | `description` | – | One or two plain sentences (1 to 240 characters) saying what the Workflow's list page is for. Shown under the page title; absent shows no line. The seeded Workflows ship one. |
+| `properties` | – | Which built-in Work Item properties its items carry, shown in the detail sidebar: any of `schedule`, `priority`, `milestone`, `appetite`, `health`, `parent`, `dependencies` (unique). Absent = the UI infers today's behaviour; `[]` = none. Display-only. See [`workflows.md`](workflows.md#declared-item-properties). |
 | `metric` | – | `null` to opt out, else `{name, unit?, direction}`. |
 | `statuses` | ✓ | `{id, label?, category, initial?, terminal?}`; ≤10. `label` is the human display name (falls back to a humanized id). |
 | `transitions` | ✓ | `{from, to, label, requiresReview?, reviewOutcomes?, reviewerRole?, requireIndependentReviewer?, trigger?, steps?}`. |

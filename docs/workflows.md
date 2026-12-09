@@ -1877,11 +1877,16 @@ items carry, so the detail sidebar shows only those. (`fields` is separate: cust
 ```
 
 - **Values** (unique): `schedule`, `priority`, `milestone`, `appetite`, `health`, `parent`, `dependencies`. Anything else
-  fails schema validation.
+  fails schema validation. A value the running code does not know (a newer definition on older code) is skipped when the
+  Workflow view is built, with one warning in the log, rather than failing the request.
 - **Absent is not empty.** A definition without the key comes back as `properties: null` on the Workflow view and the UI
   infers its legacy behaviour; `[]` declares that none apply. The view preserves the difference.
 - **Display-only.** Nothing in the API rejects a Work Item for setting a property its Workflow did not list.
 - **Schedule** on a publishing Workflow renders in the Destinations panel rather than the sidebar.
+- **Built-ins.** ENGINEERING, TASK, MARKETING, MARKETING_CHANGES, CREATORS and the MARKETING_AUTOPILOT example declare
+  their lists in the seed/example JSON. V210 and V211 backfilled existing workspaces by matching the header name to the
+  slug and a missing `properties` key, so a built-in that was customised but kept its name also received the seeded list
+  (V211 additionally requires the example's noun). Change it back in the Workflow editor's Properties checkboxes.
 - Built-ins: ENGINEERING declares all but `schedule`; TASK `priority`, `milestone`, `parent`, `dependencies`; MARKETING
   `schedule`; MARKETING_CHANGES and CREATORS `[]`. Migration V210 added the key to existing workspaces' built-ins that
   were still as seeded (header named after its slug, no `properties` yet) and left custom Workflows alone.
