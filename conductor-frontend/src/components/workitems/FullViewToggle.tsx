@@ -21,7 +21,7 @@ interface Props {
 /**
  * The expand / collapse control in a document's top-right corner: Full view on the page, Exit full
  * view inside it, in the same spot (like a video player). Icon-only, so the label and shortcut are in
- * its accessible name and tooltip. Not shown on a phone, where the document already fills the screen.
+ * its accessible name and tooltip. Shown at every screen size.
  */
 export function FullViewToggle({ open, onToggle, claimFocus = false, className }: Props) {
   const ref = useRef<HTMLButtonElement>(null)
@@ -41,7 +41,7 @@ export function FullViewToggle({ open, onToggle, claimFocus = false, className }
       ref={ref}
       variant="outline"
       size="sm"
-      className={cn('h-8 w-8 p-0 bg-background text-muted-foreground hover:text-foreground', !open && 'hidden sm:inline-flex', className)}
+      className={cn('h-8 w-8 p-0 bg-background text-muted-foreground hover:text-foreground', className)}
       onClick={onToggle}
       aria-label={label}
       aria-keyshortcuts={open ? 'Escape' : 'F'}

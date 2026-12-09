@@ -20,7 +20,9 @@ vi.mock('@/components/markdown/MarkdownRenderer', () => ({
   MarkdownRenderer: ({ content }: { content: string }) => <div data-testid="markdown">{content}</div>,
 }))
 vi.mock('@/components/markdown/CommentableHtmlDocument', () => ({
-  CommentableHtmlDocument: () => <div data-testid="html-doc" />,
+  CommentableHtmlDocument: ({ toolbarAction }: { toolbarAction?: React.ReactNode }) => (
+    <div data-testid="html-doc">{toolbarAction}</div>
+  ),
 }))
 
 const VIEW: WorkflowView = {
@@ -157,6 +159,21 @@ describe('Work Item detail below md', () => {
     expect(document.getElementById('wi-tabpanel-main')!.parentElement!.className).toContain(
       'max-md:pb-[var(--fixed-bar-h,0px)]',
     )
+  })
+
+  it('offers Full view for an HTML document on a phone', async () => {
+    await renderView()
+    expect(await screen.findByRole('button', { name: 'Full view' })).not.toHaveClass('hidden')
+  })
+
+  it('offers Full view for a markdown document on a phone, and Exit full view in the overlay', async () => {
+    DOCS = [{ id: 'doc-1', filename: 'prd.md', contentType: 'text/markdown', content: 'line one' }]
+    await renderView()
+    const button = await screen.findByRole('button', { name: 'Full view' })
+    expect(button.className).not.toContain('hidden')
+    await userEvent.click(button)
+    const dialog = await screen.findByRole('dialog')
+    expect(within(dialog).getByRole('button', { name: 'Exit full view' })).toBeInTheDocument()
   })
 
   it('lets the tab strip scroll sideways instead of widening the page', async () => {
