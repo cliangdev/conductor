@@ -34,7 +34,7 @@ describe('marketing report layout at 375px (AC-P0-4.5)', () => {
   })
 
   it('lets a populated channel card shrink inside a grid column', () => {
-    const { container } = render(<ChannelCard channel={channel()} projectId="proj-1" />)
+    const { container } = render(<ChannelCard channel={channel()} projectId="proj-1" canEditTargets={false} onSetTarget={() => {}} />)
     expect(container.querySelector('section')?.className).toContain('min-w-0')
   })
 
