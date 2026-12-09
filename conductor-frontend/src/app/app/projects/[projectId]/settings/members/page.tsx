@@ -214,7 +214,7 @@ export default function MembersPage() {
         title="Members & Roles"
         actions={
           isAdmin && (
-            <Button onClick={openInviteModal} size="sm">
+            <Button onClick={openInviteModal} size="sm" className="max-md:min-h-11">
               Invite member
             </Button>
           )

@@ -326,7 +326,7 @@ export function BrandKitForm({ projectId, token }: BrandKitFormProps) {
   if (kits === null || !draft) {
     return (
       <div className="space-y-4">
-        <Skeleton className="h-8 w-64" />
+        <Skeleton className="h-8 w-full max-w-64" />
         <Skeleton className="h-64 w-full" />
       </div>
     )

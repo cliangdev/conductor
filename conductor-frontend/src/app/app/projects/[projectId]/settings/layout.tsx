@@ -1,7 +1,7 @@
 'use client';
 
 import Link from 'next/link';
-import { useParams, usePathname } from 'next/navigation';
+import { useParams, usePathname, useRouter } from 'next/navigation';
 import { ResizableRail } from '@/components/layout/ResizableRail';
 import { PageContainer } from '@/components/layout/PageContainer';
 import { usePermissions } from '@/contexts/PermissionsContext';
@@ -18,13 +18,29 @@ import { cn } from '@/lib/utils';
 export default function SettingsLayout({ children }: { children: React.ReactNode }) {
   const { projectId } = useParams<{ projectId: string }>();
   const pathname = usePathname();
+  const router = useRouter();
   const { can } = usePermissions();
 
   const sections = visibleNavEntries(SETTINGS_NAV, can);
 
   return (
-    <div className="flex h-full">
+    <div className="flex h-full flex-col md:flex-row">
+      {/* Phones: the rail is replaced by a section selector */}
+      <div className="shrink-0 border-b border-border bg-sidebar-bg px-4 py-2 md:hidden">
+        <select
+          aria-label="Settings section"
+          value={sections.map((s) => s.path(projectId)).find((h) => h === pathname) ?? ''}
+          onChange={(e) => router.push(e.target.value)}
+          className="h-11 w-full rounded-md border border-border bg-background px-3 text-base text-foreground"
+        >
+          {sections.map(({ key, label, path }) => (
+            <option key={key} value={path(projectId)}>{label}</option>
+          ))}
+        </select>
+      </div>
+
       {/* Left rail: settings sections, gated the same way as the Sidebar door and command palette */}
+      <div className="hidden md:contents">
       <ResizableRail storageKey="rail_width_settings" className="border-r border-border bg-sidebar-bg" contentClassName="overflow-y-auto py-2 px-1 space-y-0.5">
         {sections.map(({ key, label, icon: Icon, path }) => {
           const href = path(projectId);
@@ -47,9 +63,10 @@ export default function SettingsLayout({ children }: { children: React.ReactNode
           );
         })}
       </ResizableRail>
+      </div>
 
       {/* Right panel: the active section */}
-      <div className="flex-1 overflow-y-auto">
+      <div className="min-h-0 flex-1 overflow-y-auto">
         <PageContainer>{children}</PageContainer>
       </div>
     </div>
