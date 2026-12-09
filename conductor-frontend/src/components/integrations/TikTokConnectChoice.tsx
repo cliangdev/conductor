@@ -34,10 +34,14 @@ export function TikTokConnectChoice({
 }) {
   const [environment, setEnvironment] = useState<Environment>('production');
   const showChoice = offersSandboxChoice(sandboxAvailable, isAdmin);
+  const sandboxChosen = showChoice && environment === 'sandbox';
+  // `disabled` means the Production platform app is missing; a Sandbox authorization runs on its own app,
+  // which is present whenever the choice is offered.
+  const blocked = disabled && !sandboxChosen;
 
   const authorize = async () => {
     if (!accessToken) return;
-    const body = showChoice && environment === 'sandbox' ? { environment } : {};
+    const body = sandboxChosen ? { environment } : {};
     try {
       const result = await apiPost<{ authorizationUrl: string }>(
         `/api/v1/projects/${projectId}/integrations/${connectorId}/oauth/authorize`,
@@ -79,7 +83,7 @@ export function TikTokConnectChoice({
           </p>
         </fieldset>
       )}
-      <Button type="button" onClick={authorize} disabled={disabled}>
+      <Button type="button" onClick={authorize} disabled={blocked}>
         Authorize
       </Button>
     </div>
