@@ -23,11 +23,17 @@ public final class RequestStats {
 
     private static final ThreadLocal<RequestStats> CURRENT = new ThreadLocal<>();
 
-    private static final Pattern STRING_LITERAL = Pattern.compile("'(?:[^']|'')*'");
+    // Every repetition below is a character class or an unrolled loop, never a repeated group per item.
+    // java.util.regex recurses once per iteration of a repeated group, so "(?:\\s*,\\s*\\?)*" over an
+    // IN list of a few hundred binds overflowed the request thread's stack and failed the request
+    // (seen in prod on a workspace's marketing insights, 2026-12-09).
+    private static final Pattern STRING_LITERAL = Pattern.compile("'[^']*+(?:''[^']*+)*+'");
     private static final Pattern NUMBER_LITERAL = Pattern.compile("(?<![\\w$.])-?\\d+(?:\\.\\d+)?(?![\\w$])");
-    private static final Pattern IN_LIST = Pattern.compile("(?i)\\bin\\s*\\(\\s*\\?(?:\\s*,\\s*\\?)*\\s*\\)");
+    private static final Pattern IN_LIST = Pattern.compile("(?i)\\bin\\s*\\(\\s*\\?[\\s,?]*+\\)");
     private static final Pattern VALUES_LIST = Pattern.compile(
-            "(?i)\\bvalues\\s*\\(\\s*\\?(?:\\s*,\\s*\\?)*\\s*\\)(?:\\s*,\\s*\\(\\s*\\?(?:\\s*,\\s*\\?)*\\s*\\))+");
+            "(?i)\\bvalues\\s*\\(\\s*\\?[\\s,?]*+\\)\\s*,\\s*\\([\\s,?()]*\\)");
+    /** Longest statement normalized; anything longer is cut first so no pattern sees an unbounded input. */
+    static final int MAX_NORMALIZE_INPUT = 20_000;
     private static final Pattern WHITESPACE = Pattern.compile("\\s+");
 
     private int dbQueries;
@@ -124,10 +130,17 @@ public final class RequestStats {
         if (sql == null) {
             return "";
         }
-        String s = STRING_LITERAL.matcher(sql).replaceAll("?");
-        s = NUMBER_LITERAL.matcher(s).replaceAll("?");
-        s = VALUES_LIST.matcher(s).replaceAll("values (?)");
-        s = IN_LIST.matcher(s).replaceAll("in (?)");
+        String input = sql.length() > MAX_NORMALIZE_INPUT ? sql.substring(0, MAX_NORMALIZE_INPUT) : sql;
+        String s = input;
+        try {
+            s = STRING_LITERAL.matcher(s).replaceAll("?");
+            s = NUMBER_LITERAL.matcher(s).replaceAll("?");
+            s = VALUES_LIST.matcher(s).replaceAll("values (?)");
+            s = IN_LIST.matcher(s).replaceAll("in (?)");
+        } catch (StackOverflowError e) {
+            // Metrics must never fail the request they measure: fall back to the raw (capped) text.
+            s = input;
+        }
         s = WHITESPACE.matcher(s).replaceAll(" ").trim();
         return s.length() > MAX_SQL_LENGTH ? s.substring(0, MAX_SQL_LENGTH) + "..." : s;
     }
