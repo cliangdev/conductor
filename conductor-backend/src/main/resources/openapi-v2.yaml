@@ -14751,6 +14751,12 @@ components:
           description: >-
             The member's current state as its connector reports it (for an Apple Ads keyword: status, bidAmount,
             matchType, adGroupName, campaignName, campaignStatus); absent when the connector reports none.
+        sandbox:
+          type: boolean
+          nullable: true
+          description: >-
+            True on a Social By platform row whose figures come from a Sandbox connection (the platform's test app,
+            kept apart from the Production row of the same platform); absent otherwise.
 
     MarketingInsightsResponse:
       type: object
