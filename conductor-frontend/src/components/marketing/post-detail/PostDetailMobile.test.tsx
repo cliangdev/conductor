@@ -22,6 +22,7 @@ function actions(over = {}) {
     onApprove: vi.fn(),
     onRequestChanges: vi.fn(),
     menu: null,
+    sandboxTikTok: false,
     ...over,
   }
 }
@@ -54,6 +55,21 @@ describe('Post detail on phones (AC-P0-4.2)', () => {
     await userEvent.click(screen.getByRole('button', { name: 'Request changes' }))
     expect(props.onApprove).toHaveBeenCalled()
     expect(props.onRequestChanges).toHaveBeenCalled()
+  })
+
+  it('shows the sandbox notice in the wrapping header, not the pinned bar, when a TikTok Sandbox destination is selected (AC-P0-4.3)', () => {
+    render(<PostHeaderActions {...actions({ sandboxTikTok: true })} />)
+    const notice = screen.getByTestId('sandbox-notice')
+    expect(notice.textContent).toBe(
+      'TikTok keeps sandbox posts private: only the sandbox’s target users can see them.',
+    )
+    expect(notice.className).toContain('max-sm:basis-full')
+    expect(screen.getByTestId('post-review-actions').contains(notice)).toBe(false)
+  })
+
+  it('shows no sandbox notice otherwise', () => {
+    render(<PostHeaderActions {...actions()} />)
+    expect(screen.queryByTestId('sandbox-notice')).toBeNull()
   })
 
   it('does not pin anything for a viewer who is not the reviewer', () => {
