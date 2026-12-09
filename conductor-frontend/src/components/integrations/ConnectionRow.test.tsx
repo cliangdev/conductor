@@ -136,3 +136,15 @@ describe('ConnectionRow', () => {
     expect(screen.getByText('Connected')).toBeInTheDocument()
   })
 })
+
+describe('ConnectionRow sandbox badge', () => {
+  it('badges a Sandbox connection and not a Production one', () => {
+    renderRow(connection({ appEnvironment: 'sandbox' }))
+    expect(screen.getByText('Sandbox')).toBeInTheDocument()
+  })
+
+  it('shows no badge for a Production connection', () => {
+    renderRow(connection({ appEnvironment: 'production' }))
+    expect(screen.queryByText('Sandbox')).not.toBeInTheDocument()
+  })
+})

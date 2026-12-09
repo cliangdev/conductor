@@ -12456,6 +12456,13 @@ components:
           nullable: true
           description: >-
             TikTok only, the creator's video length cap in seconds; null when unknown.
+        appEnvironment:
+          type: string
+          enum: [production, sandbox]
+          nullable: true
+          description: >-
+            TikTok only: the platform app the connection was authorized under. A sandbox target gets a
+            "Sandbox" badge and a schedule note; it is never blocked. Null for every other platform.
         creatorNickname:
           type: string
           nullable: true

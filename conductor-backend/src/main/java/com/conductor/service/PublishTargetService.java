@@ -10,6 +10,7 @@ import com.conductor.entity.User;
 import com.conductor.entity.WorkItem;
 import com.conductor.exception.BusinessException;
 import com.conductor.exception.ConflictException;
+import com.conductor.integration.OAuth2Connector;
 import com.conductor.repository.AssetRepository;
 import com.conductor.repository.ConnectionRepository;
 import com.conductor.repository.PostPublishTargetAssetRepository;
@@ -150,6 +151,8 @@ public class PublishTargetService {
      *                            TikTok connection made before they were cached. A picker cannot derive
      *                            these — TikTok reports a different set per creator — so an absent list
      *                            means "reconnect the account", never "assume the usual four" (TIK-3)
+     * @param appEnvironment      {@code sandbox} or {@code production} for a TikTok target, naming the
+     *                            platform app that authorized the connection; null off TikTok
      * @param creatorNickname     the handle the creator would recognise, for the consent step's "you are
      *                            posting to @…". Null off TikTok. Deliberately not {@link #label}: the
      *                            label falls back to a connection id or display label when the account
@@ -176,7 +179,8 @@ public class PublishTargetService {
                                Boolean commentDisabled,
                                Boolean duetDisabled,
                                Boolean stitchDisabled,
-                               Integer maxVideoPostDurationSec) {
+                               Integer maxVideoPostDurationSec,
+                               String appEnvironment) {
 
         String key() {
             return selectionKey(platform, connectionId);
@@ -1159,7 +1163,7 @@ public class PublishTargetService {
             options.add(option(connection, platformRegistry.require(PLATFORM_TIKTOK),
                     nickname != null ? nickname : stringValue(config, CONFIG_CREATOR_USERNAME),
                     stringListValue(config, PublishOptionsValidator.CONFIG_PRIVACY_LEVEL_OPTIONS),
-                    nickname, creatorFlags(config)));
+                    nickname, creatorFlags(config), tiktokAppEnvironment(config)));
         }
         // Manual destinations last, and always, one per platform the pipeline knows. Offering them even to
         // a fully connected project is deliberate rather than a fallback: a post that has to go out
@@ -1170,14 +1174,14 @@ public class PublishTargetService {
         for (PublishPlatform platform : platformRegistry.all()) {
             options.add(new TargetOption(platform.id(), null, null, platform.manualLabel(),
                     PublishLane.MANUAL, null, null, null, null, null, optionKeys(platform), formats(platform),
-                    null, null, null, null));
+                    null, null, null, null, null));
         }
         return List.copyOf(options);
     }
 
     private static TargetOption option(ConnectionRepository.PublishableConnection connection, PublishPlatform platform,
                                        String label) {
-        return option(connection, platform, label, null, null, new Object[4]);
+        return option(connection, platform, label, null, null, new Object[4], null);
     }
 
     /** The creator's cached interaction switches and duration cap; null entries are unknown. */
@@ -1191,14 +1195,20 @@ public class PublishTargetService {
 
     private static TargetOption option(ConnectionRepository.PublishableConnection connection, PublishPlatform platform,
                                        String label, List<String> privacyLevelOptions, String creatorNickname,
-                                       Object[] creatorFlags) {
+                                       Object[] creatorFlags, String appEnvironment) {
         return new TargetOption(platform.id(), connection.getConnectorId(), connection.getId(),
                 label != null ? label : fallbackLabel(connection),
                 platform.automatedLane(), connection.getHealthStatus(), connection.getHealthMessage(),
                 connection.getHealthDetail(),
                 privacyLevelOptions, creatorNickname, optionKeys(platform), formats(platform),
                 (Boolean) creatorFlags[0], (Boolean) creatorFlags[1], (Boolean) creatorFlags[2],
-                (Integer) creatorFlags[3]);
+                (Integer) creatorFlags[3], appEnvironment);
+    }
+
+    /** Which platform app authorized a TikTok connection; no stored value is a production one. */
+    private static String tiktokAppEnvironment(Map<String, Object> config) {
+        return OAuth2Connector.ENVIRONMENT_SANDBOX.equals(config.get(OAuth2Connector.APP_ENVIRONMENT_KEY))
+                ? OAuth2Connector.ENVIRONMENT_SANDBOX : OAuth2Connector.ENVIRONMENT_PRODUCTION;
     }
 
     /** The formats this platform publishes, on the wire (feed, reel, story) in enum order. */

@@ -71,6 +71,9 @@ export function FindingMessage({
   )
 }
 
+/** Shown by the Post header whenever a selected destination is a Sandbox TikTok account. Never blocks. */
+export const SANDBOX_NOTICE = 'TikTok keeps sandbox posts private: only the sandbox’s target users can see them.'
+
 export interface PublishFinding {
   code: string
   message: string

@@ -1402,6 +1402,7 @@ export function WorkItemDetailView({
   const headerActions = publishing ? (
     <PostHeaderActions
       readiness={readiness}
+      sandboxTikTok={destinations.sandboxTikTok}
       reviewerActs={Boolean(reviewerActs)}
       reviewSubmitting={reviewSubmitting}
       gateReady={gateReady}
