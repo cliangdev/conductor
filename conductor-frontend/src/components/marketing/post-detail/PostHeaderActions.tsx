@@ -7,7 +7,7 @@
 import { useEffect, useRef } from 'react'
 import { registerPinnedBar } from '@/lib/pinnedBars'
 import { Button } from '@/components/ui/button'
-import { PublishReadinessAction, type PublishReadinessState } from '@/components/marketing/publishReadiness'
+import { PublishReadinessAction, SANDBOX_NOTICE, type PublishReadinessState } from '@/components/marketing/publishReadiness'
 
 export interface PostHeaderActionsProps {
   readiness: PublishReadinessState
@@ -51,7 +51,12 @@ export function PostHeaderActions({
 
   return (
     <div className="flex max-w-full flex-wrap items-center justify-end gap-2" data-testid="post-header-actions">
-      <PublishReadinessAction state={readiness} forReviewer={reviewerActs} sandboxTikTok={sandboxTikTok} />
+      <PublishReadinessAction state={readiness} forReviewer={reviewerActs} />
+      {sandboxTikTok && (
+        <p className="min-w-0 text-sm text-muted-foreground max-sm:basis-full max-sm:text-right" data-testid="sandbox-notice">
+          {SANDBOX_NOTICE}
+        </p>
+      )}
       {reviewerActs && (
         <div
           ref={pinnedRef}

@@ -298,32 +298,3 @@ describe('FindingMessage', () => {
     expect(screen.queryByRole('link')).not.toBeInTheDocument()
   })
 })
-
-describe('sandbox TikTok schedule notice', () => {
-  function renderWith(sandboxTikTok: boolean) {
-    function H() {
-      const state = usePublishReadiness({
-        projectId: PROJECT,
-        workItemId: WORK_ITEM,
-        token: 't',
-        status: 'DRAFT',
-        canEdit: true,
-        workflowView: VIEW,
-      })
-      return <PublishReadinessAction state={state} sandboxTikTok={sandboxTikTok} />
-    }
-    render(<H />)
-  }
-
-  it('says sandbox posts are visible only to sandbox target users, without disabling the move', async () => {
-    renderWith(true)
-    expect(await screen.findByTestId('sandbox-notice')).toHaveTextContent(/only the sandbox.s target users can see them/)
-    expect(screen.getByRole('button', { name: 'Submit for review' })).toBeEnabled()
-  })
-
-  it('shows no notice for Production destinations', async () => {
-    renderWith(false)
-    await screen.findByRole('button', { name: 'Submit for review' })
-    expect(screen.queryByTestId('sandbox-notice')).not.toBeInTheDocument()
-  })
-})

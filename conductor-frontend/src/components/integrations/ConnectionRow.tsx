@@ -70,9 +70,9 @@ export function ConnectionRow({
           <span className="text-sm font-medium text-foreground truncate">
             {connection.label || connectorName}
           </span>
+          <SandboxBadge environment={connection.appEnvironment} />
           {/* "ERROR" only selects the red hue from the one status ramp; the label is what a user
               reads, and it names the fix rather than the diagnosis. */}
-          <SandboxBadge environment={connection.appEnvironment} />
           {unhealthy && <StatusBadge status="ERROR" label="Needs reconnect" />}
           {awaitingAccount && <StatusBadge status="SETUP_REQUIRED" label="Choose an account" />}
         </div>
