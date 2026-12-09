@@ -11,7 +11,7 @@ import { TikTokConnectChoice } from './TikTokConnectChoice'
 
 const URL = '/api/v1/projects/proj-1/integrations/tiktok/oauth/authorize'
 
-function renderChoice(props: { sandboxAvailable?: boolean; isAdmin: boolean }) {
+function renderChoice(props: { sandboxAvailable?: boolean; isAdmin: boolean; disabled?: boolean }) {
   return render(
     <TikTokConnectChoice projectId="proj-1" accessToken="tok" onError={vi.fn()} {...props} />
   )
@@ -37,6 +37,21 @@ describe('TikTokConnectChoice', () => {
     renderChoice({ sandboxAvailable: true, isAdmin: true })
     fireEvent.click(screen.getByRole('button', { name: 'Authorize' }))
     await waitFor(() => expect(apiPost).toHaveBeenCalledWith(URL, {}, 'tok'))
+  })
+
+  it('with no Production platform app, Authorize is off for Production but on once Sandbox is chosen', async () => {
+    renderChoice({ sandboxAvailable: true, isAdmin: true, disabled: true })
+    expect((screen.getByRole('button', { name: 'Authorize' }) as HTMLButtonElement).disabled).toBe(true)
+    fireEvent.click(screen.getByLabelText('Sandbox'))
+    const button = screen.getByRole('button', { name: 'Authorize' }) as HTMLButtonElement
+    expect(button.disabled).toBe(false)
+    fireEvent.click(button)
+    await waitFor(() => expect(apiPost).toHaveBeenCalledWith(URL, { environment: 'sandbox' }, 'tok'))
+  })
+
+  it('with no Production platform app and no choice offered, Authorize stays off', () => {
+    renderChoice({ sandboxAvailable: false, isAdmin: true, disabled: true })
+    expect((screen.getByRole('button', { name: 'Authorize' }) as HTMLButtonElement).disabled).toBe(true)
   })
 
   it('TP-9 sandboxAvailable=false shows no choice and sends the unchanged request', async () => {
