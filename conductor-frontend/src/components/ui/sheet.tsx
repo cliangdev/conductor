@@ -22,12 +22,35 @@ interface SheetProps {
   'data-sheet'?: string
 }
 
+const SWIPE_CLOSE_PX = 64
+
+/** Pointer handlers that close the sheet on a downward drag of the handle/header. */
+function useSwipeDown(onClose: () => void) {
+  const startY = React.useRef<number | null>(null)
+  return {
+    onPointerDown: (e: React.PointerEvent) => {
+      startY.current = e.clientY
+    },
+    onPointerUp: (e: React.PointerEvent) => {
+      const start = startY.current
+      startY.current = null
+      if (start !== null && e.clientY - start >= SWIPE_CLOSE_PX) onClose()
+    },
+    onPointerCancel: () => {
+      startY.current = null
+    },
+  }
+}
+
 /** A slide-over panel — the sibling of Modal for content that reads better as a panel than a centered
  * dialog (e.g. inspecting one item from a list/canvas without leaving the page context behind a full
  * backdrop-dimmed centered box). Same Dialog primitives and API shape as Modal; only the popup's
  * position/size/transition differ. The Dialog traps and returns focus, locks the page scroll and closes
- * on Escape or a backdrop click. `side="bottom"` is a phone sheet; it keeps clear of the safe-area
- * insets (home indicator, notch). */
+ * on Escape or a backdrop click. `side="bottom"` is a phone sheet (drag handle, max 85dvh, swipe the
+ * handle/header down to dismiss); it keeps clear of the safe-area insets (home indicator, notch).
+ * Controlled via `open`/`onOpenChange`; `title` is the accessible name (Dialog.Title), `description`
+ * the accessible description; `initialFocus` picks the first-focused element; focus returns to the
+ * trigger on close. Transitions are disabled under prefers-reduced-motion. */
 export function Sheet({
   open,
   onOpenChange,
@@ -41,6 +64,7 @@ export function Sheet({
   'data-sheet': dataSheet,
 }: SheetProps) {
   const bottom = side === 'bottom'
+  const swipe = useSwipeDown(() => onOpenChange(false))
   return (
     <Dialog.Root open={open} onOpenChange={onOpenChange}>
       <Dialog.Portal>
@@ -50,7 +74,7 @@ export function Sheet({
           initialFocus={initialFocus}
           className={cn(
             'fixed z-50 bg-surface shadow-lg flex flex-col overflow-hidden',
-            'transition-transform duration-200 ease-out',
+            'motion-safe:transition-transform motion-safe:duration-200 ease-out',
             bottom
               ? [
                   'inset-x-0 bottom-0 max-h-[85dvh] rounded-t-xl border-t border-border',
@@ -64,8 +88,11 @@ export function Sheet({
                 ]
           )}
         >
-          <div className={cn('shrink-0', bottom ? 'px-4 pt-3' : 'px-6 pt-6')}>
-            {bottom && <div aria-hidden="true" className="mx-auto mb-2 h-1 w-10 rounded-full bg-border" />}
+          <div
+            className={cn('shrink-0', bottom ? 'px-4 pt-3 touch-none' : 'px-6 pt-6')}
+            {...(bottom ? swipe : {})}
+          >
+            {bottom && <div aria-hidden="true" data-sheet-handle="" className="mx-auto mb-2 h-1 w-10 rounded-full bg-border" />}
             <div className="flex items-start justify-between gap-2">
               <Dialog.Title className={cn('font-semibold text-foreground', bottom ? 'text-base' : 'text-lg')}>
                 {title}
