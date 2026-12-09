@@ -135,7 +135,14 @@ public class OAuthFlowService {
      * Integrations.
      */
     private OAuthCredentials requireOAuthConfig(String projectId, OAuth2Connector connector) {
-        var resolved = appCredentialService.resolve(projectId, connector);
+        return requireOAuthConfig(projectId, connector, null);
+    }
+
+    private OAuthCredentials requireOAuthConfig(String projectId, OAuth2Connector connector,
+                                                String appEnvironment) {
+        var resolved = appEnvironment == null
+                ? appCredentialService.resolve(projectId, connector)
+                : appCredentialService.resolve(projectId, connector, appEnvironment);
         if (!resolved.configured()) {
             if (resolved.missingProperties().isEmpty()) {
                 throw new IllegalStateException("No app credentials are configured for connector '"
@@ -539,7 +546,8 @@ public class OAuthFlowService {
                 .orElseThrow(() -> new IllegalStateException(
                         "Connector does not support OAuth2 refresh: " + conn.getConnectorId()));
         // The connection's own project, so a refresh uses the same app the authorization ran as.
-        OAuthCredentials creds = requireOAuthConfig(conn.getProjectId(), connector);
+        // And that app's own environment: a Sandbox token is never refreshed with the production pair.
+        OAuthCredentials creds = requireOAuthConfig(conn.getProjectId(), connector, appEnvironmentOf(conn));
 
         HttpHeaders headers = new HttpHeaders();
         headers.setContentType(MediaType.APPLICATION_FORM_URLENCODED);
@@ -587,6 +595,21 @@ public class OAuthFlowService {
         connectionHealthService.markHealthy(conn.getId());
         log.info("Access token refreshed for connection={}", conn.getId());
         return newAccessToken;
+    }
+
+    /** The connection's {@code appEnvironment} config value; absent or unreadable means production. */
+    private String appEnvironmentOf(Connection conn) {
+        String json = conn.getConfigJson();
+        if (json == null || json.isBlank()) {
+            return OAuth2Connector.ENVIRONMENT_PRODUCTION;
+        }
+        try {
+            Object value = objectMapper.readValue(json, Map.class).get(OAuth2Connector.APP_ENVIRONMENT_KEY);
+            return OAuth2Connector.ENVIRONMENT_SANDBOX.equals(value)
+                    ? OAuth2Connector.ENVIRONMENT_SANDBOX : OAuth2Connector.ENVIRONMENT_PRODUCTION;
+        } catch (Exception e) {
+            return OAuth2Connector.ENVIRONMENT_PRODUCTION;
+        }
     }
 
     /** Google (and most providers) return 400 {@code invalid_grant} both for a genuinely

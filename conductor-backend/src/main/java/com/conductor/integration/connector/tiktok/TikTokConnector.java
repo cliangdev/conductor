@@ -196,6 +196,16 @@ public class TikTokConnector implements OAuth2Connector, ActionConnector, Channe
         return "TIKTOK_CLIENT_SECRET";
     }
 
+    @Override
+    public String sandboxClientIdProperty() {
+        return "TIKTOK_SANDBOX_CLIENT_KEY";
+    }
+
+    @Override
+    public String sandboxClientSecretProperty() {
+        return "TIKTOK_SANDBOX_CLIENT_SECRET";
+    }
+
     /**
      * TikTok's content-posting audit reviews the app, not any one workspace's use of it, so one
      * reviewed app can carry every workspace's traffic. Conductor's own app, named by the properties
