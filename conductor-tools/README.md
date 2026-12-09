@@ -46,7 +46,8 @@ Then open Claude Code in your project and run `/conductor:prd` to create your fi
 | Command | What it does |
 |---------|-------------|
 | `/conductor:prd` | Writes a PRD: researches the codebase first, then interviews you with multiple-choice questions (each with a recommended answer) until every decision is made, and keeps the PRD in Conductor from the first minute |
-| `/conductor:implement` | Takes an approved PRD and implements it — task breakdown, parallel subagents, PR creation |
+| `/conductor:breakdown` | Turns an approved PRD into vertical-slice tasks, each demoable alone, with a brief a coder can work from and criteria tied to the PRD's acceptance criteria |
+| `/conductor:implement` | Works the plan from `/conductor:breakdown` — parallel coding subagents, verification, PR creation |
 | `/conductor:fix` | Fixes bugs and review feedback on an open PR — structured intake, investigation, build validation, and push |
 | `/conductor:comments` | Works through the open comment threads on a document — edits it once, replies on every thread, resolves only on request |
 | `/conductor:workflow` | Designs and creates a Conductor workflow — YAML automation or lifecycle statechart — via guided discovery |
@@ -99,9 +100,9 @@ Tool descriptions embed the usage contract (discover-then-create, action–verif
 
 ## Credits
 
-The `/conductor:prd` interview, the PRD's security, testing and risk sections, and its document and diagram style adapt ideas from these MIT- and Apache-2.0-licensed projects (paraphrased, not copied):
+The `/conductor:prd` interview, the PRD's security, testing and risk sections, its document and diagram style, and `/conductor:breakdown`'s slicing and task briefs adapt ideas from these MIT- and Apache-2.0-licensed projects (paraphrased, not copied):
 
-- [mattpocock/skills](https://github.com/mattpocock/skills) (MIT): `grilling` decision-frontier interviews, `domain-modeling`, `to-spec` testing decisions
+- [mattpocock/skills](https://github.com/mattpocock/skills) (MIT): `grilling` decision-frontier interviews, `domain-modeling`, `to-spec` testing decisions, `to-tickets` vertical slices and the `AGENT-BRIEF` task brief
 - [obra/superpowers](https://github.com/obra/superpowers) (MIT): brainstorming's fresh-eyes builder check
 - [cloudflare/security-audit-skill](https://github.com/cloudflare/security-audit-skill) (MIT): the boundary-and-result threat template
 - [pbakaus/impeccable](https://github.com/pbakaus/impeccable) (Apache-2.0): document craft rules and the design-language capture

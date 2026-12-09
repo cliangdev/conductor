@@ -177,7 +177,7 @@
       },
       {
         "name": "conductor:breakdown",
-        "description": "Break a PRD into dependency-ordered child tasks with acceptance criteria, a milestone and an appetite, after a critic review of scope and coverage."
+        "description": "Break a PRD into vertical-slice child tasks, each demoable alone, with a brief (behaviour, key interfaces, verify commands, file hints) and acceptance criteria tied to the PRD, a milestone and an appetite, after a critic review of scope, coverage and slicing."
       },
       {
         "name": "conductor:implement",
@@ -215,7 +215,7 @@
       },
       {
         "name": "conductor-critic",
-        "description": "Reviews a proposed PRD breakdown for scope against the appetite, acceptance-criteria coverage, ambiguity and missing non-goals. Writes critique.md and returns PROCEED, SPLIT or CLARIFY. Spawned by conductor:breakdown."
+        "description": "Reviews a proposed PRD breakdown for scope against the appetite, acceptance-criteria and security coverage, vertical slicing, dependencies, file overlap, ambiguity and missing non-goals. Writes critique.md and returns PROCEED, SPLIT or CLARIFY. Spawned by conductor:breakdown."
       },
       {
         "name": "conductor-verifier",

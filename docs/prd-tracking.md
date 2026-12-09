@@ -116,6 +116,11 @@ into `work_items.work_item_tasks`. That path still works unchanged. Once a PRD h
 `workItemId`); the implement command prefers children when `childCount > 0` and the web app prefers the
 server rollup over the legacy checklist in the same case.
 
+Since `/conductor:breakdown` writes a brief into each task's description (covers, desired behaviour, key
+interfaces, verify commands, file hints, contract), the brief is the source of truth for a task.
+`tasks.json` is still written alongside it: the sync process uploads it, and `/conductor:implement` reads
+each task's `files_owned` and `test_plan` from it. A headless run with no local project skips the mirror.
+
 ## Forecast
 
 `GET /work-items/{id}/forecast` answers "when will the open work under this item be done", computed on read

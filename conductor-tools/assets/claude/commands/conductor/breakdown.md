@@ -1,16 +1,24 @@
 ---
 name: conductor:breakdown
-description: Break a Conductor PRD into dependency-ordered child tasks — each with acceptance criteria tied to the PRD's AC ids — after a critic review of scope and coverage; also sets the milestone and appetite and writes the tasks.json mirror that /conductor:implement batches from.
+description: Break a Conductor PRD into vertical-slice child tasks. Each task is demoable on its own, carries a brief (behaviour, key interfaces, verify commands, file hints) and acceptance criteria tied to the PRD's AC ids, and passes a critic review of scope and coverage. Also sets the milestone and appetite and writes the tasks.json mirror.
 allowed-tools: mcp__conductor__*, AskUserQuestion, Agent, Read, Write, Glob, Grep, Bash
 ---
 
 # /conductor:breakdown
 
-You turn an approved PRD into a plan: child Work Items with dependencies and acceptance criteria. The plan lives in Conductor (the Plan tab, the ready queue, the forecast); `tasks.json` is only a mirror of it.
+You turn an approved PRD into a plan: child Work Items with dependencies, acceptance criteria and a brief a coder can work from alone. The plan lives in Conductor (the Plan tab, the ready queue, the forecast). Each task's brief lives in its Work Item description. `tasks.json` is only a mirror.
 
 ## Trigger
 
-This skill runs when the user invokes `/conductor:breakdown [issueId]`.
+This command runs when the user invokes `/conductor:breakdown [issueId]`.
+
+---
+
+## Prerequisites
+
+- **Headless run** (no local project: `~/.conductor/config.json` has no `localPath`, as in a workflow container): skip this check. The Work Items are created over MCP; only the local plan files are skipped (Step 8).
+- **Otherwise** run `conductor status`. If it reports `Daemon: not running`, stop and respond:
+  > The Conductor sync process isn't running, so the plan's files wouldn't reach Conductor. Run `conductor start`, then run `/conductor:breakdown` again.
 
 ---
 
@@ -20,11 +28,11 @@ This skill runs when the user invokes `/conductor:breakdown [issueId]`.
 
 - **Display ID** (matches `/^[A-Z]+-\d+$/`, e.g. `COND-42`): call `list_work_items({parentId: "any"})` and find the item where `displayId === argument`
 - **Bare number** (matches `/^\d+$/`): call `list_work_items({parentId: "any"})` and find the item where `sequenceNumber == argument`
-- **UUID**: use directly as `issueId`; take `displayId` from `get_work_item`
+- **UUID**: use it directly as `issueId`, and take `displayId` from `get_work_item`
 
 `list_work_items` returns top-level items only unless `parentId` is set, so pass `parentId: "any"` whenever the argument could be a task.
 
-**If no argument was provided**: use an issue already discussed in the conversation (for example one `/conductor:prd` just saved); otherwise list recent items with `list_work_items` and ask with AskUserQuestion which PRD to break down.
+**If no argument was provided**: use an issue already discussed in the conversation (for example one `/conductor:prd` just submitted). Otherwise list recent items with `list_work_items` and ask with AskUserQuestion which PRD to break down.
 
 Store `issueId` (UUID) and `displayId`.
 
@@ -32,9 +40,18 @@ Store `issueId` (UUID) and `displayId`.
 
 ## Step 2 — PRD Context Loading
 
-1. If the PRD content is already in the conversation, skip the read.
-2. Otherwise call `get_work_item({issueId})` — note `absolutePath` (the issue directory on disk, used for every Read/Write below) and any `appetite`. Read `{absolutePath}prd.html` if it exists, otherwise `{absolutePath}prd.md`.
-3. Acceptance-criteria IDs: for `prd.html`, take them from the `data-ac` attributes (`<li data-ac="AC-P0-1.1">`, each inside the `<article data-feature>` it belongs to); for `prd.md`, use the checkbox regex ``^- \[[ x]\] `AC-P[01]-\d+\.\d+` ``. Keep the full list — every one must end up covered by a task.
+1. Always call `get_work_item({issueId})`. Note `absolutePath` (the issue directory on disk, used for every Read and Write below) and any `appetite`. `prdPath` is `{absolutePath}prd.html` if it exists, otherwise `{absolutePath}prd.md`. Later steps need all three, even when the PRD is already in the conversation.
+2. Read `prdPath`, unless the PRD's content is already in the conversation and nobody has edited it since.
+3. **Acceptance-criteria IDs:**
+   - `prd.html`: take them from the `data-ac` attributes (`<li data-ac="AC-P0-1.1">`, each inside the `<article data-feature>` it belongs to).
+   - `prd.md`: use the checkbox regex ``^- \[[ x]\] `AC-P[01]-\d+\.\d+` ``.
+
+   Keep the full list. Every one must end up covered by a task.
+4. Also note anything later steps use:
+   - every row of the **Security & privacy** table (each cites an AC id);
+   - the **Testing decisions** seams;
+   - the **Reference Patterns** paths;
+   - the **Non-Goals** and **Out of Scope** items.
 
 ---
 
@@ -61,89 +78,119 @@ If it has children, summarise them (count, how many DONE) and use AskUserQuestio
 
 - **Keep**: stop.
 - **Replace**: for every child (at any depth) whose status is not `DONE`, cancel it with `transition_work_item` (use `get_available_transitions` when the edge is not obvious) or delete it. Never touch DONE tasks; treat the ACs they cover as already covered.
-- **Add missing**: collect the `externalRef` of every existing criterion in the tree; the ACs not in that set are the only ones to plan in Step 4. Reuse existing task ids as `blockedBy` targets where a new task depends on them.
+- **Add missing**: collect the `externalRef` of every existing criterion in the tree. The ACs not in that set are the only ones to plan in Step 4. Reuse existing task ids as `blockedBy` targets where a new task depends on them.
 
 ---
 
 ## Step 4 — Propose the Breakdown
 
-### Breakdown Analysis
+### Slice vertically
 
-Analyze the PRD features and group them into epics:
-- Each P0 feature → 1–2 epics
-- Shared infrastructure (auth, schema, config) → separate epic
-- Consider technical ordering: schema → service → API → UI
+Each task is a **tracer bullet**: a thin path through every layer the behaviour needs (data, service, API, UI, tests).
+- Never split by layer ("all the schema", then "all the endpoints", then "all the UI"). Layered tasks are not testable until the last one lands.
+- **Demoable alone.** Once it is done, someone can see or verify the behaviour it adds.
+- **One context window.** A fresh coder can hold the task, its brief and the code it touches at once. If not, split it into thinner end-to-end slices, not into layers.
+- **Prefactor first.** When the code needs reshaping before the feature fits, make that its own first task: "make the change easy, then make the easy change". It still has a criterion (behaviour unchanged, tests green).
+- **Wide refactors** (renaming or moving something with many callers) go expand → migrate → contract:
+  - add the new path beside the old;
+  - move callers in batches;
+  - remove the old path last.
+- **Order with `blockedBy`.** Only when one slice truly needs another first. Independent slices stay unblocked, so they can run in parallel.
+- **Group into epics** only when there are more than 12 tasks; otherwise tasks hang directly off the PRD. An epic is just a child Work Item that has children of its own. Group by user-facing capability, never by layer.
 
-For each epic, identify 3–7 tasks:
-- Start with data/schema tasks
-- Then business logic / service layer
-- Then API/interface layer
-- Finally wiring / integration
+### Criteria
 
-For each task, define 1–3 acceptance criteria with type `auto` (verifiable by test) or `manual` (requires human check).
+- Each task has 1–3 criteria, each tagged `auto` (a test proves it) or `manual` (a person checks it).
+- Each criterion's `externalRef` is the PRD AC id it covers (for example `AC-P0-1.1`), and every PRD AC is covered by at least one criterion.
+- **Security ACs** (the ones the Security & privacy rows cite) are criteria like any other. They are usually `auto`, written as a negative test: "user A gets 404 for user B's recipe".
+- Prefactor tasks may carry a criterion with no `externalRef` ("existing tests pass unchanged"). That is the only allowed criterion without one.
 
-**Plan shape in Conductor:**
-- Create **epics only when there are more than 12 tasks**; otherwise tasks hang directly off the PRD. An epic is just a child Work Item that has children of its own.
-- Every task has 1–3 criteria tagged `auto` or `manual`, and each criterion's `externalRef` is the PRD AC id it covers (for example `AC-P0-1.1`). Every PRD AC must be covered by at least one criterion.
-- `blockedBy` follows technical order (schema → service → API → UI) and names tasks that must finish first.
-- Each task also gets `files_owned`, `contract` (`input`, `output`, `invariant`), `test_plan` and `covers_acs` for the mirror in Step 8.
+### The task brief
 
-This is a proposal only — nothing is created until Step 6.
+Every task's Work Item `description` is its brief, in this markdown shape. Coders work from it alone, so it must stand on its own.
+
+```markdown
+**Covers:** AC-P0-1.1, AC-P0-1.2
+
+**Current behaviour:** {what happens today, or "none, new"}
+
+**Desired behaviour:** {what is true when this task is done, in behaviour, not code}
+
+**Key interfaces:** {the signatures, endpoints, events or components this task consumes and produces, e.g. `POST /api/recipes/{id}/import` → `RecipeDto`; `useRecipeImport(id)`}
+
+**Verify:**
+- AC-P0-1.1: `{narrowest command that proves it, e.g. mvn -Dtest=RecipeImportIT test}`
+- AC-P0-1.2: manual: {how a person checks it}
+
+**Files (hints):** {paths likely to change, from research; a guide, not a fence}
+
+**Contract:** input: {…} · output: {…} · invariant: {…}
+
+**Test seam:** {the seam from the PRD's Testing decisions this task tests at}
+
+**Out of scope:** {what a coder could drift into but must not do, from the PRD's Non-Goals or a neighbouring task}
+```
+
+- Interfaces and behaviour are the durable part. File paths go stale, so they are hints.
+- Never put code in a brief. A signature or a value the PRD pins down is fine.
+- When a brief names a Reference Pattern path to reuse, name it under Key interfaces or Files.
+
+This is a proposal only. Nothing is created until Step 6.
 
 ---
 
-## Step 5 — Critic Review
+## Step 5 — Critic Review and Granularity
 
-Spawn the `conductor-critic` subagent (`subagent_type: "conductor-critic"`) with: the `issueId` and PRD path, the AC list, the appetite (from `get_work_item`, or "none"), and the proposed task list (titles plus the AC ids each covers).
+1. **Critic.** Spawn the `conductor-critic` subagent (`subagent_type: "conductor-critic"`) with:
+   - the `issueId` and `prdPath`;
+   - the AC list;
+   - the appetite (from `get_work_item`, or "none");
+   - the proposed tasks: for each one, its title, the AC ids it covers, its `blockedBy`, the layers it touches, and its file hints.
 
-Show the verdict and mention that `critique.md` is now on the PRD, then:
+   Show the verdict and mention that `critique.md` is now on the PRD.
 
-- **PROCEED**: continue.
-- **SPLIT**: show the split proposal and use AskUserQuestion: **Stop and split the PRD** / **Continue with one PRD**. On stop, end here and suggest one PRD per proposed slice.
-- **CLARIFY**: list the questions or uncovered ACs. Stop unless the user says to continue (revise the proposal first if the gap was only a missing task, and re-run the critic).
+   - **PROCEED**: continue.
+   - **SPLIT**: show the split proposal and use AskUserQuestion: **Stop and split the PRD** / **Continue with one PRD**. On stop, end here and suggest one PRD per proposed slice.
+   - **CLARIFY**: list the questions or uncovered ACs. Stop unless the user says to continue. If the gap was only a missing or malformed task, revise the proposal first and re-run the critic.
+   - Fix every **Risks** item the critic lists that you can fix in the plan (a layered task, a forward dependency, a shared file between parallel tasks, a gold-plating task), then continue.
 
-### Confidence-Based Autonomy
-
-| Confidence | Behavior |
-|------------|----------|
-| **High (>80%)** | Show proposed structure inline, proceed immediately |
-| **Medium/Low** | Show proposed structure, use AskUserQuestion to confirm before writing |
-
-**High confidence indicators**: clear P0 feature list, obvious epic groupings, standard stack patterns, no conflicts.
-
-**Low confidence indicators**: vague requirements, multiple valid structures, unfamiliar domain.
+2. **Granularity check.** Show the slices as a compact table: title, covers, blocked by, one-line desired behaviour.
+   - **High confidence (>80%)**: show the table and proceed. High confidence means a clear P0 list, obvious slices, standard stack patterns, a PROCEED verdict with no risks left, and no conflicts.
+   - **Otherwise**: ask one AskUserQuestion: **Create these tasks** (Recommended) / **Merge or split some** / **Stop**. On "Merge or split some", take the user's changes, re-run the critic (merging or splitting changes what its slicing checks see, even when coverage doesn't), then create.
 
 When confident, announce and proceed:
+
 ```
 ## Task Breakdown
 
-Creating 4 epics in dependency order:
-- E1: Database Schema (foundation)
-- E2: Service Layer (depends on E1)
-- E3: REST API (depends on E2)
-- E4: Frontend (depends on E3)
+Creating 5 vertical slices:
+- T1 Prefactor: extract RecipeImporter (no behaviour change)
+- T2 Import a recipe from a URL, end to end (blocked by T1)
+- T3 Re-import keeps user edits (blocked by T2)
+- T4 Import errors are shown and retryable
+- T5 Imports respect household access
 
 Creating the work items...
 ```
-
-When uncertain, ask for confirmation before writing.
 
 ---
 
 ## Step 6 — Create the Work Items
 
-Create in dependency order so every blocker id exists before it is referenced; epics first (an epic is a child of the PRD whose own children are its tasks).
+Create them in dependency order, so every blocker id exists before it is referenced. Epics come first: an epic is a child of the PRD whose own children are its tasks.
 
 ```
 create_work_item({
   parentWorkItemId: <PRD id, or the epic id>,
-  title, description, priority: "P0" | "P1" | "P2" | "P3",
+  title, description: <the task brief>, priority: "P0" | "P1" | "P2" | "P3",
   criteria: [{text, kind: "auto" | "manual", externalRef: "AC-P0-1.1"}],
   blockedBy: [<ids of tasks that must finish first>]
 })
 ```
 
-Priority follows the feature tier (P0 feature → `P0`, P1 → `P1`). Record each returned `id` and `displayId`. After each call, check for a `warning` field; if present, surface it and pause:
+Priority follows the highest feature tier the task covers (a P0 feature gives `P0`, P1 gives `P1`). A prefactor task covers no AC, so it takes the highest priority of the tasks it unblocks. Record each returned `id` and `displayId`.
+
+After each call, check for a `warning` field. If present, surface it and pause:
 
 > ⚠️ Create failed (queued): {warning}
 > Run `conductor start` to drain the sync queue, then verify in the UI before continuing.
@@ -155,15 +202,24 @@ Use AskUserQuestion with **Continue anyway** / **Abort**.
 ## Step 7 — Milestone and Appetite
 
 1. Call `list_milestones`.
-2. Propose a milestone named after the PRD title. When the PRD has an appetite, set `targetOn` to today + the appetite in days (week = 7, month = 30).
+2. Propose a milestone named after the PRD title. When the PRD has an appetite, set `targetOn` to today plus the appetite in days (week = 7, month = 30).
 3. AskUserQuestion: **Create** (`set_milestone({name, targetOn})`) / **Use existing** (pick one of the listed milestones) / **None**.
-4. Call `update_work_item({issueId, milestoneId, appetite})` on the PRD — `milestoneId` only if one was chosen, `appetite` only if the PRD has none yet and the user gave one (accepted forms: `2 weeks`, `10 days`, `1 month`). Children inherit the milestone.
+4. Call `update_work_item({issueId, milestoneId, appetite})` on the PRD.
+   - Send `milestoneId` only if one was chosen.
+   - Send `appetite` only if the PRD has none yet and the user gave one. Accepted forms: `2 weeks`, `10 days`, `1 month`.
+
+   Children inherit the milestone.
 
 ---
 
 ## Step 8 — Write the tasks.json Mirror
 
-Write `{absolutePath}tasks.json` with the Write tool. It mirrors the tree you just created (the CLI daemon syncs it for offline checklists), and `/conductor:implement` reads `files_owned` from it to batch tasks without file conflicts, so keep `files_owned`, `contract`, `test_plan` and `covers_acs` accurate. Schema version 3 is the v2 shape plus `workItemId` on every task and epic:
+The Work Item briefs are the source of truth. Always write the mirror too: the sync process uploads it to the task list, and `/conductor:implement` reads each task's `files_owned` and `test_plan` from it.
+
+1. If there is no `absolutePath` (a headless run, or no local project), skip this step.
+2. Otherwise write `{absolutePath}tasks.json` with the Write tool. The sync process uploads it.
+
+Schema version 3 is the v2 shape plus `workItemId` on every task and epic. Fill `files_owned` from the brief's file hints, `contract` and `test_plan` from the brief, and `covers_acs` from Covers.
 
 ```json
 {
@@ -185,7 +241,7 @@ Write `{absolutePath}tasks.json` with the Write tool. It mirrors the tree you ju
           "id": "T1.1",
           "workItemId": "{task work item id}",
           "title": "Task title",
-          "description": "What to implement and how",
+          "description": "The desired behaviour, one line",
           "priority": "HIGH",
           "complexity": "small",
           "depends_on": [],
@@ -193,7 +249,7 @@ Write `{absolutePath}tasks.json` with the Write tool. It mirrors the tree you ju
           "files_owned": ["path/relative/to/repo"],
           "covers_acs": ["AC-P0-1.1"],
           "contract": {"input": "...", "output": "...", "invariant": "..."},
-          "test_plan": ["Short test description"],
+          "test_plan": ["The Verify command for each auto criterion"],
           "criteria": [{"text": "Specific verifiable outcome", "type": "auto", "met": false}]
         }
       ]
@@ -202,7 +258,13 @@ Write `{absolutePath}tasks.json` with the Write tool. It mirrors the tree you ju
 }
 ```
 
-With 12 tasks or fewer, use a single epic `E1` with `workItemId: null` holding all tasks. Valid values: `status` — `PENDING | IN_PROGRESS | COMPLETED | BLOCKED`; `priority` — `HIGH | MEDIUM | LOW`; `complexity` — `small | medium | large`; `type` — `auto | manual`.
+With 12 tasks or fewer, use a single epic `E1` with `workItemId: null` holding all tasks.
+
+Valid values:
+- `status`: `PENDING | IN_PROGRESS | COMPLETED | BLOCKED`
+- `priority`: `HIGH | MEDIUM | LOW`
+- `complexity`: `small | medium | large`
+- `type`: `auto | manual`
 
 ---
 
@@ -212,7 +274,7 @@ With 12 tasks or fewer, use a single epic `E1` with `workItemId: null` holding a
 report_step_run({
   issueId, stepKind: "skill", skill: "conductor:breakdown", status: "SUCCEEDED",
   inputBrief: "<one line: what the PRD asked for and the appetite>",
-  produced: [{kind: "document", ref: "tasks.json"}]
+  produced: [{kind: "document", ref: "critique.md"}, {kind: "document", ref: "tasks.json"}]  // tasks.json only when Step 8 wrote it
 })
 ```
 
@@ -224,8 +286,8 @@ Then print a summary and suggest `/conductor:implement {displayId}`:
 PRD: {displayId} — {title}   Milestone: {name | none}   Appetite: {label | none}
 Critic: {PROCEED | SPLIT | CLARIFY} (critique.md)
 
-| Epic / Task | ID | Priority | Blocked by | ACs |
+| Task | ID | Priority | Blocked by | Covers |
 |---|---|---|---|---|
-| E1 Database schema | COND-143 | P0 | — | — |
-| T1.1 Add reviews table | COND-144 | P0 | — | AC-P0-1.1 |
+| T1 Prefactor: extract RecipeImporter | COND-144 | P0 | — | — |
+| T2 Import a recipe from a URL | COND-145 | P0 | COND-144 | AC-P0-1.1, AC-P0-1.2 |
 ```
