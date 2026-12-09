@@ -1523,7 +1523,7 @@ export function WorkItemDetailView({
             aria-controls="wi-tabpanel-details"
             tabIndex={activeTab === 'details' ? 0 : -1}
             onClick={() => setActiveTab('details')}
-            className={cn(TAB_CLASSES, 'shrink-0 md:hidden', tabStateClasses(activeTab === 'details'))}
+            className={cn(TAB_CLASSES, 'shrink-0 lg:hidden', tabStateClasses(activeTab === 'details'))}
           >
             Details
           </button>
@@ -1544,7 +1544,7 @@ export function WorkItemDetailView({
             id="wi-tabpanel-main"
             role="tabpanel"
             aria-labelledby={tabButtonId(contentTabId)}
-            className={cn('flex-1 min-w-0', activeTab === 'details' ? 'hidden md:block' : 'block')}
+            className={cn('flex-1 min-w-0', activeTab === 'details' ? 'hidden lg:block' : 'block')}
           >
             <div className={cn('mx-auto space-y-6', documentShown ? 'max-w-none' : 'max-w-[45rem]')}>
               {/* Quiet, inline notices for the two loaders that gate which actions show: a role read
@@ -1694,8 +1694,8 @@ export function WorkItemDetailView({
             role="tabpanel"
             aria-labelledby={tabButtonId('details')}
             className={cn(
-              'w-full md:w-64 md:shrink-0 border-border md:border-l md:pl-6',
-              activeTab === 'details' ? 'block' : 'hidden md:block'
+              'w-full lg:w-64 lg:shrink-0 border-border lg:border-l lg:pl-6',
+              activeTab === 'details' ? 'block' : 'hidden lg:block'
             )}
           >
             <WorkItemPropertiesPanel

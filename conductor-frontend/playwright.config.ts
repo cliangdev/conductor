@@ -32,10 +32,21 @@ export default defineConfig({
       // Backend-free (API mocked in the browser), independent of `setup`. Run against `next start`.
       name: 'mobile',
       testMatch: /mobile\/.*\.spec\.ts/,
+      testIgnore: /mobile\/tablet\.spec\.ts/,
       use: {
         viewport: { width: 375, height: 667 },
         hasTouch: true,
         isMobile: true,
+        deviceScaleFactor: 2,
+      },
+    },
+    {
+      // Tablet: the mobile overflow spec at 820px (phone flow specs stay phone-only), plus the 560px document rule.
+      name: 'tablet',
+      testMatch: [/mobile\/overflow\.spec\.ts/, /mobile\/tablet\.spec\.ts/],
+      use: {
+        viewport: { width: 820, height: 1180 },
+        hasTouch: true,
         deviceScaleFactor: 2,
       },
     },
