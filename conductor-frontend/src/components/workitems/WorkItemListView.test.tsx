@@ -1076,13 +1076,14 @@ describe('page description and empty board', () => {
     expect(screen.queryByRole('link', { name: 'Creatives' })).not.toBeInTheDocument()
   })
 
-  it('does not flash the calendar while the Workflow view is still loading', async () => {
+  it('honours a stored calendar preference while the view is loading (no list first)', async () => {
     localStorage.setItem('wv_mode_proj-1_ENGINEERING', 'calendar')
     localStorage.setItem('wv_mode_explicit_proj-1_ENGINEERING', '1')
     SETTLED = false
-    await renderList()
+    render(<WorkItemListView projectId="proj-1" slug="ENGINEERING" noun="Issue" />)
+    await waitFor(() => expect(screen.getByTestId('work-item-calendar-grid')).toBeInTheDocument())
+    expect(screen.queryByTestId('work-item-list')).not.toBeInTheDocument()
 
-    expect(screen.queryByTestId('work-item-calendar-grid')).not.toBeInTheDocument()
     expect(localStorage.getItem('wv_mode_proj-1_ENGINEERING')).toBe('calendar')
   })
 

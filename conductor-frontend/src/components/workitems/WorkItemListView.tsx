@@ -284,9 +284,10 @@ export function WorkItemListView({
   // Grid (thumbnail cards) is for publishing Workflows only; a stored/URL 'grid' elsewhere falls back to list.
   // Calendar is offered only where items carry a schedule (or the Workflow publishes, or opens on it); a stale URL or
   // saved preference asking for it elsewhere falls back to the list.
-  // Not allowed while the view is still loading, so a stored calendar preference never flashes on a Workflow that
-  // does not allow it; cached views settle synchronously, so Workflows that do allow it render calendar at once.
-  const calendarAllowed = workflowSettled && (!workflowView || opensComposePage || workflowProperties(workflowView).has('schedule') || workflowView.defaultView === 'calendar')
+  // While the view is still loading, calendar stays allowed (stored/URL/default mode is honoured, so MARKETING never
+  // shows list first). Once settled the rule applies and a stale stored preference is cleared below, so a flash on a
+  // Workflow that disallows calendar can happen at most once.
+  const calendarAllowed = !workflowSettled || !workflowView || opensComposePage || workflowProperties(workflowView).has('schedule') || workflowView.defaultView === 'calendar'
   const mode: DisplayMode =
     rawMode === 'grid' && !opensComposePage ? 'list' : rawMode === 'calendar' && !calendarAllowed ? 'list' : rawMode
   // Once the Workflow is known not to allow calendar, drop the stale stored preference so the flash cannot recur.
