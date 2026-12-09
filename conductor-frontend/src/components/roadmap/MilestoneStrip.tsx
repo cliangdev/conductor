@@ -71,9 +71,11 @@ export function MilestoneStrip({
       <div className="space-y-2">
         {layout.rows.map(({ item, span }) => (
           <div key={item.id} className="flex items-center gap-3">
-            <div className="flex w-24 min-w-0 shrink-0 gap-1 text-xs sm:w-40" title={item.title}>
-              <span className="shrink-0 font-mono text-muted-foreground">{item.displayId}</span>
-              <span className="min-w-0 truncate text-foreground">{item.title}</span>
+            {/* Below lg the id and title are a flex row so a long title truncates inside the card; at lg+
+                the original single truncating line is kept so desktop is unchanged. */}
+            <div className="w-24 shrink-0 text-xs sm:w-40 max-lg:flex max-lg:min-w-0 max-lg:gap-1 lg:truncate" title={item.title}>
+              <span className="font-mono text-muted-foreground max-lg:shrink-0">{item.displayId}</span>{' '}
+              <span className="text-foreground max-lg:min-w-0 max-lg:truncate">{item.title}</span>
             </div>
             <div className="relative h-5 flex-1">
               {layout.ticks.map(({ milestone, ms }) => (
