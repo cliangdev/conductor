@@ -205,6 +205,18 @@ describe('create_post', () => {
     expect(result['scheduledFor']).toBeNull()
   })
 
+  it('marks a Sandbox account in the ambiguity error so two same-named accounts can be told apart', async () => {
+    serve({
+      '/api/v2/projects/proj-1/publish-targets': [
+        { platform: 'tiktok', connectionId: 'c-tt', label: 'Acme Creator', lane: 'APP_MANAGED', appEnvironment: 'production' },
+        { platform: 'tiktok', connectionId: 'c-tt-sbx', label: 'Acme Creator', lane: 'APP_MANAGED', appEnvironment: 'sandbox' },
+      ],
+      '/api/v1/projects/proj-1/workflows': WORKFLOWS,
+    })
+    await expect(createPost({ text: 'hi', workflow: 'MARKETING', targets: [{ platform: 'tiktok', account: 'Acme Creator' }] }, config))
+      .rejects.toThrow(/"Acme Creator" \(c-tt\).*"Acme Creator" \(Sandbox\) \(c-tt-sbx\)/)
+  })
+
   it('refuses an unknown account before creating anything, naming the ones it knows', async () => {
     serve({ '/api/v2/projects/proj-1/publish-targets': ACCOUNTS, '/api/v1/projects/proj-1/workflows': WORKFLOWS })
 
