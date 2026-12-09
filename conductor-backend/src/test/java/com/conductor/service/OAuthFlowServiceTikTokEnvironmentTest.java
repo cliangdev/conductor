@@ -31,6 +31,7 @@ import static org.mockito.ArgumentMatchers.anyString;
 import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.verify;
+import static org.mockito.Mockito.verifyNoInteractions;
 import static org.mockito.Mockito.when;
 
 @ExtendWith(MockitoExtension.class)
@@ -115,5 +116,28 @@ class OAuthFlowServiceTikTokEnvironmentTest {
 
         assertThatThrownBy(() -> service.refreshAccessToken(connection("{\"appEnvironment\":\"sandbox\"}"), "rt"))
                 .hasMessageContaining("TIKTOK_SANDBOX_CLIENT_KEY");
+    }
+
+    @Test
+    void unrecognisedAppEnvironmentFailsAndNeverPostsToTikTok() {
+        for (String json : new String[] {"{\"appEnvironment\":\"Sandbox\"}", "{\"appEnvironment\":\"sandbox \"}",
+                "{\"appEnvironment\":5}", "{not json"}) {
+            assertThatThrownBy(() -> service.refreshAccessToken(connection(json), "rt"))
+                    .isInstanceOf(IllegalStateException.class)
+                    .hasMessageContaining("conn-1");
+        }
+        verifyNoInteractions(restTemplate);
+    }
+
+    @Test
+    void blankOrNullAppEnvironmentIsProduction() {
+        when(environment.getProperty("TIKTOK_CLIENT_KEY", "")).thenReturn("prod-key");
+        when(environment.getProperty("TIKTOK_CLIENT_SECRET", "")).thenReturn("prod-secret");
+        ArgumentCaptor<HttpEntity> captor = stubTokenEndpoint();
+
+        service.refreshAccessToken(connection("{\"appEnvironment\":null}"), "rt");
+        service.refreshAccessToken(connection("{\"appEnvironment\":\" \"}"), "rt");
+
+        assertThat(posted(captor, "client_key")).isEqualTo("prod-key");
     }
 }

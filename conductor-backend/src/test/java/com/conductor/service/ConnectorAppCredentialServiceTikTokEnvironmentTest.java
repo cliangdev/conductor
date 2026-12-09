@@ -46,4 +46,10 @@ class ConnectorAppCredentialServiceTikTokEnvironmentTest {
         assertThat(sandbox.clientId()).isEqualTo("sbx-key");
         assertThat(sandbox.clientSecret()).isEqualTo("sbx-secret");
     }
+
+    @Test
+    void unknownEnvironmentIsRejectedNotTreatedAsProduction() {
+        org.assertj.core.api.Assertions.assertThatThrownBy(() -> service.resolve("p", connector, "Sandbox"))
+                .isInstanceOf(IllegalArgumentException.class);
+    }
 }

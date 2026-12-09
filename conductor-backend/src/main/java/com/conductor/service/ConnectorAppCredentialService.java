@@ -150,6 +150,11 @@ public class ConnectorAppCredentialService {
      * naming the missing env var. Production is never affected by the sandbox pair.
      */
     public ResolvedAppCredentials resolve(String projectId, OAuth2Connector connector, String appEnvironment) {
+        if (appEnvironment != null && !OAuth2Connector.ENVIRONMENT_PRODUCTION.equals(appEnvironment)
+                && !OAuth2Connector.ENVIRONMENT_SANDBOX.equals(appEnvironment)) {
+            throw new IllegalArgumentException(
+                    "Unknown app environment '" + appEnvironment + "'; expected 'production' or 'sandbox'");
+        }
         if (OAuth2Connector.ENVIRONMENT_SANDBOX.equals(appEnvironment)) {
             return resolveSandboxFromDeployment(connector);
         }
