@@ -251,18 +251,19 @@ export function useWorkflowView(
 
 /**
  * React hook: like {@link useWorkflowView}, plus `settled`, true once the fetch has resolved or failed, so a
- * caller can tell "still loading" from "could not load" (a failed fetch leaves `view` undefined for good).
+ * caller can tell "still loading" from "could not load" (a failed fetch leaves `view` undefined for good). `fresh` is
+ * true only when the view came from the server this session, not from the localStorage seed.
  */
 export function useWorkflowViewSettled(
   projectId: string | undefined,
   slug: string | undefined,
   token: string | null | undefined,
   version?: number,
-): { view: WorkflowView | undefined; settled: boolean } {
+): { view: WorkflowView | undefined; settled: boolean; fresh: boolean } {
   const key = projectId && slug ? cacheKey(projectId, slug, version) : ''
-  const [state, setState] = useState<{ key: string; view: WorkflowView | undefined; settled: boolean }>(() => {
+  const [state, setState] = useState<{ key: string; view: WorkflowView | undefined; settled: boolean; fresh: boolean }>(() => {
     const cached = projectId && slug ? getCachedWorkflowView(projectId, slug, version) : undefined
-    return { key, view: cached, settled: cached !== undefined }
+    return { key, view: cached, settled: cached !== undefined, fresh: cached !== undefined && (version != null || verified.has(key)) }
   })
 
   useEffect(() => {
@@ -274,11 +275,11 @@ export function useWorkflowViewSettled(
     // already seeds the first render from the cache, avoiding a flash).
     fetchWorkflowView(projectId, slug, token, version)
       .then((v) => {
-        if (!cancelled) setState({ key: k, view: v, settled: true })
+        if (!cancelled) setState({ key: k, view: v, settled: true, fresh: true })
       })
       .catch(() => {
         // Non-fatal — helpers fall back to humanized ids — but say so, so callers stop waiting.
-        if (!cancelled) setState((prev) => ({ key: k, view: prev.key === k ? prev.view : undefined, settled: true }))
+        if (!cancelled) setState((prev) => ({ key: k, view: prev.key === k ? prev.view : undefined, settled: true, fresh: false }))
       })
     return () => {
       cancelled = true
@@ -286,7 +287,10 @@ export function useWorkflowViewSettled(
   }, [projectId, slug, token, version])
 
   // A slug change keeps showing the previous view until the new one lands, as before; only `settled` resets.
-  return { view: state.view, settled: state.settled && state.key === key }
+  // `fresh` is true only once the server has answered (or the cached copy was already verified this session), so
+  // a stale localStorage seed is never mistaken for the truth.
+  const current = state.key === key
+  return { view: state.view, settled: state.settled && current, fresh: state.fresh && current }
 }
 
 /**

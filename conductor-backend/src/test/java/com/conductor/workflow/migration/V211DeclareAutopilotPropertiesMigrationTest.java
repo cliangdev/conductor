@@ -18,8 +18,8 @@ import java.util.UUID;
 import static org.assertj.core.api.Assertions.assertThat;
 
 /**
- * V211: workspaces holding the MARKETING_AUTOPILOT Workflow as installed (named after its slug, noun "Post", no
- * `properties` key) get the example's `["schedule"]`. A renamed header, a changed noun or an existing declaration is
+ * V211: workspaces holding the MARKETING_AUTOPILOT Workflow as installed (definition id MARKETING_AUTOPILOT under any row name, noun "Post", no
+ * `properties` key) get the example's `["schedule"]`. The row name is not matched (installs keep the name they were created with), but a changed noun or an existing declaration is
  * left alone. A private container is migrated to V210, rows are inserted, then migrated to latest.
  */
 class V211DeclareAutopilotPropertiesMigrationTest {
@@ -44,7 +44,7 @@ class V211DeclareAutopilotPropertiesMigrationTest {
             String project = insertProject(c);
             String autopilot = insertWorkflow(c, project, "MARKETING_AUTOPILOT", "MARKETING_AUTOPILOT", "Post", null);
             String renouned = insertWorkflow(c, insertProject(c), "MARKETING_AUTOPILOT", "MARKETING_AUTOPILOT", "Item", null);
-            String renamed = insertWorkflow(c, insertProject(c), "Custom", "MARKETING_AUTOPILOT", "Post", null);
+            String renamed = insertWorkflow(c, insertProject(c), "Weekly autopilot", "MARKETING_AUTOPILOT", "Post", null);
             String own = insertWorkflow(c, insertProject(c), "MARKETING_AUTOPILOT", "MARKETING_AUTOPILOT", "Post", null, "[\"priority\"]");
 
             flyway(url).load().migrate();
@@ -53,7 +53,8 @@ class V211DeclareAutopilotPropertiesMigrationTest {
             assertThat(props(c, "workflow_definition_versions", autopilot)).isEqualTo("[\"schedule\"]");
             assertThat(props(c, "workflow_definitions", renouned)).isNull();
             assertThat(props(c, "workflow_definition_versions", renouned)).isNull();
-            assertThat(props(c, "workflow_definitions", renamed)).isNull();
+            assertThat(props(c, "workflow_definitions", renamed)).isEqualTo("[\"schedule\"]");
+            assertThat(props(c, "workflow_definition_versions", renamed)).isEqualTo("[\"schedule\"]");
             assertThat(props(c, "workflow_definitions", own)).isEqualTo("[\"priority\"]");
             assertThat(props(c, "workflow_definition_versions", own)).isEqualTo("[\"priority\"]");
         }

@@ -103,10 +103,11 @@ const BASE_VIEW: WorkflowView = {
 // Mutable so a test can exercise a Workflow that declares a different `default_view`; reset per test.
 let VIEW: WorkflowView = BASE_VIEW
 let SETTLED = true
+let FRESH = true
 
 vi.mock('@/lib/workflows', async (importOriginal) => {
   const actual = await importOriginal<typeof import('@/lib/workflows')>()
-  return { ...actual, useWorkflowView: () => VIEW, useWorkflowViewSettled: () => ({ view: VIEW, settled: SETTLED }) }
+  return { ...actual, useWorkflowView: () => VIEW, useWorkflowViewSettled: () => ({ view: VIEW, settled: SETTLED, fresh: SETTLED && FRESH }) }
 })
 
 import { WorkItemListView } from './WorkItemListView'
@@ -182,6 +183,7 @@ beforeEach(() => {
   searchParamsValue = new URLSearchParams()
   VIEW = BASE_VIEW
   SETTLED = true
+  FRESH = true
 })
 
 describe('lazy status moves', () => {
@@ -1096,5 +1098,37 @@ describe('page description and empty board', () => {
     expect(screen.queryByTestId('work-item-calendar-grid')).not.toBeInTheDocument()
     await waitFor(() => expect(localStorage.getItem('wv_mode_proj-1_ENGINEERING')).toBeNull())
     expect(localStorage.getItem('wv_mode_explicit_proj-1_ENGINEERING')).toBeNull()
+  })
+
+  it('does not clear a stored calendar preference judged from a stale cached view', async () => {
+    VIEW = { ...BASE_VIEW, properties: [] }
+    FRESH = false
+    localStorage.setItem('wv_mode_proj-1_ENGINEERING', 'calendar')
+    localStorage.setItem('wv_mode_explicit_proj-1_ENGINEERING', '1')
+    render(<WorkItemListView projectId="proj-1" slug="ENGINEERING" noun="Issue" />)
+    await waitFor(() => expect(screen.getByTestId('work-item-calendar-grid')).toBeInTheDocument())
+
+    expect(localStorage.getItem('wv_mode_proj-1_ENGINEERING')).toBe('calendar')
+  })
+
+  it('keeps the stored preference when the calendar came from a URL mode', async () => {
+    VIEW = { ...BASE_VIEW, properties: [] }
+    searchParamsValue = new URLSearchParams('mode=calendar')
+    localStorage.setItem('wv_mode_proj-1_ENGINEERING', 'board')
+    await renderList()
+
+    expect(screen.queryByTestId('work-item-calendar-grid')).not.toBeInTheDocument()
+    expect(localStorage.getItem('wv_mode_proj-1_ENGINEERING')).toBe('board')
+  })
+
+  it('shows the Workflow default mode after clearing a stale calendar preference', async () => {
+    VIEW = { ...BASE_VIEW, properties: [], defaultView: 'board' }
+    localStorage.setItem('wv_mode_proj-1_ENGINEERING', 'calendar')
+    localStorage.setItem('wv_mode_explicit_proj-1_ENGINEERING', '1')
+    render(<WorkItemListView projectId="proj-1" slug="ENGINEERING" noun="Issue" />)
+
+    await waitFor(() => expect(localStorage.getItem('wv_mode_proj-1_ENGINEERING')).toBeNull())
+    expect(screen.queryByTestId('work-item-calendar-grid')).not.toBeInTheDocument()
+    expect(screen.queryByTestId('work-item-list')).not.toBeInTheDocument()
   })
 })

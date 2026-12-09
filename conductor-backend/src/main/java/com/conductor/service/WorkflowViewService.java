@@ -69,7 +69,7 @@ public class WorkflowViewService {
             throw new EntityNotFoundException("Workflow not found");
         }
         Statechart statechart = resolver.resolveRequired(projectId, slug, version);
-        return toView(statechart);
+        return toView(projectId, statechart);
     }
 
     /**
@@ -163,7 +163,7 @@ public class WorkflowViewService {
         return ids;
     }
 
-    private WorkflowView toView(Statechart statechart) {
+    private WorkflowView toView(String projectId, Statechart statechart) {
         WorkflowView view = new WorkflowView();
         view.setSlug(statechart.slug());
         view.setNoun(statechart.noun());
@@ -179,7 +179,7 @@ public class WorkflowViewService {
         }
         view.setDueLabel(statechart.dueLabel());
         if (statechart.properties() != null) {
-            view.setProperties(declaredProperties(statechart));
+            view.setProperties(declaredProperties(projectId, statechart));
         }
         view.setDescription(statechart.description());
         StatechartMetric metric = statechart.metric();
@@ -193,8 +193,11 @@ public class WorkflowViewService {
         return view;
     }
 
-    /** Known declared properties in order; an unknown value is skipped (warned once) rather than failing the view. */
-    private Set<WorkflowView.PropertiesEnum> declaredProperties(Statechart statechart) {
+    /**
+     * Known declared properties in order; an unknown value is skipped (warned once) rather than failing the view.
+     * A non-empty list with no known value returns null (the UI infers), not an empty list, which would mean "none".
+     */
+    private Set<WorkflowView.PropertiesEnum> declaredProperties(String projectId, Statechart statechart) {
         Set<WorkflowView.PropertiesEnum> out = new LinkedHashSet<>();
         for (String value : statechart.properties()) {
             WorkflowView.PropertiesEnum known = null;
@@ -206,11 +209,11 @@ public class WorkflowViewService {
             }
             if (known != null) {
                 out.add(known);
-            } else if (WARNED_PROPERTIES.add(statechart.slug() + "/" + value)) {
-                log.warn("Workflow {} declares unknown item property '{}'; ignoring it", statechart.slug(), value);
+            } else if (WARNED_PROPERTIES.add(projectId + "/" + statechart.slug() + "/" + value)) {
+                log.warn("Workflow {} in project {} declares unknown item property '{}'; ignoring it", statechart.slug(), projectId, value);
             }
         }
-        return out;
+        return out.isEmpty() && !statechart.properties().isEmpty() ? null : out;
     }
 
     private WorkflowFieldView toFieldView(StatechartField f) {
