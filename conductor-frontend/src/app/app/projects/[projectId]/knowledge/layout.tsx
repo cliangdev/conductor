@@ -191,9 +191,9 @@ export default function KnowledgeLayout({ children }: { children: React.ReactNod
   const [hasContent, setHasContent] = useState<boolean | undefined>(undefined)
 
   return (
-    <div className="flex h-full">
+    <div className="flex h-full flex-col md:flex-row">
       {/* Left rail: search + page tree + fixed shortcuts, footer pinned to the bottom */}
-      <ResizableRail storageKey="rail_width_knowledge" className="border-r border-border bg-sidebar-bg" contentClassName="flex flex-col">
+      <ResizableRail storageKey="rail_width_knowledge" className="border-b border-border bg-sidebar-bg md:border-b-0 md:border-r" contentClassName="flex flex-col" mobileLabel="Knowledge pages">
         <div className="flex-1 overflow-y-auto">
           <Suspense fallback={<RailSkeleton />}>
             <KnowledgeRail onHasContentChange={setHasContent} />
@@ -203,7 +203,7 @@ export default function KnowledgeLayout({ children }: { children: React.ReactNod
       </ResizableRail>
 
       {/* Right panel: page content */}
-      <div className="flex-1 overflow-hidden">{children}</div>
+      <div className="min-h-0 min-w-0 flex-1 overflow-hidden">{children}</div>
     </div>
   )
 }

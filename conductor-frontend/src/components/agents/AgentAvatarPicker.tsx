@@ -77,7 +77,7 @@ export function AgentAvatarPicker({ emoji, color, onChange, className }: AgentAv
 
       <div>
         <p className="text-xs font-medium text-foreground-muted mb-1.5">Emoji</p>
-        <div className="grid grid-cols-8 gap-1" role="group" aria-label="Choose an emoji">
+        <div className="grid grid-cols-6 gap-1 sm:grid-cols-8" role="group" aria-label="Choose an emoji">
           {CURATED_EMOJIS.map((candidate) => {
             const selected = candidate === emoji
             return (
@@ -88,7 +88,7 @@ export function AgentAvatarPicker({ emoji, color, onChange, className }: AgentAv
                 aria-label={`Use ${candidate}`}
                 onClick={() => onChange({ emoji: candidate, color })}
                 className={cn(
-                  'h-9 w-9 rounded-md flex items-center justify-center text-lg transition-colors',
+                  'h-11 w-11 md:h-9 md:w-9 rounded-md flex items-center justify-center text-lg transition-colors',
                   selected ? SELECTED_RING : 'hover:bg-surface-3'
                 )}
               >

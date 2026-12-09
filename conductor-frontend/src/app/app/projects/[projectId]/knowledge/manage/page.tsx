@@ -73,8 +73,8 @@ function IngestCadenceSetting({ projectId, token }: { projectId: string; token: 
   }
 
   return (
-    <Card className="p-4 flex items-center justify-between gap-4">
-      <div>
+    <Card className="p-4 flex flex-col gap-3 md:flex-row md:items-center md:justify-between md:gap-4">
+      <div className="min-w-0">
         <Label htmlFor="knowledge-ingest-cadence" className="text-sm font-medium text-foreground">
           Ingest cadence
         </Label>
@@ -84,7 +84,7 @@ function IngestCadenceSetting({ projectId, token }: { projectId: string; token: 
       </div>
       <Select
         id="knowledge-ingest-cadence"
-        className="w-auto shrink-0"
+        className="w-full shrink-0 md:w-auto"
         value={String(minutes)}
         disabled={saving}
         onChange={(e) => handleChange(Number(e.target.value))}
@@ -292,9 +292,9 @@ export default function KnowledgeManagePage() {
                     const agentName = owningAgent?.name ?? 'Librarian'
 
                     return (
-                      <div key={domain.slug} className="flex items-center gap-3 px-4 py-3 text-[13px]">
-                        <div className="min-w-0 flex-1">
-                          <div className="font-medium text-foreground">{domain.displayName}</div>
+                      <div key={domain.slug} className="flex flex-wrap items-center gap-x-3 gap-y-2 px-4 py-3 text-[13px]">
+                        <div className="min-w-0 basis-full flex-1 md:basis-0">
+                          <div className="font-medium text-foreground break-words">{domain.displayName}</div>
                           {domain.sourceTypePatterns.length > 0 && (
                             <div className="text-foreground-subtle mt-0.5 truncate">
                               routes {domain.sourceTypePatterns.join(', ')}
