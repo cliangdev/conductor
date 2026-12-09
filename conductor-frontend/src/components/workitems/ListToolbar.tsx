@@ -42,7 +42,7 @@ export function ListToolbar({
 }) {
   return (
     <div className="flex items-center justify-between gap-3 flex-wrap mb-3">
-      <div className="flex items-center gap-2 flex-wrap min-w-0 max-md:w-full">
+      <div className="flex items-center gap-2 flex-wrap min-w-0 max-md:contents">
         {onQueryChange && (
           <div className="relative w-full md:w-56 md:shrink-0">
             <SearchIcon
@@ -70,7 +70,7 @@ export function ListToolbar({
         />
       </div>
       {showSort && (
-        <div className="flex items-center gap-2 shrink-0">
+        <div className="flex items-center gap-2 shrink-0 max-md:ml-auto">
           <label htmlFor="wi-sort" className="text-xs text-muted-foreground">
             Sort:
           </label>

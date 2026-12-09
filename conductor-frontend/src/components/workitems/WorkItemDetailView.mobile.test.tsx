@@ -150,10 +150,10 @@ describe('Work Item detail below md', () => {
     expect(screen.queryByRole('button', { name: 'More actions' })).not.toBeInTheDocument()
   })
 
-  it('gives an HTML document the full viewport width and room for the review bar', async () => {
+  it('keeps an HTML document inside the page gutters and leaves room for the review bar', async () => {
     await renderView()
     const doc = await screen.findByTestId('html-doc')
-    expect(doc.parentElement!.className).toContain('max-md:-mx-4')
+    expect(doc.parentElement!.className).not.toContain('-mx-')
     expect(document.getElementById('wi-tabpanel-main')!.parentElement!.className).toContain(
       'max-md:pb-[var(--review-bar-h,0px)]',
     )

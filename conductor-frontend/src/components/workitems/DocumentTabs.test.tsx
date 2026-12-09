@@ -129,4 +129,10 @@ describe('DocumentTabs', () => {
     expect(screen.getAllByRole('tab')).toHaveLength(DOCS.length + 1)
     expect(screen.queryByRole('tab', { name: /more document/ })).not.toBeInTheDocument()
   })
+
+  it('keeps a minimum tab width on phones so a short filename is not truncated', () => {
+    render(<Harness />)
+    const tab = screen.getAllByRole('tab')[0]
+    expect(tab.className).toContain('max-md:min-w-[calc(10ch+1.5rem)]')
+  })
 })

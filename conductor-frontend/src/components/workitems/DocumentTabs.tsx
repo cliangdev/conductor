@@ -198,7 +198,7 @@ export function DocumentTabs({ documents, activeId, keepVisibleId = activeId, on
   }
 
   return (
-    <div ref={stripRef} className="flex flex-1 min-w-0 items-center gap-1 overflow-x-clip">
+    <div ref={stripRef} className="flex flex-1 min-w-0 items-center gap-1 overflow-x-clip max-md:min-w-[calc(10ch+1.75rem)]">
       {shown.map((i) => {
         const doc = documents[i]
         const active = doc.id === activeId
@@ -219,7 +219,7 @@ export function DocumentTabs({ documents, activeId, keepVisibleId = activeId, on
             onClick={() => onSelect(doc.id)}
             // Measured at full width; after that min-w-0 lets the one tab left on a phone truncate its
             // name rather than push "+N more" out of the strip.
-            className={cn(TAB_CLASSES, measuring ? 'shrink-0' : 'min-w-0 overflow-hidden', tabStateClasses(active))}
+            className={cn(TAB_CLASSES, measuring ? 'shrink-0' : 'min-w-0 overflow-hidden max-md:min-w-[calc(10ch+1.5rem)]', tabStateClasses(active))}
             title={label}
             aria-label={label}
           >

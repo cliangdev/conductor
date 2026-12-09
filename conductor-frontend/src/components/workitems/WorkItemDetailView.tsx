@@ -1577,9 +1577,6 @@ export function WorkItemDetailView({
                     Close it
                   </Button>
                 </p>
-              ) : documentShown ? (
-                // Edge to edge on a phone: the page gutters would leave a 343px strip at 375px.
-                <div className="max-md:-mx-4 max-md:sm:-mx-6">{mainContent}</div>
               ) : (
                 mainContent
               )}

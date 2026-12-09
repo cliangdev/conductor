@@ -39,7 +39,7 @@ export default function ComposeWorkItemPage() {
 
   if (status === 'notfound' || !workflow || !view || !workflowDeclaresPublishTargets(view)) {
     return (
-      <div className="flex h-64 flex-col items-center justify-center gap-1 text-muted-foreground">
+      <div className="flex h-64 flex-col items-center justify-center gap-1 text-muted-foreground max-md:px-4 max-md:text-center">
         <span className="font-medium">Nothing to compose here</span>
         <span className="text-sm">This Workflow does not publish; create its items from the list.</span>
       </div>

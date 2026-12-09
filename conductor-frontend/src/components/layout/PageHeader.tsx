@@ -148,17 +148,17 @@ export function PageHeader({
     <div className={cn('mb-6', className)}>
       {typeof title === 'string' && <PublishPageTitle title={title} />}
       {breadcrumbs && breadcrumbs.length > 0 && <Breadcrumb items={breadcrumbs} className="mb-2" />}
-      <div className="flex flex-col gap-3 md:flex-row md:flex-wrap md:items-start md:justify-between">
-        <div className="min-w-0">
+      <div className="flex flex-row flex-wrap gap-3 md:flex-wrap md:items-start md:justify-between">
+        <div className="min-w-0 max-md:flex-1 max-md:basis-[12rem]">
           <div className="flex items-center gap-3 flex-wrap">
             <h1 className="text-xl sm:text-2xl font-semibold text-foreground">{title}</h1>
             {status}
           </div>
           {description && <p className="text-sm text-muted-foreground mt-1">{description}</p>}
         </div>
-        {actions && <div className="flex max-w-full flex-wrap items-center gap-2 md:shrink-0">{actions}</div>}
+        {actions && <div className="flex max-w-full flex-wrap items-center gap-2 max-md:ml-auto md:shrink-0">{actions}</div>}
         {(primaryAction || (overflowActions && overflowActions.length > 0)) && (
-          <div className="flex max-w-full items-center gap-2 md:shrink-0">
+          <div className="flex max-w-full items-center gap-2 max-md:ml-auto md:shrink-0">
             {primaryAction}
             {overflowActions && overflowActions.length > 0 && <OverflowActions actions={overflowActions} />}
           </div>
