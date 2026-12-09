@@ -121,6 +121,18 @@ interfaces, verify commands, file hints, contract), the brief is the source of t
 `tasks.json` is still written alongside it: the sync process uploads it, and `/conductor:implement` reads
 each task's `files_owned` and `test_plan` from it. A headless run with no local project skips the mirror.
 
+## Test plan
+
+`/conductor:breakdown` also writes `test-plan.md` on the PRD (format and rules: the `conductor-test-plan`
+skill). It has one row per test case, each with a layer, a kind, what it covers, how it runs, its owning task
+and its result. It covers:
+- the new behaviour, at every layer each acceptance criterion crosses;
+- the existing behaviour the change can break (regression);
+- end-to-end journeys on the running app, and non-functional cases when they apply.
+
+Each task's brief lists its cases under Verify. `/conductor:implement` gives coders and verifiers those cases,
+runs regression cases after each merge and journeys before the PR, and writes every result back into the file.
+
 ## Forecast
 
 `GET /work-items/{id}/forecast` answers "when will the open work under this item be done", computed on read

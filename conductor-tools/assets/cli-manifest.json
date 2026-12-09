@@ -177,11 +177,11 @@
       },
       {
         "name": "conductor:breakdown",
-        "description": "Break a PRD into vertical-slice child tasks, each demoable alone, with a brief (behaviour, key interfaces, verify commands, file hints) and acceptance criteria tied to the PRD, a milestone and an appetite, after a critic review of scope, coverage and slicing."
+        "description": "Break a PRD into vertical-slice child tasks, each demoable alone, with a brief (behaviour, key interfaces, test cases, file hints) and acceptance criteria tied to the PRD, plus the feature's test plan (new behaviour at every layer, regression, end-to-end journeys), a milestone and an appetite, after a critic review of scope, coverage, slicing and testing."
       },
       {
         "name": "conductor:implement",
-        "description": "Take a PRD to a reviewed PR: one worktree per coder, coder → verifier → reviewer per task with a capped fix loop, a whole-branch review, the repo's local gate, then the PR, a decision log and a retro."
+        "description": "Take a PRD to a reviewed PR: one worktree per coder, coder → verifier → reviewer per task with a capped fix loop, the feature's test plan run case by case (regression after each merge, end-to-end journeys on the running app), a whole-branch review, the repo's local gate, then the PR, a decision log and a retro."
       },
       {
         "name": "conductor:fix",
@@ -211,19 +211,19 @@
       },
       {
         "name": "conductor-coder",
-        "description": "Implements one task test-first in its own worktree: reads the repo's CLAUDE.md, reuses existing code, writes tests for the automated criteria, implements until they pass, commits with the task reference, and handles review fix rounds. Spawned in parallel by conductor:implement."
+        "description": "Implements one task test-first in its own worktree: reads the repo's CLAUDE.md, reuses existing code, writes the tests for its test-plan cases at every layer (characterization tests first for behaviour it changes), implements until they pass, commits with the task reference, and handles review fix rounds. Spawned in parallel by conductor:implement."
       },
       {
         "name": "conductor-critic",
-        "description": "Reviews a proposed PRD breakdown for scope against the appetite, acceptance-criteria and security coverage, vertical slicing, dependencies, file overlap, ambiguity and missing non-goals. Writes critique.md and returns PROCEED, SPLIT or CLARIFY. Spawned by conductor:breakdown."
+        "description": "Reviews a proposed PRD breakdown for scope against the appetite, acceptance-criteria and security coverage, vertical slicing, dependencies, file overlap, the test plan (every layer, regression, journeys), ambiguity and missing non-goals. Writes critique.md and returns PROCEED, SPLIT or CLARIFY. Spawned by conductor:breakdown."
       },
       {
         "name": "conductor-verifier",
-        "description": "Runs a task's tests and records evidence on each acceptance criterion (met or unmet). Never edits code. Spawned by conductor:implement after each coder."
+        "description": "Runs a task's test-plan cases and tests, records evidence on each acceptance criterion (met or unmet) and returns a result per case. Never edits code. Spawned by conductor:implement after each coder."
       },
       {
         "name": "conductor-reviewer",
-        "description": "Read-only fresh-eyes review of a task, a fix round or a whole branch: spec (the PRD's acceptance criteria), standards (the repo's CLAUDE.md and named review skills) and, when trust boundaries are touched, security. Every finding needs a concrete case; returns tiered findings and a Ship or Fix verdict. Spawned by conductor:implement."
+        "description": "Read-only fresh-eyes review of a task, a fix round or a whole branch: spec (the PRD's acceptance criteria, and tests missing against the test plan), standards (the repo's CLAUDE.md and named review skills) and, when trust boundaries are touched, security. Every finding needs a concrete case; returns tiered findings and a Ship or Fix verdict. Spawned by conductor:implement."
       },
       {
         "name": "conductor-marketing-strategist",
@@ -250,6 +250,10 @@
       {
         "name": "conductor-prd",
         "description": "The PRD flow behind /conductor:prd: research, a multiple-choice interview until every decision is made, an HTML PRD copied from a shipped skeleton and uploaded by the sync process, a fresh-reader check, and submission for review."
+      },
+      {
+        "name": "conductor-test-plan",
+        "description": "A feature's test plan (test-plan.md on the PRD): one row per case across every layer the feature touches, covering the new behaviour and the existing features the change can break, plus end-to-end journeys. Written by /conductor:breakdown, run and updated by /conductor:implement."
       },
       {
         "name": "conductor-marketing-create",
