@@ -95,6 +95,7 @@ export function KnowledgeSearch({ projectId, token, onResultSelect }: KnowledgeS
             return (
               <li key={hit.path}>
                 <button
+                  data-rail-nav
                   onClick={() => handleSelect(hit.path)}
                   className="w-full text-left px-2 py-2 hover:bg-accent text-sm"
                 >

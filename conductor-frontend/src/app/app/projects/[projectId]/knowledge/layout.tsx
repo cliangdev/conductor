@@ -99,6 +99,7 @@ function KnowledgeRail({ onHasContentChange }: { onHasContentChange: (hasContent
 
       <div className="px-1 py-1 space-y-0.5">
         <button
+          data-rail-nav
           onClick={() => router.push(`/app/projects/${projectId}/knowledge`)}
           aria-current={onIndex ? 'page' : undefined}
           className={cn(
@@ -112,6 +113,7 @@ function KnowledgeRail({ onHasContentChange }: { onHasContentChange: (hasContent
           Home
         </button>
         <button
+          data-rail-nav
           onClick={() => router.push(`/app/projects/${projectId}/knowledge/activity`)}
           aria-current={onActivity ? 'page' : undefined}
           className={cn(
@@ -126,6 +128,7 @@ function KnowledgeRail({ onHasContentChange }: { onHasContentChange: (hasContent
         </button>
         {knowledgeEnabled && (
           <button
+            data-rail-nav
             onClick={() => router.push(`/app/projects/${projectId}/knowledge/ask`)}
             aria-current={onAsk ? 'page' : undefined}
             className={cn(
@@ -140,6 +143,7 @@ function KnowledgeRail({ onHasContentChange }: { onHasContentChange: (hasContent
           </button>
         )}
         <button
+          data-rail-nav
           onClick={() => router.push(`/app/projects/${projectId}/knowledge/memory`)}
           aria-current={onMemory ? 'page' : undefined}
           className={cn(

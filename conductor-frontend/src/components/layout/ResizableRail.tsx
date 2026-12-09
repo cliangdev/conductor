@@ -159,19 +159,17 @@ export function ResizableRail({
           <span className="truncate">{mobileLabel}</span>
           <ChevronDownIcon className={cn('h-4 w-4 shrink-0 transition-transform', mobileOpen && 'rotate-180')} />
         </button>
-        {mobileOpen && (
-          <div
-            data-testid="rail-mobile-panel"
-            className={cn('max-h-[60dvh] min-w-0 overflow-y-auto border-t border-border', contentClassName)}
-            onClickCapture={(e) => {
-              const t = e.target as HTMLElement
-              const nav = t.closest('a[href], button')
-              if (nav && nav.getAttribute('aria-expanded') === null) setMobileOpen(false)
-            }}
-          >
-            {children}
-          </div>
-        )}
+        {/* Kept mounted while closed so children keep their state and fetched data. */}
+        <div
+          data-testid="rail-mobile-panel"
+          hidden={!mobileOpen}
+          className={cn('max-h-[60dvh] min-w-0 overflow-y-auto border-t border-border', contentClassName, !mobileOpen && 'hidden')}
+          onClickCapture={(e) => {
+            if ((e.target as HTMLElement).closest('a[href], [data-rail-nav]')) setMobileOpen(false)
+          }}
+        >
+          {children}
+        </div>
       </div>
     )
   }

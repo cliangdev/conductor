@@ -57,6 +57,7 @@ function TreeSection({
             return (
               <li key={page.path}>
                 <button
+                  data-rail-nav
                   onClick={() => onNavigate(page.path)}
                   title={page.title}
                   aria-current={active ? 'page' : undefined}
