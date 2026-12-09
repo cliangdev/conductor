@@ -346,7 +346,7 @@ export function ComposePostPage({ projectId, workflowSlug, workflowView, detailA
                         onClick={() => removeFile(index)}
                         aria-label={`Remove media ${index + 1}`}
                         disabled={saving}
-                        className="absolute right-1 top-1 inline-flex h-5 w-5 items-center justify-center rounded-full bg-foreground/70 text-background opacity-0 transition-opacity focus:opacity-100 group-hover:opacity-100"
+                        className="absolute right-1 top-1 inline-flex h-5 w-5 items-center justify-center rounded-full bg-foreground/70 text-background md:opacity-0 transition-opacity focus:opacity-100 md:group-hover:opacity-100 max-md:before:absolute max-md:before:-inset-3 max-md:before:content-['']"
                       >
                         <X className="h-3 w-3" aria-hidden />
                       </button>
@@ -365,7 +365,7 @@ export function ComposePostPage({ projectId, workflowSlug, workflowView, detailA
                         onClick={() => setPickedMedia((prev) => prev.filter((p) => p.id !== m.id))}
                         aria-label={`Remove ${m.label || `media ${index + 1}`}`}
                         disabled={saving}
-                        className="absolute right-1 top-1 inline-flex h-5 w-5 items-center justify-center rounded-full bg-foreground/70 text-background opacity-0 transition-opacity focus:opacity-100 group-hover:opacity-100"
+                        className="absolute right-1 top-1 inline-flex h-5 w-5 items-center justify-center rounded-full bg-foreground/70 text-background md:opacity-0 transition-opacity focus:opacity-100 md:group-hover:opacity-100 max-md:before:absolute max-md:before:-inset-3 max-md:before:content-['']"
                       >
                         <X className="h-3 w-3" aria-hidden />
                       </button>

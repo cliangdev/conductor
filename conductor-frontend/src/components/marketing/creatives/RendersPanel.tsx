@@ -405,7 +405,7 @@ export function RendersPanel({
                     )}
                     <span
                       aria-hidden
-                      className="pointer-events-none absolute right-1 top-1 z-10 rounded-md bg-surface/90 p-1 text-muted-foreground opacity-0 shadow-sm transition-opacity group-hover:opacity-100 group-focus-within:opacity-100"
+                      className="pointer-events-none absolute right-1 top-1 z-10 rounded-md bg-surface/90 p-1 text-muted-foreground md:opacity-0 shadow-sm transition-opacity md:group-hover:opacity-100 group-focus-within:opacity-100"
                     >
                       <Maximize2Icon className="h-3.5 w-3.5" />
                     </span>

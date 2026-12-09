@@ -80,7 +80,7 @@ export function WorkItemGridView({
                 label={<span className="sr-only">Select {issue.title}</span>}
                 className={cn(
                   // Hover reveals it on desktop; on touch (no hover) or a narrow screen it is always shown.
-                  'absolute left-1.5 top-1.5 transition-opacity focus-within:opacity-100 group-hover:opacity-100 max-md:opacity-100 [@media(hover:none)]:opacity-100',
+                  'absolute left-1.5 top-1.5 transition-opacity focus-within:opacity-100 group-hover:opacity-100 max-md:opacity-100 [@media(hover:none)]:opacity-100 max-md:before:absolute max-md:before:-inset-3 max-md:before:content-[""]',
                   selectedIds.size === 0 && !isSelected && 'opacity-0',
                 )}
               />

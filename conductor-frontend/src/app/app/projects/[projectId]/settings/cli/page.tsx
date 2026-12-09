@@ -77,7 +77,7 @@ function CodeBlock({ code }: { code: string }) {
       </pre>
       <button
         onClick={handleCopy}
-        className="absolute top-2 right-2 opacity-0 group-hover:opacity-100 transition-opacity p-1.5 rounded bg-background border text-xs"
+        className="absolute top-2 right-2 md:opacity-0 md:group-hover:opacity-100 focus-visible:opacity-100 transition-opacity p-1.5 max-md:min-h-11 max-md:min-w-11 rounded bg-background border text-xs"
         aria-label="Copy"
       >
         {copied ? 'Copied!' : 'Copy'}

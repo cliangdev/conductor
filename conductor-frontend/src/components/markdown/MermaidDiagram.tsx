@@ -66,12 +66,12 @@ export function MermaidDiagram({ chart }: Props) {
           </TransformComponent>
         </TransformWrapper>
 
-        <div className="absolute top-2 right-2 flex gap-1 opacity-100 sm:opacity-0 sm:group-hover:opacity-100 focus-within:opacity-100 transition-opacity">
+        <div className="absolute top-2 right-2 flex gap-1 md:opacity-0 md:group-hover:opacity-100 focus-within:opacity-100 transition-opacity">
           <button
             type="button"
             aria-label="Copy diagram source"
             onClick={handleCopy}
-            className="inline-flex items-center justify-center h-8 w-8 rounded-md border border-border bg-popover/90 backdrop-blur text-muted-foreground hover:text-foreground hover:bg-accent shadow-sm transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+            className="inline-flex items-center justify-center h-8 w-8 max-md:h-11 max-md:w-11 rounded-md border border-border bg-popover/90 backdrop-blur text-muted-foreground hover:text-foreground hover:bg-accent shadow-sm transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
           >
             {copied ? <Check className="h-4 w-4 text-status-done" /> : <Copy className="h-4 w-4" />}
           </button>
@@ -79,7 +79,7 @@ export function MermaidDiagram({ chart }: Props) {
             type="button"
             aria-label="Expand diagram to fullscreen"
             onClick={() => setOpen(true)}
-            className="inline-flex items-center justify-center h-8 w-8 rounded-md border border-border bg-popover/90 backdrop-blur text-muted-foreground hover:text-foreground hover:bg-accent shadow-sm transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+            className="inline-flex items-center justify-center h-8 w-8 max-md:h-11 max-md:w-11 rounded-md border border-border bg-popover/90 backdrop-blur text-muted-foreground hover:text-foreground hover:bg-accent shadow-sm transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
           >
             <Maximize2 className="h-4 w-4" />
           </button>
@@ -89,7 +89,7 @@ export function MermaidDiagram({ chart }: Props) {
           transformRef={transformRef}
           size="sm"
           ariaLabel="Inline diagram controls"
-          className="absolute bottom-2 right-2 opacity-100 sm:opacity-0 sm:group-hover:opacity-100 focus-within:opacity-100 transition-opacity"
+          className="absolute bottom-2 right-2 md:opacity-0 md:group-hover:opacity-100 focus-within:opacity-100 transition-opacity"
         />
       </div>
       {open && (

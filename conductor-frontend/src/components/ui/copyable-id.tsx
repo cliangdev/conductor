@@ -39,7 +39,7 @@ export function CopyableId({ id, length = DEFAULT_LENGTH, className }: CopyableI
       title={`${id} — click to copy`}
       aria-label={`Copy full ID ${id}`}
       className={cn(
-        'group inline-flex items-center gap-1 rounded px-1 -mx-1 font-mono text-xs text-muted-foreground',
+        'group inline-flex items-center gap-1 rounded px-1 -mx-1 max-md:min-h-11 max-md:min-w-11 font-mono text-xs text-muted-foreground',
         'hover:bg-muted hover:text-foreground transition-colors',
         className
       )}
