@@ -127,6 +127,30 @@ Knowledge Center is the reference implementation (July 2026 redesign).
 - **Section rails** (Docs, Knowledge, Settings) use `ResizableRail` (`components/layout/ResizableRail.tsx`), never a fixed width.
 - **Editors:** Monaco theme follows `next-themes` (`vs` / `vs-dark`) — never hardcoded.
 
+## Mobile
+
+Phones are read-and-act surfaces (review, approve, triage); editors stay desktop-only. Minimum width **375px**. Write mobile-first Tailwind and let `md:` restore the desktop look: nothing at 768px and up may change.
+
+- **Breakpoint:** Tailwind `md` (768px). Below it is "mobile". Prefer CSS (`max-md:` / `md:`) for layout. Use `useIsDesktop()` / `useBreakpoint()` (`lib/useBreakpoint`, true during SSR) only for behaviour switches, such as rendering a different component tree or disabling drag.
+- **Tap targets:** 44px minimum below md (`max-md:min-h-11 max-md:min-w-11`, or a `max-md:before:-inset-3` pseudo hit area for small icon buttons). `Input`, `Textarea` and `Select` are `text-base` (16px) below md so iOS does not zoom on focus.
+- **No hover-only controls:** reveal on hover only at md+ (`md:opacity-0 md:group-hover:opacity-100`) and also on `focus-visible`/`focus-within`; below md the control is always visible. Known cases: [`mobile-hover-audit.md`](mobile-hover-audit.md).
+- **Tables:** wrap the existing `<table>` in `ResponsiveTable` (`ui/responsive-table`). At md+ it renders the table untouched; below md `mobile="cards"` (default) renders one card per row from `columns` (`role`: `primary` title, `badge` chip, `meta` label/value line, `actions` always-visible footer; `onRowClick` makes the card tappable), and `mobile="scroll"` keeps the table inside a contained `overflow-x-auto` box.
+- **Dialogs:** `Modal` and `ConfirmModal` become full-height `dvh` sheets below md automatically. For a transient panel use `<Sheet side="bottom" open onOpenChange title />` (85dvh, drag handle, swipe-down / Escape / backdrop close, focus trap and return; optional `description`, `footer`, `showClose`, `initialFocus`).
+- **Split views:** `ResizableSplit` has no drag handle below md. `mobile="stack"` (default) puts the panes one above the other; `mobile="tabs"` with `tabLabels={[left, right]}` shows one pane at a time. `rightCollapsed` still shows only the left pane.
+- **Pinned action bars:** a bar fixed to the bottom pads with `pb-safe` (`env(safe-area-inset-bottom)`; `pt-safe`, `pl-safe`, `pr-safe` also exist). `ReviewBar` publishes its height as `--review-bar-h` on `<html>` below md, so scrolling containers add `max-md:pb-[var(--review-bar-h,0px)]` and nothing hides behind it. The app shell is `fixed inset-x-0 top-0 h-dvh`.
+- **Page header:** `PageHeader` takes `primaryAction` (always visible) and `overflowActions` (`{label, onSelect?, href?, disabled?}[]`): a "More actions" menu below md, inline outline buttons at md+. A string `title` is also published to the mobile navbar (`useSetPageTitle`).
+- **Desktop-only editors:** editors (Monaco, workflow YAML, Creative editor) render read-only below md under `DesktopOnlyNotice` (`ui/desktop-only-notice`), an info banner dismissible for the session that never blocks the content beneath it.
+- **Verification:** `tests/e2e` holds two Playwright projects. `mobile` loads every route in `routes.manifest.ts` at 375px, light and dark, and fails on any element whose right edge passes 375px (fixed overlays, hidden subtrees and `overflow-x-auto` wrappers are exempt); a new route must be added to the manifest. `desktop-baseline` takes 1280px screenshots to prove desktop is unchanged. Run both against a production build:
+
+  ```bash
+  cd conductor-frontend
+  NEXT_PUBLIC_API_URL=http://api.mock.test npm run build && npx next start -p 3100
+  PW_BASE_URL=http://localhost:3100 npx playwright test --project=mobile
+  PW_BASE_URL=http://localhost:3100 npx playwright test --project=desktop-baseline
+  ```
+
+  Typical overflow fixes: `min-w-0` on flex children, `flex-wrap`, `max-w-full`, `truncate` / `break-words`, `w-full md:w-[NNNpx]`.
+
 ## Anti-patterns (reject in review)
 
 - Raw Tailwind palette classes or `bg-white`/`text-white` in app code
@@ -135,3 +159,4 @@ Knowledge Center is the reference implementation (July 2026 redesign).
 - Silent `catch` on mutations
 - Dark-only or light-only styling (e.g. hardcoded `zinc-900` panels, `vs-dark` Monaco)
 - Interpolated Tailwind class names (`w-${size}`) — they break without a safelist
+- Hover-only controls, sub-44px tap targets, or sub-16px inputs below md; a wide `<table>` that is neither `ResponsiveTable` nor in a scroll container
