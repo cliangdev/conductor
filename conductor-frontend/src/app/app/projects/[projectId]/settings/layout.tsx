@@ -22,6 +22,11 @@ export default function SettingsLayout({ children }: { children: React.ReactNode
   const { can } = usePermissions();
 
   const sections = visibleNavEntries(SETTINGS_NAV, can);
+  const selectedHref =
+    sections
+      .map((s) => s.path(projectId))
+      .filter((h) => pathname === h || pathname.startsWith(`${h}/`))
+      .sort((a, b) => b.length - a.length)[0] ?? '';
 
   return (
     <div className="flex h-full flex-col md:flex-row">
@@ -29,10 +34,11 @@ export default function SettingsLayout({ children }: { children: React.ReactNode
       <div className="shrink-0 border-b border-border bg-sidebar-bg px-4 py-2 md:hidden">
         <select
           aria-label="Settings section"
-          value={sections.map((s) => s.path(projectId)).find((h) => h === pathname) ?? ''}
+          value={selectedHref}
           onChange={(e) => router.push(e.target.value)}
           className="h-11 w-full rounded-md border border-border bg-background px-3 text-base text-foreground"
         >
+          {selectedHref === '' && <option value="" disabled>Choose a section</option>}
           {sections.map(({ key, label, path }) => (
             <option key={key} value={path(projectId)}>{label}</option>
           ))}

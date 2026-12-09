@@ -88,4 +88,21 @@ describe('SettingsLayout rail', () => {
     const select = screen.getByRole('combobox', { name: /settings section/i })
     expect(select.querySelector('option[value$="/secrets"]')).toBeNull()
   })
+
+  it('selector matches a nested path to its section', () => {
+    pathname = '/app/projects/proj-1/settings/members/invite'
+    render(<SettingsLayout>content</SettingsLayout>)
+    expect(screen.getByRole('combobox', { name: /settings section/i })).toHaveValue('/app/projects/proj-1/settings/members')
+  })
+
+  it('selector shows a disabled placeholder on the settings index, so choosing General navigates', () => {
+    pathname = '/app/projects/proj-1/settings'
+    render(<SettingsLayout>content</SettingsLayout>)
+    const select = screen.getByRole('combobox', { name: /settings section/i })
+    expect(select).toHaveValue('')
+    expect(screen.getByRole('option', { name: 'Choose a section' })).toBeDisabled()
+    mockPush.mockClear()
+    fireEvent.change(select, { target: { value: '/app/projects/proj-1/settings/general' } })
+    expect(mockPush).toHaveBeenCalledWith('/app/projects/proj-1/settings/general')
+  })
 })
