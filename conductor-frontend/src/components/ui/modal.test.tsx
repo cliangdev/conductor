@@ -30,12 +30,23 @@ describe('Modal on phones', () => {
 })
 
 describe('form controls', () => {
-  it('use text-base below md and md:text-sm', () => {
+  it('are text-sm, with text-base (16px) below md only', () => {
     render(<><Input aria-label="i" /><Textarea aria-label="t" /><Select aria-label="s"><option>a</option></Select></>)
     for (const name of ['i', 't', 's']) {
-      const cls = screen.getByLabelText(name).className
-      expect(cls).toContain('text-base')
-      expect(cls).toContain('md:text-sm')
+      const cls = screen.getByLabelText(name).className.split(/\s+/)
+      expect(cls).toContain('text-sm')
+      expect(cls).toContain('max-md:text-base')
+    }
+  })
+
+  it("keep a caller's smaller desktop size and still get 16px below md", () => {
+    render(<><Input aria-label="i" className="text-xs" /><Select aria-label="s" className="text-xs"><option>a</option></Select></>)
+    for (const name of ['i', 's']) {
+      const cls = screen.getByLabelText(name).className.split(/\s+/)
+      expect(cls).toContain('text-xs')
+      expect(cls).not.toContain('text-sm')
+      expect(cls).not.toContain('md:text-sm')
+      expect(cls).toContain('max-md:text-base')
     }
   })
 })

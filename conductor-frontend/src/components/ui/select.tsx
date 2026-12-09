@@ -12,7 +12,7 @@ const Select = React.forwardRef<HTMLSelectElement, SelectProps>(({ className, ch
       <select
         ref={ref}
         className={cn(
-          'flex h-8 w-full appearance-none rounded-md border border-border-strong bg-background px-3 py-1 pr-8 text-base md:text-sm text-foreground',
+          'flex h-8 w-full appearance-none rounded-md border border-border-strong bg-background px-3 py-1 pr-8 text-sm max-md:text-base text-foreground',
           'transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2 focus-visible:ring-offset-background',
           'disabled:cursor-not-allowed disabled:opacity-50',
           className
