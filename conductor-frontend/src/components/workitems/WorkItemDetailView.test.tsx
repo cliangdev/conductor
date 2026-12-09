@@ -60,7 +60,7 @@ let viewOverride: WorkflowView | null = null
 
 vi.mock('@/lib/workflows', async (importOriginal) => {
   const actual = await importOriginal<typeof import('@/lib/workflows')>()
-  return { ...actual, useWorkflowView: () => viewOverride ?? VIEW }
+  return { ...actual, useWorkflowView: () => viewOverride ?? VIEW, useWorkflowViewSettled: () => ({ view: viewOverride ?? VIEW, settled: true }) }
 })
 
 vi.mock('@/components/markdown/MarkdownRenderer', () => ({

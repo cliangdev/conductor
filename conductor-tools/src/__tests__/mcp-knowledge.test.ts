@@ -16,6 +16,7 @@ import {
   writeKnowledgePages,
   listKnowledgeDomains,
   suggestKnowledgeDomain,
+  getKnowledgeStatus,
 } from '../mcp/tools/knowledge.js'
 
 const config: Config = {
@@ -301,5 +302,33 @@ describe('knowledge MCP tools', () => {
       },
       config
     )
+  })
+
+  it('get_knowledge_status returns counts with a plain summary', async () => {
+    ;(apiGet as ReturnType<typeof vi.fn>).mockResolvedValue({ pending: 3, processing: 1, processed: 9, skipped: 2, dead: 1 })
+    const result = await getKnowledgeStatus(config)
+    expect(apiGet).toHaveBeenCalledWith('/api/v1/projects/proj-1/knowledge/sources/counts', config)
+    expect(result).toMatchObject({ pending: 3, processing: 1, dead: 1 })
+    expect(result.summary).toBe('3 waiting, 1 filing, 1 needs attention, 2 not filed, 9 filed')
+  })
+
+  it('get_knowledge_status says Knowledge is off', async () => {
+    ;(apiGet as ReturnType<typeof vi.fn>).mockResolvedValue({ pending: 0, knowledgeEnabled: false, librarianPaused: false })
+    const result = await getKnowledgeStatus(config)
+    expect(result.enabled).toBe(false)
+    expect(result.summary).toBe('Knowledge is off')
+  })
+
+  it('get_knowledge_status flags a paused librarian', async () => {
+    ;(apiGet as ReturnType<typeof vi.fn>).mockResolvedValue({ pending: 2, knowledgeEnabled: true, librarianPaused: true })
+    const result = await getKnowledgeStatus(config)
+    expect(result).toMatchObject({ enabled: true, librarianPaused: true })
+    expect(result.summary).toBe('librarian paused — nothing will be filed until it is resumed, 2 waiting')
+  })
+
+  it('get_knowledge_status reports an empty inbox', async () => {
+    ;(apiGet as ReturnType<typeof vi.fn>).mockResolvedValue({})
+    const result = await getKnowledgeStatus(config)
+    expect(result.summary).toBe('Inbox is empty')
   })
 })

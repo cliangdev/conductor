@@ -25,6 +25,14 @@ class StatechartTest {
     }
 
     @Test
+    void propertiesParsedWhenPresentNullWhenAbsentEmptyWhenEmpty() throws Exception {
+        assertThat(engineering().properties())
+                .containsExactly("priority", "milestone", "appetite", "health", "parent", "dependencies");
+        assertThat(Statechart.parse(mapper.readTree("{\"id\":\"X\"}")).properties()).isNull();
+        assertThat(Statechart.parse(mapper.readTree("{\"id\":\"X\",\"properties\":[]}")).properties()).isEmpty();
+    }
+
+    @Test
     void parsesCoreMetadata() throws Exception {
         Statechart sc = engineering();
         assertThat(sc.slug()).isEqualTo("ENGINEERING");

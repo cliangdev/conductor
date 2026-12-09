@@ -289,7 +289,9 @@ public class AgentController implements AgentsApi {
                 .avatarColor(AgentResponse.AvatarColorEnum.fromValue(agent.getAvatarColor() != null
                         ? agent.getAvatarColor() : AgentAvatarDefaults.defaultColor(agent.getSlug())))
                 .tag(agent.getTag())
-                .isDefault(DefaultAgentSlugs.isDefault(agent.getSlug()))
+                .isDefault(DefaultAgentSlugs.isDefault(agent.getSlug())
+                        && (!DefaultAgentSlugs.WIKI.equals(agent.getSlug())
+                                || com.conductor.knowledge.KnowledgeWorkflowProvisioner.isSeededWikiAgent(agent)))
                 .addressable(agent.isAddressable())
                 .createdAt(agent.getCreatedAt())
                 .updatedAt(agent.getUpdatedAt());

@@ -43,6 +43,7 @@ import { WorkItemBoardView } from '@/components/workitems/WorkItemBoardView'
 import { WorkItemCalendarView } from '@/components/workitems/WorkItemCalendarView'
 import { WorkItemListSkeleton } from '@/components/workitems/WorkItemListSkeleton'
 import { CreateWorkItemModal } from '@/components/workitems/CreateWorkItemModal'
+import { workflowProperties } from '@/lib/workflowProperties'
 import { workflowDeclaresPublishTargets } from '@/components/marketing/destinations/publishState'
 import { PendingConsentNotice } from '@/components/marketing/consent/PendingConsentNotice'
 import { WorkItemGridView } from '@/components/workitems/WorkItemGridView'
@@ -281,7 +282,11 @@ export function WorkItemListView({
   // and they have not been tried against real data. Other workflows keep selection (status, assign).
   const canSelect = canEdit && !opensComposePage
   // Grid (thumbnail cards) is for publishing Workflows only; a stored/URL 'grid' elsewhere falls back to list.
-  const mode: DisplayMode = rawMode === 'grid' && !opensComposePage ? 'list' : rawMode
+  // Calendar is offered only where items carry a schedule (or the Workflow publishes, or opens on it); a stale URL or
+  // saved preference asking for it elsewhere falls back to the list.
+  const calendarAllowed = !workflowView || opensComposePage || workflowProperties(workflowView).has('schedule') || workflowView.defaultView === 'calendar'
+  const mode: DisplayMode =
+    rawMode === 'grid' && !opensComposePage ? 'list' : rawMode === 'calendar' && !calendarAllowed ? 'list' : rawMode
   const composePath = `${workItemListPath(projectId, detailArea, noun)}/new`
   const startCreating = () => (opensComposePage ? router.push(composePath) : setCreating(true))
 
@@ -467,16 +472,18 @@ export function WorkItemListView({
           >
             <LayoutDashboardIcon className="h-4 w-4" />
           </button>
-          <button
-            type="button"
-            title="Calendar view"
-            onClick={() => setDisplayMode('calendar')}
-            className={`p-1.5 rounded transition-colors ${
-              mode === 'calendar' ? 'text-foreground bg-foreground/8' : 'text-muted-foreground hover:text-foreground hover:bg-muted'
-            }`}
-          >
-            <CalendarDaysIcon className="h-4 w-4" />
-          </button>
+          {calendarAllowed && (
+            <button
+              type="button"
+              title="Calendar view"
+              onClick={() => setDisplayMode('calendar')}
+              className={`p-1.5 rounded transition-colors ${
+                mode === 'calendar' ? 'text-foreground bg-foreground/8' : 'text-muted-foreground hover:text-foreground hover:bg-muted'
+              }`}
+            >
+              <CalendarDaysIcon className="h-4 w-4" />
+            </button>
+          )}
           {opensComposePage && (
             <button
               type="button"

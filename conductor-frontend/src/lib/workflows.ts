@@ -246,29 +246,47 @@ export function useWorkflowView(
   token: string | null | undefined,
   version?: number,
 ): WorkflowView | undefined {
-  const [view, setView] = useState<WorkflowView | undefined>(() =>
-    projectId && slug ? getCachedWorkflowView(projectId, slug, version) : undefined,
-  )
+  return useWorkflowViewSettled(projectId, slug, token, version).view
+}
+
+/**
+ * React hook: like {@link useWorkflowView}, plus `settled`, true once the fetch has resolved or failed, so a
+ * caller can tell "still loading" from "could not load" (a failed fetch leaves `view` undefined for good).
+ */
+export function useWorkflowViewSettled(
+  projectId: string | undefined,
+  slug: string | undefined,
+  token: string | null | undefined,
+  version?: number,
+): { view: WorkflowView | undefined; settled: boolean } {
+  const key = projectId && slug ? cacheKey(projectId, slug, version) : ''
+  const [state, setState] = useState<{ key: string; view: WorkflowView | undefined; settled: boolean }>(() => {
+    const cached = projectId && slug ? getCachedWorkflowView(projectId, slug, version) : undefined
+    return { key, view: cached, settled: cached !== undefined }
+  })
 
   useEffect(() => {
     if (!projectId || !slug || !token) return
     let cancelled = false
+    const k = cacheKey(projectId, slug, version)
     // fetchWorkflowView resolves synchronously from the cache when present, so the cached case still
     // updates without a separate synchronous setState in the effect body (the initializer above
     // already seeds the first render from the cache, avoiding a flash).
     fetchWorkflowView(projectId, slug, token, version)
       .then((v) => {
-        if (!cancelled) setView(v)
+        if (!cancelled) setState({ key: k, view: v, settled: true })
       })
       .catch(() => {
-        /* non-fatal — helpers fall back to humanized ids */
+        // Non-fatal — helpers fall back to humanized ids — but say so, so callers stop waiting.
+        if (!cancelled) setState((prev) => ({ key: k, view: prev.key === k ? prev.view : undefined, settled: true }))
       })
     return () => {
       cancelled = true
     }
   }, [projectId, slug, token, version])
 
-  return view
+  // A slug change keeps showing the previous view until the new one lands, as before; only `settled` resets.
+  return { view: state.view, settled: state.settled && state.key === key }
 }
 
 /**

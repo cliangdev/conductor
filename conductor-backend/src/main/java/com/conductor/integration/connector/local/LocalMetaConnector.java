@@ -455,9 +455,38 @@ public class LocalMetaConnector implements OAuth2Connector, ActionConnector, Cha
         points.add(ChannelMetricPoint.of("media_count", "facebook", to, 64));
         points.add(ChannelMetricPoint.of("followers", "instagram", to, LocalChannelSeries.value("meta-ig-followers", to, 2400)));
         points.add(ChannelMetricPoint.of("media_count", "instagram", to, 112));
+        addAudience(points, to);
         for (LocalDate day = from; !day.isAfter(to); day = day.plusDays(1)) {
             points.add(ChannelMetricPoint.of("website_clicks", "instagram", day, LocalChannelSeries.value("meta-ig-clicks", day, 14)));
         }
         return points;
+    }
+
+    /** Fixed demographic buckets for the local stack, each set summing below the stub follower count. */
+    private static final Map<String, double[]> AUDIENCE = new java.util.LinkedHashMap<>();
+    static {
+        AUDIENCE.put("age:13-17", new double[]{40, 12});
+        AUDIENCE.put("age:18-24", new double[]{420, 130});
+        AUDIENCE.put("age:25-34", new double[]{780, 260});
+        AUDIENCE.put("age:35-44", new double[]{500, 150});
+        AUDIENCE.put("age:45-54", new double[]{260, 60});
+        AUDIENCE.put("age:55-64", new double[]{120, 25});
+        AUDIENCE.put("age:65+", new double[]{50, 8});
+        AUDIENCE.put("gender:F", new double[]{1300, 420});
+        AUDIENCE.put("gender:M", new double[]{780, 200});
+        AUDIENCE.put("gender:U", new double[]{90, 25});
+        AUDIENCE.put("country:US", new double[]{1100, 340});
+        AUDIENCE.put("country:GB", new double[]{320, 90});
+        AUDIENCE.put("country:CA", new double[]{240, 70});
+        AUDIENCE.put("country:AU", new double[]{150, 40});
+        AUDIENCE.put("country:DE", new double[]{110, 30});
+        AUDIENCE.put("country:IN", new double[]{90, 20});
+    }
+
+    private static void addAudience(List<ChannelMetricPoint> points, LocalDate to) {
+        AUDIENCE.forEach((bucket, v) -> {
+            points.add(ChannelMetricPoint.of("audience_followers", "instagram|" + bucket, to, v[0]));
+            points.add(ChannelMetricPoint.of("audience_engaged", "instagram|" + bucket, to, v[1]));
+        });
     }
 }

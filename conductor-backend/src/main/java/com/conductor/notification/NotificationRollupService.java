@@ -86,7 +86,7 @@ public class NotificationRollupService {
     private static final Logger log = LoggerFactory.getLogger(NotificationRollupService.class);
 
     static final Set<EventType> ROLLED_UP = EnumSet.of(
-            EventType.WORK_ITEM_STATUS_CHANGED, EventType.REVIEW_SUBMITTED, EventType.REVIEWER_ASSIGNED);
+            EventType.WORK_ITEM_CREATED, EventType.WORK_ITEM_STATUS_CHANGED, EventType.REVIEW_SUBMITTED, EventType.REVIEWER_ASSIGNED);
 
     /** Past either bound the next new item starts a fresh message (Discord caps an embed at 4096 chars). */
     static final int MAX_LINES = 25;
@@ -405,9 +405,12 @@ public class NotificationRollupService {
         if (line == null) {
             String noun = meta.getOrDefault("noun", "Work Item");
             boolean isStatusChange = type == EventType.WORK_ITEM_STATUS_CHANGED;
-            String status = isStatusChange ? meta.get("toStatus") : meta.get("status");
-            String label = isStatusChange ? meta.get("toStatusLabel") : meta.get("statusLabel");
-            String category = isStatusChange ? meta.get("toCategory") : meta.get("statusCategory");
+            // A creation carries the same toStatus* keys as a status change, but the item did not move: it
+            // started there, so moved stays false.
+            boolean hasToKeys = isStatusChange || type == EventType.WORK_ITEM_CREATED;
+            String status = hasToKeys ? meta.get("toStatus") : meta.get("status");
+            String label = hasToKeys ? meta.get("toStatusLabel") : meta.get("statusLabel");
+            String category = hasToKeys ? meta.get("toCategory") : meta.get("statusCategory");
             if ((label == null || label.isBlank()) && status != null) {
                 label = DiscordProvider.humanize(status);
             }
@@ -432,6 +435,11 @@ public class NotificationRollupService {
                     }
                 }
                 line = line.withExtras(meta.get("prUrl"), meta.get("assigneeName"));
+            }
+            case WORK_ITEM_CREATED -> {
+                String by = DiscordProvider.cleanName(meta.getOrDefault("createdBy", ""));
+                line = line.withVerdictNote(by.isEmpty() ? "created" : "created by " + by);
+                noteThisBatch.add(workItemId);
             }
             case REVIEW_SUBMITTED -> {
                 line = line.withVerdictNote(verdictNote(meta));

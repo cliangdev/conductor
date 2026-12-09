@@ -50,6 +50,26 @@ function setup(delivery: WorkItemDeliveryFields = {}, canEdit = true, parent: Wo
   return { onChanged, user: userEvent.setup() }
 }
 
+describe('DeliverySections properties', () => {
+  function withProps(properties: ReadonlySet<import('@/types/workItem').WorkItemProperty>) {
+    render(<DeliverySections projectId="p1" issueId="wi-1" token="tok" canEdit delivery={{}} properties={properties} onChanged={vi.fn()} />)
+  }
+
+  it('renders only the declared sections', () => {
+    withProps(new Set(['priority', 'appetite']))
+    expect(screen.getByText('Priority')).toBeInTheDocument()
+    expect(screen.getByText('Appetite')).toBeInTheDocument()
+    expect(screen.queryByText('Milestone')).not.toBeInTheDocument()
+    expect(screen.queryByText('Blocked by')).not.toBeInTheDocument()
+  })
+
+  it('renders nothing for an empty set', () => {
+    withProps(new Set())
+    expect(screen.queryByText('Priority')).not.toBeInTheDocument()
+    expect(screen.queryByText('Parent')).not.toBeInTheDocument()
+  })
+})
+
 describe('DeliverySections', () => {
   beforeEach(() => {
     vi.clearAllMocks()

@@ -47,6 +47,8 @@ differently:
 | Decay | Yes — low-importance rows age out and get purged (see [Retention](#retention)) | No built-in decay — pages persist until a human or the librarian removes them |
 | Retrieval | Full-text search + recency/importance scoring, always through [`MemoryRetriever`](#the-memoryretriever-spi) | Full-text search over compounded pages |
 
+**Using each.** Knowledge: ask or add with `/conductor:knowledge`, or Knowledge → Add to knowledge in the app. Memory: fills itself from conversations; review and correct it on the Memory page.
+
 **Promotion is the seam between them.** When the nightly consolidation pass judges a raw candidate a
 stable, org-relevant fact or decision (importance ≥ 8), it also sets `promote: true`. The resulting
 `ACTIVE` memory is submitted into the Knowledge Center's ordinary ingestion inbox as a
@@ -271,11 +273,13 @@ consolidation itself; those stay pipeline-driven (see [The write path](#the-writ
 
 ## Frontend surface
 
-**Memory** (`memory/`, sidebar entry alongside Docs and Knowledge). A single page — simpler than
+**Agent memory** (`knowledge/memory`, a Knowledge rail entry; the old `/memory` route redirects there and
+there is no longer a sidebar entry). It works even when Knowledge is not enabled. Chatting with Wiki (via
+Knowledge → Ask) or the CEO is what feeds memory extraction. A single page — simpler than
 Knowledge's rail-based IA, since there's no schema/curation/domain layer here, just a filtered list plus
 a detail view:
 
-- **Header** — title, a one-line description, and a counts summary from `/memories/counts` (e.g. "42
+- **Header** — title "Agent memory", a one-line description, and a counts summary from `/memories/counts` (e.g. "42
   memories · 3 awaiting consolidation · 1 superseded"), plus an **Add memory** action.
 - **Controls** — a debounced (400ms, 2+ characters) full-text search box, a status filter (All / Raw /
   Active / Superseded), and a type filter (All / Fact / Decision / Preference / Event).

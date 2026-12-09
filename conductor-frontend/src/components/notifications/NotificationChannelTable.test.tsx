@@ -10,9 +10,9 @@ const issuesGroup: NotificationGroupResponse = {
   webhookUrl: 'https://discord.com/api/webhooks/123/abc',
   enabled: true,
   events: [
-    { eventType: 'ISSUE_SUBMITTED', label: 'PRD submitted for review', enabled: true },
-    { eventType: 'ISSUE_APPROVED', label: 'PRD approved', enabled: true },
-    { eventType: 'ISSUE_COMPLETED', label: 'PRD marked as completed', enabled: false },
+    { eventType: 'WORK_ITEM_CREATED', label: 'Work item created', enabled: true },
+    { eventType: 'REVIEWER_ASSIGNED', label: 'Reviewer assigned', enabled: true },
+    { eventType: 'WORK_ITEM_STATUS_CHANGED', label: 'Any work item status change', enabled: false },
   ],
   createdAt: '2024-01-01T00:00:00Z',
   updatedAt: '2024-01-01T00:00:00Z',
@@ -92,9 +92,9 @@ describe('NotificationGroupTable', () => {
         testingGroup={null}
       />,
     )
-    expect(screen.getByText('PRD submitted for review')).toBeInTheDocument()
-    expect(screen.getByText('PRD approved')).toBeInTheDocument()
-    expect(screen.getByText('PRD marked as completed')).toBeInTheDocument()
+    expect(screen.getByText('Work item created')).toBeInTheDocument()
+    expect(screen.getByText('Reviewer assigned')).toBeInTheDocument()
+    expect(screen.getByText('Any work item status change')).toBeInTheDocument()
   })
 
   it('shows enabled event count', () => {

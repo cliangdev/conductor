@@ -14,6 +14,7 @@ const PLUGIN_FILES = [
   'commands/conductor/implement.md',
   'commands/conductor/fix.md',
   'commands/conductor/comments.md',
+  'commands/conductor/knowledge.md',
   'commands/conductor/workflow.md',
   'commands/conductor/marketing.md',
   'agents/conductor-researcher.md',

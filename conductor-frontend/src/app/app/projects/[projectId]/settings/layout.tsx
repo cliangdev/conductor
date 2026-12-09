@@ -2,6 +2,7 @@
 
 import Link from 'next/link';
 import { useParams, usePathname } from 'next/navigation';
+import { ResizableRail } from '@/components/layout/ResizableRail';
 import { PageContainer } from '@/components/layout/PageContainer';
 import { usePermissions } from '@/contexts/PermissionsContext';
 import { SETTINGS_NAV, visibleNavEntries } from '@/lib/navigation';
@@ -9,7 +10,7 @@ import { cn } from '@/lib/utils';
 
 /**
  * Persistent shell for the Settings section — the settings area's own sub-nav rail, replacing the
- * sidebar's old always-expanded Settings subtree (issue #290). Same w-56 rail idiom as the
+ * sidebar's old always-expanded Settings subtree (issue #290). Same ResizableRail idiom as the
  * Knowledge area (knowledge/layout.tsx). Each leaf page still owns its own `Settings › X`
  * breadcrumb via PageHeader, so this layout only supplies the rail plus the shared PageContainer
  * gutters for the content pane — no duplicate breadcrumb-plus-heading stack.
@@ -24,7 +25,7 @@ export default function SettingsLayout({ children }: { children: React.ReactNode
   return (
     <div className="flex h-full">
       {/* Left rail: settings sections, gated the same way as the Sidebar door and command palette */}
-      <div className="w-56 shrink-0 border-r border-border bg-sidebar-bg h-full overflow-y-auto py-2 px-1 space-y-0.5">
+      <ResizableRail storageKey="rail_width_settings" className="border-r border-border bg-sidebar-bg" contentClassName="overflow-y-auto py-2 px-1 space-y-0.5">
         {sections.map(({ key, label, icon: Icon, path }) => {
           const href = path(projectId);
           const isActive = pathname === href;
@@ -45,7 +46,7 @@ export default function SettingsLayout({ children }: { children: React.ReactNode
             </Link>
           );
         })}
-      </div>
+      </ResizableRail>
 
       {/* Right panel: the active section */}
       <div className="flex-1 overflow-y-auto">

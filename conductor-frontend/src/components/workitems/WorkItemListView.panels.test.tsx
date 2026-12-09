@@ -174,3 +174,32 @@ describe("What's working panel", () => {
     expect(replace).toHaveBeenCalledWith('/app/projects/proj-1/engineering/issues?view=insights')
   })
 })
+
+describe('Calendar toggle', () => {
+  it('is hidden for a Workflow whose items carry no schedule', async () => {
+    VIEW = { ...BASE_VIEW, properties: ['priority'] }
+    renderList()
+    await screen.findByRole('tab', { name: /^Active/ })
+    expect(screen.queryByTitle('Calendar view')).not.toBeInTheDocument()
+  })
+
+  it('is shown when schedule is declared', async () => {
+    VIEW = { ...BASE_VIEW, properties: ['schedule'] }
+    renderList()
+    expect(await screen.findByTitle('Calendar view')).toBeInTheDocument()
+  })
+
+  it('is shown when the Workflow opens on the calendar', async () => {
+    VIEW = { ...BASE_VIEW, defaultView: 'calendar', properties: [] }
+    renderList()
+    expect(await screen.findByTitle('Calendar view')).toBeInTheDocument()
+  })
+
+  it('falls back to the list when the URL asks for a calendar the Workflow does not allow', async () => {
+    VIEW = { ...BASE_VIEW, properties: [] }
+    searchParamsValue = new URLSearchParams('mode=calendar')
+    renderList()
+    await screen.findByRole('tab', { name: /^Active/ })
+    expect(screen.getByTitle('List view').className).toContain('bg-foreground/8')
+  })
+})

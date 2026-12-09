@@ -743,6 +743,33 @@ class MarketingOverviewQueryServiceIntegrationTest extends AbstractNoneWebIntegr
     }
 
     @Test
+    void instagramAudienceRowsFillLabelledAudienceTablesWithoutTouchingTheFollowersTotal() {
+        String meta = connectFresh("meta");
+        put(meta, "meta", "SOCIAL", "followers", "instagram", day(12), 60, false);
+        put(meta, "meta", "SOCIAL", "audience_followers", "instagram|age:25-34", day(12), 40, false);
+        put(meta, "meta", "SOCIAL", "audience_engaged", "instagram|age:25-34", day(12), 12, false);
+        put(meta, "meta", "SOCIAL", "audience_followers", "instagram|gender:F", day(12), 35, false);
+        put(meta, "meta", "SOCIAL", "audience_followers", "instagram|country:US", day(12), 30, false);
+
+        var detail = service.channel(project.getId(), MetricCatalog.channel("SOCIAL").orElseThrow(), 7, TODAY, NOW);
+
+        assertThat(metric(detail.channel(), "followers").value()).isEqualTo(60.0);
+        assertThat(detail.channel().metrics()).extracting(MetricView::metric)
+                .doesNotContain("audience_followers", "audience_engaged");
+        assertThat(detail.dimensions()).extracting(MarketingOverviewQueryService.DimensionTable::key)
+                .containsExactly("platforms", "audience_age", "audience_gender", "audience_country");
+        var age = detail.dimensions().get(1);
+        assertThat(age.rows()).singleElement().satisfies(r -> {
+            assertThat(r.label()).isEqualTo("25-34");
+            assertThat(r.values()).containsExactly(40.0, 12.0);
+        });
+        assertThat(detail.dimensions().get(2).rows().get(0).label()).isEqualTo("Female");
+        assertThat(detail.dimensions().get(3).rows().get(0).label()).isEqualTo("United States");
+        assertThat(detail.dimensions().get(0).rows()).extracting(MarketingOverviewQueryService.DimensionRowView::key)
+                .containsExactly("instagram");
+    }
+
+    @Test
     void dimensionTablesAreTopFiftyAggregatedWithCatalogRules() {
         String ads = connectFresh("apple-search-ads");
         for (int i = 0; i < 55; i++) {

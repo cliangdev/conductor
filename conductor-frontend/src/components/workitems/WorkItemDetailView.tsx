@@ -26,6 +26,7 @@ import { WorkItemDescriptionCard } from '@/components/workitems/WorkItemDescript
 import { WorkItemFieldsCard } from '@/components/workitems/WorkItemFieldsCard'
 import { CreatorResultsCard } from '@/components/marketing/creators/CreatorResultsCard'
 import { usePublishReadiness } from '@/components/marketing/publishReadiness'
+import { workflowProperties } from '@/lib/workflowProperties'
 import { workflowDeclaresPublishTargets } from '@/components/marketing/destinations/publishState'
 import { usePostDestinations } from '@/components/marketing/destinations/usePostDestinations'
 import { PostDetailBody } from '@/components/marketing/post-detail/PostDetailBody'
@@ -73,7 +74,7 @@ import {
   statusMeta,
   fetchMembersFresh,
   getMembersCacheEntry,
-  useWorkflowView,
+  useWorkflowViewSettled,
   workItemListPath,
 } from '@/lib/workflows'
 import type { Comment, PendingCommentDraft, TextQuoteAnchor } from '@/components/comments/types'
@@ -299,7 +300,7 @@ export function WorkItemDetailView({
   // Display metadata for the Work Item's Workflow (resolved by the slug prop). Drives the status badge,
   // whether the review bar is offered, and the breadcrumb area/noun.
   const workflowSlug = slug
-  const workflowView = useWorkflowView(projectId, workflowSlug, accessToken)
+  const { view: workflowView, settled: workflowViewSettled } = useWorkflowViewSettled(projectId, workflowSlug, accessToken)
 
   const fetchDocuments = useCallback(async (): Promise<DetailDocument[]> => {
     if (!accessToken) return []
@@ -677,6 +678,7 @@ export function WorkItemDetailView({
   // Whether this Workflow publishes anywhere. Decided from the Workflow's own declaration, so the page
   // never asks the server a question (the preflight) whose answer it already holds for every issue.
   const publishing = workflowDeclaresPublishTargets(workflowView)
+  const itemProperties = useMemo(() => workflowProperties(workflowView, workflowViewSettled), [workflowView, workflowViewSettled])
   useEffect(() => {
     contentChangesWanted.current = publishing
     if (publishing && accessToken) void fetchContentChanges()
@@ -1582,6 +1584,7 @@ export function WorkItemDetailView({
               noun={workflowView?.noun ?? 'item'}
               onDelete={() => setDeleteOpen(true)}
               showSchedule={!publishing}
+              properties={itemProperties}
               delivery={issue}
               deliveryParent={parent}
               onDeliveryChanged={(patch) => setIssue((prev) => (prev ? { ...prev, ...patch } : prev))}
