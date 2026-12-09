@@ -181,7 +181,7 @@
       },
       {
         "name": "conductor:implement",
-        "description": "Take a PRD issue from BACKLOG to a green PR — status transitions, branch, parallel coding agents, CI monitoring."
+        "description": "Take a PRD to a reviewed PR: one worktree per coder, coder → verifier → reviewer per task with a capped fix loop, a whole-branch review, the repo's local gate, then the PR, a decision log and a retro."
       },
       {
         "name": "conductor:fix",
@@ -211,7 +211,7 @@
       },
       {
         "name": "conductor-coder",
-        "description": "Implements one task test-first: detects the stack, writes tests for the automated criteria, implements until they pass, and commits with the task reference. Spawned in parallel by conductor:implement."
+        "description": "Implements one task test-first in its own worktree: reads the repo's CLAUDE.md, reuses existing code, writes tests for the automated criteria, implements until they pass, commits with the task reference, and handles review fix rounds. Spawned in parallel by conductor:implement."
       },
       {
         "name": "conductor-critic",
@@ -220,6 +220,10 @@
       {
         "name": "conductor-verifier",
         "description": "Runs a task's tests and records evidence on each acceptance criterion (met or unmet). Never edits code. Spawned by conductor:implement after each coder."
+      },
+      {
+        "name": "conductor-reviewer",
+        "description": "Read-only fresh-eyes review of a task, a fix round or a whole branch: spec (the PRD's acceptance criteria), standards (the repo's CLAUDE.md and named review skills) and, when trust boundaries are touched, security. Every finding needs a concrete case; returns tiered findings and a Ship or Fix verdict. Spawned by conductor:implement."
       },
       {
         "name": "conductor-marketing-strategist",

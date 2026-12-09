@@ -138,7 +138,7 @@ A **`project` is the single top-level "Workspace"** — "Workspace" is the user-
 
 - `commands/conductor/` — the `/conductor:*` slash commands: `prd` (hands off to the `conductor-prd` skill), `breakdown`, `implement`, `fix`, `comments`, `knowledge`, `workflow`, `marketing` (routes to the `conductor-marketing-create`/`-publish`/`-report` skills) (installed via `conductor init`)
 - `skills/` — `conductor-prd` (the PRD flow, its `template.html` skeleton and `references/`), `conductor-marketing-create` (router + `references/direct.md`, `team-run.md`), `conductor-marketing-publish`, `conductor-marketing-report`
-- `agents/` — subagents: `conductor-coder`, `conductor-researcher`, `conductor-critic` (scope/coverage check before breakdown), `conductor-verifier` (per-task criteria evidence), and the marketing team (`conductor-marketing-strategist`, `-ideator`, `-creative-director`, `-scriptwriter`, `-art-director`)
+- `agents/` — subagents: `conductor-coder`, `conductor-researcher`, `conductor-critic` (scope, coverage and slicing check before breakdown), `conductor-verifier` (per-task criteria evidence), `conductor-reviewer` (read-only spec/standards/security review before each merge and the PR), and the marketing team (`conductor-marketing-strategist`, `-ideator`, `-creative-director`, `-scriptwriter`, `-art-director`)
 
 Source of truth for these assets is `conductor-tools/assets/claude/` — edit there, not in `.claude/` directly.
 
