@@ -31,6 +31,13 @@ export function writePersisted(key: string, value: string): void {
   } catch { /* private browsing / quota exceeded */ }
 }
 
+/** Removes a stored value, silently no-op-ing on failure. */
+export function clearPersisted(key: string): void {
+  try {
+    localStorage.removeItem(key)
+  } catch { /* private browsing */ }
+}
+
 /** `useState` mirrored to localStorage under `key` — for simple enum-like preferences (e.g. sort key). */
 export function usePersistedState<T extends string>(
   key: string,
