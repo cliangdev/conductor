@@ -5,9 +5,8 @@
 // one domain's vocabulary — it only knows "an item may carry marks", not what they are.
 //
 // Matching rule: an external link belongs to a destination when its Asset type, lower-cased, starts
-// with `<destination>_` (`instagram_post`, `tiktok_post`, ...). Links that match no destination (an
-// Issue's `github_pr`, say) fall through to the generic ExternalLinkCell, so a Workflow with no
-// destinations renders exactly as before.
+// with `<destination>_` (`instagram_post`, `tiktok_post`, ...). Leftover links fall through to
+// ExternalLinkCell, which shows only live-post ones; an Issue's `github_pr` is not shown on the calendar.
 
 import { PlatformIcon } from '@/components/marketing/destinations/PlatformIcon'
 import type { PublishPlatform } from '@/components/marketing/destinations/types'

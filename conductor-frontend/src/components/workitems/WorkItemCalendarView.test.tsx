@@ -235,12 +235,12 @@ describe('links out to where an item ended up', () => {
         id: '1',
         status: 'DONE',
         scheduledFor: '2026-03-05T15:00:00Z',
-        externalLinks: [{ url: 'https://example.com/live/1', type: 'example_item', label: 'Acme' }],
+        externalLinks: [{ url: 'https://instagram.com/p/live1', type: 'instagram_post', label: 'Acme' }],
       }),
     ])
 
     const outward = screen.getByRole('link', { name: /Open Acme/ })
-    expect(outward).toHaveAttribute('href', 'https://example.com/live/1')
+    expect(outward).toHaveAttribute('href', 'https://instagram.com/p/live1')
   })
 
   it('leaves the chip alone when the item has no links', () => {
@@ -256,7 +256,7 @@ describe('links out to where an item ended up', () => {
       item({
         id: '1',
         scheduledFor: '2026-03-05T15:00:00Z',
-        externalLinks: [{ url: 'https://example.com/live/1', type: 'example_item' }],
+        externalLinks: [{ url: 'https://instagram.com/p/live1', type: 'instagram_post' }],
       }),
     ])
 
@@ -323,7 +323,7 @@ describe('two-line cards', () => {
     expect(screen.getAllByRole('img', { name: 'Instagram failed' }).length).toBeGreaterThan(0)
   })
 
-  it('still renders a link that matches no target as the generic outward link', () => {
+  it('drops a link that is not a live post from the chip', () => {
     renderCalendar([
       item({
         id: '1',
@@ -337,7 +337,8 @@ describe('two-line cards', () => {
     ])
 
     expect(screen.getByRole('link', { name: 'Open on Instagram' })).toBeInTheDocument()
-    expect(screen.getByRole('link', { name: /Open PR 1/ })).toHaveAttribute('href', 'https://github.com/o/r/pull/1')
+    // Not a live post: an Issue's PR stays on its detail page, off the calendar chip.
+    expect(screen.queryByRole('link', { name: /Open PR 1/ })).toBeNull()
   })
 
   it('never nests an anchor inside another anchor', () => {

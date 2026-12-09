@@ -627,8 +627,9 @@ another*, and both halves stay on screen. Retrying re-fires only the `FAILED` ro
 idempotency key.
 
 Each success records a typed **link Asset** on the Post whose `ref` is the permalink. That is what
-puts the live link on the calendar chip and the list row (`externalLinks` on the Work Item response) —
-deliberately generic, so an Issue's `github_pr` gets the same treatment.
+puts the live link on the calendar chip and the list row (`externalLinks` on the Work Item response).
+Those surfaces show only live-post links (an Asset type that starts with a publish platform); other link
+Assets, such as an Issue's `github_pr`, appear on the item's detail page only.
 
 ## What happened afterwards
 
