@@ -82,7 +82,7 @@ export function WorkItemCalendarTray({
   }
 
   return (
-    <aside data-testid="work-item-calendar-tray" className="w-60 shrink-0">
+    <aside data-testid="work-item-calendar-tray" className="w-full shrink-0 md:w-60">
       <div className="flex items-center gap-2 mb-3 h-7">
         <h2 className="text-[11.5px] font-semibold uppercase tracking-wider text-muted-foreground">
           Unscheduled {plural}

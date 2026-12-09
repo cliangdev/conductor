@@ -532,3 +532,56 @@ describe('schedule timezone on a chip', () => {
     expect(title).toContain('In Progress')
   })
 })
+
+describe('WorkItemCalendarView agenda mode', () => {
+  function setViewport(desktop: boolean) {
+    window.matchMedia = ((query: string) => ({
+      matches: desktop,
+      media: query,
+      addEventListener: () => {},
+      removeEventListener: () => {},
+      addListener: () => {},
+      removeListener: () => {},
+      onchange: null,
+      dispatchEvent: () => false,
+    })) as unknown as typeof window.matchMedia
+  }
+
+  const FIXTURES: CalendarWorkItem[] = [
+    item({ id: 'a', scheduledFor: '2026-03-03T10:00:00Z' }),
+    item({ id: 'b', scheduledFor: '2026-03-03T15:00:00Z', status: 'IN_PROGRESS' }),
+    item({ id: 'c', scheduledFor: '2026-03-20T09:00:00Z' }),
+    item({ id: 'spill', scheduledFor: '2026-04-02T09:00:00Z' }),
+    item({ id: 'undated' }),
+  ]
+
+  afterEach(() => setViewport(true))
+
+  it('at 375px lists every Post the month view shows for the same range, grouped by day', () => {
+    setViewport(true)
+    const month = renderCalendar(FIXTURES)
+    const monthIds = [...month.container.querySelectorAll('[data-testid^="calendar-chip-"]')]
+      .map((el) => el.getAttribute('data-testid')!.replace('calendar-chip-', ''))
+      .sort()
+    month.unmount()
+
+    setViewport(false)
+    const agenda = renderCalendar(FIXTURES)
+    const agendaIds = [...agenda.container.querySelectorAll('[data-testid^="agenda-item-"]')]
+      .map((el) => el.getAttribute('data-testid')!.replace('agenda-item-', ''))
+      .sort()
+
+    expect(monthIds).toEqual(['a', 'b', 'c', 'spill'])
+    expect(agendaIds).toEqual(monthIds)
+    expect(screen.queryByTestId('work-item-calendar-grid')).toBeNull()
+    expect(within(screen.getByTestId('agenda-day-2026-03-03')).getAllByRole('link')).toHaveLength(2)
+  })
+
+  it('collapses runs of empty days into one line and keeps month navigation', () => {
+    setViewport(false)
+    renderCalendar(FIXTURES)
+    expect(screen.getByTestId('agenda-gap-2026-03-01')).toHaveTextContent('nothing scheduled')
+    fireEvent.click(screen.getByLabelText('Next month'))
+    expect(screen.getByTestId('calendar-month-label')).toHaveTextContent(/April/)
+  })
+})

@@ -15,7 +15,8 @@ import Link from 'next/link'
 import { CalendarOff, ChevronLeft, ChevronRight } from 'lucide-react'
 import { Button } from '@/components/ui/button'
 import { EmptyState } from '@/components/ui/empty-state'
-import { statusHueClasses } from '@/components/ui/status-badge'
+import { StatusBadge, statusHueClasses } from '@/components/ui/status-badge'
+import { useIsDesktop } from '@/lib/useBreakpoint'
 import { pluralizeNoun, statusHue, statusMeta, workItemDetailPath } from '@/lib/workflows'
 import type { WorkflowView } from '@/types/workItem'
 import { WorkItemCalendarTray, hasUnscheduledItems } from './WorkItemCalendarTray'
@@ -41,6 +42,8 @@ export interface CalendarWorkItem extends CalendarDestinationFields {
    * and chips that reach the thing itself; answering "where is it?" should not cost a page load.
    */
   externalLinks?: WorkItemExternalLink[]
+  /** Signed URL of the first image attached; shown on the phone agenda card when present. */
+  thumbnailUrl?: string | null
 }
 
 /** Chips shown before a day collapses into a "+N more" affordance. */
@@ -174,13 +177,18 @@ export function WorkItemCalendarView({
   noun,
   workflowView,
   issues,
+  mode,
 }: {
   projectId: string
   area: string
   noun: string
   workflowView?: WorkflowView
   issues: CalendarWorkItem[]
+  /** Defaults to `agenda` below the md breakpoint and `month` from md up. */
+  mode?: 'month' | 'agenda'
 }) {
+  const isDesktop = useIsDesktop()
+  const resolvedMode = mode ?? (isDesktop ? 'month' : 'agenda')
   const [anchor, setAnchor] = useState<Date>(() => startOfMonth(new Date()))
   const [expandedDays, setExpandedDays] = useState<Set<string>>(() => new Set())
 
@@ -205,7 +213,7 @@ export function WorkItemCalendarView({
   }
 
   return (
-    <div className={railEmpty ? 'flex flex-col gap-2' : 'flex items-start gap-4'}>
+    <div className={railEmpty ? 'flex flex-col gap-2' : 'flex flex-col gap-4 md:flex-row md:items-start'}>
       <div className="flex-1 min-w-0">
         <div className="flex items-center gap-2 mb-3">
           <h2 data-testid="calendar-month-label" className="text-sm font-semibold text-foreground">
@@ -246,6 +254,16 @@ export function WorkItemCalendarView({
             icon={CalendarOff}
             title={`No scheduled ${lowerPlural}`}
             description={`${plural} appear on this calendar once they carry a scheduled date.`}
+          />
+        ) : resolvedMode === 'agenda' ? (
+          <CalendarAgenda
+            projectId={projectId}
+            area={area}
+            noun={noun}
+            workflowView={workflowView}
+            weeks={weeks}
+            byDay={byDay}
+            todayKey={todayKey}
           />
         ) : (
           <div
@@ -368,6 +386,118 @@ export function WorkItemCalendarView({
         workflowView={workflowView}
         issues={issues}
       />
+    </div>
+  )
+}
+
+const SHORT_DAY_LABEL = new Intl.DateTimeFormat(undefined, { month: 'short', day: 'numeric' })
+
+/**
+ * The phone layout: the same days the month grid draws (spill days included), as a list. Days with
+ * Posts get a heading and whole-row cards; runs of empty days collapse into a single line.
+ */
+function CalendarAgenda({
+  projectId,
+  area,
+  noun,
+  workflowView,
+  weeks,
+  byDay,
+  todayKey,
+}: {
+  projectId: string
+  area: string
+  noun: string
+  workflowView?: WorkflowView
+  weeks: Date[][]
+  byDay: Map<string, CalendarWorkItem[]>
+  todayKey: string
+}) {
+  const days = weeks.flat()
+  const sections: ({ type: 'day'; date: Date; key: string; items: CalendarWorkItem[] } | { type: 'gap'; from: Date; to: Date })[] = []
+  for (const date of days) {
+    const key = localDayKey(date)
+    const items = byDay.get(key) ?? []
+    if (items.length > 0) {
+      sections.push({ type: 'day', date, key, items })
+      continue
+    }
+    const last = sections[sections.length - 1]
+    if (last?.type === 'gap') last.to = date
+    else sections.push({ type: 'gap', from: date, to: date })
+  }
+
+  return (
+    <div data-testid="work-item-calendar-agenda" className="flex flex-col gap-3">
+      {sections.map((section) => {
+        if (section.type === 'gap') {
+          const single = localDayKey(section.from) === localDayKey(section.to)
+          const label = single
+            ? SHORT_DAY_LABEL.format(section.from)
+            : `${SHORT_DAY_LABEL.format(section.from)} – ${SHORT_DAY_LABEL.format(section.to)}`
+          return (
+            <p
+              key={`gap-${localDayKey(section.from)}`}
+              data-testid={`agenda-gap-${localDayKey(section.from)}`}
+              className="text-xs text-foreground-subtle"
+            >
+              {label} · nothing scheduled
+            </p>
+          )
+        }
+        return (
+          <section
+            key={section.key}
+            data-testid={`agenda-day-${section.key}`}
+            aria-label={DAY_LABEL.format(section.date)}
+            className="flex flex-col gap-1.5"
+          >
+            <h3
+              className={`text-xs font-semibold ${
+                section.key === todayKey ? 'text-accent-foreground' : 'text-muted-foreground'
+              }`}
+            >
+              {DAY_LABEL.format(section.date)}
+            </h3>
+            {section.items.map((issue) => {
+              const meta = statusMeta(workflowView, issue.status)
+              const time = issue.scheduledFor
+                ? formatTimeInZone(issue.scheduledFor, issue.scheduleTimezone)
+                : null
+              return (
+                <div
+                  key={issue.id}
+                  className="relative flex min-w-0 items-center gap-3 rounded-lg border border-border bg-card p-2.5 transition-colors hover:border-border-strong focus-within:ring-2 focus-within:ring-ring"
+                >
+                  {issue.thumbnailUrl && (
+                    // eslint-disable-next-line @next/next/no-img-element
+                    <img
+                      src={issue.thumbnailUrl}
+                      alt=""
+                      className="h-12 w-12 shrink-0 rounded-md object-cover"
+                    />
+                  )}
+                  <div className="flex min-w-0 flex-1 flex-col gap-1">
+                    <Link
+                      prefetch={false}
+                      data-testid={`agenda-item-${issue.id}`}
+                      href={workItemDetailPath(projectId, area, noun, issue.displayId ?? '')}
+                      className="line-clamp-2 break-words text-sm font-medium leading-snug text-foreground outline-none after:absolute after:inset-0 after:content-['']"
+                    >
+                      {issue.title}
+                    </Link>
+                    <div className="flex min-w-0 flex-wrap items-center gap-x-2 gap-y-1">
+                      {time && <span className="text-xs tabular-nums text-muted-foreground">{time}</span>}
+                      <StatusBadge status={issue.status} category={meta.category} label={meta.label} />
+                      <CalendarDestinationMarks item={issue} />
+                    </div>
+                  </div>
+                </div>
+              )
+            })}
+          </section>
+        )
+      })}
     </div>
   )
 }
