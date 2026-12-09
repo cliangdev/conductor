@@ -391,8 +391,8 @@ public class YouTubeDataClient {
 
     /**
      * Reads one video's audience from the Analytics API: the age/gender viewer split and the top ten
-     * countries by views. Two reports, lifetime window. Returns null when neither has rows (a video too
-     * small for YouTube to report demographics). Unlike {@link #listVideoAnalytics}, 4xx errors propagate so
+     * countries by views. Two reports, lifetime window. Rows with no viewers (0% or 0 views) are dropped.
+     * Returns null when nothing is left (a video too small for YouTube to report demographics). Unlike {@link #listVideoAnalytics}, 4xx errors propagate so
      * the caller can tell a missing scope (403) from an empty audience.
      */
     public VideoAudience listVideoAudience(String accessToken, String videoId) {
@@ -410,7 +410,7 @@ public class YouTubeDataClient {
                 Double pct = numericColumn(row, age.get("viewerPercentage"));
                 String group = row.path(age.get("ageGroup")).asText(null);
                 String gender = row.path(age.get("gender")).asText(null);
-                if (pct != null && group != null && gender != null) {
+                if (pct != null && pct > 0 && group != null && gender != null) {
                     ageGender.add(new AgeGender(group, gender, pct));
                 }
             }
@@ -421,7 +421,9 @@ public class YouTubeDataClient {
             for (JsonNode row : countryRows) {
                 Double views = numericColumn(row, geo.get("views"));
                 String country = row.path(geo.get("country")).asText(null);
-                if (views != null && country != null) {
+                // YouTube lists countries with 0 views (seen live on Rexipe's Shorts); a "0 views" row
+                // tells a reader nothing, so it is dropped like an empty report.
+                if (views != null && Math.round(views) > 0 && country != null) {
                     countries.add(new CountryViews(country, Math.round(views)));
                 }
             }

@@ -34,9 +34,22 @@ function pctText(n: number): string {
   return `${Math.round(n)}%`
 }
 
-export function DestinationAudience({ audience, platform }: { audience: PostAudience | null | undefined; platform?: string }) {
+/**
+ * The audience with its empty rows dropped (0% bands, 0-view countries), or null when nothing is left.
+ * Snapshots stored before the connector dropped them still carry "United States · 0 views" rows.
+ */
+export function visibleAudience(audience: PostAudience | null | undefined): PostAudience | null {
+  if (!audience) return null
+  const ageGender = (audience.ageGender ?? []).filter((r) => typeof r.pct === 'number' && r.pct > 0)
+  const countries = (audience.countries ?? []).filter((c) => typeof c.views === 'number' && c.views > 0)
+  if (ageGender.length === 0 && countries.length === 0) return null
+  return { ...audience, ageGender, countries }
+}
+
+export function DestinationAudience({ audience: raw, platform }: { audience: PostAudience | null | undefined; platform?: string }) {
   const [open, setOpen] = useState(false)
   const panelId = useId()
+  const audience = visibleAudience(raw)
   const rows = audience?.ageGender ?? []
   const countries = (audience?.countries ?? []).slice(0, MAX_COUNTRIES)
   if (!audience || (rows.length === 0 && countries.length === 0)) return null

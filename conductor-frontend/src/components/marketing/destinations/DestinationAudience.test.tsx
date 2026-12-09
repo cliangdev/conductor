@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest'
 import { fireEvent, render, screen } from '@testing-library/react'
-import { DestinationAudience, ageLabel } from './DestinationAudience'
+import { DestinationAudience, ageLabel, visibleAudience } from './DestinationAudience'
 import type { PostAudience } from './DestinationMetrics'
 
 const audience: PostAudience = {
@@ -19,6 +19,21 @@ const audience: PostAudience = {
 }
 
 describe('DestinationAudience', () => {
+  it('renders nothing when every country has 0 views (stored before the connector dropped them)', () => {
+    const zero = { ...audience, ageGender: [], countries: [{ country: 'US', views: 0 }] }
+    expect(visibleAudience(zero)).toBeNull()
+    const { container } = render(<DestinationAudience audience={zero} />)
+    expect(container).toBeEmptyDOMElement()
+  })
+
+  it('drops 0-view countries and keeps the rest', () => {
+    const mixed = { ...audience, ageGender: [], countries: [{ country: 'US', views: 374 }, { country: 'FR', views: 0 }] }
+    render(<DestinationAudience audience={mixed} />)
+    fireEvent.click(screen.getByRole('button', { name: /Audience/ }))
+    expect(screen.getByText('United States')).toBeInTheDocument()
+    expect(screen.queryByText('France')).toBeNull()
+  })
+
   it('renders nothing without audience data', () => {
     const { container } = render(<DestinationAudience audience={null} />)
     expect(container).toBeEmptyDOMElement()

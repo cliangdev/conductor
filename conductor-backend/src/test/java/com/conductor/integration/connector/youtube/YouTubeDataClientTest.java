@@ -145,4 +145,34 @@ class YouTubeDataClientTest {
         assertThat(client.listVideoAudience("token", "vid-1")).isNull();
         server.verify();
     }
+
+    @Test
+    void listVideoAudience_zeroViewCountriesAndZeroPercentBands_areDropped() {
+        // Seen live on Rexipe's Shorts: no age/gender rows, and countries listed with 0 views.
+        server.expect(requestTo(org.hamcrest.Matchers.containsString("dimensions=ageGroup,gender")))
+                .andRespond(withSuccess("{\"columnHeaders\":[{\"name\":\"ageGroup\"},{\"name\":\"gender\"},"
+                        + "{\"name\":\"viewerPercentage\"}],\"rows\":[[\"age25-34\",\"female\",0.0]]}",
+                        MediaType.APPLICATION_JSON));
+        server.expect(requestTo(org.hamcrest.Matchers.containsString("dimensions=country")))
+                .andRespond(withSuccess("{\"columnHeaders\":[{\"name\":\"country\"},{\"name\":\"views\"}],"
+                        + "\"rows\":[[\"US\",374],[\"BD\",0],[\"FR\",0]]}", MediaType.APPLICATION_JSON));
+
+        YouTubeDataClient.VideoAudience audience = client.listVideoAudience("token", "vid-1");
+
+        assertThat(audience.ageGender()).isEmpty();
+        assertThat(audience.countries()).containsExactly(new YouTubeDataClient.CountryViews("US", 374L));
+        server.verify();
+    }
+
+    @Test
+    void listVideoAudience_onlyZeroViewCountries_returnsNull() {
+        server.expect(requestTo(org.hamcrest.Matchers.containsString("dimensions=ageGroup,gender")))
+                .andRespond(withSuccess("{\"columnHeaders\":[{\"name\":\"ageGroup\"}]}", MediaType.APPLICATION_JSON));
+        server.expect(requestTo(org.hamcrest.Matchers.containsString("dimensions=country")))
+                .andRespond(withSuccess("{\"columnHeaders\":[{\"name\":\"country\"},{\"name\":\"views\"}],"
+                        + "\"rows\":[[\"US\",0]]}", MediaType.APPLICATION_JSON));
+
+        assertThat(client.listVideoAudience("token", "vid-1")).isNull();
+        server.verify();
+    }
 }
