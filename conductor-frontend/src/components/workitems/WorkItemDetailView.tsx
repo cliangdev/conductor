@@ -10,6 +10,7 @@
 // batch model — see ReviewBar and the pending-comment state below.
 
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
+import { SCROLL_FADE_CLASS, useScrollFade } from '@/lib/useScrollFade'
 import { markPageReady } from '@/lib/perf'
 import { useRouter } from 'next/navigation'
 import { useAuth } from '@/contexts/AuthContext'
@@ -423,6 +424,8 @@ export function WorkItemDetailView({
 
   const statusTriggerRef = useRef<HTMLButtonElement>(null)
   const assigneeTriggerRef = useRef<HTMLButtonElement>(null)
+  const tabStripRef = useRef<HTMLDivElement>(null)
+  const tabStripFade = useScrollFade(tabStripRef, [documents.length, activeTab])
   const hydratedDraftRef = useRef(false)
 
   // Scoped to this Work Item + the signed-in user; null until the user is known, which the hydration
@@ -1457,10 +1460,15 @@ export function WorkItemDetailView({
             after them so it never scrolls out of sight, and the actions sit behind a divider. */}
         <div className="flex items-stretch mb-4">
         <div
+          ref={tabStripRef}
+          onScroll={tabStripFade.onScroll}
           role="tablist"
           aria-label="Work item content"
           onKeyDown={(e) => handleTabListKeyDown(e, activateTab)}
-          className="flex flex-1 min-w-0 items-center gap-1 border-b border-border max-md:overflow-x-auto max-md:overflow-y-hidden max-md:[scrollbar-width:none] max-md:[&::-webkit-scrollbar]:hidden"
+          className={cn(
+            'flex flex-1 min-w-0 items-center gap-1 border-b border-border max-md:overflow-x-auto max-md:overflow-y-hidden max-md:[scrollbar-width:none] max-md:[&::-webkit-scrollbar]:hidden',
+            tabStripFade.moreRight && SCROLL_FADE_CLASS,
+          )}
         >
           {showContentTab && (
             <button
