@@ -132,11 +132,18 @@ export function DateTimePicker({
     const width = 288
     const gap = 4
     const left = Math.max(8, Math.min(align === 'end' ? rect.right - width : rect.left, window.innerWidth - width - 8))
-    const fitsBelow = rect.bottom + gap + panelHeight <= window.innerHeight
-    if (fitsBelow || rect.top - gap - panelHeight < 0) {
+    // A pinned bottom bar (ReviewBar / Post actions on phones) publishes its height; keep the panel above it.
+    const pinnedBar = parseFloat(getComputedStyle(document.documentElement).getPropertyValue('--review-bar-h')) || 0
+    const viewHeight = window.innerHeight - pinnedBar
+    const fitsBelow = rect.bottom + gap + panelHeight <= viewHeight
+    const fitsAbove = rect.top - gap - panelHeight >= 0
+    if (fitsBelow) {
       setPosition({ top: rect.bottom + gap, left })
-    } else {
+    } else if (fitsAbove) {
       setPosition({ bottom: window.innerHeight - rect.top + gap, left })
+    } else {
+      // Fits neither side (a short phone viewport): pin it inside the visible area, over the field.
+      setPosition({ top: Math.max(gap, viewHeight - panelHeight - gap), left })
     }
   }, [align])
   useLayoutEffect(() => {

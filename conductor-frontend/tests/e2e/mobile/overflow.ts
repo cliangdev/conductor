@@ -39,7 +39,7 @@ export async function measureOverflow(page: Page): Promise<Overflow> {
         // A pan/zoom canvas (react-flow, or anything marked data-pan-canvas) clips and pans its content
         // by design; the canvas box itself is still checked as its own element.
         if (n !== el && (n.classList.contains('react-flow') || n.hasAttribute('data-pan-canvas'))) return true
-        if (n !== el && (s.overflowX === 'auto' || s.overflowX === 'scroll') && /(^|\s)(\w+:)*overflow-x-(auto|scroll)(\s|$)/.test(String(n.className))) return true
+        if (n !== el && (s.overflowX === 'auto' || s.overflowX === 'scroll') && /(^|\s)([\w-]+:)*overflow-x-(auto|scroll)(\s|$)/.test(String(n.className))) return true
       }
       return false
     }

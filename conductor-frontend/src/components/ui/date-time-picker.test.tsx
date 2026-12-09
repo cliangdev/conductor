@@ -83,6 +83,35 @@ describe('DateTimePicker', () => {
     expect(screen.queryByRole('grid')).not.toBeInTheDocument()
   })
 
+  it('stays above a pinned bottom bar when it fits neither below nor above the field', async () => {
+    const restore: Array<() => void> = []
+    const stub = <K extends keyof HTMLElement>(key: K, get: () => unknown) => {
+      const desc = Object.getOwnPropertyDescriptor(HTMLElement.prototype, key)
+      Object.defineProperty(HTMLElement.prototype, key, { configurable: true, get })
+      restore.push(() => desc && Object.defineProperty(HTMLElement.prototype, key, desc))
+    }
+    stub('offsetHeight', () => 380)
+    const rectSpy = vi.spyOn(Element.prototype, 'getBoundingClientRect').mockReturnValue(
+      { top: 340, bottom: 372, left: 16, right: 216, width: 200, height: 32, x: 16, y: 340, toJSON: () => ({}) } as DOMRect,
+    )
+    const prevHeight = window.innerHeight
+    Object.defineProperty(window, 'innerHeight', { configurable: true, value: 667 })
+    document.documentElement.style.setProperty('--review-bar-h', '72px')
+    try {
+      renderPicker()
+      await userEvent.click(screen.getByRole('button', { name: 'When' }))
+      const panel = screen.getByRole('grid').closest('[style*="fixed"]') as HTMLElement
+      // 667 viewport - 72 bar - 380 panel - 4 gap
+      expect(panel.style.top).toBe('211px')
+      expect(panel.style.bottom).toBe('')
+    } finally {
+      document.documentElement.style.removeProperty('--review-bar-h')
+      Object.defineProperty(window, 'innerHeight', { configurable: true, value: prevHeight })
+      rectSpy.mockRestore()
+      restore.forEach((r) => r())
+    }
+  })
+
   it('parses and formats the datetime-local shape it shares with the old input', () => {
     expect(parseWallClock('2026-07-04T09:05')).toEqual({ y: 2026, m: 7, d: 4, h: 9, mi: 5 })
     expect(parseWallClock('nope')).toBeNull()
