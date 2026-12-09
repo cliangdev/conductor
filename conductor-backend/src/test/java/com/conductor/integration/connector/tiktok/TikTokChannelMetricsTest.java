@@ -137,6 +137,11 @@ class TikTokChannelMetricsTest {
     }
 
     @Test
+    void aBlankEnvironmentIsReadAsProduction() {
+        assertThat(pendingConnector.pullDaily(ctxIn(" "), TODAY, TODAY)).isEmpty();
+    }
+
+    @Test
     void anUnrecognisedEnvironmentIsNeverReadAsProduction() {
         assertThatThrownBy(() -> connector.pullDaily(ctxIn("staging"), TODAY, TODAY))
                 .isInstanceOf(IllegalArgumentException.class);

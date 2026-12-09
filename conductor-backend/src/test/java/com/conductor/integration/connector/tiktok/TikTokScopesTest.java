@@ -60,6 +60,12 @@ class TikTokScopesTest {
     }
 
     @Test
+    void authorizeUrlWithNoEnvironment_requestsTheProductionSet() {
+        assertThat(scopeParam(connector(""), null)).isEqualTo(FOUR);
+        assertThat(scopeParam(connector("user.info.stats"), null)).isEqualTo(FOUR + ",user.info.stats");
+    }
+
+    @Test
     void sandboxWithStatsPending_requestsTheFourPlusStats() {
         assertThat(scopeParam(connector(""), "sandbox")).isEqualTo(FOUR + ",user.info.stats");
     }

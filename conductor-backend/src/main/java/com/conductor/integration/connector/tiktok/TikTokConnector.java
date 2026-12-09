@@ -492,7 +492,8 @@ public class TikTokConnector implements OAuth2Connector, ActionConnector, Channe
     /** A connection with no recorded environment predates the Sandbox switch and is production; anything unrecognised throws. */
     private static String environmentOf(ConnectionContext ctx) {
         Object env = ctx == null || ctx.config() == null ? null : ctx.config().get(APP_ENVIRONMENT_KEY);
-        return env == null ? ENVIRONMENT_PRODUCTION : String.valueOf(env);
+        String value = env == null ? "" : String.valueOf(env);
+        return value.isBlank() ? ENVIRONMENT_PRODUCTION : value;
     }
 
     private static boolean isScopeError(String code) {
