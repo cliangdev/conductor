@@ -32,14 +32,13 @@ jobs:
           report_paths: conductor-frontend/junit.xml
           check_name: frontend-tests
 
-  # REPORT-ONLY: runs the 375px Playwright `mobile` project against a production build of the app with
-  # the backend mocked in the browser (no backend or Firebase in CI). Failures are expected until the
-  # pages are responsive; a later task flips this to required by dropping continue-on-error.
+  # Runs the Playwright `mobile` (375px: every route's overflow check plus the phone flows) and `tablet`
+  # (820px overflow) projects against a production build with the backend mocked in the browser (no
+  # backend or Firebase in CI). A failure fails the run; the report and screenshots are uploaded.
   mobile-overflow:
-    name: mobile-overflow (report-only)
+    name: mobile-overflow
     runs-on: ubuntu-latest
     timeout-minutes: 25
-    continue-on-error: true
     defaults:
       run:
         working-directory: conductor-frontend
@@ -63,8 +62,8 @@ jobs:
         run: |
           npx next start -p 3100 > next-start.log 2>&1 &
           npx --yes wait-on@8 http://localhost:3100/login --timeout 60000
-      - name: Mobile overflow check
-        run: npx playwright test --project=mobile --reporter=list,html
+      - name: Mobile and tablet checks (375px overflow, flows, 820px overflow)
+        run: npx playwright test --project=mobile --project=tablet --reporter=list,html
       - name: Upload Playwright report and failure screenshots
         if: always()
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02  # v4
