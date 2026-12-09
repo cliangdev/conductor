@@ -261,7 +261,7 @@ export function CommandPalette() {
           aria-label="Command palette"
           className={cn(
             'fixed left-1/2 top-[12vh] z-50 -translate-x-1/2',
-            'w-full max-w-lg mx-4 rounded-lg border border-border bg-popover shadow-lg overflow-hidden',
+            'w-[calc(100vw-1rem)] md:w-full max-w-none md:max-w-lg md:mx-4 rounded-lg border border-border bg-popover shadow-lg overflow-hidden',
           )}
         >
           <div className="flex items-center border-b border-border px-3">

@@ -2,13 +2,17 @@ import { describe, it, expect, vi } from 'vitest'
 import { render, screen, fireEvent } from '@testing-library/react'
 
 const mockToggleSidebar = vi.fn()
+const mockSetPaletteOpen = vi.fn()
+let mockPageTitle: string | null = null
+
+vi.mock('@/contexts/PageTitleContext', () => ({ usePageTitle: () => mockPageTitle }))
 
 vi.mock('next/navigation', () => ({
   usePathname: () => '/app/projects/proj-1/engineering/issues',
 }))
 
 vi.mock('@/contexts/SidebarContext', () => ({
-  useSidebar: () => ({ toggleSidebar: mockToggleSidebar }),
+  useSidebar: () => ({ toggleSidebar: mockToggleSidebar, setPaletteOpen: mockSetPaletteOpen }),
 }))
 
 vi.mock('@/contexts/ProjectContext', () => ({
@@ -35,5 +39,19 @@ describe('Navbar (mobile bar)', () => {
   it('does not render a user menu (owned by the Sidebar footer)', () => {
     render(<Navbar />)
     expect(screen.queryByText(/sign out/i)).not.toBeInTheDocument()
+  })
+
+  it('shows the published page title instead of the workspace name', () => {
+    mockPageTitle = 'Issues'
+    render(<Navbar />)
+    expect(screen.getByText('Issues')).toBeInTheDocument()
+    expect(screen.queryByText('Test Workspace')).not.toBeInTheDocument()
+    mockPageTitle = null
+  })
+
+  it('has a search button that opens the command palette', () => {
+    render(<Navbar />)
+    fireEvent.click(screen.getByRole('button', { name: /search/i }))
+    expect(mockSetPaletteOpen).toHaveBeenCalledWith(true)
   })
 })
