@@ -377,6 +377,95 @@ public class YouTubeDataClient {
         return report;
     }
 
+    /** One audience cell: share of a video's viewers in an age group and gender (YouTube's {@code viewerPercentage}). */
+    public record AgeGender(String ageGroup, String gender, double pct) {
+    }
+
+    /** One country's view count for a video. */
+    public record CountryViews(String country, long views) {
+    }
+
+    /** A video's audience: age/gender split plus its top countries by views. */
+    public record VideoAudience(List<AgeGender> ageGender, List<CountryViews> countries) {
+    }
+
+    /**
+     * Reads one video's audience from the Analytics API: the age/gender viewer split and the top ten
+     * countries by views. Two reports, lifetime window. Returns null when neither has rows (a video too
+     * small for YouTube to report demographics). Unlike {@link #listVideoAnalytics}, 4xx errors propagate so
+     * the caller can tell a missing scope (403) from an empty audience.
+     */
+    public VideoAudience listVideoAudience(String accessToken, String videoId) {
+        String end = ANALYTICS_DATE.format(Instant.now());
+        JsonNode ageReport = fetchAudienceReport(accessToken, videoId, end, "ageGroup,gender", "viewerPercentage",
+                null, null);
+        JsonNode countryReport = fetchAudienceReport(accessToken, videoId, end, "country", "views", "-views", 10);
+        List<AgeGender> ageGender = new ArrayList<>();
+        List<CountryViews> countries = new ArrayList<>();
+        Map<String, Integer> age = columnIndex(ageReport);
+        JsonNode ageRows = ageReport.path("rows");
+        if (ageRows.isArray() && age.containsKey("ageGroup") && age.containsKey("gender")
+                && age.containsKey("viewerPercentage")) {
+            for (JsonNode row : ageRows) {
+                Double pct = numericColumn(row, age.get("viewerPercentage"));
+                String group = row.path(age.get("ageGroup")).asText(null);
+                String gender = row.path(age.get("gender")).asText(null);
+                if (pct != null && group != null && gender != null) {
+                    ageGender.add(new AgeGender(group, gender, pct));
+                }
+            }
+        }
+        Map<String, Integer> geo = columnIndex(countryReport);
+        JsonNode countryRows = countryReport.path("rows");
+        if (countryRows.isArray() && geo.containsKey("country") && geo.containsKey("views")) {
+            for (JsonNode row : countryRows) {
+                Double views = numericColumn(row, geo.get("views"));
+                String country = row.path(geo.get("country")).asText(null);
+                if (views != null && country != null) {
+                    countries.add(new CountryViews(country, Math.round(views)));
+                }
+            }
+        }
+        if (ageGender.isEmpty() && countries.isEmpty()) {
+            return null;
+        }
+        return new VideoAudience(List.copyOf(ageGender), List.copyOf(countries));
+    }
+
+    private JsonNode fetchAudienceReport(String accessToken, String videoId, String end, String dimensions,
+                                         String metrics, String sort, Integer maxResults) {
+        UriComponentsBuilder builder = UriComponentsBuilder.fromUriString(ANALYTICS_BASE + "/reports")
+                .queryParam("ids", "channel==MINE")
+                .queryParam("startDate", ANALYTICS_EPOCH_START)
+                .queryParam("endDate", end)
+                .queryParam("dimensions", dimensions)
+                .queryParam("filters", "video==" + videoId)
+                .queryParam("metrics", metrics);
+        if (sort != null) {
+            builder.queryParam("sort", sort);
+        }
+        if (maxResults != null) {
+            builder.queryParam("maxResults", maxResults);
+        }
+        ResponseEntity<String> response = restTemplate.exchange(builder.build().toUri(), HttpMethod.GET,
+                new HttpEntity<>(bearer(accessToken)), String.class);
+        return parse(response.getBody());
+    }
+
+    private static Map<String, Integer> columnIndex(JsonNode report) {
+        Map<String, Integer> index = new java.util.HashMap<>();
+        JsonNode headers = report.path("columnHeaders");
+        if (headers.isArray()) {
+            for (int i = 0; i < headers.size(); i++) {
+                String name = headers.get(i).path("name").asText(null);
+                if (name != null) {
+                    index.put(name, i);
+                }
+            }
+        }
+        return index;
+    }
+
     private List<VideoAnalytics> forbiddenAnalytics(List<String> videoIds, HttpClientErrorException e) {
         boolean forbidden = e.getStatusCode().value() == 403;
         log.debug("YouTube analytics unavailable for {} video(s): {} {}", videoIds.size(),

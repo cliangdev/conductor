@@ -9,7 +9,7 @@ import java.util.List;
 
 /**
  * Best-effort storage object deletion deferred to {@code afterCommit}, mirroring {@code
- * com.conductor.workflow.SafeSignalPublish}'s shape: a Creative or Creative photo delete's row is the
+ * com.conductor.signal.SafeSignalPublish}'s shape: a Creative or Creative photo delete's row is the
  * source of truth the moment the transaction commits, and a bucket hiccup cleaning up the now-orphaned
  * storage object must never roll back — or block — the delete itself. Used by {@link CreativeService}
  * (a deleted Creative's render frame objects) and {@link CreativePhotoService} (a deleted photo's own

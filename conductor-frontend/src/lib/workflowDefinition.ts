@@ -5,7 +5,7 @@
 // the backend re-validates on save/publish — so this file only models the structure and provides
 // seeds/clones; it does not re-implement the semantic rules.
 
-import type { ReviewOutcome, WorkflowFieldView, WorkflowStatusCategory, WorkflowView } from '@/types/workItem'
+import type { ReviewOutcome, WorkflowFieldView, WorkflowStatusCategory, WorkflowView, WorkItemProperty } from '@/types/workItem'
 
 export type DefaultView = 'list' | 'board' | 'calendar'
 export type ReviewerRole = 'ADMIN' | 'CREATOR' | 'REVIEWER'
@@ -66,6 +66,8 @@ export interface StatechartDefinition {
   dueLabel?: string
   /** One or two plain sentences shown under the list page title (max 240 characters). */
   description?: string
+  /** Declared item properties. Absent = inferred; `[]` = none. Preserved as-is on round-trip. */
+  properties?: WorkItemProperty[]
   statuses: StatechartStatus[]
   transitions: StatechartTransition[]
 }
@@ -157,6 +159,7 @@ export function definitionFromWorkflowView(view: WorkflowView): StatechartDefini
     ...(view.fields?.length ? { fields: view.fields.map((f) => ({ ...f })) } : {}),
     ...(view.dueLabel ? { dueLabel: view.dueLabel } : {}),
     ...(view.description ? { description: view.description } : {}),
+    ...(Array.isArray(view.properties) ? { properties: [...view.properties] } : {}),
     statuses: view.statuses.map((s) => ({
       id: s.id,
       label: s.label,

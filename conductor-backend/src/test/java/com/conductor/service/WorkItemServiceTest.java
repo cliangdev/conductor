@@ -44,6 +44,7 @@ import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.Mockito.doThrow;
 import static org.mockito.Mockito.lenient;
 import static org.mockito.Mockito.never;
+import static org.mockito.Mockito.times;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.verifyNoInteractions;
 import static org.mockito.Mockito.when;
@@ -388,6 +389,64 @@ class WorkItemServiceTest {
     }
 
     // --- ProjectActor overload (V125: machine-attributed Work Items, e.g. coordinator:create_work_item) ---
+
+    @Test
+    void createWorkItemPublishesExactlyOneCreatedSignal() {
+        when(projectRepository.findById("proj-1")).thenReturn(Optional.of(project));
+        when(workItemRepository.findMaxSequenceNumberByProjectId("proj-1")).thenReturn(0);
+        when(workItemWorkflowService.initialStatus("proj-1", "ENGINEERING")).thenReturn("DRAFT");
+        when(workItemRepository.save(any(WorkItem.class))).thenAnswer(inv -> {
+            WorkItem i = inv.getArgument(0);
+            i.setId("new-id");
+            return i;
+        });
+
+        workItemService.createWorkItem("proj-1", "PRD", "Brand new", null, null, ProjectActor.agent("Agent (ceo)"));
+
+        ArgumentCaptor<Signal> captor = ArgumentCaptor.forClass(Signal.class);
+        verify(signalBus, times(1)).publish(captor.capture());
+        Signal signal = captor.getValue();
+        assertThat(signal.type()).isEqualTo(SignalTypes.CONDUCTOR_WORK_ITEM_CREATED);
+        assertThat(signal.payload()).containsEntry("workItemId", "new-id");
+        assertThat(signal.payload()).containsEntry("workItemTitle", "Brand new");
+        assertThat(signal.payload()).containsEntry("toStatus", "DRAFT");
+        assertThat(signal.payload()).containsEntry("toStatusLabel", "Draft");
+        assertThat(signal.payload()).containsEntry("createdBy", "Agent (ceo)");
+    }
+
+    @Test
+    void aFailingSignalBusNeverFailsTheCreate() {
+        when(projectRepository.findById("proj-1")).thenReturn(Optional.of(project));
+        when(workItemRepository.findMaxSequenceNumberByProjectId("proj-1")).thenReturn(0);
+        when(workItemWorkflowService.initialStatus("proj-1", "ENGINEERING")).thenReturn("DRAFT");
+        when(workItemRepository.save(any(WorkItem.class))).thenAnswer(inv -> inv.getArgument(0));
+        doThrow(new IllegalStateException("config lookup down")).when(signalBus).publish(any());
+
+        WorkItem created = workItemService.createWorkItem("proj-1", "PRD", "t", null, null, ProjectActor.agent("A"));
+
+        assertThat(created.getTitle()).isEqualTo("t");
+        verify(signalBus).publish(any());
+    }
+
+    @Test
+    void createWorkItemStillPublishesCreatedSignalWhenTheWorkflowCannotBeResolved() {
+        when(projectRepository.findById("proj-1")).thenReturn(Optional.of(project));
+        when(workItemRepository.findMaxSequenceNumberByProjectId("proj-1")).thenReturn(0);
+        when(workItemWorkflowService.initialStatus("proj-1", "ENGINEERING")).thenReturn("DRAFT");
+        when(workItemRepository.save(any(WorkItem.class))).thenAnswer(inv -> {
+            WorkItem i = inv.getArgument(0);
+            i.setId("new-id");
+            return i;
+        });
+        when(workItemWorkflowService.resolveFor(any(), any())).thenThrow(new IllegalStateException("no workflow"));
+
+        workItemService.createWorkItem("proj-1", "PRD", "Brand new", null, null, ProjectActor.agent("Agent"));
+
+        ArgumentCaptor<Signal> captor = ArgumentCaptor.forClass(Signal.class);
+        verify(signalBus).publish(captor.capture());
+        assertThat(captor.getValue().payload()).containsEntry("toStatus", "DRAFT")
+                .containsEntry("publishes", "false").doesNotContainKey("toStatusLabel");
+    }
 
     @Test
     void createWorkItemWithMachineActorSkipsMembershipCheckAndPersistsLabelAttribution() {

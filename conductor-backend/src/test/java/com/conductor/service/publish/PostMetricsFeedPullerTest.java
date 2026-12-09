@@ -144,6 +144,23 @@ class PostMetricsFeedPullerTest {
     }
 
     @Test
+    void anAudienceOnARowPersistsIntoExtra() {
+        when(targetRepository.findPublishedForMetrics(eq("conn-1"), any())).thenReturn(List.of(target("t-1", "youtube", "v-1")));
+        when(actionInvocationService.invoke(any(), anyString(), any(), anyString(), anyList()))
+                .thenReturn(metrics(Map.of("post_id", "v-1", "views", 10, "audience", Map.of(
+                        "ageGender", List.of(Map.of("ageGroup", "age25-34", "gender", "male", "pct", 40.0)),
+                        "countries", List.of(Map.of("country", "US", "views", 7))))));
+
+        puller.pull(feed, spec(10, 90), connection, new IngestRequest("post_metrics", null, null, 500));
+
+        assertThat(saved).singleElement().satisfies(m -> {
+            assertThat(m.getExtra().path("audience").path("ageGender").get(0).path("ageGroup").asText())
+                    .isEqualTo("age25-34");
+            assertThat(m.getExtra().path("audience").path("countries").get(0).path("views").asLong()).isEqualTo(7L);
+        });
+    }
+
+    @Test
     void theIdempotencyKeyIsScopedToTheFeedPeriodPlatformAndChunk() {
         when(targetRepository.findPublishedForMetrics(eq("conn-1"), any())).thenReturn(List.of(target("t-1", "youtube", "v-1")));
         when(actionInvocationService.invoke(any(), anyString(), any(), anyString(), anyList()))

@@ -185,6 +185,69 @@ class NotificationDeliveryServiceTest {
         verify(discordProvider).send(WEBHOOK_URL, "{}");
     }
 
+    private NotificationMessage publishingCreatedEvent() {
+        return publishingEventOf(EventType.WORK_ITEM_CREATED);
+    }
+
+    @Test
+    void aConfiguredPublishingChannelThatDidNotTickCreatedIsFinalSoPostCreationsStayOutOfIssues() {
+        NotificationGroupConfig publishing = groupConfig(ChannelGroup.PUBLISHING, "https://discord.test/pub",
+                true, Set.of("WORK_ITEM_STATUS_CHANGED"));
+        when(groupConfigRepository.findByProjectIdAndChannelGroup(PROJECT_ID, ChannelGroup.PUBLISHING))
+                .thenReturn(Optional.of(publishing));
+
+        deliveryService.deliver(publishingCreatedEvent());
+
+        verify(discordProvider, never()).send(anyString(), anyString());
+        verify(groupConfigRepository, never()).findByProjectIdAndChannelGroup(PROJECT_ID, ChannelGroup.ISSUES);
+    }
+
+    @Test
+    void aPostCreationFallsToIssuesWhenPublishingIsNotConfigured() {
+        when(groupConfigRepository.findByProjectIdAndChannelGroup(PROJECT_ID, ChannelGroup.PUBLISHING))
+                .thenReturn(Optional.empty());
+        NotificationGroupConfig issues = groupConfig(ChannelGroup.ISSUES, WEBHOOK_URL, true,
+                Set.of("WORK_ITEM_CREATED"));
+        when(groupConfigRepository.findByProjectIdAndChannelGroup(PROJECT_ID, ChannelGroup.ISSUES))
+                .thenReturn(Optional.of(issues));
+        when(discordProvider.format(any())).thenReturn("{}");
+
+        deliveryService.deliver(publishingCreatedEvent());
+
+        verify(discordProvider).send(WEBHOOK_URL, "{}");
+    }
+
+    @Test
+    void aPostCreationFallsToIssuesWhenPublishingIsDisabled() {
+        NotificationGroupConfig publishing = groupConfig(ChannelGroup.PUBLISHING, "https://discord.test/pub",
+                false, Set.of("WORK_ITEM_CREATED"));
+        when(groupConfigRepository.findByProjectIdAndChannelGroup(PROJECT_ID, ChannelGroup.PUBLISHING))
+                .thenReturn(Optional.of(publishing));
+        NotificationGroupConfig issues = groupConfig(ChannelGroup.ISSUES, WEBHOOK_URL, true,
+                Set.of("WORK_ITEM_CREATED"));
+        when(groupConfigRepository.findByProjectIdAndChannelGroup(PROJECT_ID, ChannelGroup.ISSUES))
+                .thenReturn(Optional.of(issues));
+        when(discordProvider.format(any())).thenReturn("{}");
+
+        deliveryService.deliver(publishingCreatedEvent());
+
+        verify(discordProvider).send(WEBHOOK_URL, "{}");
+    }
+
+    @Test
+    void aNonPublishingCreationLandsInIssues() {
+        NotificationGroupConfig issues = groupConfig(ChannelGroup.ISSUES, WEBHOOK_URL, true,
+                Set.of("WORK_ITEM_CREATED"));
+        when(groupConfigRepository.findByProjectIdAndChannelGroup(PROJECT_ID, ChannelGroup.ISSUES))
+                .thenReturn(Optional.of(issues));
+        when(discordProvider.format(any())).thenReturn("{}");
+
+        deliveryService.deliver(eventOf(EventType.WORK_ITEM_CREATED));
+
+        verify(discordProvider).send(WEBHOOK_URL, "{}");
+        verify(groupConfigRepository, never()).findByProjectIdAndChannelGroup(PROJECT_ID, ChannelGroup.PUBLISHING);
+    }
+
     @Test
     void aPublishingChannelThatIsDisabledFallsThroughRatherThanSwallowingTheEvent() {
         NotificationGroupConfig publishing = groupConfig(ChannelGroup.PUBLISHING, "https://discord.test/pub",

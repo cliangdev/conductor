@@ -63,6 +63,22 @@ class KnowledgeIngestSchedulerTest {
     }
 
     @Test
+    void librarianDisabledHelper_isTrueOnlyForAnExistingDisabledWorkflow() {
+        com.conductor.entity.WorkflowDefinition disabled = new com.conductor.entity.WorkflowDefinition();
+        disabled.setEnabled(false);
+        com.conductor.entity.WorkflowDefinition enabled = new com.conductor.entity.WorkflowDefinition();
+        enabled.setEnabled(true);
+        String name = KnowledgeWorkflowProvisioner.LIBRARIAN_WORKFLOW_NAME;
+        when(workflowRepository.findByProjectIdAndName("off", name)).thenReturn(Optional.of(disabled));
+        when(workflowRepository.findByProjectIdAndName("on", name)).thenReturn(Optional.of(enabled));
+        when(workflowRepository.findByProjectIdAndName("none", name)).thenReturn(Optional.empty());
+
+        org.assertj.core.api.Assertions.assertThat(KnowledgeWorkflowProvisioner.isLibrarianDisabled(workflowRepository, "off")).isTrue();
+        org.assertj.core.api.Assertions.assertThat(KnowledgeWorkflowProvisioner.isLibrarianDisabled(workflowRepository, "on")).isFalse();
+        org.assertj.core.api.Assertions.assertThat(KnowledgeWorkflowProvisioner.isLibrarianDisabled(workflowRepository, "none")).isFalse();
+    }
+
+    @Test
     void aLaneWhoseDispatchThrows_doesNotStopTheLanesAfterIt() {
         when(sourceRepository.findProjectIdsWithDuePending(any())).thenReturn(List.of("p1"));
         when(projectSettingsService.isKnowledgeEnabled("p1")).thenReturn(true);

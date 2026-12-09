@@ -12,6 +12,7 @@ import { Button } from '@/components/ui/button'
 import { Card, CardContent } from '@/components/ui/card'
 import { KnowledgePageSkeleton } from '@/components/knowledge/KnowledgePageSkeleton'
 import { ClaudeConnectionHint } from '@/components/knowledge/ClaudeConnectionHint'
+import { AddToKnowledgeDialog } from '@/components/knowledge/AddToKnowledgeDialog'
 import { KnowledgeBootstrapDialog } from '@/components/knowledge/KnowledgeBootstrapDialog'
 import { KnowledgeTypeIcon } from '@/components/knowledge/KnowledgeTypeIcon'
 import { Alert } from '@/components/ui/alert'
@@ -187,6 +188,7 @@ export default function KnowledgeIndexPage() {
   // the "not enabled" composition (see knowledgeEnabled below) rather than flashing the onboarding one.
   const [agentsChecked, setAgentsChecked] = useState(false)
   const [bootstrapDialogOpen, setBootstrapDialogOpen] = useState(false)
+  const [addDialogOpen, setAddDialogOpen] = useState(false)
   const [logEntries, setLogEntries] = useState<KnowledgeLogEntry[] | null>(null)
   const [domains, setDomains] = useState<KnowledgeDomainDto[] | null>(null)
 
@@ -367,9 +369,17 @@ export default function KnowledgeIndexPage() {
             ))}
           </div>
 
+          <Button
+            size="sm"
+            variant={isAdmin ? 'outline' : 'default'}
+            className="mt-6"
+            onClick={() => setAddDialogOpen(true)}
+          >
+            Add to knowledge
+          </Button>
           {isAdmin ? (
             <>
-              <Button size="sm" className="mt-6" onClick={() => setBootstrapDialogOpen(true)}>
+              <Button size="sm" className="mt-3" onClick={() => setBootstrapDialogOpen(true)}>
                 Bootstrap from a repo
               </Button>
               <p className="text-xs text-muted-foreground mt-3">
@@ -390,6 +400,9 @@ export default function KnowledgeIndexPage() {
             </>
           ) : (
             <p className="text-xs text-muted-foreground mt-6">Pages appear on their own as work flows in.</p>
+          )}
+          {addDialogOpen && accessToken && (
+            <AddToKnowledgeDialog projectId={projectId} token={accessToken} onClose={() => setAddDialogOpen(false)} />
           )}
         </div>
       )
@@ -438,10 +451,18 @@ export default function KnowledgeIndexPage() {
   return (
     <div className="h-full overflow-y-auto px-4 sm:px-6 lg:px-8 py-6">
       <div className="max-w-[45rem] mx-auto space-y-6">
-        <div>
-          <h1 className="text-xl font-semibold text-foreground">Knowledge</h1>
-          <p className="text-sm text-muted-foreground mt-1">{subtitleParts.join(' · ')}</p>
+        <div className="flex items-start justify-between gap-4">
+          <div>
+            <h1 className="text-xl font-semibold text-foreground">Knowledge</h1>
+            <p className="text-sm text-muted-foreground mt-1">{subtitleParts.join(' · ')}</p>
+          </div>
+          <Button size="sm" variant="outline" onClick={() => setAddDialogOpen(true)}>
+            Add to knowledge
+          </Button>
         </div>
+        {addDialogOpen && accessToken && (
+          <AddToKnowledgeDialog projectId={projectId} token={accessToken} onClose={() => setAddDialogOpen(false)} />
+        )}
 
         <RecentlyUpdatedSection projectId={projectId} entries={recentEntries} />
         <BrowseByAreaSection projectId={projectId} areas={areaCards} />

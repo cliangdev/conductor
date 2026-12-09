@@ -13,6 +13,7 @@ import jakarta.persistence.EntityNotFoundException;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
+import com.fasterxml.jackson.databind.JsonNode;
 import java.time.OffsetDateTime;
 import java.util.ArrayList;
 import java.util.Comparator;
@@ -49,9 +50,25 @@ public class PublishMetricsQueryService {
         }
     }
 
+    /** The latest snapshot (by observedAt) whose extra carries a non-null audience, or null. */
+    private static PostPublishTargetMetric latestWithAudience(List<PostPublishTargetMetric> rows) {
+        PostPublishTargetMetric best = null;
+        for (PostPublishTargetMetric m : rows) {
+            JsonNode extra = m.getExtra();
+            if (extra == null || extra.path("audience").isMissingNode() || extra.get("audience").isNull()) {
+                continue;
+            }
+            if (best == null || m.getObservedAt().isAfter(best.getObservedAt())) {
+                best = m;
+            }
+        }
+        return best;
+    }
+
     /** One destination's series. */
     public record TargetMetrics(String targetId, String platform, String accountLabel, String permalink,
-                                Snapshot latest, List<Snapshot> series) {}
+                                Snapshot latest, List<Snapshot> series,
+                                JsonNode audience, OffsetDateTime audienceObservedAt) {}
 
     /** Everything a Post page shows: per destination, plus the sum of the latest snapshots. */
     public record PostMetrics(String workItemId, List<TargetMetrics> targets, Snapshot totals) {}
@@ -120,12 +137,15 @@ public class PublishMetricsQueryService {
             PostPublishTarget target = targets.get(entry.getKey());
             List<PostPublishTargetMetric> rows = entry.getValue();
             PostPublishTargetMetric last = rows.get(rows.size() - 1);
+            PostPublishTargetMetric audience = latestWithAudience(rows);
             result.add(new TargetMetrics(entry.getKey(),
                     target != null ? target.getPlatform() : last.getPlatform(),
                     target != null ? target.getPlatformAccountLabel() : null,
                     target != null ? target.getPermalink() : null,
                     Snapshot.of(last),
-                    rows.stream().map(Snapshot::of).toList()));
+                    rows.stream().map(Snapshot::of).toList(),
+                    audience != null ? audience.getExtra().get("audience") : null,
+                    audience != null ? audience.getObservedAt() : null));
             if (!last.isUnavailable()) {
                 any = true;
                 totals[0] += orZero(last.getViews());

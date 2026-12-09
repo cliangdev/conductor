@@ -119,6 +119,27 @@ class PublishMetricsQueryServiceTest {
     }
 
     @Test
+    void theLatestSnapshotCarryingAnAudienceSuppliesTheTargetsAudience() throws Exception {
+        com.fasterxml.jackson.databind.ObjectMapper mapper = new com.fasterxml.jackson.databind.ObjectMapper();
+        PostPublishTargetMetric old = snapshot("t-fb", "facebook", T1, 100L, 10L, false);
+        old.setExtra(mapper.readTree("{\"audience\":{\"countries\":[{\"country\":\"FR\",\"views\":1}]}}"));
+        PostPublishTargetMetric newer = snapshot("t-fb", "facebook", T2, 150L, 12L, false);
+        newer.setExtra(mapper.readTree("{\"audience\":{\"countries\":[{\"country\":\"US\",\"views\":9}]}}"));
+        PostPublishTargetMetric newest = snapshot("t-fb", "facebook", T2.plusHours(1), 160L, 13L, false);
+        newest.setExtra(mapper.readTree("{\"plays\":3,\"audience\":null}"));
+        when(metricRepository.findAllByWorkItemIdOrderByObservedAtAsc("post-1"))
+                .thenReturn(List.of(old, newer, newest, snapshot("t-ig", "instagram", T1, 1L, 1L, false)));
+
+        PublishMetricsQueryService.PostMetrics metrics = service.forPost("proj-1", "post-1", null, caller);
+
+        PublishMetricsQueryService.TargetMetrics facebook = metrics.targets().get(0);
+        assertThat(facebook.audience().path("countries").get(0).path("country").asText()).isEqualTo("US");
+        assertThat(facebook.audienceObservedAt()).isEqualTo(T2);
+        assertThat(metrics.targets().get(1).audience()).isNull();
+        assertThat(metrics.targets().get(1).audienceObservedAt()).isNull();
+    }
+
+    @Test
     void anUnavailableDestinationIsListedButNotTotalled() {
         when(metricRepository.findAllByWorkItemIdOrderByObservedAtAsc("post-1")).thenReturn(List.of(
                 snapshot("t-fb", "facebook", T1, 100L, 10L, false),

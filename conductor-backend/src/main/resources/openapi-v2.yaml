@@ -12565,6 +12565,50 @@ components:
           type: array
           items:
             $ref: "#/components/schemas/PublishMetricSnapshot"
+        audience:
+          nullable: true
+          allOf:
+            - $ref: "#/components/schemas/PostAudience"
+          description: Who watched, from the most recent snapshot that carried an audience read; null when none has.
+
+    PostAudience:
+      type: object
+      required:
+        - observedAt
+        - ageGender
+        - countries
+      properties:
+        observedAt:
+          type: string
+          format: date-time
+        ageGender:
+          type: array
+          items:
+            $ref: "#/components/schemas/PostAudienceAgeGender"
+        countries:
+          type: array
+          items:
+            $ref: "#/components/schemas/PostAudienceCountry"
+
+    PostAudienceAgeGender:
+      type: object
+      properties:
+        ageGroup:
+          type: string
+        gender:
+          type: string
+        pct:
+          type: number
+          format: double
+
+    PostAudienceCountry:
+      type: object
+      properties:
+        country:
+          type: string
+        views:
+          type: integer
+          format: int64
 
     PublishMetricsResponse:
       type: object
@@ -13370,7 +13414,7 @@ components:
         (impressions, unique_impressions, page_views, unique_page_views, first_time_downloads, redownloads,
         total_downloads, downloads_of_record, tap_installs, tap_new_downloads, view_through_installs, taps,
         spend, visitors, sessions, pageviews, conversion_sessions, conversion_events, clicks, followers, posts,
-        likes, channel_views, website_clicks, rating_count, rating_avg, position), or `product:<key>` for a metric a
+        likes, channel_views, website_clicks, rating_count, rating_avg, position, engaged_accounts), or `product:<key>` for a metric a
         product backend declared. Two metrics compare only when numerator, denominator and sourceType all match.
       required: [source, numerator]
       properties:
@@ -13449,7 +13493,7 @@ components:
         sourceUrl: {type: string, maxLength: 2000}
         checkedOn: {type: string, format: date, description: "The day the source was read; not in the future."}
         notes: {type: string, maxLength: 2000}
-        numerator: {type: string, maxLength: 80, description: "A measure name (impressions, unique_impressions, page_views, unique_page_views, first_time_downloads, redownloads, total_downloads, downloads_of_record, tap_installs, tap_new_downloads, view_through_installs, taps, spend, visitors, sessions, pageviews, conversion_sessions, conversion_events, clicks, followers, posts, likes, channel_views, website_clicks, rating_count, rating_avg, position) or product:<key> (key lower-case letters, digits and underscores, starting with a letter, up to 64). Required when denominator or sourceType is given."}
+        numerator: {type: string, maxLength: 80, description: "A measure name (impressions, unique_impressions, page_views, unique_page_views, first_time_downloads, redownloads, total_downloads, downloads_of_record, tap_installs, tap_new_downloads, view_through_installs, taps, spend, visitors, sessions, pageviews, conversion_sessions, conversion_events, clicks, followers, posts, likes, channel_views, website_clicks, rating_count, rating_avg, position, engaged_accounts) or product:<key> (key lower-case letters, digits and underscores, starting with a letter, up to 64). Required when denominator or sourceType is given."}
         denominator: {type: string, maxLength: 80, description: "Same vocabulary as numerator; omit for a count. Needs a numerator."}
         sourceType: {type: string, maxLength: 32, description: "ALL (the default), APP_STORE_SEARCH, APP_STORE_BROWSE, APP_REFERRER, WEB_REFERRER, APP_CLIP, INSTITUTIONAL_PURCHASE or OTHER. Needs a numerator."}
 

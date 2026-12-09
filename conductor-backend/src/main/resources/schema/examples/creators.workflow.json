@@ -5,6 +5,7 @@
   "version": 1,
   "state": "PUBLISHED",
   "noun": "Partner",
+  "properties": [],
   "description": "Outside creators and partners you brief or pay to post about your product. Track each one from first contact to payout.",
   "default_view": "board",
   "types": ["CREATOR"],

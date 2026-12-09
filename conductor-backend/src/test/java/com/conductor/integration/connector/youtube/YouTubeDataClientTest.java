@@ -107,4 +107,42 @@ class YouTubeDataClientTest {
         assertThat(client.listVideoAnalytics("token", List.of(), null)).isEmpty();
         server.verify();
     }
+
+    @Test
+    void listVideoAudience_parsesAgeGenderAndCountryReports() {
+        server.expect(requestTo(org.hamcrest.Matchers.allOf(
+                        org.hamcrest.Matchers.containsString("dimensions=ageGroup,gender"),
+                        org.hamcrest.Matchers.containsString("metrics=viewerPercentage"),
+                        org.hamcrest.Matchers.containsString("filters=video==vid-1"))))
+                .andRespond(withSuccess("{\"columnHeaders\":[{\"name\":\"ageGroup\"},{\"name\":\"gender\"},"
+                        + "{\"name\":\"viewerPercentage\"}],\"rows\":[[\"age25-34\",\"female\",31.5],"
+                        + "[\"age65-\",\"male\",2.0]]}", MediaType.APPLICATION_JSON));
+        server.expect(requestTo(org.hamcrest.Matchers.allOf(
+                        org.hamcrest.Matchers.containsString("dimensions=country"),
+                        org.hamcrest.Matchers.containsString("sort=-views"),
+                        org.hamcrest.Matchers.containsString("maxResults=10"))))
+                .andRespond(withSuccess("{\"columnHeaders\":[{\"name\":\"country\"},{\"name\":\"views\"}],"
+                        + "\"rows\":[[\"US\",900],[\"GB\",40]]}", MediaType.APPLICATION_JSON));
+
+        YouTubeDataClient.VideoAudience audience = client.listVideoAudience("token", "vid-1");
+
+        assertThat(audience.ageGender()).containsExactly(
+                new YouTubeDataClient.AgeGender("age25-34", "female", 31.5),
+                new YouTubeDataClient.AgeGender("age65-", "male", 2.0));
+        assertThat(audience.countries()).containsExactly(
+                new YouTubeDataClient.CountryViews("US", 900L), new YouTubeDataClient.CountryViews("GB", 40L));
+        server.verify();
+    }
+
+    @Test
+    void listVideoAudience_noRowsInEitherReport_returnsNull() {
+        server.expect(requestTo(org.hamcrest.Matchers.containsString("dimensions=ageGroup,gender")))
+                .andRespond(withSuccess("{\"columnHeaders\":[{\"name\":\"ageGroup\"}]}", MediaType.APPLICATION_JSON));
+        server.expect(requestTo(org.hamcrest.Matchers.containsString("dimensions=country")))
+                .andRespond(withSuccess("{\"columnHeaders\":[{\"name\":\"country\"},{\"name\":\"views\"}],"
+                        + "\"rows\":[]}", MediaType.APPLICATION_JSON));
+
+        assertThat(client.listVideoAudience("token", "vid-1")).isNull();
+        server.verify();
+    }
 }
