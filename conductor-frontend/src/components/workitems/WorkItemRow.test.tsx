@@ -24,10 +24,10 @@ const issue = {
   ],
 } as unknown as IssueWithReviewers
 
-function renderRow(publishing: boolean) {
+function renderRow(publishing: boolean, item: IssueWithReviewers = issue) {
   return render(
     <WorkItemRow
-      issue={issue}
+      issue={item}
       projectId="p1"
       slug="issues"
       detailArea="engineering"
@@ -51,14 +51,27 @@ function renderRow(publishing: boolean) {
 
 const external = () => screen.queryAllByRole('link').filter((a) => a.getAttribute('target') === '_blank')
 
+const post = {
+  ...issue,
+  externalLinks: [
+    { url: 'https://instagram.com/p/1', type: 'instagram_post' },
+    { url: 'https://www.tiktok.com/@a/video/2', type: 'tiktok_post' },
+  ],
+} as unknown as IssueWithReviewers
+
 describe('WorkItemRow external links', () => {
-  it('shows no outward links on a non-publishing row', () => {
+  it("shows no arrows for an Issue's pull requests", () => {
     renderRow(false)
     expect(external()).toHaveLength(0)
   })
 
-  it('still shows them on a publishing (Post) row', () => {
-    renderRow(true)
+  it('shows a Post its live-post links', () => {
+    renderRow(true, post)
+    expect(external()).toHaveLength(2)
+  })
+
+  it('shows live-post links before the Workflow view has loaded (publishing still false)', () => {
+    renderRow(false, post)
     expect(external()).toHaveLength(2)
   })
 })

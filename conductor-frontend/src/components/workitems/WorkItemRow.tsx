@@ -206,10 +206,9 @@ export function WorkItemRow({
             )}
           </span>
         )}
-        {/* Where it ended up outside Conductor. On the list this only helps Posts, where the link opens the
-            live post and saves a trip; an Issue's PRs belong on its detail page, where they are not a row
-            of identical arrows. Sits outside the row anchor so a click opens the post, not the Work Item. */}
-        {publishing && <ExternalLinkCell links={issue.externalLinks} />}
+        {/* Where a Post went live. The cell shows only live-post links (an Issue's PRs stay on its detail
+            page). Sits outside the row anchor so a click opens the post, not the Work Item. */}
+        <ExternalLinkCell links={issue.externalLinks} />
 
         <CommentCount count={issue.unresolvedCommentCount} className="text-muted-foreground" />
 
