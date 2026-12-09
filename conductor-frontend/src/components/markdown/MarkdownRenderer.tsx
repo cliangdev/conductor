@@ -228,7 +228,7 @@ export function MarkdownRenderer({
 
   return (
     <div
-      className={`prose prose-sm dark:prose-invert max-w-none [&_:not(pre)>code]:[overflow-wrap:anywhere] ${className ?? ''}`}
+      className={`prose prose-sm dark:prose-invert max-w-none break-words [&_:not(pre)>code]:[overflow-wrap:anywhere] ${className ?? ''}`}
     >
       <ReactMarkdown
         remarkPlugins={REMARK_PLUGINS}

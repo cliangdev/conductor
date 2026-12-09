@@ -166,6 +166,7 @@ describe('MarkdownRenderer overflow', () => {
     const { container } = render(<MarkdownRenderer content={'Use `a/very/long/path` here.\n\n```\nblock\n```\n'} />)
     const root = container.firstElementChild!
     expect(root.className).toContain('[&_:not(pre)>code]:[overflow-wrap:anywhere]')
+    expect(root.className.split(' ')).toContain('break-words')
     const inline = container.querySelector('p code')!
     const block = container.querySelector('pre code')!
     expect(inline.matches(':not(pre) > code')).toBe(true)
