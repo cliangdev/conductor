@@ -94,6 +94,32 @@ describe('WhatsWorkingPanel', () => {
     searchParams = new URLSearchParams()
   })
 
+  it("shows Who's watching only when the response has an audience", async () => {
+    stubApi(() =>
+      Promise.resolve(
+        insightsResponse({
+          audience: {
+            countries: [{ country: 'US', views: 900 }],
+            ageBands: [],
+            genders: [],
+            postsWithAudience: 2,
+            platforms: ['youtube'],
+          },
+        }),
+      ),
+    )
+    renderPanel()
+    expect(await screen.findByText("Who's watching")).toBeInTheDocument()
+    expect(screen.getByText('United States')).toBeInTheDocument()
+  })
+
+  it("leaves Who's watching out when audience is null", async () => {
+    stubApi(() => Promise.resolve(insightsResponse({ audience: null })))
+    renderPanel()
+    await screen.findByText('By platform')
+    expect(screen.queryByText("Who's watching")).not.toBeInTheDocument()
+  })
+
   it('renders totals, movers, the by-platform/by-format tables, and top posts', async () => {
     stubApi(() => Promise.resolve(insightsResponse()))
     renderPanel()

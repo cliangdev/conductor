@@ -32,6 +32,8 @@ import static org.mockito.ArgumentMatchers.anyString;
 import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.ArgumentMatchers.isNull;
 import static org.mockito.Mockito.mock;
+import static org.mockito.Mockito.never;
+import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 
 class MarketingInsightsQueryServiceTest {
@@ -424,5 +426,113 @@ class MarketingInsightsQueryServiceTest {
         assertThat(insights.byTag()).isNull();
         assertThat(insights.byTagWindow()).isNull();
         assertThat(insights.playbookEffect()).isNull();
+    }
+
+    // ---- audience ------------------------------------------------------------------------------
+
+    private PostPublishTargetMetric withAudience(PostPublishTargetMetric m, String json) {
+        try {
+            m.setExtra(MAPPER.readTree("{\"audience\":" + json + "}"));
+        } catch (Exception e) {
+            throw new IllegalStateException(e);
+        }
+        return m;
+    }
+
+    private MarketingInsightsQueryService.Insights audienceInsights(String platformFilter, String platform,
+                                                                      List<PostPublishTargetMetric> latest,
+                                                                      List<PostPublishTargetMetric> audience) {
+        List<PostPublishTarget> targets = new ArrayList<>();
+        int i = 0;
+        for (PostPublishTargetMetric m : latest) {
+            targets.add(target(m.getTargetId(), post("p" + i, "T" + i, ++i, "c"), platform, NOW.minusDays(1), "FEED"));
+        }
+        givenPopulation(platformFilter, targets, latest);
+        when(targetRepository.findPublishedByFireTimeWindow(eq("proj-1"), eq(platformFilter), any(), any()))
+                .thenReturn(targets).thenReturn(List.of());
+        when(workItemRepository.findAllById(any())).thenReturn(List.of());
+        when(metricRepository.findLatestWithAudienceForTargets(anyList())).thenReturn(audience);
+        return service.compute("proj-1", InsightsWindowSpec.parse("30d"), platformFilter, NOW);
+    }
+
+    @Test
+    void audienceWeightsEachVideosSplitByItsViewsAndNormalisesToOneHundred() {
+        PostPublishTargetMetric a = metric("t-a", "youtube", NOW.minusDays(1), 300L, 0L, 0L, 0L, 0L);
+        PostPublishTargetMetric b = metric("t-b", "youtube", NOW.minusDays(1), 100L, 0L, 0L, 0L, 0L);
+        withAudience(a, "{\"ageGender\":[{\"ageGroup\":\"age25-34\",\"gender\":\"female\",\"pct\":100}],"
+                + "\"countries\":[{\"country\":\"US\",\"views\":200},{\"country\":\"GB\",\"views\":50}]}");
+        withAudience(b, "{\"ageGender\":[{\"ageGroup\":\"age18-24\",\"gender\":\"male\",\"pct\":100}],"
+                + "\"countries\":[{\"country\":\"US\",\"views\":10},{\"country\":\"DE\",\"views\":40}]}");
+
+        MarketingInsightsQueryService.Audience audience =
+                audienceInsights(null, "youtube", List.of(a, b), List.of(a, b)).audience();
+
+        assertThat(audience.postsWithAudience()).isEqualTo(2);
+        assertThat(audience.platforms()).containsExactly("youtube");
+        assertThat(audience.countries()).extracting(MarketingInsightsQueryService.AudienceCountry::country)
+                .containsExactly("US", "GB", "DE");
+        assertThat(audience.countries().get(0).views()).isEqualTo(210L);
+        assertThat(audience.ageBands()).extracting(MarketingInsightsQueryService.AudienceShare::key)
+                .containsExactly("age18-24", "age25-34");
+        assertThat(audience.ageBands().get(0).pct()).isCloseTo(25.0, within(0.001));
+        assertThat(audience.ageBands().get(1).pct()).isCloseTo(75.0, within(0.001));
+        assertThat(audience.genders().get(0).key()).isEqualTo("female");
+        assertThat(audience.genders().stream().mapToDouble(MarketingInsightsQueryService.AudienceShare::pct).sum())
+                .isCloseTo(100.0, within(0.001));
+    }
+
+    @Test
+    void audienceDropsZeroViewCountriesZeroPercentBandsAndVideosWithoutViews() {
+        PostPublishTargetMetric a = metric("t-a", "youtube", NOW.minusDays(1), 100L, 0L, 0L, 0L, 0L);
+        PostPublishTargetMetric noViews = metric("t-b", "youtube", NOW.minusDays(1), 0L, 0L, 0L, 0L, 0L);
+        withAudience(a, "{\"ageGender\":[{\"ageGroup\":\"age25-34\",\"gender\":\"female\",\"pct\":100},"
+                + "{\"ageGroup\":\"age35-44\",\"gender\":\"male\",\"pct\":0}],"
+                + "\"countries\":[{\"country\":\"US\",\"views\":5},{\"country\":\"FR\",\"views\":0}]}");
+        withAudience(noViews, "{\"ageGender\":[{\"ageGroup\":\"age65-\",\"gender\":\"male\",\"pct\":100}],"
+                + "\"countries\":[{\"country\":\"JP\",\"views\":0}]}");
+
+        MarketingInsightsQueryService.Audience audience =
+                audienceInsights(null, "youtube", List.of(a, noViews), List.of(a, noViews)).audience();
+
+        assertThat(audience.postsWithAudience()).isEqualTo(1);
+        assertThat(audience.countries()).extracting(MarketingInsightsQueryService.AudienceCountry::country)
+                .containsExactly("US");
+        assertThat(audience.ageBands()).extracting(MarketingInsightsQueryService.AudienceShare::key)
+                .containsExactly("age25-34");
+        assertThat(audience.genders()).extracting(MarketingInsightsQueryService.AudienceShare::key)
+                .containsExactly("female");
+    }
+
+    @Test
+    void audienceKeepsCountriesButLeavesDemographicsEmptyWhenNoVideoHasAgeGender() {
+        PostPublishTargetMetric a = metric("t-a", "youtube", NOW.minusDays(1), 100L, 0L, 0L, 0L, 0L);
+        withAudience(a, "{\"ageGender\":[],\"countries\":[{\"country\":\"US\",\"views\":5}]}");
+
+        MarketingInsightsQueryService.Audience audience =
+                audienceInsights(null, "youtube", List.of(a), List.of(a)).audience();
+
+        assertThat(audience.countries()).hasSize(1);
+        assertThat(audience.ageBands()).isEmpty();
+        assertThat(audience.genders()).isEmpty();
+    }
+
+    @Test
+    void audienceIsNullWhenNothingIsLeft() {
+        PostPublishTargetMetric a = metric("t-a", "youtube", NOW.minusDays(1), 100L, 0L, 0L, 0L, 0L);
+        PostPublishTargetMetric zero = withAudience(
+                metric("t-b", "youtube", NOW.minusDays(1), 100L, 0L, 0L, 0L, 0L),
+                "{\"ageGender\":[],\"countries\":[{\"country\":\"US\",\"views\":0}]}");
+
+        assertThat(audienceInsights(null, "youtube", List.of(a), List.of()).audience()).isNull();
+        assertThat(audienceInsights(null, "youtube", List.of(zero), List.of(zero)).audience()).isNull();
+    }
+
+    @Test
+    void audienceIsNullForAPlatformWithNoAudienceData() {
+        PostPublishTargetMetric ig = metric("t-ig", "instagram", NOW.minusDays(1), 100L, 0L, 0L, 0L, 0L);
+
+        assertThat(audienceInsights("instagram", "instagram", List.of(ig), List.of()).audience()).isNull();
+        // No YouTube destination in the window: the audience JSON is never read.
+        verify(metricRepository, never()).findLatestWithAudienceForTargets(anyList());
     }
 }

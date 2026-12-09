@@ -137,6 +137,16 @@ interface MarketingInsightsResponse {
   movers: InsightsMover[]
   coverage: InsightsCoverage
   creatives: CreativePerformanceEntry[]
+  /** YouTube only: top countries by lifetime views and view-weighted age/gender. Null when no data. */
+  audience?: InsightsAudience | null
+}
+
+interface InsightsAudience {
+  countries: { country: string; views: number }[]
+  ageBands: { ageGroup: string; pct: number }[]
+  genders: { gender: string; pct: number }[]
+  postsWithAudience: number
+  platforms: string[]
 }
 
 /** Rounds a rate-like number to 4 decimals; leaves null/undefined alone. */
@@ -290,6 +300,7 @@ async function getPostInsights(
     ),
     coverage: data.coverage,
     topCreatives: (data.creatives ?? []).slice(0, 5).map(trimCreative),
+    ...(data.audience ? { audience: data.audience } : {}),
   }
 }
 

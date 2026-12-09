@@ -50,6 +50,21 @@ public interface PostPublishTargetMetricRepository extends JpaRepository<PostPub
     List<PostPublishTargetMetric> findLatestAvailableForTargets(@Param("targetIds") List<String> targetIds);
 
     /**
+     * The latest non-{@code unavailable} snapshot of each target whose {@code extra} carries an
+     * {@code audience} object (the YouTube audience read) — the audience can be on an older snapshot than
+     * the newest, so this is separate from {@link #findLatestAvailableForTargets}.
+     */
+    @Query(value = """
+            SELECT DISTINCT ON (m.target_id) m.*
+              FROM post_publish_target_metric m
+             WHERE m.target_id IN (:targetIds)
+               AND m.unavailable = false
+               AND jsonb_typeof(m.extra -> 'audience') = 'object'
+             ORDER BY m.target_id, m.observed_at DESC
+            """, nativeQuery = true)
+    List<PostPublishTargetMetric> findLatestWithAudienceForTargets(@Param("targetIds") List<String> targetIds);
+
+    /**
      * Every snapshot of a set of targets, oldest first per target — used only to find each target's first
      * ever snapshot, for the destinations whose {@code fireTime} is null and so fall back to "when did this
      * first report" to decide which insights window they belong to.

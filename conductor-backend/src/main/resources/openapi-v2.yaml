@@ -14832,6 +14832,73 @@ components:
             Up to ten Creative variants (COND-24 T5) with the highest views among destinations published
             through them that fired inside the window, best first. Empty on a workspace that has not
             attached any Creative to a Post yet.
+        audience:
+          allOf:
+            - $ref: "#/components/schemas/InsightsAudience"
+          nullable: true
+          description: >-
+            Who is watching, over the same destinations (YouTube only today; honours `platform`). Null when no
+            destination has audience data.
+
+    InsightsAudience:
+      type: object
+      required: [countries, ageBands, genders, postsWithAudience, platforms]
+      properties:
+        countries:
+          type: array
+          description: Top 10 countries by lifetime views summed across the destinations; 0-view rows are left out.
+          items:
+            $ref: "#/components/schemas/InsightsAudienceCountry"
+        ageBands:
+          type: array
+          description: Age groups (e.g. `age25-34`) as a view-weighted share, normalised to 100; empty when no video has demographics.
+          items:
+            $ref: "#/components/schemas/InsightsAudienceAgeBand"
+        genders:
+          type: array
+          description: Genders as a view-weighted share, normalised to 100; empty when no video has demographics.
+          items:
+            $ref: "#/components/schemas/InsightsAudienceGender"
+        postsWithAudience:
+          type: integer
+          description: Destinations that contributed audience data.
+        platforms:
+          type: array
+          items: {type: string}
+          description: Platforms the audience data came from.
+
+    InsightsAudienceCountry:
+      type: object
+      required: [country, views]
+      properties:
+        country:
+          type: string
+          description: ISO 3166-1 alpha-2 code.
+        views:
+          type: integer
+          format: int64
+
+    InsightsAudienceAgeBand:
+      type: object
+      required: [ageGroup, pct]
+      properties:
+        ageGroup:
+          type: string
+          description: YouTube age group, e.g. `age25-34`.
+        pct:
+          type: number
+          format: double
+
+    InsightsAudienceGender:
+      type: object
+      required: [gender, pct]
+      properties:
+        gender:
+          type: string
+          description: "`female`, `male` or `user_specified`."
+        pct:
+          type: number
+          format: double
 
     InsightsWindow:
       type: object

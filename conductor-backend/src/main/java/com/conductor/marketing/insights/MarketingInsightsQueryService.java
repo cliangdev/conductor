@@ -78,12 +78,25 @@ public class MarketingInsightsQueryService {
     /** What is, and is not, being counted. */
     public record Coverage(List<String> platforms, List<String> notes) {}
 
+    /** One country's lifetime views across the window's destinations. */
+    public record AudienceCountry(String country, long views) {}
+
+    /** One age band's (or gender's) share of the view-weighted audience, in percent. */
+    public record AudienceShare(String key, double pct) {}
+
+    /**
+     * Who is watching, over the window's destinations that carry an audience read. {@code ageBands} and
+     * {@code genders} are empty when no video has demographics.
+     */
+    public record Audience(List<AudienceCountry> countries, List<AudienceShare> ageBands,
+                           List<AudienceShare> genders, int postsWithAudience, List<String> platforms) {}
+
     /** The whole response, as plain data the controller maps to {@code MarketingInsightsResponse}. */
     public record Insights(Window window, Group totals, List<Group> byPlatform, List<Group> byFormat,
                            List<Group> byHour, List<Group> byWeekday, List<TagGroup> byTag, Window byTagWindow,
                            PlaybookEffect playbookEffect, List<Post> topPosts,
                            List<Post> bottomPosts, List<Mover> movers, Coverage coverage,
-                           List<CreativePerformanceService.VariantPerformance> creatives) {}
+                           List<CreativePerformanceService.VariantPerformance> creatives, Audience audience) {}
 
     /**
      * One destination in an insights population: its identity, when it fired, and — when it has reported
@@ -220,7 +233,7 @@ public class MarketingInsightsQueryService {
         return new Insights(new Window(from, to, spec.days()), totals, byPlatform, byFormat, byHour, byWeekday, byTag,
                 evidence == null ? null : new Window(evidence.from(), evidence.to(), PostBaselineService.BASELINE_DAYS),
                 playbookEffect,
-                topPosts, bottomPosts, movers, coverage, creatives);
+                topPosts, bottomPosts, movers, coverage, creatives, audience(reporting));
     }
 
     /**
@@ -243,6 +256,99 @@ public class MarketingInsightsQueryService {
                 .map(t -> toPost(t, workItems.get(t.workItemId())))
                 .sorted(Comparator.comparing(Post::engagementRate, Comparator.nullsLast(Comparator.reverseOrder())))
                 .toList();
+    }
+
+    // ---- audience -----------------------------------------------------------------------------------
+
+    private static final int AUDIENCE_COUNTRY_LIMIT = 10;
+    /**
+     * Platforms whose post snapshots carry {@code extra.audience}. Only their targets are queried, so a
+     * workspace with no such destination never pays for reading audience JSON.
+     */
+    private static final java.util.Set<String> AUDIENCE_PLATFORMS = java.util.Set.of("youtube");
+
+    /**
+     * The window's audience: countries summed by views, and age/gender weighted by each video's views from
+     * its latest snapshot. Null when no destination has any usable audience data.
+     */
+    private Audience audience(List<TargetSnapshot> reporting) {
+        if (reporting.isEmpty()) {
+            return null;
+        }
+        Map<String, TargetSnapshot> byTarget = reporting.stream()
+                .filter(t -> t.platform() != null
+                        && AUDIENCE_PLATFORMS.contains(t.platform().toLowerCase(java.util.Locale.ROOT)))
+                .collect(Collectors.toMap(TargetSnapshot::targetId, t -> t, (a, b) -> a));
+        if (byTarget.isEmpty()) {
+            return null;
+        }
+        List<PostPublishTargetMetric> rows = metricRepository.findLatestWithAudienceForTargets(
+                new ArrayList<>(byTarget.keySet()));
+        Map<String, Long> countries = new LinkedHashMap<>();
+        Map<String, Double> ages = new LinkedHashMap<>();
+        Map<String, Double> genders = new LinkedHashMap<>();
+        double weightTotal = 0;
+        int posts = 0;
+        java.util.Set<String> platforms = new java.util.TreeSet<>();
+        for (PostPublishTargetMetric row : rows) {
+            JsonNode audience = row.getExtra() == null ? null : row.getExtra().get("audience");
+            TargetSnapshot target = byTarget.get(row.getTargetId());
+            if (audience == null || target == null) {
+                continue;
+            }
+            boolean used = false;
+            for (JsonNode c : audience.path("countries")) {
+                long views = c.path("views").asLong(0);
+                String code = c.path("country").asText(null);
+                if (views > 0 && code != null && !code.isBlank()) {
+                    countries.merge(code, views, Long::sum);
+                    used = true;
+                }
+            }
+            long weight = orZero(target.views());
+            if (weight > 0) {
+                boolean demographics = false;
+                for (JsonNode cell : audience.path("ageGender")) {
+                    double pct = cell.path("pct").asDouble(0);
+                    String age = cell.path("ageGroup").asText(null);
+                    String gender = cell.path("gender").asText(null);
+                    if (pct <= 0 || age == null || gender == null) {
+                        continue;
+                    }
+                    double w = weight * pct / 100.0;
+                    ages.merge(age, w, Double::sum);
+                    genders.merge(gender, w, Double::sum);
+                    weightTotal += w;
+                    demographics = true;
+                }
+                used |= demographics;
+            }
+            if (used) {
+                posts++;
+                platforms.add(target.platform());
+            }
+        }
+        if (posts == 0) {
+            return null;
+        }
+        List<AudienceCountry> topCountries = countries.entrySet().stream()
+                .sorted(Map.Entry.<String, Long>comparingByValue().reversed().thenComparing(Map.Entry.comparingByKey()))
+                .limit(AUDIENCE_COUNTRY_LIMIT)
+                .map(e -> new AudienceCountry(e.getKey(), e.getValue())).toList();
+        return new Audience(topCountries, shares(ages, weightTotal, true), shares(genders, weightTotal, false),
+                posts, List.copyOf(platforms));
+    }
+
+    private static List<AudienceShare> shares(Map<String, Double> weights, double total, boolean byKey) {
+        if (total <= 0) {
+            return List.of();
+        }
+        Comparator<AudienceShare> order = byKey
+                ? Comparator.comparing(AudienceShare::key)
+                : Comparator.comparingDouble(AudienceShare::pct).reversed();
+        return weights.entrySet().stream()
+                .map(e -> new AudienceShare(e.getKey(), e.getValue() / total * 100.0))
+                .sorted(order).toList();
     }
 
     // ---- population -------------------------------------------------------------------------------

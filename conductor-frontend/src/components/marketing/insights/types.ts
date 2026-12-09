@@ -67,6 +67,18 @@ export interface InsightsCoverage {
   notes: string[]
 }
 
+/** Who is watching (openapi-v2 `InsightsAudience`): YouTube only today. */
+export interface InsightsAudience {
+  /** Top countries by lifetime views, best first. */
+  countries: { country: string; views: number }[]
+  /** View-weighted age share, normalised to 100; empty when no video has demographics. */
+  ageBands: { ageGroup: string; pct: number }[]
+  /** View-weighted gender share, normalised to 100; empty when no video has demographics. */
+  genders: { gender: string; pct: number }[]
+  postsWithAudience: number
+  platforms: string[]
+}
+
 export interface MarketingInsightsResponse {
   window: InsightsWindow
   totals: InsightsGroup
@@ -81,6 +93,8 @@ export interface MarketingInsightsResponse {
   /** Up to ten Creative variants (COND-24 T5) with the highest views inside the window, best first.
    * Empty on a workspace that has not attached any Creative to a Post yet. */
   creatives: CreativePerformanceEntry[]
+  /** Null when no destination in the window has audience data. */
+  audience?: InsightsAudience | null
 }
 
 export function getMarketingInsights(

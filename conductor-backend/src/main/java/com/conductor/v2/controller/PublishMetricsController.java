@@ -18,6 +18,10 @@ import com.conductor.marketing.insights.PostBaselineService;
 import com.conductor.generated.v2.model.InsightsMover;
 import com.conductor.generated.v2.model.InsightsPost;
 import com.conductor.generated.v2.model.InsightsWindow;
+import com.conductor.generated.v2.model.InsightsAudience;
+import com.conductor.generated.v2.model.InsightsAudienceAgeBand;
+import com.conductor.generated.v2.model.InsightsAudienceCountry;
+import com.conductor.generated.v2.model.InsightsAudienceGender;
 import com.conductor.generated.v2.model.MarketingInsightsResponse;
 import com.conductor.generated.v2.model.PublishMetricSnapshot;
 import com.conductor.generated.v2.model.PublishMetricsResponse;
@@ -120,6 +124,14 @@ public class PublishMetricsController implements PublishMetricsApi {
                 r.movers().stream().map(PublishMetricsController::toMover).toList(),
                 new InsightsCoverage(r.coverage().platforms(), r.coverage().notes()),
                 r.creatives().stream().map(PublishMetricsController::toCreativeEntry).toList());
+        if (r.audience() != null) {
+            MarketingInsightsQueryService.Audience a = r.audience();
+            response.audience(new InsightsAudience(
+                    a.countries().stream().map(c -> new InsightsAudienceCountry(c.country(), c.views())).toList(),
+                    a.ageBands().stream().map(b -> new InsightsAudienceAgeBand(b.key(), b.pct())).toList(),
+                    a.genders().stream().map(g -> new InsightsAudienceGender(g.key(), g.pct())).toList(),
+                    a.postsWithAudience(), a.platforms()));
+        }
         if (r.byTag() != null) {
             response.byTag(r.byTag().stream().map(PublishMetricsController::toTagGroup).toList())
                     .byTagWindow(toWindow(r.byTagWindow()))
