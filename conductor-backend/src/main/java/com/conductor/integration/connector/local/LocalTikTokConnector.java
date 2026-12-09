@@ -276,8 +276,13 @@ public class LocalTikTokConnector implements OAuth2Connector, ActionConnector, C
 
     @Override
     public List<ChannelMetricPoint> pullDaily(ConnectionContext ctx, LocalDate from, LocalDate to) {
-        return List.of(
-                ChannelMetricPoint.of("followers", "tiktok", to, LocalChannelSeries.value("tt-followers", to, 3100)),
-                ChannelMetricPoint.of("media_count", "tiktok", to, 47));
+        // Every day of the window, not only `to`: the overview reads full UTC days ending yesterday, so a
+        // reading dated only today would leave a fresh workspace's TikTok row empty until tomorrow.
+        List<ChannelMetricPoint> points = new java.util.ArrayList<>();
+        for (LocalDate day = from; !day.isAfter(to); day = day.plusDays(1)) {
+            points.add(ChannelMetricPoint.of("followers", "tiktok", day, LocalChannelSeries.value("tt-followers", day, 3100)));
+            points.add(ChannelMetricPoint.of("media_count", "tiktok", day, 47));
+        }
+        return points;
     }
 }

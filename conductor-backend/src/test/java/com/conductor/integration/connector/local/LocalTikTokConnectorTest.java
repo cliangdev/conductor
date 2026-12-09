@@ -2,7 +2,11 @@ package com.conductor.integration.connector.local;
 
 import org.junit.jupiter.api.Test;
 
+import com.conductor.integration.ChannelMetricPoint;
+
+import java.time.LocalDate;
 import java.util.HashMap;
+import java.util.List;
 import java.util.Map;
 import java.util.Optional;
 
@@ -35,5 +39,19 @@ class LocalTikTokConnectorTest {
     @Test
     void accountIdentityIsEmptyForAnUnrecognisedEnvironment() {
         assertThat(tiktok.accountIdentity(config("Sandbox"))).isEqualTo(Optional.empty());
+    }
+
+    @Test
+    void pullDailyReportsStatsForEveryDayOfTheWindowSoYesterdayIsNotEmpty() {
+        LocalDate to = LocalDate.of(2026, 12, 9);
+        LocalDate from = to.minusDays(1);
+
+        List<ChannelMetricPoint> points = tiktok.pullDaily(null, from, to);
+
+        assertThat(points).extracting(ChannelMetricPoint::metric, ChannelMetricPoint::day)
+                .contains(org.assertj.core.groups.Tuple.tuple("media_count", from),
+                        org.assertj.core.groups.Tuple.tuple("followers", from),
+                        org.assertj.core.groups.Tuple.tuple("media_count", to),
+                        org.assertj.core.groups.Tuple.tuple("followers", to));
     }
 }
