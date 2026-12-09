@@ -35,6 +35,8 @@ import {
 } from '@/components/ui/dropdown-menu'
 import { ConfirmModal } from '@/components/ui/confirm-modal'
 import { useToast } from '@/components/ui/toast'
+import { DesktopOnlyNotice } from '@/components/ui/desktop-only-notice'
+import { useIsDesktop } from '@/lib/useBreakpoint'
 import { useEditorChrome } from '@/contexts/EditorChromeContext'
 import { ResizableSplit } from '@/components/ui/ResizableSplit'
 import { updateDoc } from '@/lib/docs-api'
@@ -143,6 +145,7 @@ export function DocEditor({
   onSaved,
   onCancel,
 }: DocEditorProps) {
+  const isDesktop = useIsDesktop()
   const [value, setValue] = useState(doc.content ?? '')
   const [saving, setSaving] = useState(false)
   const [uploading, setUploading] = useState(false)
@@ -469,6 +472,20 @@ export function DocEditor({
   )
 
   // ── Render ───────────────────────────────────────────────────────────────────
+
+  if (!isDesktop) {
+    return (
+      <div className="flex flex-col h-full">
+        <div className="border-b border-border bg-background px-4 py-3 shrink-0 space-y-3">
+          <span className="block text-sm font-medium text-foreground truncate">{doc.title}</span>
+          <DesktopOnlyNotice />
+        </div>
+        <div data-testid="doc-readonly" className="flex-1 overflow-y-auto p-4">
+          <MarkdownRenderer content={value} />
+        </div>
+      </div>
+    )
+  }
 
   return (
     <div className="flex flex-col h-full">

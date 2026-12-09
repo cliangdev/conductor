@@ -326,6 +326,7 @@ describe('CreativeEditor — Motion (COND-24 PR2)', () => {
   })
 
   it('starts the Motion preview paused when prefers-reduced-motion is set', async () => {
+    const originalMatchMedia = window.matchMedia
     const matchMediaMock = vi.fn().mockImplementation((query: string) => ({
       matches: true,
       media: query,
@@ -344,7 +345,7 @@ describe('CreativeEditor — Motion (COND-24 PR2)', () => {
     await waitFor(() => expect(mockHandles['4x5']).toBeTruthy())
     expect(mockHandles['4x5'].play).not.toHaveBeenCalled()
 
-    Reflect.deleteProperty(window, 'matchMedia')
+    Object.defineProperty(window, 'matchMedia', { writable: true, configurable: true, value: originalMatchMedia })
   })
 
   it('sends motion and audio on save', async () => {
