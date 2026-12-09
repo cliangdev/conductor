@@ -369,12 +369,22 @@ public class TikTokConnector implements OAuth2Connector, ActionConnector, Channe
         return ActionResult.ok(Map.of("metrics", rows));
     }
 
-    /** Account identity for re-authorization: the creator's username. TikTok's open_id differs per OAuth app (sandbox vs production) while the
-     * username does not, so the username is what recognises the same creator re-authorizing. */
+    /**
+     * Account identity for re-authorization: the creator's username (open_id differs per OAuth app while the
+     * username does not), kept apart per app environment so a Sandbox authorization of an account never merges
+     * into its Production connection. No stored environment reads as production, so existing connections keep
+     * their identity; an unrecognised value has none, so it can never merge into anything.
+     */
     @Override
     public Optional<String> accountIdentity(Map<String, Object> config) {
-        return config != null && config.get(CONFIG_CREATOR_USERNAME) instanceof String value && !value.isBlank()
-                ? Optional.of(value) : Optional.empty();
+        if (config == null || !(config.get(CONFIG_CREATOR_USERNAME) instanceof String value) || value.isBlank()) {
+            return Optional.empty();
+        }
+        Object environment = config.get(APP_ENVIRONMENT_KEY);
+        if (environment == null || ENVIRONMENT_PRODUCTION.equals(environment)) {
+            return Optional.of(value);
+        }
+        return ENVIRONMENT_SANDBOX.equals(environment) ? Optional.of(ENVIRONMENT_SANDBOX + ":" + value) : Optional.empty();
     }
 
     // ---- ChannelMetricsSource: account-level social stats -------------------------------------------

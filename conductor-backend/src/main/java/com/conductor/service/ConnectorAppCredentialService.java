@@ -107,7 +107,7 @@ public class ConnectorAppCredentialService {
     public record AppCredentialStatus(String connectorId, CredentialSource source, String clientId,
                                       String clientSecretLast4, List<String> missingProperties,
                                       String updatedBy, OffsetDateTime updatedAt,
-                                      AppOwnership appOwnership) {
+                                      AppOwnership appOwnership, boolean sandboxAvailable) {
         public boolean configured() {
             return source != CredentialSource.NONE;
         }
@@ -328,7 +328,7 @@ public class ConnectorAppCredentialService {
             }
             return new AppCredentialStatus(connector.getId(), CredentialSource.PROJECT, row.getClientId(),
                     row.getClientSecretLast4(), List.of(), row.getUpdatedBy(), row.getUpdatedAt(),
-                    connector.appOwnership());
+                    connector.appOwnership(), sandboxAvailable(connector));
         }
         ResolvedAppCredentials deployment = resolveFromDeployment(connector);
         // The integrations list and catalog endpoints this feeds are member-level, not admin, so a
@@ -338,7 +338,20 @@ public class ConnectorAppCredentialService {
         return new AppCredentialStatus(connector.getId(), deployment.source(),
                 exposeIdentity ? deployment.clientId() : null,
                 exposeIdentity ? last4(deployment.clientSecret()) : null,
-                deployment.missingProperties(), null, null, connector.appOwnership());
+                deployment.missingProperties(), null, null, connector.appOwnership(),
+                sandboxAvailable(connector));
+    }
+
+    /**
+     * Whether a Sandbox authorization can start: the connector has a sandbox app and the deployment
+     * supplies its pair (a stub-authorizing connector has no provider to present one to, so it only
+     * needs to declare the app). Sandbox is deployment-level, so a project row never affects this.
+     */
+    public boolean sandboxAvailable(OAuth2Connector connector) {
+        if (connector.sandboxClientIdProperty() == null || connector.sandboxClientSecretProperty() == null) {
+            return false;
+        }
+        return connector.usesStubAuthorization() || resolveSandboxFromDeployment(connector).configured();
     }
 
     /**
