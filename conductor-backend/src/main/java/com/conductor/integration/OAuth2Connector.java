@@ -40,6 +40,14 @@ public interface OAuth2Connector extends Connector {
     /** OAuth2 scopes this connector needs, e.g. {@code https://www.googleapis.com/auth/webmasters.readonly}. */
     List<String> oauthScopes();
 
+    /**
+     * Scopes to request when authorizing under {@code environment} ({@link #ENVIRONMENT_PRODUCTION} or
+     * {@link #ENVIRONMENT_SANDBOX}). Defaults to {@link #oauthScopes()} for every environment.
+     */
+    default List<String> oauthScopes(String environment) {
+        return oauthScopes();
+    }
+
     /** Authorization endpoint the user is redirected to for consent. */
     default String authorizationUrl() {
         return "https://accounts.google.com/o/oauth2/v2/auth";

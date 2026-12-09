@@ -521,8 +521,8 @@ public class TikTokClient {
 
     /**
      * {@code GET /v2/user/info/?fields=follower_count,video_count,likes_count}. All three fields need the
-     * {@code user.info.stats} scope, which Conductor requests only when
-     * {@code conductor.integrations.tiktok.stats-scope-enabled} is on; without the grant TikTok answers with
+     * {@code user.info.stats} scope, which Conductor requests for Sandbox
+     * and, once approved, for Production (see {@code TikTokConnector#oauthScopes(String)}); without the grant TikTok answers with
      * {@code scope_not_authorized}, surfaced as a {@link TikTokApiException} the caller reports as setup required.
      */
     public UserStats queryUserStats(String accessToken) {
