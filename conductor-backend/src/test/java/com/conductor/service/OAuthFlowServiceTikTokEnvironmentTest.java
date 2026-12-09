@@ -1,6 +1,7 @@
 package com.conductor.service;
 
 import com.conductor.entity.Connection;
+import com.conductor.entity.IntegrationOAuthState;
 import com.conductor.integration.ConnectorRegistry;
 import com.conductor.integration.connector.tiktok.TikTokConnector;
 import com.conductor.repository.ConnectorAppCredentialRepository;
@@ -137,6 +138,143 @@ class OAuthFlowServiceTikTokEnvironmentTest {
 
         service.refreshAccessToken(connection("{\"appEnvironment\":null}"), "rt");
         service.refreshAccessToken(connection("{\"appEnvironment\":\" \"}"), "rt");
+
+        assertThat(posted(captor, "client_key")).isEqualTo("prod-key");
+    }
+
+    // ---- authorize + callback: the environment rides the state row ---------------------------------
+
+    private static final String REDIRECT = "http://localhost:8080/api/v1/oauth/callback";
+
+    /** A TikTok whose completion hook names a creator without calling out. */
+    private static class CreatorTikTok extends TikTokConnector {
+        @Override
+        public OAuthCompletion completeAuthorization(OAuthCompletionRequest request) {
+            return new OAuthCompletion(null, null, "Rexipe",
+                    Map.of("creatorUsername", "rexipe", "creatorNickname", "Rexipe"));
+        }
+    }
+
+    private void sandboxPairSet() {
+        when(environment.getProperty("TIKTOK_SANDBOX_CLIENT_KEY", "")).thenReturn("sbx-key");
+        when(environment.getProperty("TIKTOK_SANDBOX_CLIENT_SECRET", "")).thenReturn("sbx-secret");
+    }
+
+    private void productionPairSet() {
+        when(environment.getProperty("TIKTOK_CLIENT_KEY", "")).thenReturn("prod-key");
+        when(environment.getProperty("TIKTOK_CLIENT_SECRET", "")).thenReturn("prod-secret");
+    }
+
+    private IntegrationOAuthState savedState() {
+        ArgumentCaptor<IntegrationOAuthState> captor = ArgumentCaptor.forClass(IntegrationOAuthState.class);
+        verify(oAuthStateRepository).save(captor.capture());
+        return captor.getValue();
+    }
+
+    @Test
+    void sandboxAuthorizeUsesTheSandboxClientKeyAndRecordsTheEnvironmentOnTheStateRow() {
+        sandboxPairSet();
+
+        String url = service.buildAuthorizationUrl("proj-1", "tiktok", REDIRECT, "sandbox");
+
+        assertThat(url).contains("client_key=sbx-key").doesNotContain("prod-key").doesNotContain("sbx-secret");
+        assertThat(savedState().getConfigJson()).containsEntry("appEnvironment", "sandbox");
+    }
+
+    @Test
+    void authorizeWithNoEnvironmentIsProduction() {
+        productionPairSet();
+
+        String url = service.buildAuthorizationUrl("proj-1", "tiktok", REDIRECT);
+
+        assertThat(url).contains("client_key=prod-key");
+        assertThat(savedState().getConfigJson()).containsEntry("appEnvironment", "production");
+    }
+
+    @Test
+    void sandboxAuthorizeWithThePairUnsetIsABusinessErrorAndWritesNoStateRow() {
+        when(environment.getProperty("TIKTOK_SANDBOX_CLIENT_KEY", "")).thenReturn("");
+        when(environment.getProperty("TIKTOK_SANDBOX_CLIENT_SECRET", "")).thenReturn("");
+
+        assertThatThrownBy(() -> service.buildAuthorizationUrl("proj-1", "tiktok", REDIRECT, "sandbox"))
+                .isInstanceOf(com.conductor.exception.BusinessException.class);
+        org.mockito.Mockito.verifyNoInteractions(oAuthStateRepository);
+    }
+
+    @Test
+    void unknownEnvironmentIsABusinessErrorAndWritesNoStateRow() {
+        assertThatThrownBy(() -> service.buildAuthorizationUrl("proj-1", "tiktok", REDIRECT, "Sandbox"))
+                .isInstanceOf(com.conductor.exception.BusinessException.class);
+        org.mockito.Mockito.verifyNoInteractions(oAuthStateRepository);
+    }
+
+    private IntegrationOAuthState stateRow(Map<String, Object> config) {
+        IntegrationOAuthState st = new IntegrationOAuthState();
+        st.setState("state-1");
+        st.setProjectId("proj-1");
+        st.setConnectorId("tiktok");
+        st.setExpiresAt(OffsetDateTime.now().plusMinutes(5));
+        st.setConfigJson(config);
+        st.setRedirectUri(REDIRECT);
+        when(oAuthStateRepository.findById("state-1")).thenReturn(Optional.of(st));
+        return st;
+    }
+
+    private Connection freshConnection() {
+        Connection fresh = connection(null);
+        when(connectionService.create(eq("proj-1"), eq("tiktok"), any(), anyString(), any())).thenReturn(fresh);
+        when(connectionService.list("proj-1", "tiktok")).thenReturn(java.util.List.of(fresh));
+        return fresh;
+    }
+
+    @Test
+    void callbackExchangesWithTheSandboxAppAndWritesAppEnvironmentOnTheConnection() {
+        when(connectorRegistry.findOAuth2("tiktok")).thenReturn(Optional.of(new CreatorTikTok()));
+        ReflectionTestUtils.setField(service, "frontendUrl", "http://localhost:3000");
+        sandboxPairSet();
+        ArgumentCaptor<HttpEntity> captor = stubTokenEndpoint();
+        stateRow(Map.of("appEnvironment", "sandbox"));
+        Connection fresh = freshConnection();
+
+        service.handleCallback("code", "state-1", REDIRECT);
+
+        assertThat(posted(captor, "client_key")).isEqualTo("sbx-key");
+        assertThat(posted(captor, "client_secret")).isEqualTo("sbx-secret");
+        ArgumentCaptor<Map<String, Object>> config = ArgumentCaptor.forClass(Map.class);
+        verify(connectionService).updateConfig(eq(fresh), config.capture());
+        assertThat(config.getValue()).containsEntry("appEnvironment", "sandbox")
+                .containsEntry("creatorUsername", "rexipe");
+    }
+
+    @Test
+    void callbackTakesTheEnvironmentFromTheStateRowNotFromAnEnvironmentParameter() {
+        when(connectorRegistry.findOAuth2("tiktok")).thenReturn(Optional.of(new CreatorTikTok()));
+        ReflectionTestUtils.setField(service, "frontendUrl", "http://localhost:3000");
+        productionPairSet();
+        ArgumentCaptor<HttpEntity> captor = stubTokenEndpoint();
+        stateRow(Map.of("appEnvironment", "production"));
+        Connection fresh = freshConnection();
+
+        // A tampered callback URL carries environment=sandbox; the service API has no way to accept it,
+        // and the state row (production) alone decides the app.
+        service.handleCallback("code", "state-1", REDIRECT + "?environment=sandbox");
+
+        assertThat(posted(captor, "client_key")).isEqualTo("prod-key");
+        ArgumentCaptor<Map<String, Object>> config = ArgumentCaptor.forClass(Map.class);
+        verify(connectionService).updateConfig(eq(fresh), config.capture());
+        assertThat(config.getValue()).containsEntry("appEnvironment", "production");
+    }
+
+    @Test
+    void callbackForAStateRowWithNoEnvironmentIsProduction() {
+        when(connectorRegistry.findOAuth2("tiktok")).thenReturn(Optional.of(new CreatorTikTok()));
+        ReflectionTestUtils.setField(service, "frontendUrl", "http://localhost:3000");
+        productionPairSet();
+        ArgumentCaptor<HttpEntity> captor = stubTokenEndpoint();
+        stateRow(Map.of());
+        freshConnection();
+
+        service.handleCallback("code", "state-1", REDIRECT);
 
         assertThat(posted(captor, "client_key")).isEqualTo("prod-key");
     }

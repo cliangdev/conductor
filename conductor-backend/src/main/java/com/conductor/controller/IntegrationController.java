@@ -14,6 +14,7 @@ import com.conductor.generated.model.RemoteMcpToolsResponse;
 import com.conductor.generated.model.ConnectionHealthResponse;
 import com.conductor.generated.model.ConnectionResponse;
 import com.conductor.generated.model.ConnectionSummary;
+import com.conductor.generated.model.OAuthAuthorizeRequest;
 import com.conductor.generated.model.ConnectorAppCredentialStatusDto;
 import com.conductor.generated.model.ConnectorAppCredentialVerificationReport;
 import com.conductor.generated.model.ConnectorCatalogConfigFieldDto;
@@ -496,11 +497,17 @@ public class IntegrationController implements IntegrationsApi {
     }
 
     @Override
-    public ResponseEntity<OAuthAuthorizeResponse> authorizeOAuth(String projectId, String connectorId, Object body) {
+    public ResponseEntity<OAuthAuthorizeResponse> authorizeOAuth(
+            String projectId, String connectorId, OAuthAuthorizeRequest body) {
         requireAdminOrCreator(projectId);
         requireConnector(connectorId);
+        String environment = body != null && body.getEnvironment() != null
+                ? body.getEnvironment().getValue() : OAuth2Connector.ENVIRONMENT_PRODUCTION;
+        if (OAuth2Connector.ENVIRONMENT_SANDBOX.equals(environment)) {
+            requireAdmin(projectId);
+        }
         String authUrl = oAuthFlowService.buildAuthorizationUrl(
-                projectId, connectorId, oAuthFlowService.oauthCallbackUri(connectorId));
+                projectId, connectorId, oAuthFlowService.oauthCallbackUri(connectorId), environment);
         return ResponseEntity.ok(new OAuthAuthorizeResponse().authorizationUrl(authUrl));
     }
 
@@ -787,6 +794,7 @@ public class IntegrationController implements IntegrationsApi {
                 .credentialSource(ConnectorAppCredentialStatusDto.CredentialSourceEnum
                         .fromValue(status.source().name()))
                 .configured(status.configured())
+                .sandboxAvailable(status.sandboxAvailable())
                 .clientId(status.clientId())
                 .clientSecretLast4(status.clientSecretLast4())
                 .missingProperties(status.missingProperties())
@@ -993,6 +1001,10 @@ public class IntegrationController implements IntegrationsApi {
             summary.setHealthStatus(conn.getHealthStatus());
         }
         summary.setConfig(editableConfig(conn));
+        String appEnvironment = appEnvironmentOf(conn);
+        if (appEnvironment != null) {
+            summary.setAppEnvironment(ConnectionSummary.AppEnvironmentEnum.fromValue(appEnvironment));
+        }
         summary.setHealthCheckedAt(conn.getHealthCheckedAt());
         summary.setHealthMessage(conn.getHealthMessage());
         // The NO_NEW_DATA marker is bookkeeping, not the platform's words; the message is what a person reads.
@@ -1009,6 +1021,10 @@ public class IntegrationController implements IntegrationsApi {
                 .status(conn.getStatus())
                 .authType(conn.getAuthType())
                 .connectedAt(conn.getCreatedAt());
+        String appEnvironment = appEnvironmentOf(conn);
+        if (appEnvironment != null) {
+            resp.setAppEnvironment(ConnectionResponse.AppEnvironmentEnum.fromValue(appEnvironment));
+        }
         if (AuthType.WEBHOOK.name().equals(conn.getAuthType())) {
             resp.setWebhookUrl(webhookUrl(conn.getConnectorId(), conn.getId()));
         }
@@ -1090,6 +1106,29 @@ public class IntegrationController implements IntegrationsApi {
         if (!(principal instanceof User user) || !projectSecurityService.isEditor(projectId, user.getId())) {
             throw new AccessDeniedException("Requires the Editor role (or Admin)");
         }
+    }
+
+    /** ADMIN only (a machine principal never is); call after {@link #requireAdminOrCreator}. */
+    private void requireAdmin(String projectId) {
+        if (!projectSecurityService.isProjectAdmin(projectId, currentUser().getId())) {
+            throw new AccessDeniedException("Requires the Admin role");
+        }
+    }
+
+    /**
+     * The platform app a connection was authorized under, for a connector that has a sandbox app
+     * (no stored value reads as production); null for every other connector so nothing changes there.
+     */
+    private String appEnvironmentOf(Connection conn) {
+        boolean hasSandboxApp = connectorRegistry.findOAuth2(conn.getConnectorId())
+                .map(c -> c.sandboxClientIdProperty() != null).orElse(false);
+        if (!hasSandboxApp) {
+            return null;
+        }
+        Map<String, Object> config = parseJson(conn.getConfigJson());
+        Object stored = config == null ? null : config.get(OAuth2Connector.APP_ENVIRONMENT_KEY);
+        return OAuth2Connector.ENVIRONMENT_SANDBOX.equals(stored)
+                ? OAuth2Connector.ENVIRONMENT_SANDBOX : OAuth2Connector.ENVIRONMENT_PRODUCTION;
     }
 
     private User currentUser() {

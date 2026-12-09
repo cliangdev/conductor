@@ -63,6 +63,20 @@ class TikTokConnectorTest {
     }
 
     @Test
+    void accountIdentity_differsBetweenProductionAndSandbox_andNoEnvironmentReadsAsProduction() {
+        var none = connector.accountIdentity(java.util.Map.of("creatorUsername", "rexipe"));
+        var production = connector.accountIdentity(
+                java.util.Map.of("creatorUsername", "rexipe", "appEnvironment", "production"));
+        var sandbox = connector.accountIdentity(
+                java.util.Map.of("creatorUsername", "rexipe", "appEnvironment", "sandbox"));
+
+        assertThat(none).isEqualTo(production).contains("rexipe");
+        assertThat(sandbox).isPresent().isNotEqualTo(production);
+        assertThat(connector.accountIdentity(
+                java.util.Map.of("creatorUsername", "rexipe", "appEnvironment", "Sandbox"))).isEmpty();
+    }
+
+    @Test
     void oauthEndpoints_targetTikTok_notGoogle() {
         assertThat(connector.authorizationUrl()).isEqualTo("https://www.tiktok.com/v2/auth/authorize/");
         assertThat(connector.tokenUrl()).isEqualTo("https://open.tiktokapis.com/v2/oauth/token/");

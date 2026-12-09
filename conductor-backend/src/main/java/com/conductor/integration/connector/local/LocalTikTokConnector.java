@@ -162,6 +162,17 @@ public class LocalTikTokConnector implements OAuth2Connector, ActionConnector, C
         return true;
     }
 
+    /** Declares a sandbox app like the real connector, so the local stack can walk the Sandbox flow. */
+    @Override
+    public String sandboxClientIdProperty() {
+        return "TIKTOK_SANDBOX_CLIENT_KEY";
+    }
+
+    @Override
+    public String sandboxClientSecretProperty() {
+        return "TIKTOK_SANDBOX_CLIENT_SECRET";
+    }
+
     /** Mirrors the real connector: this platform's app is Conductor's own, not the workspace's. */
     @Override
     public AppOwnership appOwnership() {
@@ -226,11 +237,21 @@ public class LocalTikTokConnector implements OAuth2Connector, ActionConnector, C
         return text.isEmpty() ? fallback : text;
     }
 
-    /** Account identity for re-authorization: the creator's username, as the real connector does, so re-authorizing the stub creator merges. */
+    /**
+     * Account identity for re-authorization: the creator's username (as the real connector does), kept apart per app environment so a Sandbox authorization of an account never merges
+     * into its Production connection. No stored environment reads as production, so existing connections keep
+     * their identity; an unrecognised value has none, so it can never merge into anything.
+     */
     @Override
     public Optional<String> accountIdentity(Map<String, Object> config) {
-        return config != null && config.get(CONFIG_CREATOR_USERNAME) instanceof String value && !value.isBlank()
-                ? Optional.of(value) : Optional.empty();
+        if (config == null || !(config.get(CONFIG_CREATOR_USERNAME) instanceof String value) || value.isBlank()) {
+            return Optional.empty();
+        }
+        Object environment = config.get(APP_ENVIRONMENT_KEY);
+        if (environment == null || ENVIRONMENT_PRODUCTION.equals(environment)) {
+            return Optional.of(value);
+        }
+        return ENVIRONMENT_SANDBOX.equals(environment) ? Optional.of(ENVIRONMENT_SANDBOX + ":" + value) : Optional.empty();
     }
 
     // -- ChannelMetricsSource: deterministic account stats for the local stack ----------------------

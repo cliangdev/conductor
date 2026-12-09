@@ -52,4 +52,18 @@ class ConnectorAppCredentialServiceTikTokEnvironmentTest {
         org.assertj.core.api.Assertions.assertThatThrownBy(() -> service.resolve("p", connector, "Sandbox"))
                 .isInstanceOf(IllegalArgumentException.class);
     }
+
+    @Test
+    void statusReportsSandboxAvailableOnlyWhenTheWholePairIsSet() {
+        when(environment.getProperty("TIKTOK_SANDBOX_CLIENT_KEY", "")).thenReturn("");
+        when(environment.getProperty("TIKTOK_SANDBOX_CLIENT_SECRET", "")).thenReturn("");
+        assertThat(service.status("p", connector).sandboxAvailable()).isFalse();
+
+        when(environment.getProperty("TIKTOK_SANDBOX_CLIENT_KEY", "")).thenReturn("sbx-key");
+        assertThat(service.status("p", connector).sandboxAvailable()).isFalse();
+
+        when(environment.getProperty("TIKTOK_SANDBOX_CLIENT_SECRET", "")).thenReturn("sbx-secret");
+        assertThat(service.status("p", connector).sandboxAvailable()).isTrue();
+        assertThat(service.statuses("p", java.util.List.of(connector)).get(0).sandboxAvailable()).isTrue();
+    }
 }
