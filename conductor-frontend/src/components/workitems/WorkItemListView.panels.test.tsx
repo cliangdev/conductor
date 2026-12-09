@@ -38,7 +38,7 @@ const BASE_VIEW: WorkflowView = {
 }
 let VIEW: WorkflowView = BASE_VIEW
 let SETTLED = true
-let FRESH = true
+const FRESH = true
 
 vi.mock('@/lib/workflows', async (importOriginal) => {
   const actual = await importOriginal<typeof import('@/lib/workflows')>()
