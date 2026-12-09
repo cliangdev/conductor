@@ -44,19 +44,26 @@ export function Tabs({
   const tabRefs = useRef(new Map<string, HTMLButtonElement>())
   const listRef = useRef<HTMLDivElement>(null)
   const [moreRight, setMoreRight] = useState(false)
+  const [moreLeft, setMoreLeft] = useState(false)
 
   function updateFade() {
     const el = listRef.current
     if (!el) return
     setMoreRight(el.scrollWidth - el.scrollLeft - el.clientWidth > 1)
+    setMoreLeft(el.scrollLeft > 1)
   }
 
   useEffect(() => {
     const el = listRef.current
     if (!el) return
     const active = el.querySelector<HTMLElement>('[role="tab"][aria-selected="true"]')
+    // Scroll only as far as needed to show the active tab (not centre it), so the first tabs stay
+    // whole when the active one is already visible.
     if (active && el.scrollWidth > el.clientWidth) {
-      el.scrollLeft = Math.max(0, active.offsetLeft - (el.clientWidth - active.offsetWidth) / 2)
+      const start = active.offsetLeft - el.offsetLeft
+      const end = start + active.offsetWidth
+      if (start < el.scrollLeft) el.scrollLeft = Math.max(0, start - 16)
+      else if (end > el.scrollLeft + el.clientWidth) el.scrollLeft = end - el.clientWidth + 16
     }
     updateFade()
   }, [value, items.length])
@@ -80,8 +87,10 @@ export function Tabs({
       aria-label={ariaLabel}
       className={cn(
         'flex min-w-0 max-w-full items-center gap-1 border-b border-border overflow-x-auto overflow-y-hidden [scrollbar-width:none] [&::-webkit-scrollbar]:hidden md:[scrollbar-width:auto] md:[&::-webkit-scrollbar]:block',
-        moreRight &&
-          'max-md:[mask-image:linear-gradient(to_right,black_calc(100%-2rem),transparent)]',
+        moreRight && !moreLeft && 'max-md:[mask-image:linear-gradient(to_right,black_calc(100%-2rem),transparent)]',
+        moreLeft && !moreRight && 'max-md:[mask-image:linear-gradient(to_left,black_calc(100%-2rem),transparent)]',
+        moreLeft && moreRight &&
+          'max-md:[mask-image:linear-gradient(to_right,transparent,black_2rem,black_calc(100%-2rem),transparent)]',
         className,
       )}
     >
