@@ -1867,6 +1867,26 @@ that were still unmodified (the header named after its slug, the built-in noun, 
 customised copies alone. An entirely empty board shows one empty state ("No partners yet", the Workflow's description)
 instead of an empty box per column.
 
+### Declared item properties
+
+A lifecycle Workflow may carry an optional top-level `properties` list naming which built-in Work Item properties its
+items carry, so the detail sidebar shows only those. (`fields` is separate: custom typed fields.)
+
+```json
+"properties": ["priority", "milestone", "appetite", "health", "parent", "dependencies"]
+```
+
+- **Values** (unique): `schedule`, `priority`, `milestone`, `appetite`, `health`, `parent`, `dependencies`. Anything else
+  fails schema validation.
+- **Absent is not empty.** A definition without the key comes back as `properties: null` on the Workflow view and the UI
+  infers its legacy behaviour; `[]` declares that none apply. The view preserves the difference.
+- **Display-only.** Nothing in the API rejects a Work Item for setting a property its Workflow did not list.
+- **Schedule** on a publishing Workflow renders in the Destinations panel rather than the sidebar.
+- Built-ins: ENGINEERING declares all but `schedule`; TASK `priority`, `milestone`, `parent`, `dependencies`; MARKETING
+  `schedule`; MARKETING_CHANGES and CREATORS `[]`. Migration V210 added the key to existing workspaces' built-ins that
+  were still as seeded (header named after its slug, no `properties` yet) and left custom Workflows alone.
+  `list_workflows` shows the list when declared.
+
 ### System triggers (event-driven auto-transitions)
 
 A transition can declare a `trigger` so a **system event** advances a Work Item automatically, instead of a human

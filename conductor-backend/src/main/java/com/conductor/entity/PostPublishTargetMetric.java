@@ -15,7 +15,7 @@ import java.util.UUID;
 /**
  * One performance snapshot of one published destination, as its platform reported it during one pull
  * period. Written by {@code PostMetricsFeedPuller}; read by the Post's metrics view and the project's
- * top-posts query. See {@code V139__post_publish_target_metric.sql} for why this is its own table.
+ * top-posts query. See {@code V131__post_publish_target_metric.sql} for why this is its own table.
  */
 @Entity
 @Table(name = "post_publish_target_metric")

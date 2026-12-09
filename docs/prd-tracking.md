@@ -25,6 +25,7 @@ PRD (ENGINEERING, type PRD)
     └── Task
 ```
 
+- **Delivery fields** (priority, milestone, appetite, health, parent, dependencies) show on the Workflows that declare them in `properties` (see [`workflows.md`](workflows.md#declared-item-properties)); the API still accepts them on any item.
 - **Hierarchy** is `work_items.parent_work_item_id`, recursive, depth ≤ 5. Children get ordinary display
   IDs (`COND-143`) from the same per-project sequence; the UI shows the parent beside them. A child created
   without a `workflow` defaults to the `TASK` workflow and type and inherits its parent's milestone.

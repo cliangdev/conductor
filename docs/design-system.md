@@ -124,6 +124,7 @@ Knowledge Center is the reference implementation (July 2026 redesign).
 - **Shell:** sidebar owns workspace switcher, search/⌘K, nav sections, and the single user menu. No top navbar. Settings is a door, not a tree: one sidebar row, with its own area-internal sub-nav rail (same idiom as Knowledge) behind it — the Configure layer of the audience-layers model above.
 - **List views:** grouped single-line rows (status ring · mono ID · title · type tag · right-aligned meta), removable filter pills, explicit sort.
 - **Detail views:** reading column + right properties panel (status, assignee, reviewers with per-person verdict icons, links). Review uses the batch model: pending comments → one verdict (Approve / Request changes / Comment).
+- **Section rails** (Docs, Knowledge, Settings) use `ResizableRail` (`components/layout/ResizableRail.tsx`), never a fixed width.
 - **Editors:** Monaco theme follows `next-themes` (`vs` / `vs-dark`) — never hardcoded.
 
 ## Anti-patterns (reject in review)

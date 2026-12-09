@@ -78,6 +78,8 @@ The traffic-source rows (`app_store_search`, `app_store_browse`, `web_referrer`)
 
 The `web_referrer` row's `actions`, and the funnel stage `web_conversion_clicks`, count `conversion_sessions` (label "Sessions with an App Store tap") when the web connection reports them, else `conversion_clicks` as before. The funnel stage's note gives the share of sessions ("12 of 68 sessions"). The `social` row's `reach` is followers across Meta, YouTube and TikTok, and `likes` is the accounts' total likes (TikTok), null when none is reported.
 
+The Social channel detail on the Marketing overview also has **Audience by age / gender / country** tables, from Instagram follower and engaged-audience demographics. They are account-level, read over `this_month` (month to date, so the engaged column is "Engaged, this month"), need at least 100 followers or engagements, keep the top 45 values and can lag up to 48 hours. Facebook Page demographics are deprecated by Meta, so none are shown.
+
 ### In-app outcomes by keyword
 
 The in-app feed may send `keyword:{keywordId}:{text}` rows. The report joins its `trial_started`, `activated` and `retained_w2` sums to the ads keyword with the same id, as `trials`, `activations` and `retainedW2`. A keyword with no in-app rows has all three null (unknown), not zero; so does one whose feed does not declare the metric at all. See [Keyword quality](#keyword-quality) for the cost per outcome.

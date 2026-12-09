@@ -273,4 +273,26 @@ class MetricCatalogDefinitionsTest {
         assertThat(sessions.supportsWindowOf(14)).isTrue();
         assertThat(sessions.unsupportedWindowMessage()).isNull();
     }
+
+    @Test
+    void socialDeclaresInstagramAudienceTablesWithoutHeadlineMetrics() {
+        MetricCatalog.Channel social = MetricCatalog.channel("SOCIAL").orElseThrow();
+
+        assertThat(social.headlineMetrics()).extracting(Metric::key).doesNotContain("audience_followers", "audience_engaged");
+        assertThat(social.visibleMetrics()).extracting(Metric::key).doesNotContain("audience_followers", "audience_engaged");
+        assertThat(social.dimensions()).extracting(MetricCatalog.Dimension::keyPrefix)
+                .containsExactly(null, "instagram|age:", "instagram|gender:", "instagram|country:");
+        assertThat(social.dimensions().get(1).columns()).extracting(MetricCatalog.Column::source)
+                .containsExactly("audience_followers", "audience_engaged");
+    }
+
+    @Test
+    void audienceBucketsAreLabelledForReading() {
+        assertThat(MarketingOverviewQueryService.audienceLabel("instagram|age:", "25-34")).isEqualTo("25-34");
+        assertThat(MarketingOverviewQueryService.audienceLabel("instagram|gender:", "F")).isEqualTo("Female");
+        assertThat(MarketingOverviewQueryService.audienceLabel("instagram|gender:", "M")).isEqualTo("Male");
+        assertThat(MarketingOverviewQueryService.audienceLabel("instagram|gender:", "U")).isEqualTo("Unknown");
+        assertThat(MarketingOverviewQueryService.audienceLabel("instagram|country:", "US")).isEqualTo("United States");
+        assertThat(MarketingOverviewQueryService.audienceLabel("instagram|country:", "ZZZ")).isEqualTo("ZZZ");
+    }
 }

@@ -71,6 +71,13 @@ class WorkflowViewServiceTest {
         assertThat(view.getDueLabel()).isNull();
     }
 
+    @Test
+    void theViewCarriesDeclaredPropertiesPreservingEmptyVersusAbsent() throws Exception {
+        assertThat(serviceFor("task", "TASK").getView("p1", "TASK", null, "u1").getProperties())
+                .extracting(Object::toString).containsExactly("priority", "milestone", "parent", "dependencies");
+        assertThat(serviceFor("creators", "CREATORS").getView("p1", "CREATORS", null, "u1").getProperties()).isEmpty();
+    }
+
     private WorkflowViewService serviceFor(String example, String slug) throws Exception {
         WorkflowDefinitionResolver resolver = mock(WorkflowDefinitionResolver.class);
         ProjectSecurityService security = mock(ProjectSecurityService.class);

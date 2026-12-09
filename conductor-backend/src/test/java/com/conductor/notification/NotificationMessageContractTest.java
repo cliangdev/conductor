@@ -97,6 +97,7 @@ class NotificationMessageContractTest {
     @Test
     void eventTypeNamesAreFrozen() {
         assertThat(EventType.values()).extracting(EventType::name).containsExactlyInAnyOrder(
+                "WORK_ITEM_CREATED",
                 "WORK_ITEM_STATUS_CHANGED",
                 "REVIEWER_ASSIGNED",
                 "REVIEW_SUBMITTED",
