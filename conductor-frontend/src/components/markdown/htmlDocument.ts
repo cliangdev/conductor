@@ -1,9 +1,10 @@
 /**
  * Prepares a stored HTML Work Item document for the sandboxed viewer frame.
  *
- * Two things are added at render time and never stored: a Content-Security-Policy `<meta>`, placed
- * before any of the page's own markup, that limits what the page can load or send, and the comment
- * bridge script (see `htmlBridge.ts`). The page keeps running its own inline scripts and loading fonts and pinned CDN libraries; it just
+ * Three things are added at render time and never stored: a Content-Security-Policy `<meta>`, placed
+ * before any of the page's own markup, that limits what the page can load or send, a base `<style>`
+ * right after it, and the comment bridge script (see `htmlBridge.ts`). The page keeps running its own
+ * inline scripts and loading fonts and pinned CDN libraries; it just
  * cannot make network requests (`connect-src 'none'`), submit forms, or rebase its URLs.
  */
 
@@ -56,8 +57,14 @@ function leadingDoctypeEnd(html: string): number {
  */
 function insertCsp(html: string): string {
   const at = leadingDoctypeEnd(html)
-  return html.slice(0, at) + CSP_META + html.slice(at)
+  return html.slice(0, at) + CSP_META + HTML_BASE_STYLE + html.slice(at)
 }
+
+/**
+ * Zero-specificity defaults, ahead of the page's own CSS so any author rule wins: a long unbroken word
+ * (a file path in inline code) wraps instead of widening the document, and media never overflows it.
+ */
+export const HTML_BASE_STYLE = '<style>:where(body){overflow-wrap:break-word}:where(img,video){max-width:100%;height:auto}</style>'
 
 function insertBridge(html: string, bridge: string): string {
   // "</script" inside the bridge would end the element early; the escaped form is equivalent in JS.
