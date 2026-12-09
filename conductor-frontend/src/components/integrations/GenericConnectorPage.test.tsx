@@ -6,7 +6,8 @@ vi.mock('@/contexts/AuthContext', () => ({
 }))
 
 vi.mock('@/contexts/PermissionsContext', () => ({
-  useCan: () => mockCanMutate,
+  useCan: (capability: string) =>
+    capability === 'integration.appCredential.manage' ? mockIsAdmin : mockCanMutate,
 }))
 
 vi.mock('@/components/ui/toast', () => ({
@@ -42,6 +43,7 @@ function renderPage(connectorId: string) {
 }
 
 let mockCanMutate = true
+let mockIsAdmin = true
 
 const discordConnector = {
   connectorId: 'discord',
@@ -63,6 +65,7 @@ describe('GenericConnectorPage', () => {
   beforeEach(() => {
     vi.clearAllMocks()
     mockCanMutate = true
+    mockIsAdmin = true
   })
 
   it('renders a connected, already-configured connector without falling back to "Unknown connector"', async () => {
@@ -261,5 +264,63 @@ describe('GenericConnectorPage', () => {
 
     await waitFor(() => expect(toastError).toHaveBeenCalledWith('Authorization failed (server_error). Please try again.'))
     window.history.replaceState(null, '', '/')
+  })
+
+  describe('TikTok authorize', () => {
+    const tiktok = (sandboxAvailable: boolean) => ({
+      ...discordConnector,
+      connectorId: 'tiktok',
+      name: 'TikTok',
+      authType: 'OAUTH2' as const,
+      singleInstance: true,
+      configFields: [],
+      connections: [],
+      appCredential: {
+        connectorId: 'tiktok',
+        credentialSource: 'DEPLOYMENT' as const,
+        configured: true,
+        missingProperties: [],
+        appOwnership: 'DEPLOYMENT_ONLY' as const,
+        sandboxAvailable,
+      },
+    })
+    const URL = '/api/v1/projects/proj-1/integrations/tiktok/oauth/authorize'
+
+    beforeEach(() => {
+      vi.mocked(api.apiPost).mockResolvedValue({ authorizationUrl: '#' })
+    })
+
+    it('shows admins the choice when sandbox is available, and Sandbox posts environment=sandbox', async () => {
+      vi.mocked(api.listIntegrations).mockResolvedValue([tiktok(true)])
+      renderPage('tiktok')
+
+      fireEvent.click(await screen.findByLabelText('Sandbox'))
+      fireEvent.click(screen.getByRole('button', { name: 'Authorize' }))
+
+      await waitFor(() =>
+        expect(api.apiPost).toHaveBeenCalledWith(URL, { environment: 'sandbox' }, 'test-token'),
+      )
+    })
+
+    it('shows a non-admin no choice and posts {}', async () => {
+      mockIsAdmin = false
+      vi.mocked(api.listIntegrations).mockResolvedValue([tiktok(true)])
+      renderPage('tiktok')
+
+      fireEvent.click(await screen.findByRole('button', { name: 'Authorize' }))
+
+      expect(screen.queryByLabelText('Sandbox')).not.toBeInTheDocument()
+      await waitFor(() => expect(api.apiPost).toHaveBeenCalledWith(URL, {}, 'test-token'))
+    })
+
+    it('shows an admin no choice when sandbox is unavailable and posts {}', async () => {
+      vi.mocked(api.listIntegrations).mockResolvedValue([tiktok(false)])
+      renderPage('tiktok')
+
+      fireEvent.click(await screen.findByRole('button', { name: 'Authorize' }))
+
+      expect(screen.queryByLabelText('Sandbox')).not.toBeInTheDocument()
+      await waitFor(() => expect(api.apiPost).toHaveBeenCalledWith(URL, {}, 'test-token'))
+    })
   })
 })

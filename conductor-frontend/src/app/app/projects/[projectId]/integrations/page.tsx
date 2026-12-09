@@ -363,6 +363,11 @@ export default function IntegrationsPage() {
         onOpenChange={(o) => { if (!o) setTiktokChoice(null); }}
         title="Connect TikTok"
         description={tiktokChoice?.description}
+        footer={
+          <Button type="button" variant="outline" onClick={() => setTiktokChoice(null)}>
+            Cancel
+          </Button>
+        }
       >
         {tiktokChoice && (
           <TikTokConnectChoice

@@ -52,6 +52,7 @@ export function TikTokConnectChoice({
 
   return (
     <div className="space-y-3">
+      {/* shortcut: components/ui has no RadioGroup primitive, so native radios; swap in one when it lands. */}
       {showChoice && (
         <fieldset className="space-y-2">
           <legend className="text-sm font-medium text-foreground mb-1">Environment</legend>
