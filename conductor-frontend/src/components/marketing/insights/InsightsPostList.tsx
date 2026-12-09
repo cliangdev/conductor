@@ -1,6 +1,7 @@
 // "Top posts" / "Needs a rethink" — one row per destination, best or worst engagement rate first.
 
 import Link from 'next/link'
+import { ResponsiveTable } from '@/components/ui/responsive-table'
 import { ExternalLinkIcon } from 'lucide-react'
 import { PlatformIcon } from '@/components/marketing/destinations/PlatformIcon'
 import type { PublishPlatform } from '@/components/marketing/destinations/types'
@@ -38,6 +39,17 @@ export function InsightsPostList({
     <div>
       <h3 className="mb-2 text-sm font-semibold text-foreground">{title}</h3>
       <div className="overflow-x-auto">
+<ResponsiveTable
+  rows={posts}
+  rowKey={(post) => post.targetId}
+  columns={[
+    { key: 'post', role: 'primary', render: (post) => (<div className="flex items-center gap-2"><PlatformIcon platform={post.platform as PublishPlatform} /><div className="min-w-0"><PostTitle post={post} href={hrefFor(post)} />{post.captionExcerpt && (<p className="truncate text-xs text-muted-foreground" title={post.captionExcerpt}>{post.captionExcerpt}</p>)}</div></div>) },
+    { key: 'format', header: 'Format', render: (post) => (post.format ? humanizeId(post.format) : '—') },
+    { key: 'views', header: 'Views', render: (post) => compactCount(post.views) },
+    { key: 'eng', header: 'Engagement rate', render: (post) => engagementRateLabel(post.engagementRate) },
+    { key: 'open', role: 'actions', render: (post) => post.permalink ? (<a href={post.permalink} target="_blank" rel="noreferrer" aria-label="Open on the platform" className="text-muted-foreground hover:text-foreground"><ExternalLinkIcon className="h-3.5 w-3.5" /></a>) : null },
+  ]}
+>
         <table className="w-full text-sm">
           <thead>
             <tr className="text-left text-xs uppercase tracking-wide text-muted-foreground">
@@ -86,6 +98,7 @@ export function InsightsPostList({
             ))}
           </tbody>
         </table>
+</ResponsiveTable>
       </div>
     </div>
   )

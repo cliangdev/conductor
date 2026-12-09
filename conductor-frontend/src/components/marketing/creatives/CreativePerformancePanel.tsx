@@ -6,6 +6,7 @@
 // actions (decide, confirm-winner) a human can take. A small table beats a chart here (dataviz skill).
 
 import { useCallback, useEffect, useState } from 'react'
+import { ResponsiveTable } from '@/components/ui/responsive-table'
 import { ChevronDownIcon, ChevronRightIcon, FlaskConicalIcon } from 'lucide-react'
 import { Alert } from '@/components/ui/alert'
 import { Button } from '@/components/ui/button'
@@ -181,6 +182,15 @@ function ExperimentCard({
       <CardContent className="space-y-3 p-4">
         {experiment.summary ? (
           <div className="overflow-x-auto">
+<ResponsiveTable
+  rows={experiment.summary.variants}
+  rowKey={(v) => v.creativeId}
+  columns={[
+    { key: 'variant', role: 'primary', render: (v) => (<span className={v.creativeId === experiment.winnerCreativeId ? 'font-semibold text-status-approved' : 'text-foreground'}>{v.label}{v.creativeId === experiment.winnerCreativeId && ' · Winner'}</span>) },
+    { key: 'headline', header: 'Headline', render: (v) => v.headline ?? '—' },
+    { key: 'metric', header: METRIC_LABEL[metric as CreativeExperimentMetric] ?? metric, render: (v) => v.hasData ? metricValueLabel(metric, metric === 'engagement_rate' ? v.engagementRate : metric === 'avg_view_pct' ? v.avgViewPct : v.views) : 'No data yet' },
+  ]}
+>
             <table className="w-full text-sm">
               <thead>
                 <tr className="text-left text-xs uppercase tracking-wide text-muted-foreground">
@@ -211,6 +221,7 @@ function ExperimentCard({
                 })}
               </tbody>
             </table>
+</ResponsiveTable>
             {experiment.summary.reason === 'tie' && (
               <p className="mt-2 text-xs text-muted-foreground">Settled inconclusive — the leaders tied.</p>
             )}
@@ -428,6 +439,7 @@ export function CreativePerformancePanel({ projectId, creativeId, token }: Creat
             />
           ) : (
             <div className="overflow-x-auto">
+<ResponsiveTable mobile="scroll">
               <table className="w-full text-sm">
                 <thead>
                   <tr className="text-left text-xs uppercase tracking-wide text-muted-foreground">
@@ -452,6 +464,7 @@ export function CreativePerformancePanel({ projectId, creativeId, token }: Creat
                   ))}
                 </tbody>
               </table>
+</ResponsiveTable>
             </div>
           )}
         </CardContent>

@@ -16,8 +16,9 @@ export interface ResponsiveColumn<Row> {
 }
 
 export interface ResponsiveTableProps<Row> {
-  rows: readonly Row[]
-  rowKey: (row: Row, index: number) => string
+  /** Needed for `mobile="cards"`; omit for `scroll`. */
+  rows?: readonly Row[]
+  rowKey?: (row: Row, index: number) => string
   /** The existing `<table>` markup. Rendered untouched at md+, so the desktop look never changes. */
   children: ReactNode
   /** Card layout (cards, default) or the table itself inside a contained horizontal scroller (scroll). */
@@ -116,8 +117,8 @@ function ResponsiveCard<Row>({
  * the same table inside a contained horizontal scroller.
  */
 export function ResponsiveTable<Row>({
-  rows,
-  rowKey,
+  rows = [],
+  rowKey = (_row, index) => String(index),
   children,
   mobile = 'cards',
   columns,
