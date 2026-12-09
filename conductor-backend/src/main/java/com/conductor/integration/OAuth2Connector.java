@@ -60,6 +60,21 @@ public interface OAuth2Connector extends Connector {
         return "GOOGLE_OAUTH_CLIENT_SECRET";
     }
 
+    /** Connection config key holding the app environment a connection was authorized under. */
+    String APP_ENVIRONMENT_KEY = "appEnvironment";
+    String ENVIRONMENT_PRODUCTION = "production";
+    String ENVIRONMENT_SANDBOX = "sandbox";
+
+    /** Sandbox-app counterpart of {@link #clientIdProperty()}; null when the connector has no sandbox app. */
+    default String sandboxClientIdProperty() {
+        return null;
+    }
+
+    /** Sandbox-app counterpart of {@link #clientSecretProperty()}; null when the connector has no sandbox app. */
+    default String sandboxClientSecretProperty() {
+        return null;
+    }
+
     /**
      * Who is allowed to own the OAuth <em>app</em> (as opposed to the per-connection grant a member
      * authorizes) this connector authenticates as. {@link com.conductor.service

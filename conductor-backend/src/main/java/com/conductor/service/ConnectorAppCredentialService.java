@@ -140,6 +140,24 @@ public class ConnectorAppCredentialService {
      * can never win a resolve.
      */
     public ResolvedAppCredentials resolve(String projectId, OAuth2Connector connector) {
+        return resolve(projectId, connector, OAuth2Connector.ENVIRONMENT_PRODUCTION);
+    }
+
+    /**
+     * {@link #resolve(String, OAuth2Connector)} for a named app environment ({@code production} or
+     * {@code sandbox}; null means production). Only a connector declaring sandbox property names has a
+     * sandbox pair, read from the deployment; asking for one that is unset reports it not configured,
+     * naming the missing env var. Production is never affected by the sandbox pair.
+     */
+    public ResolvedAppCredentials resolve(String projectId, OAuth2Connector connector, String appEnvironment) {
+        if (appEnvironment != null && !OAuth2Connector.ENVIRONMENT_PRODUCTION.equals(appEnvironment)
+                && !OAuth2Connector.ENVIRONMENT_SANDBOX.equals(appEnvironment)) {
+            throw new IllegalArgumentException(
+                    "Unknown app environment '" + appEnvironment + "'; expected 'production' or 'sandbox'");
+        }
+        if (OAuth2Connector.ENVIRONMENT_SANDBOX.equals(appEnvironment)) {
+            return resolveSandboxFromDeployment(connector);
+        }
         if (connector.appOwnership() == AppOwnership.DEPLOYMENT_ONLY) {
             return resolveFromDeployment(connector);
         }
@@ -266,14 +284,27 @@ public class ConnectorAppCredentialService {
         if (connector.appOwnership() == AppOwnership.WORKSPACE_ONLY) {
             return new ResolvedAppCredentials(connector.getId(), CredentialSource.NONE, null, null, List.of());
         }
-        String clientId = property(connector.clientIdProperty());
-        String clientSecret = property(connector.clientSecretProperty());
+        return resolveProperties(connector, connector.clientIdProperty(), connector.clientSecretProperty());
+    }
+
+    private ResolvedAppCredentials resolveSandboxFromDeployment(OAuth2Connector connector) {
+        if (connector.sandboxClientIdProperty() == null || connector.sandboxClientSecretProperty() == null) {
+            return new ResolvedAppCredentials(connector.getId(), CredentialSource.NONE, null, null, List.of());
+        }
+        return resolveProperties(connector, connector.sandboxClientIdProperty(),
+                connector.sandboxClientSecretProperty());
+    }
+
+    private ResolvedAppCredentials resolveProperties(OAuth2Connector connector, String idProperty,
+                                                     String secretProperty) {
+        String clientId = property(idProperty);
+        String clientSecret = property(secretProperty);
         List<String> missing = new ArrayList<>();
         if (isBlank(clientId)) {
-            missing.add(connector.clientIdProperty());
+            missing.add(idProperty);
         }
         if (isBlank(clientSecret)) {
-            missing.add(connector.clientSecretProperty());
+            missing.add(secretProperty);
         }
         if (!missing.isEmpty()) {
             return new ResolvedAppCredentials(connector.getId(), CredentialSource.NONE, null, null,

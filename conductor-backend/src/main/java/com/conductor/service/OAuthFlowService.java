@@ -135,7 +135,16 @@ public class OAuthFlowService {
      * Integrations.
      */
     private OAuthCredentials requireOAuthConfig(String projectId, OAuth2Connector connector) {
-        var resolved = appCredentialService.resolve(projectId, connector);
+        return toCredentials(appCredentialService.resolve(projectId, connector), connector);
+    }
+
+    private OAuthCredentials requireOAuthConfig(String projectId, OAuth2Connector connector,
+                                                String appEnvironment) {
+        return toCredentials(appCredentialService.resolve(projectId, connector, appEnvironment), connector);
+    }
+
+    private OAuthCredentials toCredentials(ConnectorAppCredentialService.ResolvedAppCredentials resolved,
+                                           OAuth2Connector connector) {
         if (!resolved.configured()) {
             if (resolved.missingProperties().isEmpty()) {
                 throw new IllegalStateException("No app credentials are configured for connector '"
@@ -539,7 +548,8 @@ public class OAuthFlowService {
                 .orElseThrow(() -> new IllegalStateException(
                         "Connector does not support OAuth2 refresh: " + conn.getConnectorId()));
         // The connection's own project, so a refresh uses the same app the authorization ran as.
-        OAuthCredentials creds = requireOAuthConfig(conn.getProjectId(), connector);
+        // And that app's own environment: a Sandbox token is never refreshed with the production pair.
+        OAuthCredentials creds = requireOAuthConfig(conn.getProjectId(), connector, appEnvironmentOf(conn));
 
         HttpHeaders headers = new HttpHeaders();
         headers.setContentType(MediaType.APPLICATION_FORM_URLENCODED);
@@ -587,6 +597,34 @@ public class OAuthFlowService {
         connectionHealthService.markHealthy(conn.getId());
         log.info("Access token refreshed for connection={}", conn.getId());
         return newAccessToken;
+    }
+
+    /**
+     * The connection's {@code appEnvironment}: a missing, null or blank key is production. Anything else
+     * must be exactly {@code production} or {@code sandbox}; an unreadable config or any other value
+     * fails rather than guessing, because refreshing with the other app's credentials would send one
+     * app's secret with the other app's token.
+     */
+    private String appEnvironmentOf(Connection conn) {
+        String json = conn.getConfigJson();
+        if (json == null || json.isBlank()) {
+            return OAuth2Connector.ENVIRONMENT_PRODUCTION;
+        }
+        Object value;
+        try {
+            value = objectMapper.readValue(json, Map.class).get(OAuth2Connector.APP_ENVIRONMENT_KEY);
+        } catch (Exception e) {
+            throw new IllegalStateException("Connection " + conn.getId()
+                    + " has an unreadable config, so its app environment cannot be determined");
+        }
+        if (value == null || (value instanceof String str && str.isBlank())) {
+            return OAuth2Connector.ENVIRONMENT_PRODUCTION;
+        }
+        if (OAuth2Connector.ENVIRONMENT_PRODUCTION.equals(value) || OAuth2Connector.ENVIRONMENT_SANDBOX.equals(value)) {
+            return (String) value;
+        }
+        throw new IllegalStateException("Connection " + conn.getId()
+                + " has an unrecognised appEnvironment; expected 'production' or 'sandbox'");
     }
 
     /** Google (and most providers) return 400 {@code invalid_grant} both for a genuinely
