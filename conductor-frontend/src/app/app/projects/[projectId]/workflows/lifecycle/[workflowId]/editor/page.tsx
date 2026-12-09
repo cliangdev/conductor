@@ -15,6 +15,7 @@ import type { WorkflowDefinitionDto, WorkflowValidationWarning } from '@/types/w
 import { Button } from '@/components/ui/button'
 import { Alert } from '@/components/ui/alert'
 import { useToast } from '@/components/ui/toast'
+import { useIsDesktop } from '@/lib/useBreakpoint'
 import { useWorkflow } from '@/contexts/WorkflowContext'
 import { StatechartEditor } from '@/components/workflow/lifecycle/StatechartEditor'
 import { StatechartDiagram } from '@/components/workflow/lifecycle/StatechartDiagram'
@@ -32,6 +33,7 @@ export default function LifecycleEditorPage() {
   const { showToast } = useToast()
   const { workflow, setWorkflow, loading } = useWorkflow()
   const canManage = can('workflow.manage')
+  const isDesktop = useIsDesktop()
 
   const [def, setDef] = useState<StatechartDefinition | null>(null)
   const [saving, setSaving] = useState(false)
@@ -101,14 +103,16 @@ export default function LifecycleEditorPage() {
 
   return (
     <div className="space-y-4">
-      <div className="flex items-center justify-end gap-2">
-        <Button variant="outline" onClick={handleSave} disabled={saving || publishing}>
-          {saving ? 'Saving…' : 'Save draft'}
-        </Button>
-        <Button onClick={handlePublish} disabled={publishing || saving}>
-          {publishing ? 'Publishing…' : 'Publish'}
-        </Button>
-      </div>
+      {isDesktop && (
+        <div className="flex items-center justify-end gap-2">
+          <Button variant="outline" onClick={handleSave} disabled={saving || publishing}>
+            {saving ? 'Saving…' : 'Save draft'}
+          </Button>
+          <Button onClick={handlePublish} disabled={publishing || saving}>
+            {publishing ? 'Publishing…' : 'Publish'}
+          </Button>
+        </div>
+      )}
 
       {saveError && (
         <Alert variant="destructive">
@@ -130,7 +134,7 @@ export default function LifecycleEditorPage() {
       <div className="grid grid-cols-1 lg:grid-cols-[1fr_360px] gap-4">
         <StatechartEditor value={def} onChange={setDef} />
 
-        <div className="lg:sticky lg:top-4 self-start border border-border rounded-lg overflow-hidden h-[360px]">
+        <div className="hidden md:block lg:sticky lg:top-4 self-start border border-border rounded-lg overflow-hidden h-[360px]">
           <div className="px-4 py-2 border-b border-border bg-muted/30">
             <p className="text-xs font-semibold uppercase tracking-wide text-muted-foreground">Diagram</p>
           </div>
