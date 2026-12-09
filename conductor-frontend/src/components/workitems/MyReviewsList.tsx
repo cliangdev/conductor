@@ -1,12 +1,19 @@
 'use client'
 
-import { useEffect, useState, useSyncExternalStore } from 'react'
+import { useEffect, useMemo, useState, useSyncExternalStore } from 'react'
 import Link from 'next/link'
 import { useRouter } from 'next/navigation'
 import { useAuth } from '@/contexts/AuthContext'
 import { apiGet } from '@/lib/api'
 import { useBreakpoint } from '@/lib/useBreakpoint'
-import { useSidebarWorkNav, workItemDetailPath, type WorkNavEntry } from '@/lib/workflows'
+import {
+  DEFAULT_WORKFLOW_SLUG,
+  useSidebarWorkNav,
+  useWorkflowViewsSettled,
+  workItemDetailPath,
+  type WorkNavEntry,
+} from '@/lib/workflows'
+import type { WorkflowView } from '@/types/workItem'
 import { timeAgo } from '@/lib/format'
 import type { IssueWithReviewers } from '@/components/workitems/listTypes'
 
@@ -22,9 +29,23 @@ interface MineRow {
   reason: Reason
 }
 
+const isMine = (i: IssueWithReviewers, userId: string) =>
+  !!i.reviewers?.some((r) => r.userId === userId && !r.reviewVerdict) || i.assignee?.userId === userId
+
+/** True when the item's status is terminal in its Workflow; the fixed name list only covers a missing definition. */
+export function isClosed(item: IssueWithReviewers, views: Record<string, WorkflowView>): boolean {
+  const status = views[item.workflow ?? DEFAULT_WORKFLOW_SLUG]?.statuses.find((s) => s.id === item.status)
+  if (status) return status.category === 'terminal' || !!status.terminal
+  return CLOSED_STATUSES.has(item.status.toUpperCase())
+}
+
 /** The user's pending reviews first, then items assigned to them, skipping closed work. */
-export function pickMine(items: IssueWithReviewers[], userId: string): MineRow[] {
-  const open = items.filter((i) => !CLOSED_STATUSES.has(i.status.toUpperCase()))
+export function pickMine(
+  items: IssueWithReviewers[],
+  userId: string,
+  views: Record<string, WorkflowView> = {},
+): MineRow[] {
+  const open = items.filter((i) => !isClosed(i, views))
   const reviews = open
     .filter((i) => i.reviewers?.some((r) => r.userId === userId && !r.reviewVerdict))
     .map((item): MineRow => ({ item, reason: 'review' }))
@@ -51,7 +72,7 @@ export function MyReviewsList({ projectId, fallbackHref }: { projectId: string; 
   const { isMobile } = useBreakpoint()
   const { entries: nav } = useSidebarWorkNav(projectId, accessToken)
   const mounted = useSyncExternalStore(noopSubscribe, () => true, () => false)
-  const [rows, setRows] = useState<MineRow[] | null>(null)
+  const [items, setItems] = useState<IssueWithReviewers[] | null>(null)
   const [failed, setFailed] = useState(false)
 
   const active = mounted && isMobile
@@ -64,8 +85,8 @@ export function MyReviewsList({ projectId, fallbackHref }: { projectId: string; 
     if (!active || !accessToken || !user) return
     let cancelled = false
     apiGet<IssueWithReviewers[]>(`/api/v2/projects/${projectId}/work-items`, accessToken)
-      .then((items) => {
-        if (!cancelled) setRows(pickMine(items, user.id))
+      .then((all) => {
+        if (!cancelled) setItems(all)
       })
       .catch(() => {
         if (!cancelled) setFailed(true)
@@ -75,6 +96,15 @@ export function MyReviewsList({ projectId, fallbackHref }: { projectId: string; 
     }
   }, [active, accessToken, user, projectId])
 
+  const slugs = useMemo(
+    () => [...new Set((items ?? []).filter((i) => user && isMine(i, user.id)).map((i) => i.workflow ?? DEFAULT_WORKFLOW_SLUG))],
+    [items, user],
+  )
+  const { views, settled } = useWorkflowViewsSettled(projectId, slugs, accessToken)
+  const rows = useMemo(
+    () => (items && user && settled ? pickMine(items, user.id, views) : null),
+    [items, user, settled, views],
+  )
   const empty = rows !== null && rows.length === 0
   useEffect(() => {
     if (active && (empty || failed)) router.replace(fallbackHref)

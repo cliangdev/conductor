@@ -5,6 +5,7 @@ import { MyReviewsList } from './MyReviewsList'
 const replace = vi.fn()
 const bp = { isMobile: true, isDesktop: false }
 const apiGet = vi.fn()
+const views: Record<string, unknown> = {}
 
 vi.mock('next/navigation', () => ({ useRouter: () => ({ replace }) }))
 vi.mock('@/contexts/AuthContext', () => ({ useAuth: () => ({ user: { id: 'me' }, accessToken: 'tok' }) }))
@@ -12,6 +13,7 @@ vi.mock('@/lib/useBreakpoint', () => ({ useBreakpoint: () => bp }))
 vi.mock('@/lib/api', () => ({ apiGet: (...a: unknown[]) => apiGet(...a) }))
 vi.mock('@/lib/workflows', async (orig) => ({
   ...(await orig<typeof import('@/lib/workflows')>()),
+  useWorkflowViewsSettled: () => ({ views, settled: true }),
   useSidebarWorkNav: () => ({
     entries: [{ slug: 'ENGINEERING', label: 'Issues', noun: 'Issue', area: 'ENGINEERING', createdAt: '' }],
     loading: false,
@@ -24,6 +26,7 @@ const base = { type: 'TASK', createdAt: '2026-01-01', updatedAt: '2026-01-01', w
 beforeEach(() => {
   replace.mockReset()
   apiGet.mockReset()
+  for (const k of Object.keys(views)) delete views[k]
   bp.isMobile = true
   bp.isDesktop = false
 })
@@ -63,5 +66,22 @@ describe('MyReviewsList', () => {
     render(<MyReviewsList projectId="p1" fallbackHref={FALLBACK} />)
     await waitFor(() => expect(replace).toHaveBeenCalledWith(FALLBACK))
     expect(apiGet).not.toHaveBeenCalled()
+  })
+
+  it('reads terminal statuses from the Workflow definition, not a name list', async () => {
+    views.ENGINEERING = {
+      statuses: [
+        { id: 'SHELVED', label: 'Shelved', category: 'open', terminal: true },
+        { id: 'DONE', label: 'Done', category: 'open' },
+      ],
+    }
+    apiGet.mockResolvedValue([
+      { ...base, id: 'a', title: 'Shelved', status: 'SHELVED', displayId: 'ENG-1', assignee: { userId: 'me', name: 'Me' } },
+      { ...base, id: 'b', title: 'Done but open here', status: 'DONE', displayId: 'ENG-2', assignee: { userId: 'me', name: 'Me' } },
+    ])
+    render(<MyReviewsList projectId="p1" fallbackHref={FALLBACK} />)
+    const links = await screen.findAllByRole('link')
+    expect(links).toHaveLength(1)
+    expect(links[0].textContent).toContain('Done but open here')
   })
 })
