@@ -247,7 +247,7 @@ export function ChannelDetailPanel({
             aria-busy="true"
             aria-label="Loading channel"
           >
-            <Skeleton className="h-10 w-72" />
+            <Skeleton className="h-10 w-72 max-w-full" />
             <Skeleton className="h-72 w-full" />
             <Skeleton className="h-48 w-full" />
           </div>
@@ -329,15 +329,15 @@ export function ChannelDetailPanel({
               {changesFailed && (
                 <p className="text-xs text-muted-foreground">Change markers could not be loaded.</p>
               )}
-              <div className="grid gap-4 lg:grid-cols-2">
+              <div className="grid grid-cols-1 gap-4 lg:grid-cols-2">
                 {channel.metrics.map((m) => (
                   <section
                     key={m.metric}
                     aria-label={m.label}
-                    className="rounded-lg border border-border bg-card p-4"
+                    className="min-w-0 rounded-lg border border-border bg-card p-4"
                   >
                     <div className="mb-2 flex flex-wrap items-start justify-between gap-2">
-                      <div>
+                      <div className="min-w-0 max-w-full break-words">
                         <p className="text-xs font-medium text-muted-foreground">
                           {m.label}
                         </p>

@@ -44,12 +44,12 @@ function isOverviewWindow(value: string): value is OverviewPageWindow {
 function OverviewSkeleton() {
   return (
     <div className="space-y-6" aria-busy="true" aria-label="Loading overview">
-      <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-4">
+      <div className="grid grid-cols-1 gap-3 sm:grid-cols-2 lg:grid-cols-4">
         {[0, 1, 2, 3].map((i) => (
           <Skeleton key={i} className="h-28 w-full" />
         ))}
       </div>
-      <div className="grid gap-4 md:grid-cols-2 xl:grid-cols-3">
+      <div className="grid grid-cols-1 gap-4 md:grid-cols-2 xl:grid-cols-3">
         {CHANNEL_ORDER.map((c) => (
           <Skeleton key={c} className="h-64 w-full" />
         ))}
@@ -188,7 +188,7 @@ export function OverviewPanel({ projectId }: { projectId: string }) {
             />
           )}
 
-          <div className="grid gap-4 md:grid-cols-2 xl:grid-cols-3">
+          <div className="grid grid-cols-1 gap-4 md:grid-cols-2 xl:grid-cols-3">
             {channels.map((channel) => (
               <ChannelCard
                 key={channel.channel}

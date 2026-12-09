@@ -85,7 +85,7 @@ export function ChannelCard({
   return (
     <section
       aria-label={channel.label}
-      className={`relative flex flex-col rounded-lg border border-border bg-card p-4 transition-colors hover:bg-muted/40 focus-within:ring-2 focus-within:ring-ring${live ? '' : ' self-start'}`}
+      className={`relative flex min-w-0 flex-col rounded-lg border border-border bg-card p-4 transition-colors hover:bg-muted/40 focus-within:ring-2 focus-within:ring-ring${live ? '' : ' self-start'}`}
     >
       <header className="mb-3 flex flex-wrap items-center justify-between gap-2">
         <h2 className="text-sm font-semibold text-foreground">

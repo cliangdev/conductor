@@ -29,7 +29,7 @@ function toRows(groups: InsightsGroup[], labelFor: (key: string) => string): Cha
 
 function BestTimesChart({ title, rows, emptyMessage }: { title: string; rows: ChartRow[]; emptyMessage: string }) {
   return (
-    <div className="min-w-0 flex-1">
+    <div className="w-full min-w-0 flex-1 sm:w-auto">
       <h4 className="mb-2 text-xs font-medium text-muted-foreground">{title}</h4>
       {rows.length === 0 ? (
         <div className="flex h-40 items-center justify-center rounded-md border border-dashed border-border text-sm text-muted-foreground">
