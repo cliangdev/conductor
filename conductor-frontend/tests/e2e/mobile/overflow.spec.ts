@@ -31,7 +31,9 @@ for (const mode of ['light', 'dark'] as const) {
         test.skip(!!skip, skip)
         const pageErrors = trackPageErrors(page)
         await openRoute(page, resolveRoute(route), { dark: mode === 'dark' })
-        await assertNoCrash(page, pageErrors, route, knownPageError ? [knownPageError.pattern] : [])
+        await assertNoCrash(page, pageErrors, route, knownPageError ? [knownPageError.pattern] : [], (msgs) =>
+          testInfo.annotations.push({ type: 'hydration-mismatch', description: msgs.join(' | ') }),
+        )
         const m = await measureOverflow(page)
         if (!m.ok) {
           await testInfo.attach('overflow-screenshot', {
