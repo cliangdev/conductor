@@ -103,14 +103,14 @@ export function KnowledgeAttentionBanner({
 
   return (
     <Alert variant="destructive">
-      <div className="space-y-2">
+      <div className="min-w-0 space-y-2 break-words">
         <p className="font-medium">{title}</p>
         <p>
           {lastRunSucceeded
             ? 'Fix the Claude credential in Settings → AI Providers, then these sources can be retried.'
             : 'Recent librarian runs failed. Fix the Claude credential in Settings → AI Providers, then these sources can be retried.'}
         </p>
-        <div className="flex items-center gap-2">
+        <div className="flex flex-wrap items-center gap-2">
           <Link href={providersHref} className={cn(buttonVariants({ variant: 'outline', size: 'sm' }), 'bg-surface')}>
             Open AI Providers
           </Link>

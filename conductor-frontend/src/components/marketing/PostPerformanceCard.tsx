@@ -5,6 +5,7 @@
 // show or the Post has finished publishing; before that there is nothing a person could act on.
 
 import { useCallback, useEffect, useState } from 'react'
+import { ResponsiveTable } from '@/components/ui/responsive-table'
 import { Card, CardContent, CardHeader } from '@/components/ui/card'
 import { apiErrorMessage, apiGet } from '@/lib/api'
 import { humanizeId, statusMeta } from '@/lib/workflows'
@@ -84,6 +85,7 @@ export function PostPerformanceCard({
           </p>
         ) : (
           <div className="overflow-x-auto">
+<ResponsiveTable mobile="scroll">
             <table className="w-full text-sm">
               <thead>
                 <tr className="text-left text-xs uppercase tracking-wide text-muted-foreground">
@@ -124,6 +126,7 @@ export function PostPerformanceCard({
                 )}
               </tbody>
             </table>
+</ResponsiveTable>
             {note && <p className="mt-2 text-sm text-muted-foreground">{note} A dash means the platform doesn&rsquo;t report that number.</p>}
           </div>
         )}

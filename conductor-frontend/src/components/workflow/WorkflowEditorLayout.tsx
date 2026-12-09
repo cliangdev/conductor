@@ -6,6 +6,8 @@ import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
 import { Label } from '@/components/ui/label';
 import { ResizableSplit } from '@/components/ui/ResizableSplit';
+import { DesktopOnlyNotice } from '@/components/ui/desktop-only-notice';
+import { useIsDesktop } from '@/lib/useBreakpoint';
 
 const MonacoYamlEditor = dynamic(() => import('./MonacoYamlEditor'), { ssr: false });
 const WorkflowDiagram = dynamic(() => import('./WorkflowDiagram'), { ssr: false });
@@ -73,6 +75,26 @@ export default function WorkflowEditorLayout({
   const [tag, setTag] = useState(initialTag);
   const splitContainerRef = useRef<HTMLDivElement>(null);
   const canSplit = useCanSplit(splitContainerRef);
+  const isDesktop = useIsDesktop();
+
+  if (!isDesktop) {
+    return (
+      <div className={embedded ? 'flex flex-col border rounded-lg overflow-hidden' : 'flex flex-col'}>
+        <div className="p-3">
+          <DesktopOnlyNotice />
+        </div>
+        <pre
+          data-testid="workflow-yaml-readonly"
+          className="overflow-x-auto border-y bg-muted/30 p-3 font-mono text-xs leading-relaxed text-foreground"
+        >
+          {yaml}
+        </pre>
+        <div className="h-[60vh] min-h-[320px] bg-muted/20">
+          <WorkflowDiagram yaml={yaml} />
+        </div>
+      </div>
+    );
+  }
 
   const handleSave = () => {
     const workflowName = name || extractNameFromYaml(yaml);

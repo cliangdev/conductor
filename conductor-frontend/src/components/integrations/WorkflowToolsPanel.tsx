@@ -1,6 +1,7 @@
 'use client';
 
 import { useEffect, useState } from 'react';
+import { ResponsiveTable } from '@/components/ui/responsive-table';
 import { useAuth } from '@/contexts/AuthContext';
 import { listIntegrationTools, type IntegrationToolItem, type IntegrationToolOperation } from '@/lib/api';
 import { Bot, Copy, Check } from 'lucide-react';
@@ -41,6 +42,14 @@ function OperationCard({ op, connectorId }: { op: IntegrationToolOperation; conn
       <div>
         <p className="text-xs font-medium text-muted-foreground uppercase tracking-wide mb-1">Parameters</p>
         {hasParams ? (
+<ResponsiveTable
+  rows={Object.entries(op.params)}
+  rowKey={([key]) => key}
+  columns={[
+    { key: 'key', role: 'primary', render: ([key]) => <span className="font-mono text-xs">{key}</span> },
+    { key: 'desc', render: ([, desc]) => <span className="text-xs text-muted-foreground">{desc}</span> },
+  ]}
+>
           <table className="w-full text-xs">
             <tbody>
               {Object.entries(op.params).map(([key, desc]) => (
@@ -51,6 +60,7 @@ function OperationCard({ op, connectorId }: { op: IntegrationToolOperation; conn
               ))}
             </tbody>
           </table>
+</ResponsiveTable>
         ) : (
           <p className="text-xs text-muted-foreground">none</p>
         )}

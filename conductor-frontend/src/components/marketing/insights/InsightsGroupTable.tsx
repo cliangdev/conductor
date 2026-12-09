@@ -1,6 +1,7 @@
 // The "By platform" / "By format" compact tables — one row per InsightsGroup.
 
 import { PlatformIcon } from '@/components/marketing/destinations/PlatformIcon'
+import { ResponsiveTable } from '@/components/ui/responsive-table'
 import type { PublishPlatform } from '@/components/marketing/destinations/types'
 import { compactCount, count } from '@/components/marketing/destinations/DestinationMetrics'
 import { humanizeId } from '@/lib/workflows'
@@ -53,6 +54,7 @@ export function InsightsGroupTable({
         <p className="text-sm text-muted-foreground">{emptyMessage}</p>
       ) : (
         <div className="overflow-x-auto">
+<ResponsiveTable mobile="scroll">
           <table className="w-full text-sm">
             <thead>
               <tr className="text-left text-xs uppercase tracking-wide text-muted-foreground">
@@ -106,6 +108,7 @@ export function InsightsGroupTable({
               })}
             </tbody>
           </table>
+</ResponsiveTable>
           {anyLowSample && (
             <p className="mt-2 text-xs text-muted-foreground">
               Greyed-out rates rest on fewer than {LOW_SAMPLE_ENGAGEMENTS} engagements, so a few likes either way

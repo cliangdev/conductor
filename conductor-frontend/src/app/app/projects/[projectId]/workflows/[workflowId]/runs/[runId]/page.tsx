@@ -131,12 +131,12 @@ export default function RunDetailPage() {
   });
 
   return (
-    <div className="space-y-6">
+    <div className="space-y-6 min-w-0">
       {/* Slim run-context bar — the layout's PageHeader above already carries the workflow name +
           breadcrumb (…/ Runs / Run Detail), so this isn't a second PageHeader (which would duplicate
           the breadcrumb-plus-H1 stack); it's just this run's identity + its one action. */}
       <div className="flex flex-wrap items-center justify-between gap-3 pb-4 border-b">
-        <div className="flex items-center gap-1.5 flex-wrap text-sm text-muted-foreground">
+        <div className="flex items-center gap-1.5 flex-wrap min-w-0 text-sm text-muted-foreground">
           <StatusBadge status={run.status} />
           <span>Run <CopyableId id={run.id} /></span>
           <span>· Trigger: {run.triggerType}</span>
@@ -146,6 +146,7 @@ export default function RunDetailPage() {
           <Can do="workflow.run">
             <Button
               variant="outline"
+              className="max-md:w-full max-md:min-h-11"
               onClick={handleCancel}
               disabled={run.status === 'CANCELLING' || cancelling}
             >
@@ -155,7 +156,7 @@ export default function RunDetailPage() {
         )}
       </div>
 
-      <div className="border rounded-lg bg-muted/20 h-64">
+      <div className="border rounded-lg bg-muted/20 h-64 min-w-0 max-w-full overflow-hidden">
         <WorkflowDiagram
           yaml={run.workflowYaml}
           jobStatuses={jobStatuses}
@@ -197,8 +198,8 @@ function JobSummaryRow({
   const maxIterations = isLoop ? maxIterationsForJob(workflowYaml, jobId) : undefined;
 
   return (
-    <Card className="flex items-center gap-3 p-3">
-      <span className="font-medium flex-1">{jobId}</span>
+    <Card className="flex flex-wrap items-center gap-x-3 gap-y-1 p-3">
+      <span className="font-medium flex-1 min-w-0 break-words">{jobId}</span>
       {isLoop && (
         <Badge variant="status-progress">
           {(latest.iteration ?? 0) + 1}/{maxIterations ?? '?'}

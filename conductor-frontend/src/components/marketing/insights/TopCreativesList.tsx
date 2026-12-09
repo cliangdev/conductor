@@ -2,6 +2,7 @@
 // (COND-24 T5). Pattern: InsightsPostList.tsx.
 
 import Link from 'next/link'
+import { ResponsiveTable } from '@/components/ui/responsive-table'
 import { compactCount } from '@/components/marketing/destinations/DestinationMetrics'
 import type { CreativePerformanceEntry } from './types'
 import { avgViewPctLabel, engagementRateLabel } from './types'
@@ -21,6 +22,18 @@ export function TopCreativesList({
     <div>
       <h3 className="mb-2 text-sm font-semibold text-foreground">Top creatives</h3>
       <div className="overflow-x-auto">
+<ResponsiveTable
+  rows={creatives}
+  rowKey={(c) => c.creativeId}
+  columns={[
+    { key: 'creative', role: 'primary', render: (c) => (<Link prefetch={false} href={hrefFor(c)} className="font-mono text-foreground hover:underline">{c.label}</Link>) },
+    { key: 'headline', header: 'Headline', render: (c) => c.headline ?? '—' },
+    { key: 'posts', header: 'Posts', render: (c) => c.posts },
+    { key: 'views', header: 'Views', render: (c) => compactCount(c.views) },
+    { key: 'eng', header: 'Engagement rate', render: (c) => engagementRateLabel(c.engagementRate) },
+    ...(showAvgViewPct ? [{ key: 'avg', header: 'Avg view %', render: (c: (typeof creatives)[number]) => avgViewPctLabel(c.avgViewPct) }] : []),
+  ]}
+>
         <table className="w-full text-sm">
           <thead>
             <tr className="text-left text-xs uppercase tracking-wide text-muted-foreground">
@@ -55,6 +68,7 @@ export function TopCreativesList({
             ))}
           </tbody>
         </table>
+</ResponsiveTable>
       </div>
     </div>
   )

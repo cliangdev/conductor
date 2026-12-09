@@ -15,13 +15,14 @@
  */
 
 import { buildQuote, findQuote, flattenText, rangeFor } from '@/lib/textQuote'
+import { buildSelectionPayload } from '@/components/comments/selectionBridge'
 
 // Other modules import these from here.
 export { buildQuote, findQuote }
 export type { QuoteParts } from '@/lib/textQuote'
 
 /** Runs inside the frame. Receives the two quote helpers as arguments so it closes over nothing. */
-function bridgeMain(buildQuote: any, findQuote: any, flattenText: any, rangeFor: any): void {
+function bridgeMain(buildQuote: any, findQuote: any, flattenText: any, rangeFor: any, buildSelectionPayload: any): void {
   const w: any = window
   let anchors: any[] = []
   let ranges: Record<string, Range> = {}
@@ -154,73 +155,19 @@ function bridgeMain(buildQuote: any, findQuote: any, flattenText: any, rangeFor:
     post({ type: 'selection-cleared' })
   }
 
-  function collapse(t: string): string {
-    return t.replace(/\s+/g, ' ').trim()
-  }
-
   function reportSelection(): void {
     const sel = w.getSelection()
     if (!sel || sel.rangeCount === 0 || sel.isCollapsed) {
       clearSelection()
       return
     }
-    const r: Range = sel.getRangeAt(0)
-    const flat = flatten()
-    let s = -1
-    let e = -1
-    for (let i = 0; i < flat.nodes.length; i++) {
-      const info = flat.nodes[i]
-      if (!r.intersectsNode(info.node)) continue
-      const so = r.startContainer === info.node ? r.startOffset : 0
-      const eo = r.endContainer === info.node ? r.endOffset : info.chars.length
-      if (s < 0) {
-        let v = -1
-        for (let j = so; j < info.chars.length; j++) {
-          if (info.chars[j] >= 0) {
-            v = info.chars[j]
-            break
-          }
-        }
-        s = v >= 0 ? v : info.end
-      }
-      for (let j = eo - 1; j >= 0; j--) {
-        if (info.chars[j] >= 0) {
-          e = info.chars[j] + 1
-          break
-        }
-      }
-    }
-    if (s < 0 || e <= s) {
+    const payload = buildSelectionPayload(sel.getRangeAt(0), flatten(), buildQuote)
+    if (!payload) {
       clearSelection()
       return
     }
-    const q = buildQuote(flat.text, s, e)
-    if (!q.exact) {
-      clearSelection()
-      return
-    }
-    const c: Node = r.commonAncestorContainer
-    const el: Element | null = c.nodeType === 1 ? (c as Element) : c.parentElement
-    const sec = el ? el.closest('[id]') : null
-    let sectionId: string | undefined
-    let sectionTitle: string | undefined
-    if (sec && sec.id) {
-      sectionId = sec.id.slice(0, 255)
-      const heading = /^H[1-6]$/.test(sec.tagName) ? sec : sec.querySelector('h1,h2,h3,h4,h5,h6')
-      const title = heading ? collapse(heading.textContent || '') : ''
-      if (title) sectionTitle = title.slice(0, 500)
-    }
-    const b = r.getBoundingClientRect()
     hasSelection = true
-    post({
-      type: 'selection',
-      exact: q.exact,
-      prefix: q.prefix,
-      suffix: q.suffix,
-      sectionId: sectionId,
-      sectionTitle: sectionTitle,
-      rect: { top: b.top, left: b.left, right: b.right, bottom: b.bottom, width: b.width, height: b.height },
-    })
+    post(payload)
   }
 
   function hitTest(x: number, y: number): string | null {
@@ -404,5 +351,5 @@ export const bridgeSource: string =
   '(' +
   bridgeMain.toString() +
   ')(' +
-  [buildQuote, findQuote, flattenText, rangeFor].map((f) => f.toString()).join(',') +
+  [buildQuote, findQuote, flattenText, rangeFor, buildSelectionPayload].map((f) => f.toString()).join(',') +
   ');'

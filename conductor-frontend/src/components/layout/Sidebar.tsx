@@ -18,7 +18,7 @@ import {
   SettingsIcon,
 } from 'lucide-react'
 import { useTheme } from 'next-themes'
-import { useState } from 'react'
+import { useEffect, useRef, useState } from 'react'
 import { CreateWorkspaceDialog } from '@/components/layout/CreateWorkspaceDialog'
 import {
   DropdownMenu,
@@ -108,7 +108,7 @@ function NavItem({
       href={href}
       onClick={onNavigate}
       className={cn(
-        'flex items-center gap-3 px-3 py-2 rounded-md text-sm transition-colors',
+        'flex items-center gap-3 px-3 py-3 md:py-2 min-h-11 md:min-h-0 rounded-md text-sm transition-colors',
         isActive
           ? 'bg-sidebar-active text-sidebar-active-text font-medium'
           : 'text-foreground hover:bg-sidebar-hover'
@@ -528,14 +528,74 @@ export function Sidebar() {
       )}
 
       {/* Mobile overlay */}
-      {isOpen && (
-        <div className="fixed inset-0 z-40 md:hidden">
-          <div className="fixed inset-0 bg-black/50" onClick={closeSidebar} aria-hidden="true" />
-          <aside className="fixed left-0 top-0 bottom-0 w-72 z-40 bg-sidebar-bg border-r border-sidebar-border flex flex-col">
-            <SidebarContent onNavigate={closeSidebar} />
-          </aside>
-        </div>
-      )}
+      {isOpen && <MobileDrawer onClose={closeSidebar} />}
     </>
+  )
+}
+
+const FOCUSABLE =
+  'a[href], button:not([disabled]), input:not([disabled]), [tabindex]:not([tabindex="-1"])'
+
+function MobileDrawer({ onClose }: { onClose: () => void }) {
+  const pathname = usePathname()
+  const panelRef = useRef<HTMLElement>(null)
+  const openerRef = useRef<HTMLElement | null>(null)
+  const onCloseRef = useRef(onClose)
+  useEffect(() => {
+    onCloseRef.current = onClose
+  })
+  const firstPath = useRef(pathname)
+
+  useEffect(() => {
+    openerRef.current = document.activeElement as HTMLElement | null
+    panelRef.current?.querySelector<HTMLElement>(FOCUSABLE)?.focus()
+    return () => openerRef.current?.focus()
+  }, [])
+
+  useEffect(() => {
+    if (pathname !== firstPath.current) onCloseRef.current()
+  }, [pathname])
+
+  function onKeyDown(e: React.KeyboardEvent) {
+    // Events bubbling through React portals (dialogs, dropdown menus) are not the drawer's.
+    if (e.defaultPrevented || !panelRef.current?.contains(e.target as Node)) return
+    if (e.key === 'Escape') {
+      e.stopPropagation()
+      onClose()
+      return
+    }
+    if (e.key !== 'Tab') return
+    const items = Array.from(panelRef.current?.querySelectorAll<HTMLElement>(FOCUSABLE) ?? [])
+    if (items.length === 0) return
+    const first = items[0]
+    const last = items[items.length - 1]
+    const active = document.activeElement
+    if (e.shiftKey && (active === first || !panelRef.current?.contains(active))) {
+      e.preventDefault()
+      last.focus()
+    } else if (!e.shiftKey && (active === last || !panelRef.current?.contains(active))) {
+      e.preventDefault()
+      first.focus()
+    }
+  }
+
+  return (
+    <div className="fixed inset-0 z-40 md:hidden" onKeyDown={onKeyDown}>
+      <div
+        data-testid="drawer-backdrop"
+        className="fixed inset-0 bg-black/50"
+        onClick={onClose}
+        aria-hidden="true"
+      />
+      <aside
+        ref={panelRef}
+        role="dialog"
+        aria-modal="true"
+        aria-label="Navigation"
+        className="fixed left-0 top-0 bottom-0 w-72 max-w-[85vw] z-40 bg-sidebar-bg border-r border-sidebar-border flex flex-col pt-safe pb-safe pl-safe"
+      >
+        <SidebarContent onNavigate={onClose} />
+      </aside>
+    </div>
   )
 }

@@ -14,6 +14,11 @@ interface SidebarContextValue {
   setPaletteOpen: (v: boolean) => void
 }
 
+/** Tablet widths (768-1023px) start with the desktop sidebar collapsed; a persisted choice always wins. */
+function isTabletViewport(): boolean {
+  return typeof window.matchMedia === 'function' && window.matchMedia('(min-width: 768px) and (max-width: 1023px)').matches
+}
+
 const SidebarContext = createContext<SidebarContextValue | null>(null)
 
 export function SidebarProvider({ children }: { children: React.ReactNode }) {
@@ -28,7 +33,8 @@ export function SidebarProvider({ children }: { children: React.ReactNode }) {
       const parsed = parseInt(stored, 10)
       if (parsed >= 160 && parsed <= 400) setSidebarWidthState(parsed)
     }
-    setSidebarCollapsedState(localStorage.getItem('sidebar_nav_collapsed') === 'true')
+    const persisted = localStorage.getItem('sidebar_nav_collapsed')
+    setSidebarCollapsedState(persisted === null ? isTabletViewport() : persisted === 'true')
   }, [])
 
   function toggleSidebar() {

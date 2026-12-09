@@ -58,7 +58,7 @@ function StatTile({
 }) {
   const delta = moverDeltaLabel(mover?.deltaPct)
   return (
-    <div>
+    <div className="min-w-0">
       <p className="text-xs font-medium text-muted-foreground">{label}</p>
       <p className="mt-1 text-2xl font-semibold tabular-nums text-foreground">{value}</p>
       {mover &&
@@ -188,7 +188,7 @@ export function WhatsWorkingPanel({ projectId }: { projectId: string }) {
         </div>
         <Select
           aria-label="Platform"
-          className="w-auto"
+          className="w-auto max-w-full"
           value={activePlatform}
           onChange={(e) => updateQuery({ platform: e.target.value })}
         >

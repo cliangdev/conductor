@@ -13,6 +13,9 @@ import { Input } from '@/components/ui/input'
 import { Select } from '@/components/ui/select'
 import { Label } from '@/components/ui/label'
 import { cn } from '@/lib/utils'
+import { DesktopOnlyNotice } from '@/components/ui/desktop-only-notice'
+import { useIsDesktop } from '@/lib/useBreakpoint'
+import { StatechartDiagram } from './StatechartDiagram'
 import { WORK_ITEM_PROPERTIES, inferredProperties } from '@/lib/workflowProperties'
 import { workflowDeclaresPublishTargets } from '@/components/marketing/destinations/publishState'
 import {
@@ -163,6 +166,7 @@ export function StatechartEditor({
   /** When creating, the slug id is editable; once saved it is the stable reference and is locked. */
   creating?: boolean
 }) {
+  const isDesktop = useIsDesktop()
   const update = (patch: Partial<StatechartDefinition>) => onChange({ ...value, ...patch })
   const shownProperties: Set<WorkItemProperty> = value.properties
     ? new Set(value.properties)
@@ -209,6 +213,17 @@ export function StatechartEditor({
     updateTransition(ti, { steps: (value.transitions[ti].steps ?? []).filter((_, idx) => idx !== si) })
 
   const statusIds = value.statuses.map((s) => s.id).filter(Boolean)
+
+  if (!isDesktop) {
+    return (
+      <div className="space-y-3">
+        <DesktopOnlyNotice />
+        <div data-testid="statechart-readonly" className="h-[60vh] min-h-[320px] rounded-lg border border-border">
+          <StatechartDiagram statuses={value.statuses} transitions={value.transitions} />
+        </div>
+      </div>
+    )
+  }
 
   return (
     <div className="space-y-4">

@@ -1,6 +1,7 @@
 'use client';
 
 import { useEffect, useState, useCallback } from 'react';
+import { ResponsiveTable } from '@/components/ui/responsive-table';
 import { useAuth } from '@/contexts/AuthContext';
 import {
   apiGet,
@@ -434,6 +435,15 @@ export default function GcpBillingConnectorPage({ projectId }: { projectId: stri
         </div>
 
         {services.length > 0 ? (
+<ResponsiveTable
+  rows={services}
+  rowKey={(_, i) => String(i)}
+  columns={[
+    { key: 'service', role: 'primary', render: (svc) => svc.service },
+    { key: 'cost', header: 'Cost', render: (svc) => <span className="font-mono text-xs">{svc.currency === 'USD' ? '$' : ''}{svc.cost.toLocaleString(undefined, { minimumFractionDigits: 2, maximumFractionDigits: 2 })}</span> },
+    { key: 'share', header: 'Share', render: (svc) => `${totalCost > 0 ? ((svc.cost / totalCost) * 100).toFixed(1) : '0.0'}%` },
+  ]}
+>
           <table className="w-full text-sm">
             <thead>
               <tr className="border-b border-border">
@@ -456,6 +466,7 @@ export default function GcpBillingConnectorPage({ projectId }: { projectId: stri
               ))}
             </tbody>
           </table>
+</ResponsiveTable>
         ) : health === 'HEALTHY' && !errorBanner ? (
           /* Fetch succeeded but returned no rows — almost always the BigQuery export lag, not an error. */
           <div className="py-6 text-center text-sm text-muted-foreground space-y-2">

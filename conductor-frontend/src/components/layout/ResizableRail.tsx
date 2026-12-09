@@ -1,7 +1,10 @@
 'use client'
 
 import { useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react'
+import { ChevronDownIcon } from 'lucide-react'
 import { cn } from '@/lib/utils'
+import { useIsDesktop } from '@/lib/useBreakpoint'
+import { usePathname } from 'next/navigation'
 
 const KEY_STEP = 16
 const MAX_VIEWPORT_FRACTION = 0.35
@@ -42,6 +45,8 @@ interface ResizableRailProps {
   className?: string
   /** Classes for the inner content wrapper (scrolling, layout). */
   contentClassName?: string
+  /** Label of the toggle that opens the rail as a top panel below md (default "Browse"). */
+  mobileLabel?: string
   children: React.ReactNode
 }
 
@@ -56,8 +61,13 @@ export function ResizableRail({
   max = 480,
   className,
   contentClassName,
+  mobileLabel = 'Browse',
   children,
 }: ResizableRailProps) {
+  const isDesktop = useIsDesktop()
+  const pathname = usePathname()
+  const [mobileOpen, setMobileOpen] = useState(false)
+  useEffect(() => setMobileOpen(false), [pathname])
   const [width, setWidth] = useState(defaultWidth)
   const [viewportMax, setViewportMax] = useState(max)
   const drag = useRef<{ startX: number; startWidth: number; lastWidth: number } | null>(null)
@@ -135,6 +145,33 @@ export function ResizableRail({
   function reset() {
     setWidth(defaultWidth)
     removeStored(storageKey)
+  }
+
+  if (!isDesktop) {
+    return (
+      <div className={cn('w-full shrink-0', className)}>
+        <button
+          type="button"
+          aria-expanded={mobileOpen}
+          onClick={() => setMobileOpen((o) => !o)}
+          className="flex min-h-11 w-full items-center justify-between gap-2 px-3 text-sm font-medium text-foreground"
+        >
+          <span className="truncate">{mobileLabel}</span>
+          <ChevronDownIcon className={cn('h-4 w-4 shrink-0 transition-transform', mobileOpen && 'rotate-180')} />
+        </button>
+        {/* Kept mounted while closed so children keep their state and fetched data. */}
+        <div
+          data-testid="rail-mobile-panel"
+          hidden={!mobileOpen}
+          className={cn('max-h-[60dvh] min-w-0 overflow-y-auto border-t border-border', contentClassName, !mobileOpen && 'hidden')}
+          onClickCapture={(e) => {
+            if ((e.target as HTMLElement).closest('a[href], [data-rail-nav]')) setMobileOpen(false)
+          }}
+        >
+          {children}
+        </div>
+      </div>
+    )
   }
 
   return (

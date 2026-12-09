@@ -62,7 +62,10 @@ export function PostDetailBody({
   const pastTense = meta.category === 'terminal' || destinations.summary.published > 0
 
   return (
-    <>
+    <div
+      data-testid="post-detail-body"
+      className="min-w-0 max-w-full space-y-6"
+    >
       <DestinationsPanel
         state={destinations}
         assets={assets}
@@ -101,6 +104,6 @@ export function PostDetailBody({
         reviewerFix={reviewerFix}
         onTextChanged={onTextChanged}
       />
-    </>
+    </div>
   )
 }

@@ -8,7 +8,8 @@ export default defineConfig({
     environment: 'jsdom',
     globals: true,
     setupFiles: ['./src/test/setup.ts'],
-    exclude: ['tests/e2e/**', 'node_modules/**'],
+    // Playwright specs are *.spec.ts; the manifest completeness test (*.test.ts) is vitest's.
+    exclude: ['tests/e2e/**/*.spec.ts', 'tests/e2e/.auth/**', 'node_modules/**'],
   },
   resolve: {
     alias: {

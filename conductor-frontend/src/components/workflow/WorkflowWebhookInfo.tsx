@@ -34,7 +34,7 @@ export function WorkflowWebhookInfo({ workflow }: { workflow: WorkflowDefinition
   };
 
   return (
-    <Card className="p-4 space-y-2">
+    <Card className="p-4 space-y-2 min-w-0 max-w-full">
       <div>
         <h2 className="text-sm font-semibold text-foreground">Webhook URL</h2>
         <p className="text-xs text-muted-foreground">Send a POST request here to trigger this workflow.</p>

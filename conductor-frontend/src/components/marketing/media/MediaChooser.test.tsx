@@ -307,3 +307,22 @@ describe('MediaChooser', () => {
     expect(screen.getAllByRole('tab').map((t) => t.textContent)).toEqual(['Creatives', 'Library', 'Upload'])
   })
 })
+
+describe('MediaChooser on a phone (T3.4)', () => {
+  it('shows at most two columns below md and a tappable Expand button', async () => {
+    setup()
+    const tile = await screen.findByTestId('chooser-tile-a')
+    expect(tile.closest('ul')!.className).toContain('grid-cols-2')
+    expect(tile.closest('ul')!.className).not.toMatch(/(^|\s)sm:grid-cols/)
+    const expand = screen.getByRole('button', { name: 'Expand Sunset beach' })
+    expect(expand.className).toContain('md:opacity-0')
+    expect(expand.className).not.toMatch(/(^|\s)opacity-0/)
+    expect(expand.className).toContain('before:-inset-3')
+  })
+
+  it('tapping Expand opens the preview dialog', async () => {
+    setup()
+    await userEvent.click(await screen.findByRole('button', { name: 'Expand Sunset beach' }))
+    expect(await screen.findByRole('dialog', { name: 'Sunset beach' })).toBeInTheDocument()
+  })
+})

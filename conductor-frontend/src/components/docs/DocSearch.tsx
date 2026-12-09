@@ -87,6 +87,7 @@ export function DocSearch({ projectId, token, onResultSelect }: DocSearchProps) 
           {results.map((result) => (
             <li key={result.id}>
               <button
+                data-rail-nav
                 onClick={() => handleSelect(result.id)}
                 className="w-full text-left px-2 py-2 hover:bg-accent text-sm"
               >

@@ -126,15 +126,15 @@ export default function DocDetailPage() {
           </h1>
           <div className="flex items-center gap-2 shrink-0">
             <Button variant="outline" size="sm" onClick={() => setShowHistory(true)}>
-              <History className="h-3.5 w-3.5 mr-1.5" />
-              History
+              <History className="h-3.5 w-3.5 md:mr-1.5" />
+              <span className="max-md:sr-only">History</span>
             </Button>
             <Link
               href={`/app/projects/${projectId}/docs/${docId}/edit`}
               className={cn(buttonVariants({ variant: 'outline', size: 'sm' }))}
             >
-              <Pencil className="h-3.5 w-3.5 mr-1.5" />
-              Edit
+              <Pencil className="h-3.5 w-3.5 md:mr-1.5" />
+              <span className="max-md:sr-only">Edit</span>
             </Link>
           </div>
         </div>

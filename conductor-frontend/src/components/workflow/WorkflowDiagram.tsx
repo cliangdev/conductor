@@ -74,14 +74,19 @@ export default function WorkflowDiagram({
 
   return (
     <>
-      <FlowCanvas
-        nodes={nodes}
-        edges={edges}
-        nodeTypes={nodeTypes}
-        interactive
-        onNodeClick={handleNodeClick}
-        minimap
-      />
+      <div
+        data-testid="workflow-diagram-container"
+        className="relative h-full w-full min-w-0 max-w-full overflow-hidden md:contents"
+      >
+        <FlowCanvas
+          nodes={nodes}
+          edges={edges}
+          nodeTypes={nodeTypes}
+          interactive
+          onNodeClick={handleNodeClick}
+          minimap
+        />
+      </div>
       <StepDetailPanel
         open={selected !== null}
         onOpenChange={(open) => { if (!open) setSelected(null); }}

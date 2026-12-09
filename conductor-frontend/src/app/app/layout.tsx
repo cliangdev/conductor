@@ -2,6 +2,7 @@ export const dynamic = 'force-dynamic'
 
 import { ProjectProvider } from '@/contexts/ProjectContext'
 import { SidebarProvider } from '@/contexts/SidebarContext'
+import { PageTitleProvider } from '@/contexts/PageTitleContext'
 import { EditorChromeProvider } from '@/contexts/EditorChromeContext'
 import { Navbar } from '@/components/layout/Navbar'
 import { Sidebar } from '@/components/layout/Sidebar'
@@ -14,6 +15,7 @@ export default function AppLayout({ children }: { children: React.ReactNode }) {
     <ProjectProvider>
       <PerfReporter />
       <SidebarProvider>
+        <PageTitleProvider>
         <EditorChromeProvider>
           <AppPermissionsProvider>
             {/* Pinned to the viewport rather than sized to it: an in-flow 100vh shell can still be
@@ -21,7 +23,7 @@ export default function AppLayout({ children }: { children: React.ReactNode }) {
                 focus() into hidden overflow, a portal left in flow), and keeps its old height after
                 a video leaves fullscreen. The main pane owns scrolling and does not chain past its
                 own end. */}
-            <div className="fixed inset-0 flex overflow-hidden">
+            <div className="fixed inset-x-0 top-0 h-dvh flex overflow-hidden">
               <Sidebar />
               <div className="flex flex-col flex-1 min-w-0 overflow-hidden">
                 <Navbar />
@@ -31,6 +33,7 @@ export default function AppLayout({ children }: { children: React.ReactNode }) {
             <CommandPalette />
           </AppPermissionsProvider>
         </EditorChromeProvider>
+        </PageTitleProvider>
       </SidebarProvider>
     </ProjectProvider>
   )

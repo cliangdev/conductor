@@ -230,6 +230,7 @@ function DocLeaf({
       }
       onMouseEnter={() => setHovered(true)}
       onMouseLeave={() => setHovered(false)}
+      data-rail-nav
       onClick={() => onDocSelect(doc.id)}
     >
       <span className="w-3 shrink-0" />

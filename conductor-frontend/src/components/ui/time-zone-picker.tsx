@@ -115,7 +115,10 @@ export function TimeZonePicker({ id, value, onChange, disabled, className, label
     const trigger = rootRef.current
     if (!trigger || typeof window === 'undefined') return
     const rect = trigger.getBoundingClientRect()
-    setPosition({ top: rect.bottom + 4, left: rect.left, width: Math.max(rect.width, 280) })
+    const margin = 8
+    const width = Math.min(Math.max(rect.width, 280), window.innerWidth - margin * 2)
+    const left = Math.max(margin, Math.min(rect.left, window.innerWidth - width - margin))
+    setPosition({ top: rect.bottom + 4, left, width })
   }, [])
 
   useLayoutEffect(() => {

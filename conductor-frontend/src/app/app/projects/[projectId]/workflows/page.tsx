@@ -21,6 +21,7 @@ import { Tabs, type TabItem } from '@/components/ui/tabs';
 import { Skeleton } from '@/components/ui/skeleton';
 import { EmptyState } from '@/components/ui/empty-state';
 import { Card } from '@/components/ui/card';
+import { ResponsiveTable } from '@/components/ui/responsive-table';
 import { useToast } from '@/components/ui/toast';
 import { RowActionsMenu } from '@/components/ui/RowActionsMenu';
 import {
@@ -151,6 +152,23 @@ function WorkflowsPageContent() {
     }
   };
 
+  const lifecycleExtraItems = (wf: WorkflowDefinitionDto) => {
+    const hasWorkItems = (wf.workItemCount ?? 0) > 0;
+    return wf.state === 'PUBLISHED' && hasWorkItems
+      ? [{
+          label: 'Disable',
+          icon: <BanIcon className="h-4 w-4" />,
+          onSelect: () => setDisableTarget(wf),
+        }]
+      : wf.state === 'DISABLED'
+        ? [{
+            label: 'Enable',
+            icon: <CheckCircleIcon className="h-4 w-4" />,
+            onSelect: () => handleEnable(wf),
+          }]
+        : [];
+  };
+
   const handleEnable = async (workflow: WorkflowDefinitionDto) => {
     if (!accessToken) return;
     try {
@@ -251,6 +269,18 @@ function WorkflowsPageContent() {
           </Card>
         ) : (
           <Card className="overflow-x-auto">
+<ResponsiveTable
+  rows={automation}
+  rowKey={w => w.id}
+  onRowClick={w => router.push(`/app/projects/${projectId}/workflows/${w.id}/runs`)}
+  columns={[
+    { key: 'name', role: 'primary', render: w => (<div className="flex flex-wrap items-center gap-2"><span>{w.name}</span>{w.tag && <TagBadge tag={w.tag} />}</div>) },
+    { key: 'enabled', role: 'badge', render: w => <EnabledIndicator workflow={w} /> },
+    { key: 'lastRun', header: 'Last run', render: w => { const lr = lastRuns[w.id]; return lr ? (<span className="inline-flex items-center gap-1.5"><StatusBadge status={lr.status} /><span className="text-xs text-muted-foreground">{timeAgo(lr.startedAt)}</span></span>) : <span className="text-xs text-muted-foreground">—</span>; } },
+    { key: 'triggers', header: 'Triggers', render: w => <TriggerBadges yaml={w.yaml ?? ''} /> },
+    { key: 'actions', role: 'actions', render: w => (<div className="flex items-center gap-2"><Can do="workflow.manage"><Switch checked={w.enabled} onCheckedChange={() => handleToggleEnabled(w)} aria-label={w.enabled ? 'Disable workflow' : 'Enable workflow'} /></Can>{allowsManualDispatch(w.yaml) && (<Can do="workflow.run"><button onClick={() => handleRun(w)} disabled={!w.enabled || runningId === w.id} className="inline-flex items-center gap-1 text-sm font-medium text-primary hover:underline disabled:opacity-40 disabled:no-underline disabled:cursor-not-allowed">{runningId === w.id ? 'Starting…' : (<><PlayIcon className="h-3.5 w-3.5" /> Run</>)}</button></Can>)}<Can do="workflow.manage"><RowActionsMenu onEdit={() => router.push(`/app/projects/${projectId}/workflows/${w.id}/definition`)} onDelete={() => setDeleteTarget(w)} /></Can></div>) },
+  ]}
+>
             <table className="w-full min-w-[680px]">
               <thead className="bg-muted border-b border-border">
                 <tr>
@@ -327,6 +357,7 @@ function WorkflowsPageContent() {
                 })}
               </tbody>
             </table>
+</ResponsiveTable>
           </Card>
         )
       ) : (
@@ -347,6 +378,18 @@ function WorkflowsPageContent() {
           </Card>
         ) : (
           <Card className="overflow-x-auto">
+<ResponsiveTable
+  rows={lifecycle}
+  rowKey={wf => wf.id}
+  onRowClick={wf => router.push(`/app/projects/${projectId}/workflows/lifecycle/${wf.id}`)}
+  columns={[
+    { key: 'name', role: 'primary', render: wf => (<div className="flex flex-wrap items-center gap-2"><span>{wf.name}</span>{wf.tag && <TagBadge tag={wf.tag} />}</div>) },
+    { key: 'state', role: 'badge', render: wf => <WorkflowStatusBadge workflow={wf} /> },
+    { key: 'noun', header: 'Noun', render: wf => (wf.definition as { noun?: string } | null | undefined)?.noun ?? '—' },
+    { key: 'statuses', header: 'Statuses', render: wf => statusCount(wf) },
+    { key: 'actions', role: 'actions', render: wf => { const hasWorkItems = (wf.workItemCount ?? 0) > 0; return (<Can do="workflow.manage"><RowActionsMenu onEdit={() => router.push(`/app/projects/${projectId}/workflows/lifecycle/${wf.id}`)} onDelete={hasWorkItems ? undefined : () => setDeleteTarget(wf)} extraItems={lifecycleExtraItems(wf)} /></Can>); } },
+  ]}
+>
             <table className="w-full min-w-[560px]">
               <thead className="bg-muted border-b border-border">
                 <tr>
@@ -361,20 +404,7 @@ function WorkflowsPageContent() {
                 {lifecycle.map(wf => {
                   const noun = (wf.definition as { noun?: string } | null | undefined)?.noun;
                   const hasWorkItems = (wf.workItemCount ?? 0) > 0;
-                  const extraItems =
-                    wf.state === 'PUBLISHED' && hasWorkItems
-                      ? [{
-                          label: 'Disable',
-                          icon: <BanIcon className="h-4 w-4" />,
-                          onSelect: () => setDisableTarget(wf),
-                        }]
-                      : wf.state === 'DISABLED'
-                        ? [{
-                            label: 'Enable',
-                            icon: <CheckCircleIcon className="h-4 w-4" />,
-                            onSelect: () => handleEnable(wf),
-                          }]
-                        : [];
+                  const extraItems = lifecycleExtraItems(wf);
                   // Delete is hidden whenever Work Items are bound (Disable/Enable govern the lifecycle instead).
                   const canDelete = !hasWorkItems;
                   return (
@@ -408,6 +438,7 @@ function WorkflowsPageContent() {
                 })}
               </tbody>
             </table>
+</ResponsiveTable>
           </Card>
         )
       )}

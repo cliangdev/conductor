@@ -208,7 +208,7 @@ function LibraryTab({
       {loadError && <Alert variant="destructive">{loadError}</Alert>}
       <div className="-m-1 min-h-0 flex-1 overflow-y-auto p-1">
         {items == null ? (
-          <div data-testid="chooser-skeleton" className="grid grid-cols-2 gap-3 sm:grid-cols-3 md:grid-cols-4 lg:grid-cols-5" aria-hidden>
+          <div data-testid="chooser-skeleton" className="grid grid-cols-2 gap-3 md:grid-cols-4 lg:grid-cols-5" aria-hidden>
             {Array.from({ length: 12 }, (_, i) => (
               <Skeleton key={i} className="aspect-square" />
             ))}
@@ -228,7 +228,7 @@ function LibraryTab({
                 {section.heading && (
                   <h3 className="mb-2 text-xs font-semibold uppercase tracking-wide text-muted-foreground">{section.heading}</h3>
                 )}
-                <ul className="grid grid-cols-2 gap-3 sm:grid-cols-3 md:grid-cols-4 lg:grid-cols-5">
+                <ul className="grid grid-cols-2 gap-3 md:grid-cols-4 lg:grid-cols-5">
                   {section.items.map((item) => {
                     const order = selected.findIndex((s) => s.id === item.id)
                     const isSelected = order >= 0
@@ -276,7 +276,7 @@ function LibraryTab({
                           type="button"
                           aria-label={`Expand ${name}`}
                           onClick={() => setViewerIndex(visible.findIndex((v) => v.id === item.id))}
-                          className="absolute right-1.5 top-1.5 inline-flex h-6 w-6 items-center justify-center rounded-md bg-foreground/70 text-background opacity-0 transition-opacity focus-visible:opacity-100 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring group-hover:opacity-100"
+                          className="absolute right-1.5 top-1.5 inline-flex h-6 w-6 items-center justify-center rounded-md bg-foreground/70 text-background transition-opacity before:absolute before:-inset-3 before:content-[''] md:opacity-0 md:group-hover:opacity-100 focus-visible:opacity-100 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
                         >
                           <MaximizeIcon className="h-3.5 w-3.5" aria-hidden />
                         </button>

@@ -333,7 +333,7 @@ export function PostMediaSection({
     const platforms = [...new Set(uses.map((u) => u.row.option.platform))]
     const unused = rows.length > 0 && uses.length === 0
     return (
-      <div key={a.id} className={cn('w-fit max-w-[220px] space-y-1', unused && 'opacity-60')} data-testid="media-file-tile">
+      <div key={a.id} className={cn('w-fit max-w-full space-y-1 md:max-w-[220px]', unused && 'opacity-60')} data-testid="media-file-tile">
         <button
           type="button"
           aria-label={`Open ${a.label || a.type} full size`}

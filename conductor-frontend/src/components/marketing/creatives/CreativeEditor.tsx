@@ -22,6 +22,8 @@ import { attachFocalDrag, enabledPlacements, mountBoard } from '@cliangdev/creat
 import { checkCreativeCopy } from '@cliangdev/creative-render/copy-rules'
 import { placements as renderPlacements } from '@cliangdev/creative-render/placements'
 import { Alert } from '@/components/ui/alert'
+import { DesktopOnlyNotice } from '@/components/ui/desktop-only-notice'
+import { useIsDesktop } from '@/lib/useBreakpoint'
 import { Button } from '@/components/ui/button'
 import { Card } from '@/components/ui/card'
 import { Checkbox } from '@/components/ui/checkbox'
@@ -752,6 +754,7 @@ export function CreativeEditor({ projectId, creativeId, token }: CreativeEditorP
   const router = useRouter()
   const { showToast } = useToast()
   const canManage = useCan('creative.manage')
+  const isDesktop = useIsDesktop()
 
   const [creative, setCreative] = useState<Creative | null>(null)
   const [form, setForm] = useState<FormState | null>(null)
@@ -1294,6 +1297,60 @@ export function CreativeEditor({ projectId, creativeId, token }: CreativeEditorP
   const hasAudioPanel = form.kind === 'MOTION' || form.kind === 'CAROUSEL' || form.kind === 'CLIP'
   const audioTrack = hasAudioPanel && form.audio.trackId ? photoById.get(form.audio.trackId) : undefined
   const hasTrackSource = form.audio.source === 'track' || form.audio.source === 'mix'
+
+  const fullSizeViewer = viewerIndex !== null && renderCreative && enabledKeys[viewerIndex] && (() => {
+        const key = enabledKeys[viewerIndex]
+        const dims = placementDims(key)
+        return (
+          <FullSizeViewer
+            open
+            onOpenChange={(open) => {
+              if (!open) setViewerIndex(null)
+            }}
+            title={dims?.label ?? key}
+            subtitle={dims ? `${dims.w}×${dims.h}px` : undefined}
+            onPrev={viewerIndex > 0 ? () => setViewerIndex(viewerIndex - 1) : undefined}
+            onNext={viewerIndex < enabledKeys.length - 1 ? () => setViewerIndex(viewerIndex + 1) : undefined}
+          >
+            <PlacementViewerBoard
+              placementKey={key}
+              creative={renderCreative}
+              brand={brand}
+              sequenceIndex={sequenceIndex}
+            />
+          </FullSizeViewer>
+        )
+      })()
+
+  if (!isDesktop) {
+    return (
+      <div className="space-y-4">
+        <h1 className="text-lg font-semibold text-foreground">
+          {creative.displayId} {form.name && <span className="text-muted-foreground">· {form.name}</span>}
+        </h1>
+        <DesktopOnlyNotice />
+        <Card className="space-y-3 p-4" data-testid="creative-readonly-preview">
+          {renderCreative && (
+            <div className="flex flex-wrap gap-4">
+              {enabledKeys.map((key) => (
+                <PlacementBoard
+                  key={key}
+                  placementKey={key}
+                  creative={renderCreative}
+                  brand={brand}
+                  sequenceIndex={sequenceIndex}
+                  onFocalChange={handleFocalChange}
+                  draggable={false}
+                  onOpen={openPlacementViewer}
+                />
+              ))}
+            </div>
+          )}
+        </Card>
+        {fullSizeViewer}
+      </div>
+    )
+  }
 
   return (
     <div className="space-y-4">
@@ -2269,29 +2326,7 @@ export function CreativeEditor({ projectId, creativeId, token }: CreativeEditorP
         </p>
       </ConfirmModal>
 
-      {viewerIndex !== null && renderCreative && enabledKeys[viewerIndex] && (() => {
-        const key = enabledKeys[viewerIndex]
-        const dims = placementDims(key)
-        return (
-          <FullSizeViewer
-            open
-            onOpenChange={(open) => {
-              if (!open) setViewerIndex(null)
-            }}
-            title={dims?.label ?? key}
-            subtitle={dims ? `${dims.w}×${dims.h}px` : undefined}
-            onPrev={viewerIndex > 0 ? () => setViewerIndex(viewerIndex - 1) : undefined}
-            onNext={viewerIndex < enabledKeys.length - 1 ? () => setViewerIndex(viewerIndex + 1) : undefined}
-          >
-            <PlacementViewerBoard
-              placementKey={key}
-              creative={renderCreative}
-              brand={brand}
-              sequenceIndex={sequenceIndex}
-            />
-          </FullSizeViewer>
-        )
-      })()}
+      {fullSizeViewer}
 
       {latestSucceededRender && (
         <UseInPostDialog

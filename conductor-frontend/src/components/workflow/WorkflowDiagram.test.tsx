@@ -349,3 +349,10 @@ describe('WorkflowDiagram', () => {
     expect(screen.queryByRole('dialog')).not.toBeInTheDocument()
   })
 })
+
+describe('WorkflowDiagram containment', () => {
+  it('wraps the canvas in an overflow-hidden, width-bounded container', () => {
+    render(<WorkflowDiagram yaml={'name: x\non:\n  workflow_dispatch: {}\njobs:\n  a:\n    steps:\n      - name: s\n        type: http\n        method: GET\n        url: https://x.test\n'} />)
+    expect(screen.getByTestId('workflow-diagram-container')).toHaveClass('overflow-hidden', 'w-full', 'max-w-full', 'min-w-0', 'md:contents')
+  })
+})

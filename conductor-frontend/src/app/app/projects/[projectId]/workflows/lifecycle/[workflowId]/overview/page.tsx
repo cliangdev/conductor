@@ -34,7 +34,7 @@ export default function LifecycleOverviewPage() {
   if (!def) return null // layout renders the automation/missing notice
 
   return (
-    <div className="grid grid-cols-1 lg:grid-cols-[280px_1fr] gap-4">
+    <div className="grid grid-cols-1 lg:grid-cols-[280px_1fr] gap-4 min-w-0">
       <div className="border rounded-lg p-4 space-y-3">
         <p className="text-xs font-semibold uppercase tracking-wide text-muted-foreground">Details</p>
         <Field label="Slug" value={def.id || '—'} mono />
@@ -61,11 +61,11 @@ export default function LifecycleOverviewPage() {
         )}
       </div>
 
-      <div className="flex flex-col h-[360px] border border-border rounded-lg overflow-hidden">
+      <div className="flex flex-col h-[360px] min-w-0 max-w-full border border-border rounded-lg overflow-hidden">
         <div className="shrink-0 px-4 py-2.5 border-b border-border bg-muted">
           <p className="text-[11.5px] font-semibold uppercase tracking-wide text-muted-foreground">Diagram</p>
         </div>
-        <div className="flex-1 min-h-0">
+        <div className="flex-1 min-h-0 min-w-0">
           <StatechartDiagram statuses={def.statuses} transitions={def.transitions} />
         </div>
       </div>

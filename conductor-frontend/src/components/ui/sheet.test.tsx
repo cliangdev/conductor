@@ -1,4 +1,5 @@
 import { describe, it, expect, vi } from 'vitest'
+import { useState } from 'react'
 import { render, screen, fireEvent } from '@testing-library/react'
 import { Sheet } from './sheet'
 
@@ -92,5 +93,47 @@ describe('Sheet', () => {
     )
     fireEvent.keyDown(document, { key: 'Escape' })
     expect(onOpenChange.mock.calls[0][0]).toBe(false)
+  })
+
+  it('bottom variant has a drag handle, 85dvh cap, and closes on a swipe down', () => {
+    const onOpenChange = vi.fn()
+    render(
+      <Sheet open onOpenChange={onOpenChange} title="Comments" side="bottom">
+        <div>body</div>
+      </Sheet>
+    )
+    expect(screen.getByRole('dialog').className).toContain('max-h-[85dvh]')
+    const handle = document.querySelector('[data-sheet-handle]')!
+    expect(handle).not.toBeNull()
+    const header = handle.parentElement!
+    fireEvent.pointerDown(header, { clientY: 100 })
+    fireEvent.pointerUp(header, { clientY: 110 })
+    expect(onOpenChange).not.toHaveBeenCalled()
+    fireEvent.pointerDown(header, { clientY: 100 })
+    fireEvent.pointerUp(header, { clientY: 200 })
+    expect(onOpenChange.mock.calls[0][0]).toBe(false)
+  })
+
+  it('is labelled by its title and returns focus to the trigger on close', async () => {
+    function Harness() {
+      const [open, setOpen] = useState(false)
+      return (
+        <>
+          <button onClick={() => setOpen(true)}>trigger</button>
+          <Sheet open={open} onOpenChange={setOpen} title="Comments" side="bottom" showClose>
+            <button>inside</button>
+          </Sheet>
+        </>
+      )
+    }
+    render(<Harness />)
+    const trigger = screen.getByRole('button', { name: 'trigger' })
+    trigger.focus()
+    fireEvent.click(trigger)
+    const dialog = await screen.findByRole('dialog', { name: 'Comments' })
+    await vi.waitFor(() => expect(dialog.contains(document.activeElement)).toBe(true))
+    fireEvent.click(screen.getByRole('button', { name: 'Close' }))
+    await vi.waitFor(() => expect(screen.queryByRole('dialog')).not.toBeInTheDocument())
+    await vi.waitFor(() => expect(document.activeElement).toBe(trigger))
   })
 })

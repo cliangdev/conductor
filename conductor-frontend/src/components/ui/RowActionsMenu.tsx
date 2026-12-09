@@ -43,7 +43,7 @@ export function RowActionsMenu({
           type="button"
           aria-label="More actions"
           onClick={(e) => e.stopPropagation()}
-          className="rounded p-1.5 text-muted-foreground hover:bg-muted/50 hover:text-foreground focus:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+          className="inline-flex items-center justify-center max-md:min-h-11 max-md:min-w-11 rounded p-1.5 text-muted-foreground hover:bg-muted/50 hover:text-foreground focus:outline-none focus-visible:ring-2 focus-visible:ring-ring"
         >
           <MoreHorizontalIcon className="h-4 w-4" />
         </button>

@@ -4,6 +4,7 @@
 // column heading to sort; the table scrolls inside its own container on narrow screens.
 
 import { useMemo, useState } from 'react'
+import { ResponsiveTable } from '@/components/ui/responsive-table'
 import { ArrowDownIcon, ArrowUpIcon } from 'lucide-react'
 import { formatMetricValue } from './format'
 import type { OverviewDimension } from './types'
@@ -65,6 +66,7 @@ export function DimensionTable({ dimension }: { dimension: OverviewDimension }) 
         </p>
       ) : (
         <div className="overflow-x-auto rounded-lg border border-border bg-card">
+<ResponsiveTable mobile="scroll">
           <table className="w-full text-sm">
             <thead className="bg-muted/50 text-xs text-muted-foreground">
               <tr>
@@ -98,6 +100,7 @@ export function DimensionTable({ dimension }: { dimension: OverviewDimension }) 
               ))}
             </tbody>
           </table>
+</ResponsiveTable>
         </div>
       )}
     </section>

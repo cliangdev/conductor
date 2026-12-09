@@ -817,6 +817,25 @@ describe('WorkItemDetailView', () => {
       })
     })
 
+    it('shows why the review failed in the bar: the partial comment failure message', async () => {
+      await renderView()
+      await userEvent.click(screen.getByRole('button', { name: /start review/i }))
+      await draftOnText('line one', 'will not post')
+
+      const originalPost = apiPost.getMockImplementation()!
+      apiPost.mockImplementation(async (url: string, body: Record<string, unknown>, token?: string) => {
+        if (url.includes('/comments')) throw new Error('boom')
+        return originalPost(url, body, token)
+      })
+
+      await userEvent.click(within(screen.getByTestId('review-bar')).getByRole('button', { name: 'Approve' }))
+
+      const alert = await within(screen.getByTestId('review-bar')).findByRole('alert')
+      expect(alert).toHaveTextContent("1 of 1 comment failed to post — they're still pending")
+      expect(within(screen.getByTestId('review-bar')).getByRole('button', { name: 'Retry' })).toBeInTheDocument()
+      apiPost.mockImplementation(originalPost)
+    })
+
     it('clears succeeded comments from pending even when the verdict POST fails, so a retry cannot double-post', async () => {
       await renderView()
       await userEvent.click(screen.getByRole('button', { name: /start review/i }))
