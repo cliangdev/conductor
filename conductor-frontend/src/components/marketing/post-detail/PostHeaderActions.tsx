@@ -20,7 +20,7 @@ export interface PostHeaderActionsProps {
   onRequestChanges: () => void
   menu: React.ReactNode
   /** A selected destination is a Sandbox TikTok account. */
-  sandboxTikTok?: boolean
+  sandboxTikTok: boolean
 }
 
 export function PostHeaderActions({
@@ -31,7 +31,7 @@ export function PostHeaderActions({
   onApprove,
   onRequestChanges,
   menu,
-  sandboxTikTok = false,
+  sandboxTikTok,
 }: PostHeaderActionsProps) {
   const pinnedRef = useRef<HTMLDivElement>(null)
 
