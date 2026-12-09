@@ -18,6 +18,7 @@ import { apiErrorMessage } from '@/lib/api'
 import { compactCount, count } from '@/components/marketing/destinations/DestinationMetrics'
 import { humanizeId, findPostsNavEntry, useSidebarWorkNav, workItemDetailPath, workItemListPath } from '@/lib/workflows'
 import { InsightsGroupTable } from './InsightsGroupTable'
+import { InsightsAudienceSection } from './InsightsAudience'
 import { InsightsBestTimes } from './InsightsBestTimes'
 import { InsightsHelp, InsightsHelpToggle } from './InsightsHelp'
 import { InsightsPostList } from './InsightsPostList'
@@ -268,6 +269,12 @@ export function WhatsWorkingPanel({ projectId }: { projectId: string }) {
               emptyMessage="No format breakdown for this window."
             />
           </div>
+
+          {data.audience && (
+            <div className="rounded-lg border border-border bg-surface p-4">
+              <InsightsAudienceSection audience={data.audience} />
+            </div>
+          )}
 
           <div className="rounded-lg border border-border bg-surface p-4">
             <InsightsBestTimes byHour={data.byHour} byWeekday={data.byWeekday} />

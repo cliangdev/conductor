@@ -650,6 +650,12 @@ platform, format, hour and weekday, best and worst destinations, and movers agai
 "What's working" tab on the Posts list, `?view=insights`); over MCP, `get_post_analytics`, `list_top_posts` and
 `get_marketing_insights`.
 
+The insights response also carries an `audience` ("Who's watching" on the What's working tab): over the same
+destinations and window, top countries (lifetime views summed, 0-view rows dropped, top 10) and age/gender shares
+weighted by each video's views, each from the destination's latest snapshot that holds `extra.audience`. YouTube
+only today; `null` (and the section hidden) when no destination has audience data, and the age/gender lists are
+empty when YouTube withheld demographics for small audiences.
+
 A target may also carry `audience` (nullable; YouTube only today): `observedAt`, `ageGender[]` (`ageGroup` such as `age18-24`, `gender` `female`/`male`/`user_specified`, `pct` of viewers, rows summing to about 100) and `countries[]` (ISO-2 `country`, `views`). It is lifetime and aggregated, read from the YouTube Analytics API; it is null when YouTube withholds it for small audiences or the connection predates `yt-analytics.readonly`. The destination row shows it under a collapsed "Audience" disclosure; MCP `get_post_analytics` returns it.
 
 Three things to know: TikTok's read needs the `video.list` scope, so a TikTok account connected before this
