@@ -1,6 +1,7 @@
 'use client';
 
 import { useEffect, useState, useCallback } from 'react';
+import { ResponsiveTable } from '@/components/ui/responsive-table';
 import { useAuth } from '@/contexts/AuthContext';
 import {
   listConnections,
@@ -297,6 +298,15 @@ export default function PostHogConnectorPage({ projectId }: { projectId: string 
       {data?.topPages && data.topPages.length > 0 && (
         <div className="bg-card rounded-lg border border-border p-6 mb-6">
           <h2 className="text-sm font-semibold text-foreground mb-4">Top Pages</h2>
+<ResponsiveTable
+  rows={data.topPages}
+  rowKey={(p) => p.path}
+  columns={[
+    { key: 'path', role: 'primary', render: (p) => <span className="font-mono text-xs">{p.path}</span> },
+    { key: 'visitors', header: 'Visitors', render: (p) => p.visitors.toLocaleString() },
+    { key: 'pageviews', header: 'Pageviews', render: (p) => p.pageviews.toLocaleString() },
+  ]}
+>
           <table className="w-full text-sm">
             <thead>
               <tr className="text-xs text-muted-foreground">
@@ -315,12 +325,21 @@ export default function PostHogConnectorPage({ projectId }: { projectId: string 
               ))}
             </tbody>
           </table>
+</ResponsiveTable>
         </div>
       )}
 
       {data?.topSources && data.topSources.length > 0 && (
         <div className="bg-card rounded-lg border border-border p-6 mb-6">
           <h2 className="text-sm font-semibold text-foreground mb-4">Top Sources</h2>
+<ResponsiveTable
+  rows={data.topSources}
+  rowKey={(s) => s.source}
+  columns={[
+    { key: 'source', role: 'primary', render: (s) => s.source },
+    { key: 'visitors', header: 'Visitors', render: (s) => s.visitors.toLocaleString() },
+  ]}
+>
           <table className="w-full text-sm">
             <thead>
               <tr className="text-xs text-muted-foreground">
@@ -337,6 +356,7 @@ export default function PostHogConnectorPage({ projectId }: { projectId: string 
               ))}
             </tbody>
           </table>
+</ResponsiveTable>
         </div>
       )}
 

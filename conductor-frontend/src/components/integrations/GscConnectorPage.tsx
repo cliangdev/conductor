@@ -1,6 +1,7 @@
 'use client';
 
 import { useEffect, useState, useCallback } from 'react';
+import { ResponsiveTable } from '@/components/ui/responsive-table';
 import { useAuth } from '@/contexts/AuthContext';
 import {
   apiGet,
@@ -515,6 +516,17 @@ export default function GscConnectorPage({ projectId }: { projectId: string }) {
       <div className="bg-card rounded-lg border border-border p-6 mb-6">
         <h2 className="text-sm font-medium text-foreground mb-4">Top queries</h2>
         {topQueries.length > 0 ? (
+<ResponsiveTable
+  rows={topQueries.slice(0, 25)}
+  rowKey={(_, i) => String(i)}
+  columns={[
+    { key: 'query', role: 'primary', render: (q) => q.query },
+    { key: 'clicks', header: 'Clicks', render: (q) => q.clicks.toLocaleString() },
+    { key: 'impr', header: 'Impr.', render: (q) => q.impressions.toLocaleString() },
+    { key: 'ctr', header: 'CTR', render: (q) => `${(q.ctr * 100).toFixed(1)}%` },
+    { key: 'pos', header: 'Pos.', render: (q) => q.position.toFixed(1) },
+  ]}
+>
           <table className="w-full text-sm">
             <thead>
               <tr className="border-b border-border">
@@ -537,6 +549,7 @@ export default function GscConnectorPage({ projectId }: { projectId: string }) {
               ))}
             </tbody>
           </table>
+</ResponsiveTable>
         ) : (
           <div className="py-6 text-center text-sm text-muted-foreground">No query data available.</div>
         )}
@@ -546,6 +559,15 @@ export default function GscConnectorPage({ projectId }: { projectId: string }) {
       {topPages.length > 0 && (
         <div className="bg-card rounded-lg border border-border p-6 mb-6">
           <h2 className="text-sm font-medium text-foreground mb-4">Top pages</h2>
+<ResponsiveTable
+  rows={topPages}
+  rowKey={(_, i) => String(i)}
+  columns={[
+    { key: 'page', role: 'primary', render: (p) => p.page },
+    { key: 'clicks', header: 'Clicks', render: (p) => p.clicks.toLocaleString() },
+    { key: 'impr', header: 'Impr.', render: (p) => p.impressions.toLocaleString() },
+  ]}
+>
           <table className="w-full text-sm">
             <thead>
               <tr className="border-b border-border">
@@ -564,6 +586,7 @@ export default function GscConnectorPage({ projectId }: { projectId: string }) {
               ))}
             </tbody>
           </table>
+</ResponsiveTable>
         </div>
       )}
 

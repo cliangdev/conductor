@@ -1,6 +1,7 @@
 'use client';
 
 import { useCallback, useEffect, useState, type FormEvent } from 'react';
+import { ResponsiveTable } from '@/components/ui/responsive-table';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
 import { Label } from '@/components/ui/label';
@@ -471,6 +472,16 @@ export default function GitHubConnectorPage({ projectId }: { projectId: string }
           <p className="text-sm text-muted-foreground">No webhook events received yet.</p>
         ) : (
           <div className="overflow-x-auto">
+<ResponsiveTable
+  rows={events}
+  rowKey={(event) => event.id}
+  columns={[
+    { key: 'type', role: 'primary', render: (event) => <span className="font-mono">{event.eventType}</span> },
+    { key: 'status', role: 'badge', render: (event) => (<span className={event.status === 'PROCESSED' ? 'text-status-done' : event.status === 'PENDING' ? 'text-status-progress' : 'text-destructive'}>{event.status}</span>) },
+    { key: 'time', header: 'Time', render: (event) => new Date(event.receivedAt).toLocaleString() },
+    { key: 'details', header: 'Details', render: (event) => event.errorMessage ?? (event.status === 'PROCESSED' ? '—' : '') },
+  ]}
+>
             <table className="w-full text-sm">
               <thead>
                 <tr className="text-left text-xs text-muted-foreground border-b border-border">
@@ -503,6 +514,7 @@ export default function GitHubConnectorPage({ projectId }: { projectId: string }
                 ))}
               </tbody>
             </table>
+</ResponsiveTable>
           </div>
         )}
       </div>

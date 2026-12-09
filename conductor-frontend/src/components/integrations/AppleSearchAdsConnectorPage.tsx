@@ -1,6 +1,7 @@
 'use client';
 
 import { useEffect, useState, useCallback } from 'react';
+import { ResponsiveTable } from '@/components/ui/responsive-table';
 import { useAuth } from '@/contexts/AuthContext';
 import {
   listConnections,
@@ -280,6 +281,16 @@ export default function AppleSearchAdsConnectorPage({ projectId }: { projectId: 
       <div className="grid grid-cols-1 lg:grid-cols-2 gap-6 mb-6">
         <TableCard title="Top keywords" empty="No keyword data — set a Campaign ID to enable.">
           {topKeywords.length > 0 && (
+<ResponsiveTable
+  rows={topKeywords}
+  rowKey={(_, i) => String(i)}
+  columns={[
+    { key: 'keyword', role: 'primary', render: (k) => k.keyword || '—' },
+    { key: 'downloads', header: 'Downloads', render: (k) => (k.newDownloads ?? 0).toLocaleString() },
+    { key: 'spend', header: 'Spend', render: (k) => formatUsd(k.localSpend ?? 0) },
+    { key: 'cpa', header: 'CPA', render: (k) => (k.avgCPA ?? 0).toLocaleString(undefined, { style: 'currency', currency: 'USD' }) },
+  ]}
+>
             <table className="w-full text-sm">
               <thead>
                 <tr className="text-left text-xs text-muted-foreground border-b border-border">
@@ -302,11 +313,22 @@ export default function AppleSearchAdsConnectorPage({ projectId }: { projectId: 
                 ))}
               </tbody>
             </table>
+</ResponsiveTable>
           )}
         </TableCard>
 
         <TableCard title="Top search terms" empty="No search-term data — set a Campaign ID to enable.">
           {topSearchTerms.length > 0 && (
+<ResponsiveTable
+  rows={topSearchTerms}
+  rowKey={(_, i) => String(i)}
+  columns={[
+    { key: 'term', role: 'primary', render: (t) => t.searchTerm || '—' },
+    { key: 'downloads', header: 'Downloads', render: (t) => (t.newDownloads ?? 0).toLocaleString() },
+    { key: 'taps', header: 'Taps', render: (t) => (t.taps ?? 0).toLocaleString() },
+    { key: 'conv', header: 'Conv.', render: (t) => `${(t.conversionRate ?? 0).toFixed(1)}%` },
+  ]}
+>
             <table className="w-full text-sm">
               <thead>
                 <tr className="text-left text-xs text-muted-foreground border-b border-border">
@@ -327,6 +349,7 @@ export default function AppleSearchAdsConnectorPage({ projectId }: { projectId: 
                 ))}
               </tbody>
             </table>
+</ResponsiveTable>
           )}
         </TableCard>
       </div>
