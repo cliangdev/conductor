@@ -7,6 +7,7 @@
 
 import { useEffect, useRef, useState } from 'react'
 import { useIsDesktop } from '@/lib/useBreakpoint'
+import { registerPinnedBar } from '@/lib/pinnedBars'
 import { Button } from '@/components/ui/button'
 import { Textarea } from '@/components/ui/textarea'
 import type { ReviewOutcome } from '@/types/workItem'
@@ -17,6 +18,14 @@ const VERDICT_OPTIONS: { value: Verdict; label: string; outcome: ReviewOutcome }
   { value: 'CHANGES_REQUESTED', label: 'Request changes', outcome: 'request_changes' },
   { value: 'APPROVED', label: 'Approve', outcome: 'approve' },
 ]
+
+/** Thrown by an `onSubmit` to give the bar a specific, user-facing reason to show with its Retry. */
+export class ReviewSubmitError extends Error {
+  constructor(message: string) {
+    super(message)
+    this.name = 'ReviewSubmitError'
+  }
+}
 
 export function ReviewBar({
   pendingCount,
@@ -58,23 +67,24 @@ export function ReviewBar({
   // Phones only: a verdict waits for a second tap so a thumb brushing the pinned bar cannot send it.
   const [confirming, setConfirming] = useState<Verdict | null>(null)
   const [failedVerdict, setFailedVerdict] = useState<Verdict | null>(null)
+  const [failureReason, setFailureReason] = useState<string | null>(null)
   const [recorded, setRecorded] = useState<Verdict | null>(null)
 
   const barRef = useRef<HTMLDivElement>(null)
 
-  // Publishes the bar's height as --review-bar-h on <html> below md so the document container can
-  // pad its bottom by exactly that much (padding-bottom: var(--review-bar-h, 0px)).
+  // Publishes the bar's height (--review-bar-h) so overlays keep clear of it. It is sticky, in flow, so
+  // the page needs no padding for it.
   useEffect(() => {
     const el = barRef.current
     if (!el || isDesktop) return
-    const root = document.documentElement
-    const publish = () => root.style.setProperty('--review-bar-h', `${Math.ceil(el.getBoundingClientRect().height)}px`)
+    const bar = registerPinnedBar({ fixed: false })
+    const publish = () => bar.update(Math.ceil(el.getBoundingClientRect().height))
     publish()
     const ro = typeof ResizeObserver === 'undefined' ? null : new ResizeObserver(publish)
     ro?.observe(el)
     return () => {
       ro?.disconnect()
-      root.style.removeProperty('--review-bar-h')
+      bar.release()
     }
   }, [isDesktop])
 
@@ -88,10 +98,12 @@ export function ReviewBar({
     setClickedVerdict(verdict)
     setConfirming(null)
     setFailedVerdict(null)
+    setFailureReason(null)
     try {
       await onSubmit(verdict, summary)
       if (!isDesktop) setRecorded(verdict)
-    } catch {
+    } catch (err) {
+      setFailureReason(err instanceof ReviewSubmitError && err.message.trim() ? err.message : null)
       setFailedVerdict(verdict)
     }
   }
@@ -160,7 +172,9 @@ export function ReviewBar({
       )}
       {failedVerdict && (
         <div className="flex items-center gap-3 px-4 pt-3 text-sm text-destructive" role="alert">
-          <span className="flex-1">Couldn&apos;t send your review. Your note is kept.</span>
+          <span className="flex-1">
+            {failureReason ?? "Couldn't send your review."} Your note is kept.
+          </span>
           <Button size="sm" variant="outline" className="min-h-11 md:min-h-0" onClick={() => void send(failedVerdict)}>
             Retry
           </Button>

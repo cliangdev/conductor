@@ -51,7 +51,7 @@ import { toastError, toastSuccess } from '@/components/ui/toast'
 import { FileX2, Minimize2, MoreHorizontal } from 'lucide-react'
 import { CommentableDocument } from '@/components/comments/CommentableDocument'
 import { useCommentDeepLink } from '@/components/comments/useCommentDeepLink'
-import { ReviewBar } from '@/components/reviews/ReviewBar'
+import { ReviewBar, ReviewSubmitError } from '@/components/reviews/ReviewBar'
 import { StatusBadge } from '@/components/ui/status-badge'
 import { CommentableHtmlDocument } from '@/components/markdown/CommentableHtmlDocument'
 import { DocumentUploadButton } from '@/components/workitems/DocumentUploadButton'
@@ -1026,10 +1026,9 @@ export function WorkItemDetailView({
       }
 
       if (failed.length > 0) {
-        if (opts?.inline) throw new Error('Some comments failed to post')
-        toastError(
-          `${failed.length} of ${toSubmit.length} comment${toSubmit.length !== 1 ? 's' : ''} failed to post — they're still pending`
-        )
+        const partialMessage = `${failed.length} of ${toSubmit.length} comment${toSubmit.length !== 1 ? 's' : ''} failed to post — they're still pending`
+        if (opts?.inline) throw new ReviewSubmitError(partialMessage)
+        toastError(partialMessage)
         return
       }
 
@@ -1047,8 +1046,10 @@ export function WorkItemDetailView({
       // the old status until a reload. refreshIssueStatus re-reads the reviews too.
       await Promise.all([fetchReviewers(), refreshIssueStatus()])
     } catch (err) {
-      if (opts?.inline) throw err
-      toastError(apiErrorMessage(err, 'Failed to submit review'))
+      if (err instanceof ReviewSubmitError) throw err
+      const message = apiErrorMessage(err, 'Failed to submit review')
+      if (opts?.inline) throw new ReviewSubmitError(message)
+      toastError(message)
     } finally {
       setReviewSubmitting(false)
     }
@@ -1547,7 +1548,7 @@ export function WorkItemDetailView({
         )}
         </div>
 
-        <div className="flex gap-6 items-start max-md:pb-[var(--review-bar-h,0px)]">
+        <div className="flex gap-6 items-start max-md:pb-[var(--fixed-bar-h,0px)]">
           <div
             id="wi-tabpanel-main"
             role="tabpanel"

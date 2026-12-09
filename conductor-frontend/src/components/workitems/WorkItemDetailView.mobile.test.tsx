@@ -155,7 +155,7 @@ describe('Work Item detail below md', () => {
     const doc = await screen.findByTestId('html-doc')
     expect(doc.parentElement!.className).not.toContain('-mx-')
     expect(document.getElementById('wi-tabpanel-main')!.parentElement!.className).toContain(
-      'max-md:pb-[var(--review-bar-h,0px)]',
+      'max-md:pb-[var(--fixed-bar-h,0px)]',
     )
   })
 
@@ -190,7 +190,7 @@ describe('review bar handoffs', () => {
     await userEvent.click(await screen.findByRole('button', { name: /start review/i }))
     const bar = await screen.findByTestId('review-bar')
     await userEvent.click(within(bar).getByRole('button', { name: 'Approve' }))
-    expect(await within(screen.getByTestId('review-bar')).findByRole('alert')).toHaveTextContent(/couldn.t send your review/i)
+    expect(await within(screen.getByTestId('review-bar')).findByRole('alert')).toHaveTextContent(/failed to submit review/i)
     expect(toastErrorSpy).not.toHaveBeenCalled()
     failReview = false
     await userEvent.click(within(screen.getByTestId('review-bar')).getByRole('button', { name: 'Retry' }))

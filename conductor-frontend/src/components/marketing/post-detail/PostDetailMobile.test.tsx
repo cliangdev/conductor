@@ -31,6 +31,18 @@ afterEach(() => {
 })
 
 describe('Post detail on phones (AC-P0-4.2)', () => {
+  it('publishes the fixed bar height without clobbering another pinned bar when it unmounts', async () => {
+    const { registerPinnedBar } = await import('@/lib/pinnedBars')
+    const other = registerPinnedBar({ fixed: false })
+    other.update(90)
+    const { unmount } = render(<PostHeaderActions {...actions()} />)
+    expect(document.documentElement.style.getPropertyValue('--fixed-bar-h')).toBe('0px')
+    unmount()
+    expect(document.documentElement.style.getPropertyValue('--review-bar-h')).toBe('90px')
+    expect(document.documentElement.style.getPropertyValue('--fixed-bar-h')).toBe('')
+    other.release()
+  })
+
   it('pins Approve / Request changes to the bottom below md and both call the API handlers', async () => {
     const props = actions()
     render(<PostHeaderActions {...props} />)
@@ -49,7 +61,7 @@ describe('Post detail on phones (AC-P0-4.2)', () => {
     expect(screen.queryByTestId('post-review-actions')).toBeNull()
   })
 
-  it('pads the Post body for the pinned bar and keeps no fixed width wider than 375px', async () => {
+  it('leaves bottom padding to the page wrapper (one place) and keeps no fixed width wider than 375px', async () => {
     const { PostDetailBody } = await import('./PostDetailBody')
     render(
       <PostDetailBody
@@ -66,7 +78,8 @@ describe('Post detail on phones (AC-P0-4.2)', () => {
       />,
     )
     const body = screen.getByTestId('post-detail-body')
-    expect(body.className).toContain('max-md:pb-[var(--review-bar-h,0px)]')
+    expect(body.className).not.toContain('--review-bar-h')
+    expect(body.className).not.toContain('--fixed-bar-h')
     expect(body.className).toContain('min-w-0')
   })
 

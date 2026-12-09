@@ -1,7 +1,7 @@
 import { describe, it, expect, vi, beforeEach } from 'vitest'
 import { render, screen } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
-import { ReviewBar } from './ReviewBar'
+import { ReviewBar, ReviewSubmitError } from './ReviewBar'
 
 const bp = vi.hoisted(() => ({ desktop: true }))
 vi.mock('@/lib/useBreakpoint', () => ({ useIsDesktop: () => bp.desktop }))
@@ -32,6 +32,15 @@ describe('ReviewBar', () => {
     expect(screen.getByRole('button', { name: 'Approve' })).toBeInTheDocument()
     expect(screen.getByRole('button', { name: 'Request changes' })).toBeInTheDocument()
     expect(screen.queryByRole('button', { name: 'Comment' })).not.toBeInTheDocument()
+  })
+
+  it('shows the specific reason a submit failed, keeping the note and Retry', async () => {
+    renderBar({ onSubmit: vi.fn().mockRejectedValue(new ReviewSubmitError('2 of 3 comments failed to post')) })
+    await userEvent.click(screen.getByRole('button', { name: 'Approve' }))
+    const alert = await screen.findByRole('alert')
+    expect(alert).toHaveTextContent('2 of 3 comments failed to post')
+    expect(alert).toHaveTextContent('Your note is kept')
+    expect(screen.getByRole('button', { name: 'Retry' })).toBeInTheDocument()
   })
 
   it('approves straight away, summary or not', async () => {

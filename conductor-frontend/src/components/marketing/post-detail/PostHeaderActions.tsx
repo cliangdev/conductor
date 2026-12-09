@@ -5,6 +5,7 @@
 // primary action per screen; the rest one click away.
 
 import { useEffect, useRef } from 'react'
+import { registerPinnedBar } from '@/lib/pinnedBars'
 import { Button } from '@/components/ui/button'
 import { PublishReadinessAction, type PublishReadinessState } from '@/components/marketing/publishReadiness'
 
@@ -34,17 +35,14 @@ export function PostHeaderActions({
   // Below md the verdict pair is pinned to the bottom; publish its height so the Post body can pad for it.
   useEffect(() => {
     const el = pinnedRef.current
-    const root = document.documentElement
     if (!reviewerActs || !el) return
-    const publish = () => {
-      const pinned = getComputedStyle(el).position === 'fixed'
-      root.style.setProperty('--review-bar-h', pinned ? `${el.offsetHeight}px` : '0px')
-    }
+    const bar = registerPinnedBar({ fixed: true })
+    const publish = () => bar.update(getComputedStyle(el).position === 'fixed' ? el.offsetHeight : 0)
     publish()
     window.addEventListener('resize', publish)
     return () => {
       window.removeEventListener('resize', publish)
-      root.style.removeProperty('--review-bar-h')
+      bar.release()
     }
   }, [reviewerActs])
 

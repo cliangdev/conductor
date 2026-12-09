@@ -64,7 +64,7 @@ export function PostDetailBody({
   return (
     <div
       data-testid="post-detail-body"
-      className="min-w-0 max-w-full space-y-6 max-md:pb-[var(--review-bar-h,0px)]"
+      className="min-w-0 max-w-full space-y-6"
     >
       <DestinationsPanel
         state={destinations}
