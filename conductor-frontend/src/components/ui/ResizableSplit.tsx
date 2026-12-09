@@ -1,6 +1,8 @@
 'use client'
 
 import { useEffect, useRef, useState, ReactNode } from 'react'
+import { useIsDesktop } from '@/lib/useBreakpoint'
+import { cn } from '@/lib/utils'
 
 interface ResizableSplitProps {
   storageKey: string
@@ -9,6 +11,64 @@ interface ResizableSplitProps {
   left: ReactNode
   right: ReactNode
   rightCollapsed?: boolean
+  /** Below md there is no drag handle: `stack` (default) puts the panes one above the other,
+   *  `tabs` shows one pane at a time behind a tab bar. */
+  mobile?: 'stack' | 'tabs'
+  /** Tab labels for `mobile="tabs"`: [left, right]. */
+  tabLabels?: [string, string]
+}
+
+function MobileSplit({
+  left,
+  right,
+  rightCollapsed,
+  mobile,
+  tabLabels,
+}: Pick<ResizableSplitProps, 'left' | 'right' | 'rightCollapsed' | 'mobile' | 'tabLabels'>) {
+  const [active, setActive] = useState<0 | 1>(0)
+
+  if (rightCollapsed) {
+    return <div className="flex min-w-0 flex-1 flex-col overflow-hidden">{left}</div>
+  }
+
+  if (mobile === 'tabs') {
+    const labels = tabLabels ?? ['Left', 'Right']
+    return (
+      <div className="flex min-w-0 flex-1 flex-col overflow-hidden">
+        <div role="tablist" className="flex shrink-0 border-b border-border">
+          {labels.map((label, i) => (
+            <button
+              key={label}
+              type="button"
+              role="tab"
+              aria-selected={active === i}
+              onClick={() => setActive(i as 0 | 1)}
+              className={cn(
+                'min-h-11 flex-1 border-b-2 px-3 text-sm font-medium',
+                active === i
+                  ? 'border-primary text-foreground'
+                  : 'border-transparent text-muted-foreground'
+              )}
+            >
+              {label}
+            </button>
+          ))}
+        </div>
+        <div role="tabpanel" className="flex min-h-0 min-w-0 flex-1 flex-col overflow-hidden">
+          {active === 0 ? left : right}
+        </div>
+      </div>
+    )
+  }
+
+  return (
+    <div className="flex min-w-0 flex-1 flex-col overflow-hidden">
+      <div className="flex min-h-0 min-w-0 flex-1 flex-col overflow-hidden">{left}</div>
+      <div className="flex min-h-0 min-w-0 flex-1 flex-col overflow-hidden border-t border-border">
+        {right}
+      </div>
+    </div>
+  )
 }
 
 export function ResizableSplit({
@@ -18,7 +78,10 @@ export function ResizableSplit({
   left,
   right,
   rightCollapsed = false,
+  mobile = 'stack',
+  tabLabels,
 }: ResizableSplitProps) {
+  const isDesktop = useIsDesktop()
   const containerRef = useRef<HTMLDivElement>(null)
 
   const [leftPx, setLeftPx] = useState<number | null>(null)
@@ -74,6 +137,12 @@ export function ResizableSplit({
 
     window.addEventListener('mousemove', onMouseMove)
     window.addEventListener('mouseup', onMouseUp)
+  }
+
+  if (!isDesktop) {
+    return (
+      <MobileSplit left={left} right={right} rightCollapsed={rightCollapsed} mobile={mobile} tabLabels={tabLabels} />
+    )
   }
 
   if (rightCollapsed) {
