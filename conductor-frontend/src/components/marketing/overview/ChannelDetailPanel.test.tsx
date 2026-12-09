@@ -102,6 +102,38 @@ describe('ChannelDetailPanel', () => {
     expect(sources.getByText('25.0%')).toBeInTheDocument()
   })
 
+  it('labels a Sandbox TikTok By platform row with "Sandbox" and leaves other rows unlabelled', async () => {
+    ;(apiGet as Mock).mockImplementation((path: string) =>
+      path.includes('/marketing/channels/')
+        ? Promise.resolve(
+            detailResponse({
+              channel: channel({ channel: 'SOCIAL', label: 'Social', metrics: [metric({ metric: 'followers', label: 'Followers' })] }),
+              dimensions: [
+                {
+                  key: 'platforms',
+                  label: 'By platform',
+                  columns: [{ key: 'followers', label: 'Followers', unit: 'COUNT' }],
+                  rows: [
+                    { key: 'tiktok', label: 'TikTok', values: [1000] },
+                    { key: 'tiktok:sandbox', label: 'TikTok', values: [7], sandbox: true },
+                    { key: 'instagram', label: 'Instagram', values: [50] },
+                  ],
+                },
+              ],
+            }),
+          )
+        : Promise.resolve([]),
+    )
+    render(<ChannelDetailPanel projectId="proj-1" channel="social" />)
+    const table = within(await screen.findByRole('region', { name: 'By platform' }))
+    expect(table.getAllByText('Sandbox')).toHaveLength(1)
+    const sandboxRow = table.getByText('Sandbox').closest('tr') as HTMLElement
+    expect(within(sandboxRow).getByText('TikTok')).toBeInTheDocument()
+    expect(within(sandboxRow).getByText('7')).toBeInTheDocument()
+    const instagramRow = table.getByText('Instagram').closest('tr') as HTMLElement
+    expect(within(instagramRow).queryByText('Sandbox')).not.toBeInTheDocument()
+  })
+
   it('shows "No breakdown yet" for an empty dimension', async () => {
     render(<ChannelDetailPanel projectId="proj-1" channel="search" />)
     const region = await screen.findByRole('region', { name: 'Top referrers' })

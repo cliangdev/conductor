@@ -389,7 +389,7 @@ public class MarketingReportService {
         acquisition.addAll(emailAndSharesRows(channels, productReads));
         acquisition.addAll(linkFamilyRows(projectId, channels, from, to));
         List<ScorecardRow> scorecard = scorecard(channels);
-        List<Benchmark> benchmarks = benchmarks(projectId, channels, today, windowDays);
+        List<Benchmark> benchmarks = benchmarks(projectId, snap.benchmarkChannels(), today, windowDays);
         ChangeLog log = changeLog(projectId, from, end, today);
         Map<String, StageOverride> overrides = stageOverrides(channels, store);
         return new Report(new Window(from, to), now, sources(channels), headline, acquisition,

@@ -90,6 +90,11 @@ export function DimensionTable({ dimension }: { dimension: OverviewDimension }) 
                 <tr key={row.key}>
                   <td className="max-w-[16rem] truncate px-3 py-2 text-foreground" title={row.label}>
                     {row.label}
+                    {row.sandbox && (
+                      <span className="ml-2 rounded-full border border-border bg-muted px-1.5 py-0.5 text-xs font-medium text-muted-foreground">
+                        Sandbox
+                      </span>
+                    )}
                   </td>
                   {dimension.columns.map((c, i) => (
                     <td key={c.key} className="px-3 py-2 text-right tabular-nums text-foreground">
