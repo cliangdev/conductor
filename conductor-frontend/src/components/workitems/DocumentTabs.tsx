@@ -198,7 +198,18 @@ export function DocumentTabs({ documents, activeId, keepVisibleId = activeId, on
   }
 
   return (
-    <div ref={stripRef} className="flex flex-1 min-w-0 items-center gap-1 overflow-x-clip max-md:min-w-[calc(10ch+1.75rem)]">
+    <div
+      ref={stripRef}
+      // On a phone the strip never shrinks below one tab; with documents tucked away it also keeps
+      // room for "+N more", or overflow-x-clip would cut the menu trigger off.
+      className={cn(
+        'flex flex-1 min-w-0 items-center gap-1 overflow-x-clip',
+        hidden.length > 0 && !measuring
+          ? 'max-md:min-w-[calc(10ch+1.75rem+var(--doc-more-w,0px))]'
+          : 'max-md:min-w-[calc(10ch+1.75rem)]',
+      )}
+      style={hidden.length > 0 && !measuring ? ({ '--doc-more-w': `${measured.more}px` } as React.CSSProperties) : undefined}
+    >
       {shown.map((i) => {
         const doc = documents[i]
         const active = doc.id === activeId

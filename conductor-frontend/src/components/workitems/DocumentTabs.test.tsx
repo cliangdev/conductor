@@ -135,4 +135,19 @@ describe('DocumentTabs', () => {
     const tab = screen.getAllByRole('tab')[0]
     expect(tab.className).toContain('max-md:min-w-[calc(10ch+1.5rem)]')
   })
+
+  it('keeps room for "+N more" in the strip\'s phone minimum width when documents are hidden', () => {
+    render(<Harness />)
+    const strip = screen.getAllByRole('tab')[0].parentElement!
+    expect(strip.className).toContain('max-md:min-w-[calc(10ch+1.75rem+var(--doc-more-w,0px))]')
+    expect(strip.style.getPropertyValue('--doc-more-w')).toBe('104px')
+  })
+
+  it('adds no extra phone minimum width when every tab fits', () => {
+    vi.spyOn(HTMLElement.prototype, 'offsetWidth', 'get').mockReturnValue(40)
+    render(<Harness />)
+    const strip = screen.getAllByRole('tab')[0].parentElement!
+    expect(strip.className).not.toContain('--doc-more-w')
+    expect(strip.style.getPropertyValue('--doc-more-w')).toBe('')
+  })
 })
