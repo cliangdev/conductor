@@ -1,5 +1,6 @@
 'use client'
 
+import { docPaneClasses } from '@/components/comments/docPane'
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { MessageSquare } from 'lucide-react'
 import { cn } from '@/lib/utils'
@@ -689,10 +690,7 @@ function HtmlDocumentFrame({
       </div>
 
       <div
-        className={cn(
-          'relative flex min-h-[28rem] gap-4 max-md:gap-1',
-          fullView ? 'h-[calc(100vh-9rem)]' : 'h-[70vh] lg:h-[calc(100vh-17rem)]'
-        )}
+        className={cn('relative flex gap-4 max-md:gap-1', docPaneClasses(fullView))}
       >
         {composing && docked && (
           <div className="fixed inset-0 z-40" onClick={() => setComposing(null)} aria-hidden="true" />
@@ -746,7 +744,7 @@ function HtmlDocumentFrame({
           </aside>
         )}
 
-        {mode === 'phone' && (
+        {mode === 'phone' && bubbleItems.length > 0 && (
           <aside id="html-comment-markers" aria-label="Comments" className="flex w-11 shrink-0 flex-col">
             <div className="relative min-h-0 flex-1">
               <ThreadMarkers
@@ -762,7 +760,7 @@ function HtmlDocumentFrame({
           </aside>
         )}
 
-        {mode === 'tablet' && (
+        {mode === 'tablet' && bubbleItems.length > 0 && (
           <aside id="html-comment-bubbles" aria-label="Comments" className="flex w-8 shrink-0 flex-col">
             <div className="relative min-h-0 flex-1">
               <CountBubbles

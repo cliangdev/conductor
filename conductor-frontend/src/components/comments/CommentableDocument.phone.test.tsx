@@ -29,6 +29,7 @@ vi.mock('@/components/markdown/MarkdownRenderer', () => ({
 }))
 
 import { CommentableDocument } from './CommentableDocument'
+import { docPaneClasses } from './docPane'
 import type { Comment } from './types'
 
 const w = window as unknown as { matchMedia?: unknown }
@@ -65,9 +66,9 @@ const baseProps = {
   contentHash: 'h1',
 }
 
-async function renderDoc(comments: Comment[] = []) {
+async function renderDoc(comments: Comment[] = [], extra: Partial<React.ComponentProps<typeof CommentableDocument>> = {}) {
   apiGet.mockImplementation(async (url: string) => (url.includes('/comments?') ? comments : []))
-  render(<CommentableDocument {...baseProps} />)
+  render(<CommentableDocument {...baseProps} {...extra} />)
   await waitFor(() => expect(apiGet).toHaveBeenCalled())
   await act(async () => {})
 }
@@ -170,5 +171,49 @@ describe('CommentableDocument on a phone (markdown)', () => {
       .flatMap((r) => Array.from(r.querySelectorAll<HTMLElement>('*')))
       .filter((el) => /(^|\s)(opacity-0|group-hover:opacity-100)(\s|$)/.test(el.className?.toString() ?? ''))
     expect(hidden).toEqual([])
+  })
+
+  it('renders toolbarAction at the end of the toolbar row', async () => {
+    media()
+    await renderDoc([], { toolbarAction: <button>Full view</button> })
+    const hint = screen.getByText('Select text in the document to comment on it.')
+    expect(hint.parentElement).toContainElement(screen.getByRole('button', { name: 'Full view' }))
+  })
+
+  it('scrolls the text inside a bordered pane that has the shared height', async () => {
+    media()
+    await renderDoc()
+    const pane = screen.getByTestId('document-pane')
+    expect(pane.className).toContain('overflow-y-auto')
+    expect(pane.className).toContain('overscroll-contain')
+    expect(pane.className).toContain('border-border')
+    expect(pane.parentElement!.className).toContain(docPaneClasses(false))
+    expect(pane.contains(screen.getByTestId('markdown'))).toBe(true)
+  })
+
+  it('uses the full-view height in full view', async () => {
+    media()
+    await renderDoc([], { fullView: true })
+    expect(screen.getByTestId('document-pane').parentElement!.className).toContain('h-[calc(100dvh-9rem)]')
+  })
+
+  it('reserves no markers column on a phone and no bubbles column on a tablet when there are no threads', async () => {
+    media(PHONE)
+    await renderDoc()
+    expect(document.getElementById('document-comment-markers')).toBeNull()
+    cleanup()
+    media('max-width: 1023px')
+    await renderDoc()
+    expect(document.getElementById('document-comment-rail')).toBeNull()
+  })
+
+  it('shows the markers column on a phone and the bubbles column on a tablet once there is a thread', async () => {
+    media(PHONE)
+    await renderDoc([comment({ id: 'c1', anchor: { exact: 'Ship the thing' } })])
+    expect(document.getElementById('document-comment-markers')).not.toBeNull()
+    cleanup()
+    media('max-width: 1023px')
+    await renderDoc([comment({ id: 'c1', anchor: { exact: 'Ship the thing' } })])
+    expect(document.getElementById('document-comment-rail')).not.toBeNull()
   })
 })

@@ -1216,9 +1216,9 @@ export function WorkItemDetailView({
   } else if (selectedDoc && isMarkdown(selectedDoc) && selectedDoc.content) {
     documentShown = true
     mainContent = (
-      <div className="flex gap-2">
-      <div className="min-w-0 flex-1">
       <CommentableDocument
+        fullView={fullViewOpen}
+        toolbarAction={fullViewToggle}
         content={selectedDoc.content}
         target={{ projectId, workItemId: issueId, documentId: selectedDoc.id }}
         onCommentsChanged={fetchComments}
@@ -1242,12 +1242,6 @@ export function WorkItemDetailView({
         onEditPendingComment={editPendingComment}
         onRemovePendingComment={removePendingComment}
       />
-      </div>
-      {/* Its own column, so it sticks to the top while the document scrolls and never covers text. */}
-      <div className={cn('shrink-0', !fullViewOpen && 'hidden sm:block')}>
-        <div className="sticky top-2">{fullViewToggle}</div>
-      </div>
-      </div>
     )
   } else if (selectedDoc && (isMarkdown(selectedDoc) || isHtml(selectedDoc))
     && selectedDoc.content == null) {

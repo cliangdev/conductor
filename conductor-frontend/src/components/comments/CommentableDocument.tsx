@@ -12,6 +12,7 @@ import { involvesUser } from './commentBody'
 import { CommentSheet, type CommentSheetView } from './CommentSheet'
 import { CountBubbles, type CountBubbleItem } from './CountBubbles'
 import { SelectionCommentButton } from './SelectionCommentButton'
+import { docPaneClasses } from './docPane'
 import { ThreadMarkers } from './ThreadMarkers'
 import { MarginRail, type MarginRailItem } from './MarginRail'
 import { RailHeader, type RailFilter } from './RailHeader'
@@ -59,6 +60,10 @@ interface Props {
    */
   onToggleTask?: (lineNumber: number, checked: boolean) => void
   tasksReadOnly?: boolean
+  /** Rendered at the right end of the toolbar row, e.g. the Full view button. */
+  toolbarAction?: React.ReactNode
+  /** The document is in full view: the pane takes the full-view height. */
+  fullView?: boolean
 }
 
 interface Spot {
@@ -177,6 +182,8 @@ export function CommentableDocument({
   onRemovePendingComment,
   onToggleTask,
   tasksReadOnly,
+  toolbarAction,
+  fullView = false,
 }: Props) {
   const api = useComments(target, {
     token,
@@ -641,29 +648,37 @@ export function CommentableDocument({
     <div ref={wrapperRef} className="relative space-y-2">
       <div className="flex min-h-8 items-center justify-between gap-3">
         <p className="text-xs text-muted-foreground">Select text in the document to comment on it.</p>
-        {!docked && (
-          <Button variant="ghost" size="sm" onClick={() => setSheetView('list')}>
-            <MessageSquare className="mr-1.5 h-4 w-4" />
-            Comments · {total}
-          </Button>
-        )}
+        <div className="flex items-center gap-1">
+          {!docked && (
+            <Button variant="ghost" size="sm" onClick={() => setSheetView('list')}>
+              <MessageSquare className="mr-1.5 h-4 w-4" />
+              Comments · {total}
+            </Button>
+          )}
+          {toolbarAction}
+        </div>
       </div>
 
-      <div className="relative flex gap-4 max-md:gap-1">
+      <div className={cn('relative flex gap-4 max-md:gap-1', docPaneClasses(fullView))}>
         <div
-          ref={contentRef}
-          className="min-w-0 flex-1"
-          onMouseUp={evaluateSelection}
-          onKeyUp={evaluateSelection}
+          data-testid="document-pane"
+          className="min-w-0 flex-1 overflow-y-auto overscroll-contain rounded-lg border border-border"
         >
-          {markdown}
+          <div
+            ref={contentRef}
+            className="px-4 py-4 md:px-6"
+            onMouseUp={evaluateSelection}
+            onKeyUp={evaluateSelection}
+          >
+            {markdown}
+          </div>
         </div>
 
-        {mode === 'phone' && (
+        {mode === 'phone' && bubbleItems.length > 0 && (
           <aside
             id="document-comment-markers"
             aria-label="Comments"
-            className="sticky top-2 flex h-[calc(100vh-7rem)] w-11 shrink-0 flex-col self-start"
+            className="flex h-full w-11 shrink-0 flex-col"
           >
             <AlignedRail
               contentRef={contentRef}
@@ -679,13 +694,13 @@ export function CommentableDocument({
           </aside>
         )}
 
-        {mode !== 'phone' && (
+        {mode !== 'phone' && (docked || bubbleItems.length > 0) && (
           <aside
             id="document-comment-rail"
             aria-label="Comments"
             className={cn(
-              'sticky top-2 flex shrink-0 flex-col self-start',
-              docked ? 'h-[calc(100vh-7rem)] w-80 pr-1' : 'h-[calc(100vh-7rem)] w-8'
+              'flex h-full shrink-0 flex-col',
+              docked ? 'w-80 pr-1' : 'w-8'
             )}
           >
             {docked ? (
