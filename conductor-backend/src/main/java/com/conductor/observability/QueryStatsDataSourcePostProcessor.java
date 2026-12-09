@@ -63,6 +63,7 @@ public class QueryStatsDataSourcePostProcessor implements BeanPostProcessor {
 
     /** Statements do not nest on a thread, so a single start time per thread is enough. */
     static final class StatsListener implements QueryExecutionListener {
+        private static final org.slf4j.Logger log = org.slf4j.LoggerFactory.getLogger(StatsListener.class);
         private final ThreadLocal<Long> started = new ThreadLocal<>();
 
         @Override
@@ -80,9 +81,25 @@ public class QueryStatsDataSourcePostProcessor implements BeanPostProcessor {
             }
             // A JDBC batch is ONE round trip, so it adds one to dbQueries (the figure that predicts latency) while
             // every row is still listed in the per-statement counts, so topSql shows how big the batch was.
-            RequestStats.recordQuery(queryInfoList.get(0).getQuery(), nanos, 1);
-            for (int i = 1; i < queryInfoList.size(); i++) {
-                RequestStats.recordBatchedRow(queryInfoList.get(i).getQuery());
+            // Metrics must never fail the statement (and request) they measure.
+            try {
+                RequestStats.recordQuery(queryInfoList.get(0).getQuery(), nanos, 1);
+                // Batch rows normally share one statement: normalize each run of equal strings once.
+                String run = null;
+                int count = 0;
+                for (int i = 1; i < queryInfoList.size(); i++) {
+                    String sql = queryInfoList.get(i).getQuery();
+                    if (count > 0 && java.util.Objects.equals(sql, run)) {
+                        count++;
+                        continue;
+                    }
+                    RequestStats.recordBatchedRows(run, count);
+                    run = sql;
+                    count = 1;
+                }
+                RequestStats.recordBatchedRows(run, count);
+            } catch (RuntimeException | StackOverflowError e) {
+                log.debug("query stats skipped: {}", e.toString());
             }
         }
     }
