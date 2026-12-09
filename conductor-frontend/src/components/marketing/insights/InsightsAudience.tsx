@@ -74,8 +74,7 @@ export function InsightsAudienceSection({ audience }: { audience: InsightsAudien
         )}
       </div>
       <p className="mt-3 text-xs text-muted-foreground">
-        {platforms} only · {posts} post{posts === 1 ? '' : 's'} · lifetime views per post. Instagram audience is on
-        Marketing → Social once the account has 100 followers.
+        {platforms} only · {posts} post{posts === 1 ? '' : 's'} · lifetime views per post.
       </p>
     </div>
   )

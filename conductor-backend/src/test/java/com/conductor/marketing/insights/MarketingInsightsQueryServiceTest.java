@@ -32,6 +32,8 @@ import static org.mockito.ArgumentMatchers.anyString;
 import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.ArgumentMatchers.isNull;
 import static org.mockito.Mockito.mock;
+import static org.mockito.Mockito.never;
+import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 
 class MarketingInsightsQueryServiceTest {
@@ -530,5 +532,7 @@ class MarketingInsightsQueryServiceTest {
         PostPublishTargetMetric ig = metric("t-ig", "instagram", NOW.minusDays(1), 100L, 0L, 0L, 0L, 0L);
 
         assertThat(audienceInsights("instagram", "instagram", List.of(ig), List.of()).audience()).isNull();
+        // No YouTube destination in the window: the audience JSON is never read.
+        verify(metricRepository, never()).findLatestWithAudienceForTargets(anyList());
     }
 }

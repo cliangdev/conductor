@@ -158,6 +158,21 @@ describe('get_marketing_insights', () => {
     expect(topCreatives[1]).not.toHaveProperty('views72h')
   })
 
+  it('passes the YouTube audience through, and leaves it out when the API has none', async () => {
+    const audience = {
+      countries: [{ country: 'US', views: 374 }],
+      ageBands: [],
+      genders: [],
+      postsWithAudience: 5,
+      platforms: ['youtube'],
+    }
+    mocked(apiGet).mockResolvedValue({ ...fixture(), audience })
+    expect((await getMarketingInsights(config, {}))['audience']).toEqual(audience)
+
+    mocked(apiGet).mockResolvedValue({ ...fixture(), audience: null })
+    expect(await getMarketingInsights(config, {})).not.toHaveProperty('audience')
+  })
+
   it('passes window and platform through as query params', async () => {
     mocked(apiGet).mockResolvedValue(fixture())
 

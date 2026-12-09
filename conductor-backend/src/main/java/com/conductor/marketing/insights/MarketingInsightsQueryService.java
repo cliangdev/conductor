@@ -261,6 +261,11 @@ public class MarketingInsightsQueryService {
     // ---- audience -----------------------------------------------------------------------------------
 
     private static final int AUDIENCE_COUNTRY_LIMIT = 10;
+    /**
+     * Platforms whose post snapshots carry {@code extra.audience}. Only their targets are queried, so a
+     * workspace with no such destination never pays for reading audience JSON.
+     */
+    private static final java.util.Set<String> AUDIENCE_PLATFORMS = java.util.Set.of("youtube");
 
     /**
      * The window's audience: countries summed by views, and age/gender weighted by each video's views from
@@ -271,7 +276,12 @@ public class MarketingInsightsQueryService {
             return null;
         }
         Map<String, TargetSnapshot> byTarget = reporting.stream()
+                .filter(t -> t.platform() != null
+                        && AUDIENCE_PLATFORMS.contains(t.platform().toLowerCase(java.util.Locale.ROOT)))
                 .collect(Collectors.toMap(TargetSnapshot::targetId, t -> t, (a, b) -> a));
+        if (byTarget.isEmpty()) {
+            return null;
+        }
         List<PostPublishTargetMetric> rows = metricRepository.findLatestWithAudienceForTargets(
                 new ArrayList<>(byTarget.keySet()));
         Map<String, Long> countries = new LinkedHashMap<>();
