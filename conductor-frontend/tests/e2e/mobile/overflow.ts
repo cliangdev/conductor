@@ -15,7 +15,7 @@ export interface Overflow {
  * document never grows sideways (documentElement.scrollWidth <= innerWidth even on a broken page), and
  * ancestors with overflow-hidden clip a too-wide child without raising any scrollWidth. So besides the
  * document and `<main>` widths, walk the elements and flag any that extends past the viewport and is
- * not inside an explicit overflow-x-auto scroller, a fixed overlay, or a hidden subtree.
+ * not inside an explicit overflow-x-auto scroller, a pan/zoom canvas, a fixed overlay, or a hidden subtree.
  */
 export async function measureOverflow(page: Page): Promise<Overflow> {
   // The configured viewport, not window.innerWidth: mobile Chrome widens the layout viewport to fit an
@@ -36,6 +36,9 @@ export async function measureOverflow(page: Page): Promise<Overflow> {
         // Only an explicit `overflow-x-auto|scroll` utility marks an intentional sideways scroller (a
         // table wrapper). `overflow-y-auto` layout panes compute overflow-x to auto as well, and a child
         // poking out of one of those is the very bug being looked for.
+        // A pan/zoom canvas (react-flow, or anything marked data-pan-canvas) clips and pans its content
+        // by design; the canvas box itself is still checked as its own element.
+        if (n !== el && (n.classList.contains('react-flow') || n.hasAttribute('data-pan-canvas'))) return true
         if (n !== el && (s.overflowX === 'auto' || s.overflowX === 'scroll') && /(^|\s)(\w+:)*overflow-x-(auto|scroll)(\s|$)/.test(String(n.className))) return true
       }
       return false
