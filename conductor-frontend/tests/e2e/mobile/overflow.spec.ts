@@ -1,0 +1,44 @@
+import { expect, test } from '@playwright/test'
+import { ROUTE_MANIFEST, resolveRoute } from '../routes.manifest'
+import { installMockApp, openRoute } from './mock-api'
+import { measureOverflow } from './overflow'
+
+test.describe('overflow check itself', () => {
+  test('passes on a page that fits and fails on an injected wide element', async ({ page }) => {
+    await page.setContent('<meta name="viewport" content="width=device-width"><main style="width:100%"><p>fits</p></main>')
+    expect((await measureOverflow(page)).ok).toBe(true)
+
+    await page.evaluate(() => {
+      const wide = document.createElement('div')
+      wide.style.width = '900px'
+      wide.textContent = 'wide'
+      document.querySelector('main')!.appendChild(wide)
+    })
+    const after = await measureOverflow(page)
+    expect(after.ok).toBe(false)
+    expect(after.offenders.length).toBeGreaterThan(0)
+  })
+})
+
+for (const mode of ['light', 'dark'] as const) {
+  test.describe(`no horizontal overflow (${mode})`, () => {
+    test.beforeEach(async ({ context, baseURL }) => {
+      await installMockApp(context, baseURL!)
+    })
+
+    for (const { route, skip } of ROUTE_MANIFEST) {
+      test(route, async ({ page }, testInfo) => {
+        test.skip(!!skip, skip)
+        await openRoute(page, resolveRoute(route), { dark: mode === 'dark' })
+        const m = await measureOverflow(page)
+        if (!m.ok) {
+          await testInfo.attach('overflow-screenshot', {
+            body: await page.screenshot({ fullPage: false }),
+            contentType: 'image/png',
+          })
+        }
+        expect(m, `${route} overflows ${m.innerWidth}px: doc ${m.docScrollWidth}, main ${m.mainScrollWidth}/${m.mainClientWidth}, offenders: ${m.offenders.join(' | ')}`).toMatchObject({ ok: true })
+      })
+    }
+  })
+}

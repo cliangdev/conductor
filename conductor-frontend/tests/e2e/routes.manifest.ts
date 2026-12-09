@@ -1,0 +1,112 @@
+/**
+ * Every page under src/app/app, as an App Router route pattern. The mobile overflow check visits each
+ * one; routes.manifest.test.ts fails (naming the route) when a page.tsx has no entry here.
+ *
+ * Dynamic segments resolve through FIXTURE_IDS. A route that cannot render against the mocked API
+ * carries `skip` with the reason.
+ */
+export const FIXTURE_IDS: Record<string, string> = {
+  projectId: 'proj-1',
+  area: 'engineering',
+  noun: 'issues',
+  displayId: 'COND-1',
+  issueId: 'issue-1',
+  agentId: 'agent-1',
+  docId: 'doc-1',
+  connectorId: 'github',
+  creativeId: 'creative-1',
+  channel: 'tiktok',
+  workflowId: 'wf-1',
+  runId: 'run-1',
+}
+
+export interface RouteEntry {
+  route: string
+  skip?: string
+}
+
+const P = '/app/projects/[projectId]'
+
+export const ROUTE_MANIFEST: RouteEntry[] = [
+  { route: '/app/projects' },
+  { route: '/app/projects/new' },
+  { route: P },
+  { route: `${P}/[area]/[noun]` },
+  { route: `${P}/[area]/[noun]/[displayId]` },
+  { route: `${P}/[area]/[noun]/new` },
+  { route: `${P}/issues/[issueId]` },
+  { route: `${P}/roadmap` },
+  { route: `${P}/memory` },
+  { route: `${P}/agents` },
+  { route: `${P}/agents/new` },
+  { route: `${P}/agents/[agentId]` },
+  { route: `${P}/agents/[agentId]/overview` },
+  { route: `${P}/agents/[agentId]/settings` },
+  { route: `${P}/docs` },
+  { route: `${P}/docs/[docId]` },
+  { route: `${P}/docs/[docId]/edit` },
+  { route: `${P}/integrations` },
+  { route: `${P}/integrations/[connectorId]` },
+  { route: `${P}/knowledge` },
+  { route: `${P}/knowledge/activity` },
+  { route: `${P}/knowledge/ask` },
+  { route: `${P}/knowledge/manage` },
+  { route: `${P}/knowledge/memory` },
+  { route: `${P}/knowledge/page` },
+  { route: `${P}/knowledge/sources` },
+  { route: `${P}/marketing/consent` },
+  { route: `${P}/marketing/creatives` },
+  { route: `${P}/marketing/creatives/[creativeId]` },
+  { route: `${P}/marketing/definitions` },
+  { route: `${P}/marketing/insights` },
+  { route: `${P}/marketing/media` },
+  { route: `${P}/marketing/overview` },
+  { route: `${P}/marketing/overview/[channel]` },
+  { route: `${P}/marketing/verification` },
+  { route: `${P}/settings` },
+  { route: `${P}/settings/api-keys` },
+  { route: `${P}/settings/brand` },
+  { route: `${P}/settings/cli` },
+  { route: `${P}/settings/general` },
+  { route: `${P}/settings/members` },
+  { route: `${P}/settings/milestones` },
+  { route: `${P}/settings/notifications` },
+  { route: `${P}/settings/providers` },
+  { route: `${P}/settings/secrets` },
+  { route: `${P}/workflows` },
+  { route: `${P}/workflows/new` },
+  { route: `${P}/workflows/[workflowId]` },
+  { route: `${P}/workflows/[workflowId]/definition` },
+  { route: `${P}/workflows/[workflowId]/runs` },
+  { route: `${P}/workflows/[workflowId]/runs/[runId]` },
+  { route: `${P}/workflows/lifecycle/new` },
+  { route: `${P}/workflows/lifecycle/[workflowId]` },
+  { route: `${P}/workflows/lifecycle/[workflowId]/editor` },
+  { route: `${P}/workflows/lifecycle/[workflowId]/overview` },
+  { route: `${P}/workflows/lifecycle/[workflowId]/versions` },
+]
+
+export function resolveRoute(route: string): string {
+  return route.replace(/\[(\w+)\]/g, (_, name: string) => {
+    const id = FIXTURE_IDS[name]
+    if (!id) throw new Error(`No fixture id for dynamic segment [${name}] in ${route}`)
+    return id
+  })
+}
+
+/** Route patterns for every page.tsx under `appDir` (e.g. src/app/app), as /app/... patterns. */
+export function pageRoutesOnDisk(appDir: string, fs: typeof import('node:fs'), path: typeof import('node:path')): string[] {
+  const out: string[] = []
+  const walk = (dir: string) => {
+    for (const e of fs.readdirSync(dir, { withFileTypes: true })) {
+      const full = path.join(dir, e.name)
+      if (e.isDirectory()) walk(full)
+      else if (e.name === 'page.tsx') {
+        const rel = path.relative(appDir, dir).split(path.sep).join('/')
+        out.push(rel ? `/app/${rel}` : '/app')
+      }
+    }
+  }
+  walk(appDir)
+  return out.sort()
+}
