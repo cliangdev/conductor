@@ -394,7 +394,7 @@ const SHORT_DAY_LABEL = new Intl.DateTimeFormat(undefined, { month: 'short', day
 
 /**
  * The phone layout: the same days the month grid draws (spill days included), as a list. Days with
- * Posts get a heading and whole-row cards; runs of empty days collapse into a single line.
+ * Items get a heading and whole-row cards; runs of empty days collapse into a single line.
  */
 function CalendarAgenda({
   projectId,
