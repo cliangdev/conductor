@@ -64,7 +64,7 @@ function insertCsp(html: string): string {
  * Zero-specificity defaults, ahead of the page's own CSS so any author rule wins: a long unbroken word
  * (a file path in inline code) wraps instead of widening the document, and media never overflows it.
  */
-export const HTML_BASE_STYLE = '<style>:where(body){overflow-wrap:break-word}:where(img,video){max-width:100%;height:auto}</style>'
+export const HTML_BASE_STYLE = '<style>:where(body){overflow-wrap:break-word}:where(code,kbd,samp){overflow-wrap:anywhere}:where(pre code){overflow-wrap:normal}:where(img,video){max-width:100%;height:auto}</style>'
 
 function insertBridge(html: string, bridge: string): string {
   // "</script" inside the bridge would end the element early; the escaped form is equivalent in JS.

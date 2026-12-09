@@ -151,3 +151,24 @@ describe('MarkdownRenderer task checkboxes', () => {
     expect(onToggleTask).not.toHaveBeenCalled()
   })
 })
+
+describe('MarkdownRenderer overflow', () => {
+  const TABLE = '| a | b |\n| - | - |\n| 1 | 2 |\n'
+
+  it('wraps a table in its own horizontal scroller', () => {
+    const { container } = render(<MarkdownRenderer content={TABLE} />)
+    const table = container.querySelector('table')!
+    expect(table.parentElement!.className).toContain('overflow-x-auto')
+    expect(table.parentElement!.className).toContain('max-w-full')
+  })
+
+  it('lets inline code, but not code in a pre, break anywhere', () => {
+    const { container } = render(<MarkdownRenderer content={'Use `a/very/long/path` here.\n\n```\nblock\n```\n'} />)
+    const root = container.firstElementChild!
+    expect(root.className).toContain('[&_:not(pre)>code]:[overflow-wrap:anywhere]')
+    const inline = container.querySelector('p code')!
+    const block = container.querySelector('pre code')!
+    expect(inline.matches(':not(pre) > code')).toBe(true)
+    expect(block.matches(':not(pre) > code')).toBe(false)
+  })
+})

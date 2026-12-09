@@ -87,6 +87,14 @@ const IMG_COMPONENT: Components['img'] = ({ src, alt }) => (
   <SignedImage src={typeof src === 'string' ? src : undefined} alt={alt} />
 )
 
+// A wide table scrolls inside its own wrapper instead of widening the document. The wrapper takes the
+// table's prose margin (the table's own is zeroed), so spacing around tables is unchanged.
+const TABLE_COMPONENT: Components['table'] = ({ children, ...props }) => (
+  <div className="my-6 max-w-full overflow-x-auto [&>table]:my-0">
+    <table {...props}>{children}</table>
+  </div>
+)
+
 const CODE_COMPONENT: Components['code'] = ({ className, children, ...props }) => {
   const lang = /language-(\w+)/.exec(className || '')?.[1]
   if (lang === 'mermaid') {
@@ -163,6 +171,7 @@ export function MarkdownRenderer({
     const map: Components = {
       img: IMG_COMPONENT,
       code: CODE_COMPONENT,
+      table: TABLE_COMPONENT,
       a: ({ href, children, ...props }) => {
         if (href?.startsWith('doc:') && projectId) {
           const docId = href.slice(4)
@@ -218,7 +227,9 @@ export function MarkdownRenderer({
   }, [projectId, onWikiLink, basePath, onDocumentNavigate, onToggleTask, tasksReadOnly])
 
   return (
-    <div className={`prose prose-sm dark:prose-invert max-w-none ${className ?? ''}`}>
+    <div
+      className={`prose prose-sm dark:prose-invert max-w-none [&_:not(pre)>code]:[overflow-wrap:anywhere] ${className ?? ''}`}
+    >
       <ReactMarkdown
         remarkPlugins={REMARK_PLUGINS}
         rehypePlugins={rehypePluginsFor(Boolean(onToggleTask), annotateSourceLines)}

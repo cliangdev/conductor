@@ -23,6 +23,8 @@ describe('prepareHtmlDocument', () => {
     expect(out.indexOf(HTML_BASE_STYLE)).toBe(out.indexOf(CSP_META) + CSP_META.length)
     expect(out.indexOf(HTML_BASE_STYLE)).toBeLessThan(out.indexOf('body{overflow-wrap:normal}'))
     expect(HTML_BASE_STYLE).toContain(':where(body){overflow-wrap:break-word}')
+    expect(HTML_BASE_STYLE).toContain(':where(code,kbd,samp){overflow-wrap:anywhere}')
+    expect(HTML_BASE_STYLE).toContain(':where(pre code){overflow-wrap:normal}')
     expect(HTML_BASE_STYLE).toContain(':where(img,video){max-width:100%;height:auto}')
   })
 
