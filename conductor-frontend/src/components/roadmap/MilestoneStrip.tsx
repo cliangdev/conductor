@@ -10,6 +10,9 @@ import type { Milestone } from '@/types/workItem'
 
 const fmt = (ms: number) => new Date(ms).toLocaleDateString(undefined, { month: 'short', day: 'numeric', year: 'numeric' })
 
+// Centre a label on its tick, but keep labels near either end of the axis inside the card.
+const edgeAlign = (pct: number) => (pct < 15 ? 'max-lg:translate-x-0 lg:-translate-x-1/2' : pct > 85 ? 'max-lg:-translate-x-full lg:-translate-x-1/2' : '-translate-x-1/2')
+
 export function MilestoneStrip({
   items,
   milestones,
@@ -56,7 +59,7 @@ export function MilestoneStrip({
           {layout.ticks.map(({ milestone, ms }) => (
             <span
               key={milestone.id}
-              className="absolute top-0 -translate-x-1/2 truncate max-w-24"
+              className={`absolute top-0 truncate max-w-24 ${edgeAlign(layout.pct(ms))}`}
               style={{ left: `${layout.pct(ms)}%` }}
               title={`${milestone.name}: ${fmt(ms)}`}
             >
@@ -68,9 +71,9 @@ export function MilestoneStrip({
       <div className="space-y-2">
         {layout.rows.map(({ item, span }) => (
           <div key={item.id} className="flex items-center gap-3">
-            <div className="w-24 shrink-0 truncate text-xs sm:w-40" title={item.title}>
-              <span className="font-mono text-muted-foreground">{item.displayId}</span>{' '}
-              <span className="text-foreground">{item.title}</span>
+            <div className="flex w-24 min-w-0 shrink-0 gap-1 text-xs sm:w-40" title={item.title}>
+              <span className="shrink-0 font-mono text-muted-foreground">{item.displayId}</span>
+              <span className="min-w-0 truncate text-foreground">{item.title}</span>
             </div>
             <div className="relative h-5 flex-1">
               {layout.ticks.map(({ milestone, ms }) => (

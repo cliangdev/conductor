@@ -51,7 +51,7 @@ function Section<T>({
   children: (data: T[]) => ReactNode
 }) {
   return (
-    <Card>
+    <Card className="min-w-0">
       <CardHeader>
         <h2 className={`${SECTION_TITLE} flex items-center gap-2`}>
           <Icon className="h-4 w-4 text-muted-foreground" />
@@ -72,7 +72,7 @@ function Section<T>({
 }
 
 function ItemLink({ id, href, children }: { id: string; href: string | null; children: ReactNode }) {
-  const cls = 'flex flex-wrap items-center gap-x-3 gap-y-1 px-4 py-2.5 text-sm'
+  const cls = 'flex min-w-0 flex-wrap items-center gap-x-3 gap-y-1 px-4 py-2.5 text-sm'
   return href ? (
     <Link href={href} className={`${cls} hover:bg-surface-3`}>
       {children}
@@ -187,7 +187,7 @@ export function OverviewPanel({ projectId }: { projectId: string }) {
         {(items) => items.map((m) => <MilestoneRow key={m.id} milestone={m} />)}
       </Section>
 
-      <div className="grid gap-6 lg:grid-cols-3">
+      <div className="grid grid-cols-1 gap-6 lg:grid-cols-3">
         {attention('Blocked', AlertTriangleIcon, data?.attention.blocked, 'Nothing blocked', (i) => <Chip>{i.blockedByCount ? `Blocked by ${i.blockedByCount}` : 'Blocked'}</Chip>)}
         {attention('Stale', ClockIcon, data?.attention.stale, 'Nothing stale', () => <Chip>Stale</Chip>)}
         {attention('Needs input', HandIcon, data?.attention.needsInput, 'Nobody is waiting on you', () => <Chip>Needs input</Chip>)}
