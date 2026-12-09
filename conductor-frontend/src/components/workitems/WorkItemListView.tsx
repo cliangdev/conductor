@@ -27,7 +27,7 @@ import { PageContainer } from '@/components/layout/PageContainer'
 import { PageHeader, type Crumb } from '@/components/layout/PageHeader'
 import { VerdictIcon } from '@/components/reviews/verdict'
 import { timeAgo } from '@/lib/format'
-import { readPersisted, readPersistedFlag, writePersisted } from '@/lib/persisted'
+import { clearPersisted, readPersisted, readPersistedFlag, writePersisted } from '@/lib/persisted'
 import {
   categoriesForView,
   fetchMembersCached,
@@ -35,7 +35,7 @@ import {
   humanizeId,
   pluralizeNoun,
   statusMeta,
-  useWorkflowView,
+  useWorkflowViewSettled,
   workItemDetailPath,
   workItemListPath,
 } from '@/lib/workflows'
@@ -143,7 +143,7 @@ export function WorkItemListView({
 
   // The bound Workflow's display metadata — the single source of status labels/colors/categories and
   // the allowed status/type option lists.
-  const workflowView = useWorkflowView(projectId, slug, accessToken)
+  const { view: workflowView, settled: workflowSettled, fresh: workflowFresh } = useWorkflowViewSettled(projectId, slug, accessToken)
 
   // Apply workflow's defaultView once it loads — only if no URL param or explicit user preference.
   useEffect(() => {
@@ -284,9 +284,24 @@ export function WorkItemListView({
   // Grid (thumbnail cards) is for publishing Workflows only; a stored/URL 'grid' elsewhere falls back to list.
   // Calendar is offered only where items carry a schedule (or the Workflow publishes, or opens on it); a stale URL or
   // saved preference asking for it elsewhere falls back to the list.
-  const calendarAllowed = !workflowView || opensComposePage || workflowProperties(workflowView).has('schedule') || workflowView.defaultView === 'calendar'
+  // While the view is still loading, calendar stays allowed (stored/URL/default mode is honoured, so MARKETING never
+  // shows list first). Once settled the rule applies and a stale stored preference is cleared below, so a flash on a
+  // Workflow that disallows calendar can happen at most once.
+  const calendarAllowed = !workflowFresh || !workflowView || opensComposePage || workflowProperties(workflowView).has('schedule') || workflowView.defaultView === 'calendar'
   const mode: DisplayMode =
     rawMode === 'grid' && !opensComposePage ? 'list' : rawMode === 'calendar' && !calendarAllowed ? 'list' : rawMode
+  // Once the server confirms the Workflow does not allow calendar, drop a stale *stored* preference (never a URL
+  // mode, never one judged from the localStorage seed) so the flash cannot recur, and show the right mode instead.
+  useEffect(() => {
+    if (!workflowFresh || !workflowView || calendarAllowed || rawMode !== 'calendar') return
+    const urlMode = searchParams.get('mode')
+    if (urlMode && isDisplayMode(urlMode)) return
+    if (readPersisted<DisplayMode>(modeKey, isDisplayMode, 'list') !== 'calendar') return
+    clearPersisted(modeKey)
+    clearPersisted(modeExplicitKey)
+    const wfDefault = workflowView.defaultView
+    setMode(wfDefault && isDisplayMode(wfDefault) && wfDefault !== 'calendar' ? wfDefault : 'list')
+  }, [workflowFresh, workflowView, calendarAllowed, rawMode, modeKey, modeExplicitKey, searchParams])
   const composePath = `${workItemListPath(projectId, detailArea, noun)}/new`
   const startCreating = () => (opensComposePage ? router.push(composePath) : setCreating(true))
 
@@ -472,7 +487,7 @@ export function WorkItemListView({
           >
             <LayoutDashboardIcon className="h-4 w-4" />
           </button>
-          {calendarAllowed && (
+          {workflowSettled && calendarAllowed && (
             <button
               type="button"
               title="Calendar view"

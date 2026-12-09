@@ -21,6 +21,8 @@ import com.conductor.workflow.lifecycle.StatechartTransition;
 import com.conductor.workflow.lifecycle.WorkflowDefinitionResolver;
 import com.fasterxml.jackson.databind.JsonNode;
 import jakarta.persistence.EntityNotFoundException;
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
@@ -39,6 +41,9 @@ import java.util.stream.Collectors;
  */
 @Service
 public class WorkflowViewService {
+
+    private static final Logger log = LoggerFactory.getLogger(WorkflowViewService.class);
+    private static final Set<String> WARNED_PROPERTIES = java.util.concurrent.ConcurrentHashMap.newKeySet();
 
     private final WorkflowDefinitionResolver resolver;
     private final ProjectSecurityService projectSecurityService;
@@ -64,7 +69,7 @@ public class WorkflowViewService {
             throw new EntityNotFoundException("Workflow not found");
         }
         Statechart statechart = resolver.resolveRequired(projectId, slug, version);
-        return toView(statechart);
+        return toView(projectId, statechart);
     }
 
     /**
@@ -158,7 +163,7 @@ public class WorkflowViewService {
         return ids;
     }
 
-    private WorkflowView toView(Statechart statechart) {
+    private WorkflowView toView(String projectId, Statechart statechart) {
         WorkflowView view = new WorkflowView();
         view.setSlug(statechart.slug());
         view.setNoun(statechart.noun());
@@ -174,9 +179,7 @@ public class WorkflowViewService {
         }
         view.setDueLabel(statechart.dueLabel());
         if (statechart.properties() != null) {
-            view.setProperties(statechart.properties().stream()
-                    .map(WorkflowView.PropertiesEnum::fromValue)
-                    .collect(java.util.stream.Collectors.toCollection(java.util.LinkedHashSet::new)));
+            view.setProperties(declaredProperties(projectId, statechart));
         }
         view.setDescription(statechart.description());
         StatechartMetric metric = statechart.metric();
@@ -188,6 +191,29 @@ public class WorkflowViewService {
             view.setMetric(metricView);
         }
         return view;
+    }
+
+    /**
+     * Known declared properties in order; an unknown value is skipped (warned once) rather than failing the view.
+     * A non-empty list with no known value returns null (the UI infers), not an empty list, which would mean "none".
+     */
+    private Set<WorkflowView.PropertiesEnum> declaredProperties(String projectId, Statechart statechart) {
+        Set<WorkflowView.PropertiesEnum> out = new LinkedHashSet<>();
+        for (String value : statechart.properties()) {
+            WorkflowView.PropertiesEnum known = null;
+            for (WorkflowView.PropertiesEnum candidate : WorkflowView.PropertiesEnum.values()) {
+                if (candidate.getValue().equals(value)) {
+                    known = candidate;
+                    break;
+                }
+            }
+            if (known != null) {
+                out.add(known);
+            } else if (WARNED_PROPERTIES.add(projectId + "/" + statechart.slug() + "/" + value)) {
+                log.warn("Workflow {} in project {} declares unknown item property '{}'; ignoring it", statechart.slug(), projectId, value);
+            }
+        }
+        return out.isEmpty() && !statechart.properties().isEmpty() ? null : out;
     }
 
     private WorkflowFieldView toFieldView(StatechartField f) {

@@ -37,10 +37,12 @@ const BASE_VIEW: WorkflowView = {
   transitions: [],
 }
 let VIEW: WorkflowView = BASE_VIEW
+let SETTLED = true
+const FRESH = true
 
 vi.mock('@/lib/workflows', async (importOriginal) => {
   const actual = await importOriginal<typeof import('@/lib/workflows')>()
-  return { ...actual, useWorkflowView: () => VIEW }
+  return { ...actual, useWorkflowView: () => VIEW, useWorkflowViewSettled: () => ({ view: VIEW, settled: SETTLED, fresh: SETTLED && FRESH }) }
 })
 vi.mock('@/components/overview/OverviewPanel', () => ({ OverviewPanel: () => <div data-testid="overview-panel-stub" /> }))
 vi.mock('@/components/roadmap/RoadmapPanel', () => ({ RoadmapPanel: () => <div data-testid="roadmap-panel-stub" /> }))
@@ -61,6 +63,7 @@ beforeEach(() => {
   localStorage.clear()
   searchParamsValue = new URLSearchParams()
   VIEW = BASE_VIEW
+  SETTLED = true
 })
 
 describe('Plans and Roadmap panels', () => {

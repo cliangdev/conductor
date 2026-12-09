@@ -13,7 +13,7 @@ import { ShowDetails } from '@/components/ui/show-details'
 import { StatusBadge } from '@/components/ui/status-badge'
 import { FormatBadge } from '@/components/marketing/PostFormatSelector'
 import { cn } from '@/lib/utils'
-import { DestinationAudience } from './DestinationAudience'
+import { DestinationAudience, visibleAudience } from './DestinationAudience'
 import { DestinationMetrics } from './DestinationMetrics'
 import { PlatformIcon } from './PlatformIcon'
 import { FindingMessage, dedupeFindings, needsConsentLink } from '@/components/marketing/publishReadiness'
@@ -168,9 +168,9 @@ export function DestinationRow({
         </div>
       </div>
 
-      {row.metrics?.audience && (row.metrics.audience.ageGender.length > 0 || row.metrics.audience.countries.length > 0) && (
+      {visibleAudience(row.metrics?.audience) && (
         <div className={cn('px-4 pb-2', picking ? 'sm:pl-[42px]' : 'sm:pl-11')}>
-          <DestinationAudience audience={row.metrics.audience} platform={row.metrics.platform} />
+          <DestinationAudience audience={row.metrics?.audience} platform={row.metrics?.platform} />
         </div>
       )}
 
