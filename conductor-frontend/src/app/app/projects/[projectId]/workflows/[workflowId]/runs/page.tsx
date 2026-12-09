@@ -21,6 +21,7 @@ import { Skeleton } from '@/components/ui/skeleton';
 import { EmptyState } from '@/components/ui/empty-state';
 import { Alert } from '@/components/ui/alert';
 import { Card } from '@/components/ui/card';
+import { ResponsiveTable } from '@/components/ui/responsive-table';
 import { Tabs, type TabItem } from '@/components/ui/tabs';
 import { ConfirmModal } from '@/components/ui/confirm-modal';
 import { RowActionsMenu } from '@/components/ui/RowActionsMenu';
@@ -299,6 +300,19 @@ function RunListContent() {
         )
       ) : (
         <Card className="overflow-x-auto">
+<ResponsiveTable
+  rows={tableRuns}
+  rowKey={(run) => run.id}
+  onRowClick={(run) => router.push(`/app/projects/${projectId}/workflows/${workflowId}/runs/${run.id}`)}
+  columns={[
+    { key: 'status', role: 'badge', render: (run) => { const queued = run.status === 'PENDING' || run.status === 'PENDING_LOCAL_PICKUP' || !!run.waitReason; return (<span className="inline-flex flex-wrap items-center justify-end gap-1.5"><StatusBadge status={queued ? 'PENDING' : run.status} label={queued ? 'Queued' : undefined} />{run.waitReason === 'AWAITING_RUNNER' && (<span className="text-xs text-muted-foreground">· waiting for runner</span>)}</span>); } },
+    { key: 'id', role: 'primary', render: (run) => <CopyableId id={run.id} /> },
+    { key: 'trigger', header: 'Trigger', render: (run) => humanizeTriggerType(run.triggerType) },
+    { key: 'started', header: 'Started / Queued', render: (run) => formatDate(run.startedAt) },
+    { key: 'duration', header: 'Duration / Waiting', render: (run) => formatElapsed(run.startedAt, run.completedAt) },
+    { key: 'actions', role: 'actions', render: (run) => CANCELABLE_STATUSES.has(run.status) ? (<Can do="workflow.run"><RowActionsMenu extraItems={[{ label: cancellingRunId === run.id ? 'Cancelling…' : 'Cancel run', icon: <XCircleIcon className="h-4 w-4" />, onSelect: () => handleRowCancel(run.id), destructive: true }]} /></Can>) : null },
+  ]}
+>
           <table className="w-full min-w-[720px]">
             <thead className="bg-muted border-b border-border">
               <tr>
@@ -369,6 +383,7 @@ function RunListContent() {
               })}
             </tbody>
           </table>
+</ResponsiveTable>
           {tableRuns.length === PAGE_SIZE && (
             <div className="flex justify-center gap-2 p-3 border-t border-border">
               <Button variant="outline" size="sm" disabled={page === 0} onClick={() => setPage(p => p - 1)}>Previous</Button>
