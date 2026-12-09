@@ -5,6 +5,7 @@ import { ConnectorIcon } from '@/components/integrations/ConnectorIcon';
 import { StatusBadge } from '@/components/ui/status-badge';
 import { Button } from '@/components/ui/button';
 import { timeAgo } from '@/lib/format';
+import { SandboxBadge } from '@/components/integrations/SandboxBadge';
 import type { ConnectionSummary } from '@/lib/api';
 
 /**
@@ -71,6 +72,7 @@ export function ConnectionRow({
           </span>
           {/* "ERROR" only selects the red hue from the one status ramp; the label is what a user
               reads, and it names the fix rather than the diagnosis. */}
+          <SandboxBadge environment={connection.appEnvironment} />
           {unhealthy && <StatusBadge status="ERROR" label="Needs reconnect" />}
           {awaitingAccount && <StatusBadge status="SETUP_REQUIRED" label="Choose an account" />}
         </div>

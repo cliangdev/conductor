@@ -71,6 +71,8 @@ export function FindingMessage({
   )
 }
 
+export const SANDBOX_NOTICE = 'TikTok keeps sandbox posts private: only the sandbox’s target users can see them.'
+
 export interface PublishFinding {
   code: string
   message: string
@@ -338,6 +340,7 @@ export function usePublishReadiness({
 export function PublishReadinessAction({
   state,
   forReviewer = false,
+  sandboxTikTok = false,
 }: {
   state: PublishReadinessState
   /**
@@ -346,6 +349,8 @@ export function PublishReadinessAction({
    * while it is not, it says what has to change before an approval would take.
    */
   forReviewer?: boolean
+  /** A selected destination is a Sandbox TikTok account: say who can see the post. Never blocks. */
+  sandboxTikTok?: boolean
 }) {
   const { preflight, error, workflowView } = state
 
@@ -370,6 +375,11 @@ export function PublishReadinessAction({
 
   return (
     <div className="flex min-w-0 max-w-full flex-wrap items-center justify-end gap-3" data-testid="readiness-action">
+      {sandboxTikTok && (
+        <p className="min-w-0 text-sm text-muted-foreground max-sm:basis-full max-sm:text-right" data-testid="sandbox-notice">
+          {SANDBOX_NOTICE}
+        </p>
+      )}
       {summaryText && <p className="min-w-0 text-sm text-muted-foreground max-sm:basis-full max-sm:text-right">{summaryText}</p>}
       {state.offersButton && (
         <Button

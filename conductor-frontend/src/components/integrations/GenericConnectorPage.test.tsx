@@ -322,5 +322,26 @@ describe('GenericConnectorPage', () => {
       expect(screen.queryByLabelText('Sandbox')).not.toBeInTheDocument()
       await waitFor(() => expect(api.apiPost).toHaveBeenCalledWith(URL, {}, 'test-token'))
     })
+
+    it('lists a Production and a Sandbox connection for the same account as two rows, only the Sandbox one badged', async () => {
+      vi.mocked(api.listIntegrations).mockResolvedValue([
+        {
+          ...tiktok(true),
+          connected: true,
+          connections: [
+            { id: 'c-prod', status: 'ACTIVE' as const, label: 'Acme Creator', appEnvironment: 'production' as const },
+            { id: 'c-sbx', status: 'ACTIVE' as const, label: 'Acme Creator', appEnvironment: 'sandbox' as const },
+          ],
+        },
+      ])
+      renderPage('tiktok')
+
+      const rows = await screen.findAllByText('Acme Creator')
+      expect(rows).toHaveLength(2)
+      const badges = screen.getAllByTestId('sandbox-badge')
+      expect(badges).toHaveLength(1)
+      expect(rows[1].parentElement).toContainElement(badges[0])
+      expect(rows[0].parentElement).not.toContainElement(badges[0])
+    })
   })
 })

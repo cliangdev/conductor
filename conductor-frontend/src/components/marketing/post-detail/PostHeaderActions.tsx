@@ -19,6 +19,8 @@ export interface PostHeaderActionsProps {
   onApprove: () => void
   onRequestChanges: () => void
   menu: React.ReactNode
+  /** A selected destination is a Sandbox TikTok account. */
+  sandboxTikTok?: boolean
 }
 
 export function PostHeaderActions({
@@ -29,6 +31,7 @@ export function PostHeaderActions({
   onApprove,
   onRequestChanges,
   menu,
+  sandboxTikTok = false,
 }: PostHeaderActionsProps) {
   const pinnedRef = useRef<HTMLDivElement>(null)
 
@@ -48,7 +51,7 @@ export function PostHeaderActions({
 
   return (
     <div className="flex max-w-full flex-wrap items-center justify-end gap-2" data-testid="post-header-actions">
-      <PublishReadinessAction state={readiness} forReviewer={reviewerActs} />
+      <PublishReadinessAction state={readiness} forReviewer={reviewerActs} sandboxTikTok={sandboxTikTok} />
       {reviewerActs && (
         <div
           ref={pinnedRef}
