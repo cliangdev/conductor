@@ -23,7 +23,7 @@ export function SignedImage({ src, alt }: Props) {
     <img loading="lazy" decoding="async"
       src={resolvedSrc}
       alt={label}
-      className="rounded"
+      className="h-auto max-w-full rounded"
       style={width ? { width, maxWidth: '100%' } : { maxWidth: '100%' }}
     />
   )
