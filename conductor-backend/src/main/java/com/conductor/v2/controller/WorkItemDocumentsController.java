@@ -56,6 +56,12 @@ public class WorkItemDocumentsController implements WorkItemDocumentsApi {
     }
 
     @Override
+    public ResponseEntity<DocumentResponse> getWorkItemDocumentByFilename(String projectId, String workItemId,
+                                                                          String filename) {
+        return ResponseEntity.ok(toV2(documentService.getDocumentByFilename(projectId, workItemId, filename)));
+    }
+
+    @Override
     public ResponseEntity<Void> deleteWorkItemDocument(String projectId, String workItemId, String docId) {
         documentService.deleteDocument(projectId, workItemId, docId);
         return ResponseEntity.noContent().build();
