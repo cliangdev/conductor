@@ -1003,11 +1003,20 @@ paths:
       summary: Edit a document by exact text replacement
       description: |
         Replaces text in an existing document without sending the whole document. Each edit's `oldText` must
-        match the stored text exactly (case-sensitive, no trimming) and, for now, exactly once; one edit per
-        request. The edit is applied to the row under its write lock and saved like a PUT of the edited content,
-        so the base-hash check, comment re-anchoring and the no-op rule are the same. Never creates a document.
-        The response carries the new hash, the replacement count and the changed lines with two lines of
-        context (at most 600 characters), never the document.
+        match the stored text exactly (case-sensitive, no trimming) and exactly once, unless `replaceAll` is
+        set. Up to 50 edits per request, applied in order to the running result (edit 2 sees edit 1's output),
+        all or nothing: if any edit fails, nothing is saved and the error names it ("edit 2 of 3"). The edits
+        are applied to the row under its write lock and saved like a PUT of the edited content, so the
+        base-hash check, comment re-anchoring and the no-op rule are the same. Never creates a document.
+
+        Line endings: when the stored document is all CRLF (at least one line break, every line break
+        `\r\n`), `oldText` and `newText` are converted to CRLF before matching and writing, so LF text
+        matches and the saved document keeps only CRLF. Any other document, mixed endings included, is matched
+        exactly with no conversion.
+
+        The response carries the new hash, the total replacement count and the changed lines (marked `>`) with
+        two lines of context, regions in document order and the first ones that fit in at most 600 characters
+        (cut with a visible marker), never the document; the whole body stays under 1,000 characters.
       operationId: editWorkItemDocument
       security:
         - bearerAuth: []
@@ -1067,15 +1076,25 @@ paths:
             application/json:
               schema:
                 $ref: "#/components/schemas/DocumentConflictResponse"
-        "422":
+        "413":
           description: |
-            The edit cannot be applied: no match for `oldText`, more than one match, more than one edit,
-            `replaceAll`, an empty `oldText`, or `oldText` equal to `newText`. Nothing is written; the detail
-            never contains document text.
+            The `oldText` and `newText` of all edits add up to more than 1 MB (1,048,576 bytes of UTF-8). Checked
+            before the document is locked or any edit is applied. Nothing is written.
           content:
             application/json:
               schema:
                 $ref: "#/components/schemas/ErrorResponse"
+        "422":
+          description: |
+            An edit cannot be applied, and nothing is written: no edits, more than 50 edits, an empty `oldText`,
+            `oldText` equal to `newText`, an unpaired surrogate in a text, a null edit, no match, or more than
+            one match without `replaceAll`. `editIndex` (1-based, the "2" of "edit 2 of 3") names the failing
+            edit; `matchCount` is set for a more-than-one-match failure. The detail never contains document
+            text or the caller's `oldText`/`newText`. A document with no text is also refused here.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/DocumentEditRefusedResponse"
         "428":
           description: |
             The request has no baseContentHash. Read the document, then send its `contentHash` as
@@ -11454,7 +11473,9 @@ components:
             with `currentContentHash`.
         edits:
           type: array
-          description: One edit per request for now; more is refused with 422.
+          description: |
+            1 to 50 edits, applied in order to the running result, all or nothing. Together at most 1 MB of
+            `oldText` and `newText` (413 above that). More than 50, none, or a null entry: 422.
           items:
             $ref: "#/components/schemas/DocumentEdit"
 
@@ -11466,13 +11487,18 @@ components:
       properties:
         oldText:
           type: string
-          description: Text to find, matched exactly. Must be non-empty and occur exactly once.
+          description: |
+            Text to find, matched exactly. Must be non-empty, differ from `newText` and occur exactly once in
+            the running text (a text whose occurrences overlap, `aa` in `aaa`, counts as more than once), unless
+            `replaceAll`. Must not contain an unpaired surrogate.
         newText:
           type: string
           description: The replacement. May be empty to delete `oldText`.
         replaceAll:
           type: boolean
-          description: Not supported yet; `true` is refused with 422.
+          description: |
+            Replace every match instead of requiring exactly one: non-overlapping matches, left to right (`aa` in
+            `aaaa` is 2 matches). No match is still a 422.
 
     EditDocumentResponse:
       type: object
@@ -11486,11 +11512,32 @@ components:
           description: SHA-256 of the saved content; the `baseContentHash` for the next edit.
         replacements:
           type: integer
+          description: Total replacements across the whole batch (every match of a `replaceAll` counts).
         changes:
           type: string
           description: |
-            The changed lines (marked with `>`) and two lines of context each side, numbered, at most 600
-            characters, cut with a visible marker. Never the whole document.
+            The changed lines (marked with `>`) and two lines of context each side, numbered, in document
+            order, regions that do not touch separated by a `…` line; at most 600 characters, and when the
+            changed regions do not all fit the first ones are shown and it ends with a visible marker. Never the
+            whole document.
+
+    DocumentEditRefusedResponse:
+      type: object
+      description: RFC 7807 problem body of a refused document edit. Never carries document or edit text.
+      properties:
+        status:
+          type: integer
+        detail:
+          type: string
+          description: 'For example "no match for edit 2 of 3".'
+        editIndex:
+          type: integer
+          description: 1-based position of the failing edit; absent when the request as a whole is refused.
+        matchCount:
+          type: integer
+          description: |
+            Only for a more-than-one-match failure: the number of non-overlapping matches, at least 2 when
+            occurrences overlap.
 
     DocumentConflictResponse:
       type: object

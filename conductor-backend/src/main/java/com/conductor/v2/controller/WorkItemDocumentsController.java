@@ -92,7 +92,7 @@ public class WorkItemDocumentsController implements WorkItemDocumentsApi {
     public ResponseEntity<EditDocumentResponse> editWorkItemDocument(String projectId, String workItemId,
                                                                      String filename, EditDocumentRequest request) {
         List<DocumentEditService.TextEdit> edits = request.getEdits().stream()
-                .map(e -> new DocumentEditService.TextEdit(e.getOldText(), e.getNewText(),
+                .map(e -> e == null ? null : new DocumentEditService.TextEdit(e.getOldText(), e.getNewText(),
                         Boolean.TRUE.equals(e.getReplaceAll())))
                 .toList();
         DocumentEditService.Result result = documentEditService.edit(projectId, workItemId, filename,
