@@ -34,6 +34,7 @@ import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.Mockito.doThrow;
 import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.verify;
+import static org.mockito.Mockito.verifyNoInteractions;
 import static org.mockito.Mockito.when;
 
 @ExtendWith(MockitoExtension.class)
@@ -119,7 +120,7 @@ class DocumentServiceTest {
     }
 
     @Test
-    void createDocumentSetsStoragePath() {
+    void createDocumentForABinaryTypeSetsStoragePath() {
         when(workItemRepository.findById("issue-1")).thenReturn(Optional.of(testIssue));
         when(documentRepository.save(any(Document.class))).thenAnswer(invocation -> {
             Document d = invocation.getArgument(0);
@@ -128,7 +129,7 @@ class DocumentServiceTest {
             return d;
         });
 
-        DocumentView response = documentService.createDocument("proj-1", "issue-1", "spec.md", "# Content", null);
+        DocumentView response = documentService.createDocument("proj-1", "issue-1", "spec.json", "{}", "application/json");
 
         ArgumentCaptor<Document> captor = ArgumentCaptor.forClass(Document.class);
         verify(documentRepository).save(captor.capture());
@@ -136,12 +137,12 @@ class DocumentServiceTest {
 
         assertThat(saved.getStoragePath()).isNotNull();
         assertThat(saved.getStoragePath()).startsWith("proj-1/issues/issue-1/");
-        assertThat(saved.getStoragePath()).endsWith("/spec.md");
+        assertThat(saved.getStoragePath()).endsWith("/spec.json");
         assertThat(response.storagePath()).isEqualTo(saved.getStoragePath());
     }
 
     @Test
-    void createDocumentUploadsToGcsBeforeSavingToDb() {
+    void createDocumentForABinaryTypeUploadsToGcsBeforeSavingToDb() {
         when(workItemRepository.findById("issue-1")).thenReturn(Optional.of(testIssue));
         when(documentRepository.save(any(Document.class))).thenAnswer(invocation -> {
             Document d = invocation.getArgument(0);
@@ -150,19 +151,19 @@ class DocumentServiceTest {
             return d;
         });
 
-        documentService.createDocument("proj-1", "issue-1", "spec.md", "# Content", null);
+        documentService.createDocument("proj-1", "issue-1", "spec.json", "{}", "application/json");
 
         verify(gcpStorageService).upload(anyString(), any(byte[].class), anyString());
         verify(documentRepository).save(any(Document.class));
     }
 
     @Test
-    void createDocumentWhenGcsUploadThrowsDocumentNotSaved() {
+    void createDocumentForABinaryTypeWhenGcsUploadThrowsDocumentNotSaved() {
         when(workItemRepository.findById("issue-1")).thenReturn(Optional.of(testIssue));
         doThrow(new RuntimeException("GCS unavailable"))
                 .when(gcpStorageService).upload(anyString(), any(byte[].class), anyString());
 
-        assertThatThrownBy(() -> documentService.createDocument("proj-1", "issue-1", "spec.md", "# Content", null))
+        assertThatThrownBy(() -> documentService.createDocument("proj-1", "issue-1", "spec.json", "{}", "application/json"))
                 .isInstanceOf(StorageUploadException.class)
                 .hasMessage("Storage upload failed — try again");
 
@@ -282,6 +283,7 @@ class DocumentServiceTest {
 
     @Test
     void getDocumentReturnsStorageUrlAndExpiresAtWhenStoragePathSet() {
+        testDocument.setContentType("application/pdf");
         when(workItemRepository.findById("issue-1")).thenReturn(Optional.of(testIssue));
         when(documentRepository.findByIdAndWorkItemId("doc-1", "issue-1")).thenReturn(Optional.of(testDocument));
         when(gcpStorageService.generateSignedUrl(eq("proj-1/issues/issue-1/doc-1/spec.md"), eq(15)))
@@ -339,9 +341,9 @@ class DocumentServiceTest {
             return d;
         });
 
-        boolean created = documentService.upsertDocumentByFilename("proj-1", "issue-1", "new.md", "# New Content", null);
+        DocumentWriteResult result = documentService.upsertDocumentByFilename("proj-1", "issue-1", "new.md", "# New Content", null);
 
-        assertThat(created).isTrue();
+        assertThat(result.created()).isTrue();
         verify(documentRepository).save(any(Document.class));
     }
 
@@ -351,9 +353,9 @@ class DocumentServiceTest {
         when(documentRepository.findForUpdateByWorkItemIdAndFilename("issue-1", "spec.md")).thenReturn(Optional.of(testDocument));
         when(documentRepository.save(any(Document.class))).thenReturn(testDocument);
 
-        boolean created = documentService.upsertDocumentByFilename("proj-1", "issue-1", "spec.md", "# Updated Content", null);
+        DocumentWriteResult result = documentService.upsertDocumentByFilename("proj-1", "issue-1", "spec.md", "# Updated Content", null);
 
-        assertThat(created).isFalse();
+        assertThat(result.created()).isFalse();
         assertThat(testDocument.getContent()).isEqualTo("# Updated Content");
         verify(documentRepository).save(testDocument);
     }
@@ -365,10 +367,10 @@ class DocumentServiceTest {
         when(documentRepository.findForUpdateByWorkItemIdAndFilename("issue-1", "spec.md")).thenReturn(Optional.of(testDocument));
         when(documentRepository.save(any(Document.class))).thenReturn(testDocument);
 
-        boolean created = documentService.upsertDocumentByFilename("proj-1", "issue-1", "spec.md", "# Edited", null,
+        DocumentWriteResult result = documentService.upsertDocumentByFilename("proj-1", "issue-1", "spec.md", "# Edited", null,
                 DocumentContent.sha256Hex("# Original Content"));
 
-        assertThat(created).isFalse();
+        assertThat(result.created()).isFalse();
         assertThat(testDocument.getContent()).isEqualTo("# Edited");
     }
 
@@ -393,13 +395,13 @@ class DocumentServiceTest {
         when(documentRepository.findForUpdateByWorkItemIdAndFilename("issue-1", "new.md")).thenReturn(Optional.empty());
         when(documentRepository.save(any(Document.class))).thenAnswer(i -> i.getArgument(0));
 
-        assertThat(documentService.upsertDocumentByFilename("proj-1", "issue-1", "new.md", "# New", null, "abc")).isTrue();
+        assertThat(documentService.upsertDocumentByFilename("proj-1", "issue-1", "new.md", "# New", null, "abc").created()).isTrue();
     }
 
     @Test
-    void upsertByFilenameUploadsToGcsOnCreate() {
+    void upsertByFilenameForABinaryTypeUploadsToGcsOnCreate() {
         when(workItemRepository.findById("issue-1")).thenReturn(Optional.of(testIssue));
-        when(documentRepository.findForUpdateByWorkItemIdAndFilename("issue-1", "new.md")).thenReturn(Optional.empty());
+        when(documentRepository.findForUpdateByWorkItemIdAndFilename("issue-1", "new.json")).thenReturn(Optional.empty());
         when(documentRepository.save(any(Document.class))).thenAnswer(invocation -> {
             Document d = invocation.getArgument(0);
             if (d.getCreatedAt() == null) d.setCreatedAt(OffsetDateTime.now());
@@ -407,9 +409,111 @@ class DocumentServiceTest {
             return d;
         });
 
-        documentService.upsertDocumentByFilename("proj-1", "issue-1", "new.md", "# Content", null);
+        documentService.upsertDocumentByFilename("proj-1", "issue-1", "new.json", "{}", "application/json");
 
-        verify(gcpStorageService).upload(anyString(), any(byte[].class), anyString());
+        verify(gcpStorageService).upload(anyString(), any(byte[].class), eq("application/json"));
+    }
+
+    // --- COND-114: saves skip storage, skip identical content, answer from their own transaction ---
+
+    @Test
+    void aTextSaveOfANewDocumentMakesNoStorageUploadAndLeavesNoStoragePath() {
+        when(workItemRepository.findById("issue-1")).thenReturn(Optional.of(testIssue));
+        when(documentRepository.findForUpdateByWorkItemIdAndFilename("issue-1", "new.md")).thenReturn(Optional.empty());
+        when(documentRepository.save(any(Document.class))).thenAnswer(i -> i.getArgument(0));
+
+        DocumentWriteResult result = documentService.upsertDocumentByFilename("proj-1", "issue-1", "new.md", "hello", null);
+
+        verifyNoInteractions(gcpStorageService);
+        ArgumentCaptor<Document> captor = ArgumentCaptor.forClass(Document.class);
+        verify(documentRepository).save(captor.capture());
+        assertThat(captor.getValue().getStoragePath()).isNull();
+        assertThat(result.created()).isTrue();
+        assertThat(result.id()).isEqualTo(captor.getValue().getId());
+        assertThat(result.contentHash()).isEqualTo(HELLO_SHA256);
+    }
+
+    @Test
+    void aTextOverwriteOfALegacyDocumentClearsItsStorageReferenceAndDeletesTheOldObject() {
+        String legacy = testDocument.getStoragePath();
+        when(workItemRepository.findById("issue-1")).thenReturn(Optional.of(testIssue));
+        when(documentRepository.findForUpdateByWorkItemIdAndFilename("issue-1", "spec.md")).thenReturn(Optional.of(testDocument));
+        when(documentRepository.save(any(Document.class))).thenReturn(testDocument);
+
+        documentService.upsertDocumentByFilename("proj-1", "issue-1", "spec.md", "hello", null);
+
+        verify(gcpStorageService, never()).upload(anyString(), any(byte[].class), anyString());
+        assertThat(testDocument.getStoragePath()).isNull();
+        verify(gcpStorageService).delete(legacy);
+    }
+
+    @Test
+    void aSavedTextDocumentIsReturnedWithNoStorageUrlEvenWhenALegacyObjectRemains() {
+        when(workItemRepository.findById("issue-1")).thenReturn(Optional.of(testIssue));
+        when(documentRepository.findByIdAndWorkItemId("doc-1", "issue-1")).thenReturn(Optional.of(testDocument));
+
+        DocumentView view = documentService.getDocument("proj-1", "issue-1", "doc-1");
+
+        assertThat(view.storageUrl()).isNull();
+        assertThat(view.content()).isEqualTo("# Original Content");
+        verify(gcpStorageService, never()).generateSignedUrl(anyString(), anyInt());
+    }
+
+    @Test
+    void identicalContentWithTheCurrentBaseIsANoOpReturningTheCurrentHash() {
+        OffsetDateTime stamp = OffsetDateTime.now().minusDays(1).truncatedTo(ChronoUnit.MICROS);
+        testDocument.setUpdatedAt(stamp);
+        testDocument.setContentHash(DocumentContent.sha256Hex("# Original Content"));
+        when(workItemRepository.findById("issue-1")).thenReturn(Optional.of(testIssue));
+        when(documentRepository.findForUpdateByWorkItemIdAndFilename("issue-1", "spec.md")).thenReturn(Optional.of(testDocument));
+
+        DocumentWriteResult result = documentService.upsertDocumentByFilename("proj-1", "issue-1", "spec.md",
+                "# Original Content", "text/markdown", DocumentContent.sha256Hex("# Original Content"));
+
+        assertThat(result.contentHash()).isEqualTo(DocumentContent.sha256Hex("# Original Content"));
+        assertThat(result.updatedAt()).isEqualTo(stamp);
+        assertThat(result.created()).isFalse();
+        verify(documentRepository, never()).save(any(Document.class));
+        verifyNoInteractions(commentRepository, gcpStorageService);
+        assertThat(testDocument.getStoragePath()).as("a no-op leaves the row as it was").isNotNull();
+    }
+
+    @Test
+    void identicalContentWithAStaleBaseIsStillRefused() {
+        testDocument.setContentHash(DocumentContent.sha256Hex("# Original Content"));
+        when(workItemRepository.findById("issue-1")).thenReturn(Optional.of(testIssue));
+        when(documentRepository.findForUpdateByWorkItemIdAndFilename("issue-1", "spec.md")).thenReturn(Optional.of(testDocument));
+
+        assertThatThrownBy(() -> documentService.upsertDocumentByFilename("proj-1", "issue-1", "spec.md",
+                "# Original Content", "text/markdown", DocumentContent.sha256Hex("older")))
+                .isInstanceOf(com.conductor.exception.ConflictException.class);
+        verify(documentRepository, never()).save(any(Document.class));
+    }
+
+    @Test
+    void identicalContentWithoutABaseIsANoOp() {
+        testDocument.setContentHash(DocumentContent.sha256Hex("# Original Content"));
+        when(workItemRepository.findById("issue-1")).thenReturn(Optional.of(testIssue));
+        when(documentRepository.findForUpdateByWorkItemIdAndFilename("issue-1", "spec.md")).thenReturn(Optional.of(testDocument));
+
+        DocumentWriteResult result = documentService.upsertDocumentByFilename("proj-1", "issue-1", "spec.md",
+                "# Original Content", "text/markdown");
+
+        assertThat(result.contentHash()).isEqualTo(DocumentContent.sha256Hex("# Original Content"));
+        verify(documentRepository, never()).save(any(Document.class));
+    }
+
+    @Test
+    void identicalContentUnderANewContentTypeIsStillSaved() {
+        testDocument.setContentHash(DocumentContent.sha256Hex("# Original Content"));
+        when(workItemRepository.findById("issue-1")).thenReturn(Optional.of(testIssue));
+        when(documentRepository.findForUpdateByWorkItemIdAndFilename("issue-1", "spec.md")).thenReturn(Optional.of(testDocument));
+        when(documentRepository.save(any(Document.class))).thenReturn(testDocument);
+
+        documentService.upsertDocumentByFilename("proj-1", "issue-1", "spec.md", "# Original Content", "text/plain");
+
+        assertThat(testDocument.getContentType()).isEqualTo("text/plain");
+        verify(documentRepository).save(testDocument);
     }
 
     // --- content hash and anchored comments ---
@@ -466,14 +570,14 @@ class DocumentServiceTest {
     }
 
     @Test
-    void upsertByFilenameUploadsHtmlWithItsContentType() {
+    void upsertByFilenameForHtmlStoresOnlyTheRow() {
         when(workItemRepository.findById("issue-1")).thenReturn(Optional.of(testIssue));
         when(documentRepository.findForUpdateByWorkItemIdAndFilename("issue-1", "prd.html")).thenReturn(Optional.empty());
         when(documentRepository.save(any(Document.class))).thenAnswer(invocation -> invocation.getArgument(0));
 
         documentService.upsertDocumentByFilename("proj-1", "issue-1", "prd.html", "<p>hi</p>", "text/html");
 
-        verify(gcpStorageService).upload(anyString(), any(byte[].class), eq("text/html"));
+        verify(gcpStorageService, never()).upload(anyString(), any(byte[].class), anyString());
     }
 
     @Test
@@ -524,7 +628,6 @@ class DocumentServiceTest {
         testDocument.setContentHash("abc123");
         when(workItemRepository.findById("issue-1")).thenReturn(Optional.of(testIssue));
         when(documentRepository.findByIdAndWorkItemId("doc-1", "issue-1")).thenReturn(Optional.of(testDocument));
-        when(gcpStorageService.generateSignedUrl(anyString(), anyInt())).thenReturn("https://signed");
 
         assertThat(documentService.getDocument("proj-1", "issue-1", "doc-1").contentHash()).isEqualTo("abc123");
     }

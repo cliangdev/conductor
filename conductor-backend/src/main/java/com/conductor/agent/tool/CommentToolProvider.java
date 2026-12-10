@@ -10,6 +10,7 @@ import com.conductor.service.CommentService;
 import com.conductor.service.CommentTarget;
 import com.conductor.service.DocFolderService;
 import com.conductor.service.DocumentService;
+import com.conductor.service.DocumentWriteResult;
 import com.conductor.service.ProjectActor;
 import com.conductor.service.ProjectDocService;
 import com.conductor.service.view.CommentReplyView;
@@ -438,14 +439,13 @@ public class CommentToolProvider implements AgentToolProvider {
             }
             String writeContentType = contentType;
             String baseHash = str(args.get("baseContentHash"));
-            boolean created = asProjectMachine(context.projectId(), context.agentRunId(),
+            DocumentWriteResult written = asProjectMachine(context.projectId(), context.agentRunId(),
                     () -> documentService.upsertDocumentByFilename(context.projectId(), issueId, filename, content,
                             writeContentType, baseHash == null || baseHash.isBlank() ? null : baseHash));
-            DocumentView written = documentService.getDocumentByFilename(context.projectId(), issueId, filename);
             Map<String, Object> out = new LinkedHashMap<>();
             out.put("documentId", written.id());
             out.put("filename", filename);
-            out.put("created", created);
+            out.put("created", written.created());
             out.put("contentHash", written.contentHash());
             return json(out);
         }

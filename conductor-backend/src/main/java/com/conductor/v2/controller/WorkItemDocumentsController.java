@@ -6,6 +6,7 @@ import com.conductor.generated.v2.model.DocumentResponse;
 import com.conductor.generated.v2.model.DocumentSummaryResponse;
 import com.conductor.generated.v2.model.UpsertDocumentByFilenameRequest;
 import com.conductor.service.DocumentService;
+import com.conductor.service.DocumentWriteResult;
 import com.conductor.service.view.DocumentView;
 import org.springframework.http.ResponseEntity;
 import org.springframework.web.bind.annotation.RestController;
@@ -71,11 +72,15 @@ public class WorkItemDocumentsController implements WorkItemDocumentsApi {
     public ResponseEntity<DocumentResponse> upsertWorkItemDocumentByFilename(
             String projectId, String workItemId, String filename,
             UpsertDocumentByFilenameRequest upsertDocumentByFilenameRequest) {
-        boolean created = documentService.upsertDocumentByFilename(projectId, workItemId, filename,
+        DocumentWriteResult saved = documentService.upsertDocumentByFilename(projectId, workItemId, filename,
                 upsertDocumentByFilenameRequest.getContent(), upsertDocumentByFilenameRequest.getContentType(),
                 upsertDocumentByFilenameRequest.getBaseContentHash());
-        DocumentView document = documentService.getDocumentByFilename(projectId, workItemId, filename);
-        return ResponseEntity.status(created ? 201 : 200).body(toV2(document));
+        DocumentResponse body = new DocumentResponse(saved.id(), workItemId, filename, saved.contentType(),
+                saved.createdAt())
+                .content(upsertDocumentByFilenameRequest.getContent())
+                .contentHash(saved.contentHash())
+                .updatedAt(saved.updatedAt());
+        return ResponseEntity.status(saved.created() ? 201 : 200).body(body);
     }
 
     private static DocumentSummaryResponse toV2Summary(DocumentView v) {

@@ -19,6 +19,7 @@ import org.springframework.transaction.annotation.Transactional;
 
 import java.nio.charset.StandardCharsets;
 import java.time.OffsetDateTime;
+import java.time.ZoneOffset;
 import java.time.temporal.ChronoUnit;
 import java.util.List;
 import java.util.Set;
@@ -28,6 +29,8 @@ import java.util.UUID;
 public class DocumentService {
 
     static final int MAX_CONTENT_BYTES = 52_428_800; // 50 MB
+
+    private static final org.slf4j.Logger LOG = org.slf4j.LoggerFactory.getLogger(DocumentService.class);
 
     private static final Set<String> TEXT_CONTENT_TYPES = Set.of("text/markdown", "text/plain", "text/html");
 
@@ -78,21 +81,10 @@ public class DocumentService {
 
         String documentId = UUID.randomUUID().toString();
         String resolvedContentType = contentType != null ? contentType : "text/markdown";
-        String gcsPath = buildGcsPath(projectId, workItemId, documentId, filename);
-
-        if (content != null) {
-            uploadToGcs(gcsPath, content.getBytes(StandardCharsets.UTF_8), resolvedContentType);
+        Document document = newDocument(workItem, documentId, filename, content, resolvedContentType);
+        if (content != null && !isStoredInRow(resolvedContentType)) {
+            uploadToGcs(document.getStoragePath(), content.getBytes(StandardCharsets.UTF_8), resolvedContentType);
         }
-
-        Document document = new Document();
-        document.setId(documentId);
-        document.setWorkItem(workItem);
-        document.setFilename(filename);
-        document.setContent(content);
-        document.setContentHash(DocumentContent.sha256Hex(content));
-        document.setContentType(resolvedContentType);
-        document.setStoragePath(gcsPath);
-
         documentRepository.save(document);
         return toDocumentView(document);
     }
@@ -117,18 +109,21 @@ public class DocumentService {
     }
 
     @Transactional
-    public boolean upsertDocumentByFilename(String projectId, String workItemId, String filename, String content,
-                                            String requestContentType) {
+    public DocumentWriteResult upsertDocumentByFilename(String projectId, String workItemId, String filename,
+                                                        String content, String requestContentType) {
         return upsertDocumentByFilename(projectId, workItemId, filename, content, requestContentType, null);
     }
 
     /**
-     * Upsert by filename. When {@code baseContentHash} is supplied and the document already exists, the write is
-     * refused with a 409 unless it matches the document's current content hash (optimistic lock).
+     * Upsert by filename, in one short transaction: lock the row, check the base hash, write the row, flush, and
+     * answer from the entity. A text document lives only in its database row; nothing slow runs while the lock is
+     * held. When {@code baseContentHash} is supplied and the document already exists, a base that is not the
+     * current hash is refused with a 409, even if the new content equals the current content.
      */
     @Transactional
-    public boolean upsertDocumentByFilename(String projectId, String workItemId, String filename, String content,
-                                            String requestContentType, String baseContentHash) {
+    public DocumentWriteResult upsertDocumentByFilename(String projectId, String workItemId, String filename,
+                                                        String content, String requestContentType,
+                                                        String baseContentHash) {
         WorkItem workItem = findWorkItemInProject(projectId, workItemId);
         projectSecurityService.requireProjectEditor(projectId);
         String contentType = requestContentType != null ? requestContentType : "text/markdown";
@@ -142,54 +137,115 @@ public class DocumentService {
 
         // Locked, so a concurrent write to the same document waits and the hash below is the current one.
         return documentRepository.findForUpdateByWorkItemIdAndFilename(workItemId, filename)
-                .map(existing -> {
-                    if (entityManager != null) {
-                        entityManager.refresh(existing);
-                    }
-                    if (baseContentHash != null) {
-                        String current = existing.getContentHash() != null
-                                ? existing.getContentHash()
-                                : DocumentContent.sha256Hex(existing.getContent());
-                        if (!baseContentHash.equalsIgnoreCase(current)) {
-                            throw new com.conductor.exception.ConflictException(
-                                    "Document changed since you read it — read it again before writing.");
-                        }
-                    }
-                    if (existing.getStoragePath() != null) {
-                        uploadToGcs(existing.getStoragePath(), content.getBytes(StandardCharsets.UTF_8), contentType);
-                    }
-                    existing.setContent(content);
-                    existing.setContentHash(DocumentContent.sha256Hex(content));
-                    existing.setContentType(contentType);
-                    documentRepository.save(existing);
-                    // After the save: each open comment moves with its text, or is orphaned (CommentAnchorService).
-                    if (content != null) {
-                        commentAnchorService.reanchor(
-                                new CommentTarget.WorkItemDocument(workItemId, existing.getId()),
-                                content, existing.getContentHash(), contentType);
-                    }
-                    return false;
-                })
-                .orElseGet(() -> {
-                    String documentId = UUID.randomUUID().toString();
-                    String gcsPath = buildGcsPath(projectId, workItemId, documentId, filename);
-                    if (content != null) {
-                        uploadToGcs(gcsPath, content.getBytes(StandardCharsets.UTF_8), contentType);
-                    }
-                    Document document = new Document();
-                    document.setId(documentId);
-                    document.setWorkItem(workItem);
-                    document.setFilename(filename);
-                    document.setContent(content);
-                    document.setContentHash(DocumentContent.sha256Hex(content));
-                    document.setContentType(contentType);
-                    document.setStoragePath(gcsPath);
-                    documentRepository.save(document);
-                    return true;
-                });
+                .map(existing -> overwrite(projectId, workItemId, existing, content, contentType, baseContentHash))
+                .orElseGet(() -> create(projectId, workItem, filename, content, contentType));
     }
 
-    @Transactional
+    private DocumentWriteResult overwrite(String projectId, String workItemId, Document existing, String content,
+                                          String contentType, String baseContentHash) {
+        if (entityManager != null) {
+            entityManager.refresh(existing);
+        }
+        String currentHash = existing.getContentHash() != null
+                ? existing.getContentHash()
+                : DocumentContent.sha256Hex(existing.getContent());
+        if (baseContentHash != null && !baseContentHash.equalsIgnoreCase(currentHash)) {
+            throw new com.conductor.exception.ConflictException(
+                    "Document changed since you read it — read it again before writing.");
+        }
+        String newHash = DocumentContent.sha256Hex(content);
+        if (newHash != null && newHash.equals(currentHash) && contentType.equals(existing.getContentType())) {
+            return resultOf(existing, false);
+        }
+
+        if (isStoredInRow(contentType)) {
+            dropLegacyStorageObject(existing);
+        } else if (content != null) {
+            String path = existing.getStoragePath() != null
+                    ? existing.getStoragePath()
+                    : buildGcsPath(projectId, workItemId, existing.getId(), existing.getFilename());
+            uploadToGcs(path, content.getBytes(StandardCharsets.UTF_8), contentType);
+            existing.setStoragePath(path);
+        }
+        existing.setContent(content);
+        existing.setContentHash(newHash);
+        existing.setContentType(contentType);
+        documentRepository.save(existing);
+        flush();
+        // After the save: each open comment moves with its text, or is orphaned (CommentAnchorService).
+        if (content != null) {
+            commentAnchorService.reanchor(
+                    new CommentTarget.WorkItemDocument(workItemId, existing.getId()),
+                    content, existing.getContentHash(), contentType);
+        }
+        return resultOf(existing, false);
+    }
+
+    private DocumentWriteResult create(String projectId, WorkItem workItem, String filename, String content,
+                                       String contentType) {
+        String documentId = UUID.randomUUID().toString();
+        Document document = newDocument(workItem, documentId, filename, content, contentType);
+        if (!isStoredInRow(contentType) && content != null) {
+            uploadToGcs(document.getStoragePath(), content.getBytes(StandardCharsets.UTF_8), contentType);
+        }
+        documentRepository.save(document);
+        flush();
+        return resultOf(document, true);
+    }
+
+    private Document newDocument(WorkItem workItem, String documentId, String filename, String content,
+                                 String contentType) {
+        Document document = new Document();
+        document.setId(documentId);
+        document.setWorkItem(workItem);
+        document.setFilename(filename);
+        document.setContent(content);
+        document.setContentHash(DocumentContent.sha256Hex(content));
+        document.setContentType(contentType);
+        if (!isStoredInRow(contentType)) {
+            document.setStoragePath(buildGcsPath(workItem.getProject().getId(), workItem.getId(), documentId,
+                    filename));
+        }
+        return document;
+    }
+
+    /** Text is stored in the row alone; everything else (binary) still keeps its bytes in storage. */
+    private static boolean isStoredInRow(String contentType) {
+        return TEXT_CONTENT_TYPES.contains(contentType);
+    }
+
+    /** Clears a pre-change text document's storage reference; the stale object goes after commit, best-effort. */
+    private void dropLegacyStorageObject(Document document) {
+        String legacyPath = document.getStoragePath();
+        if (legacyPath == null) {
+            return;
+        }
+        document.setStoragePath(null);
+        com.conductor.creative.AfterCommitStorageCleanup.deleteAfterCommit(
+                gcpStorageService, List.of(legacyPath), LOG);
+    }
+
+    private void flush() {
+        if (entityManager != null) {
+            entityManager.flush();
+        }
+    }
+
+    /**
+     * Built after the flush, so {@code updatedAt} is the value the row was saved with, in the precision and UTC
+     * offset a re-read from the database would show.
+     */
+    private static DocumentWriteResult resultOf(Document document, boolean created) {
+        return new DocumentWriteResult(document.getId(), document.getContentHash(),
+                asStored(document.getUpdatedAt()), created, document.getContentType(),
+                asStored(document.getCreatedAt()));
+    }
+
+    private static OffsetDateTime asStored(OffsetDateTime time) {
+        return time == null ? null : time.truncatedTo(ChronoUnit.MICROS).withOffsetSameInstant(ZoneOffset.UTC);
+    }
+
+    @Transactional(readOnly = true)
     public DocumentView getDocumentByFilename(String projectId, String workItemId, String filename) {
         findWorkItemInProject(projectId, workItemId);
         Document document = documentRepository.findByWorkItemIdAndFilename(workItemId, filename)
@@ -262,7 +318,8 @@ public class DocumentService {
 
         String storageUrl = null;
         OffsetDateTime storageUrlExpiresAt = null;
-        if (document.getStoragePath() != null) {
+        // A text document is read from its row; a legacy storage object (never re-saved) is stale and unread.
+        if (document.getStoragePath() != null && !TEXT_CONTENT_TYPES.contains(document.getContentType())) {
             storageUrl = gcpStorageService.generateSignedUrl(document.getStoragePath(), expiryMinutes);
             storageUrlExpiresAt = OffsetDateTime.now().plus(expiryMinutes, ChronoUnit.MINUTES);
         }

@@ -78,6 +78,74 @@ class DocumentWriteLockE2ETest extends AbstractE2ETest {
         assertThat(results).containsExactlyInAnyOrder(HttpStatus.OK, HttpStatus.CONFLICT);
     }
 
+    /** TP-11: the 200's hash is the hash of the content that request saved, not the other writer's. */
+    @Test
+    @SuppressWarnings("unchecked")
+    void theWinningWritersResponseCarriesTheHashOfWhatItSaved() throws Exception {
+        String base = DocumentContent.sha256Hex("v1");
+        ExecutorService pool = Executors.newFixedThreadPool(2);
+        CountDownLatch go = new CountDownLatch(1);
+        try {
+            List<Future<Map.Entry<String, org.springframework.http.ResponseEntity<Map>>>> futures = new ArrayList<>();
+            for (int i = 0; i < 2; i++) {
+                String mine = "writer-" + i + "-" + UUID.randomUUID();
+                futures.add(pool.submit(() -> {
+                    go.await();
+                    return Map.entry(mine, rest.exchange(url(wiDocUrl()), HttpMethod.PUT,
+                            new HttpEntity<>(Map.of("content", mine, "contentType", "text/markdown",
+                                    "baseContentHash", base), admin), Map.class));
+                }));
+            }
+            go.countDown();
+            int wins = 0;
+            for (var f : futures) {
+                var outcome = f.get(30, TimeUnit.SECONDS);
+                if (outcome.getValue().getStatusCode() == HttpStatus.OK) {
+                    wins++;
+                    assertThat(outcome.getValue().getBody().get("contentHash"))
+                            .isEqualTo(DocumentContent.sha256Hex(outcome.getKey()));
+                    assertThat(jdbc.queryForObject("SELECT content FROM documents WHERE id = ?", String.class,
+                            documentId)).isEqualTo(outcome.getKey());
+                } else {
+                    assertThat(outcome.getValue().getStatusCode()).isEqualTo(HttpStatus.CONFLICT);
+                }
+            }
+            assertThat(wins).isEqualTo(1);
+        } finally {
+            pool.shutdownNow();
+        }
+    }
+
+    /** TP-9 and TP-10 over HTTP: an identical save changes nothing, and no save leaves a storage reference. */
+    @Test
+    @SuppressWarnings("unchecked")
+    void anIdenticalSaveLeavesTheRowUntouchedAndASaveLeavesNoStorageReference() {
+        jdbc.update("UPDATE documents SET storage_path = 'legacy/object' WHERE id = ?", documentId);
+        String base = DocumentContent.sha256Hex("v1");
+        Object before = jdbc.queryForObject("SELECT updated_at FROM documents WHERE id = ?", Object.class, documentId);
+
+        var same = rest.exchange(url(wiDocUrl()), HttpMethod.PUT, new HttpEntity<>(
+                Map.of("content", "v1", "contentType", "text/markdown", "baseContentHash", base), admin), Map.class);
+        assertThat(same.getStatusCode()).isEqualTo(HttpStatus.OK);
+        assertThat(same.getBody().get("contentHash")).isEqualTo(base);
+        assertThat(jdbc.queryForObject("SELECT updated_at FROM documents WHERE id = ?", Object.class, documentId))
+                .isEqualTo(before);
+        assertThat(jdbc.queryForObject("SELECT storage_path FROM documents WHERE id = ?", String.class, documentId))
+                .as("a no-op leaves the legacy reference").isEqualTo("legacy/object");
+
+        var changed = rest.exchange(url(wiDocUrl()), HttpMethod.PUT, new HttpEntity<>(
+                Map.of("content", "v2", "contentType", "text/markdown", "baseContentHash", base), admin), Map.class);
+        assertThat(changed.getStatusCode()).isEqualTo(HttpStatus.OK);
+        assertThat(changed.getBody().get("contentHash")).isEqualTo(DocumentContent.sha256Hex("v2"));
+        assertThat(jdbc.queryForObject("SELECT storage_path FROM documents WHERE id = ?", String.class, documentId))
+                .isNull();
+        var fetched = rest.exchange(url("/api/v2/projects/" + projectId + "/work-items/" + workItemId
+                + "/documents/" + documentId), HttpMethod.GET, new HttpEntity<>(admin), Map.class);
+        assertThat(fetched.getBody().get("storageUrl")).isNull();
+        assertThat(fetched.getBody().get("content")).isEqualTo("v2");
+        assertThat(changed.getBody().get("updatedAt")).isEqualTo(fetched.getBody().get("updatedAt"));
+    }
+
     @Test
     void twoProjectDocWritersWithTheSameBaseHashCannotBothWin() throws Exception {
         String base = DocumentContent.sha256Hex("v1");
@@ -98,7 +166,7 @@ class DocumentWriteLockE2ETest extends AbstractE2ETest {
         machine.setAuthentication(new com.conductor.security.WorkflowRunAuthenticationToken(projectId, "run-1"));
         org.springframework.security.core.context.SecurityContextHolder.setContext(machine);
         try {
-            assertThat(documentService.upsertDocumentByFilename(projectId, workItemId, "spec.md", "v2", "text/markdown"))
+            assertThat(documentService.upsertDocumentByFilename(projectId, workItemId, "spec.md", "v2", "text/markdown").created())
                     .as("existing document: updated, not created").isFalse();
             assertThat(jdbc.queryForObject("SELECT content FROM documents WHERE id = ?", String.class, documentId))
                     .isEqualTo("v2");
