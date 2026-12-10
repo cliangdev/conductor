@@ -8,6 +8,7 @@ vi.mock('../mcp/api.js', () => ({
   apiGet: vi.fn(),
   apiPatch: vi.fn(),
   apiPut: vi.fn(),
+  apiPutWithStatus: vi.fn(),
   apiDelete: vi.fn(),
   isClientError: (err: unknown) => err instanceof Error && /API error 4\d\d\b/.test(err.message),
 }))
@@ -18,13 +19,13 @@ vi.mock('../mcp/queue.js', () => ({
 
 import { scaffoldDocument, writeDocument } from '../mcp/tools/documents.js'
 import { createWorkItem, getWorkItem } from '../mcp/tools/issues.js'
-import { apiPost, apiGet, apiPut } from '../mcp/api.js'
+import { apiPost, apiGet, apiPutWithStatus } from '../mcp/api.js'
 import { queueChange } from '../mcp/queue.js'
 import type { Config } from '../mcp/config.js'
 
 const mockedApiPost = vi.mocked(apiPost)
 const mockedApiGet = vi.mocked(apiGet)
-const mockedApiPut = vi.mocked(apiPut)
+const mockedApiPut = vi.mocked(apiPutWithStatus)
 
 let tmpRoot: string
 let baseConfig: Config
@@ -171,8 +172,8 @@ describe('getWorkItem absolutePath', () => {
 describe('writeDocument', () => {
   const issueId = 'iss_write'
 
-  it('PUTs content to the v2 documents-by-filename endpoint and mirrors it locally', async () => {
-    mockedApiPut.mockResolvedValueOnce({ id: 'doc_1', filename: 'prd.md', issueId })
+  it('PUTs content to the v2 documents-by-filename endpoint and writes no local mirror', async () => {
+    mockedApiPut.mockResolvedValueOnce({ data: { id: 'doc_1', contentHash: 'h1' }, status: 201 })
 
     const result = await writeDocument(
       { issueId, filename: 'prd.md', content: '# Hello', contentType: 'text/markdown' },
@@ -184,14 +185,13 @@ describe('writeDocument', () => {
       { content: '# Hello', contentType: 'text/markdown' },
       baseConfig
     )
-    expect(result).toEqual({ id: 'doc_1', filename: 'prd.md', issueId })
+    expect(result).toEqual({ documentId: 'doc_1', contentHash: 'h1', created: true })
 
-    const mirroredPath = path.join(tmpRoot, '.conductor', 'issues', issueId, 'prd.md')
-    expect(fs.readFileSync(mirroredPath, 'utf8')).toBe('# Hello')
+    expect(fs.existsSync(path.join(tmpRoot, '.conductor', 'issues', issueId, 'prd.md'))).toBe(false)
   })
 
   it('defaults contentType from the filename when not provided', async () => {
-    mockedApiPut.mockResolvedValueOnce({ id: 'doc_2', filename: 'notes.md', issueId })
+    mockedApiPut.mockResolvedValueOnce({ data: { id: 'doc_2' }, status: 200 })
 
     await writeDocument({ issueId, filename: 'notes.md', content: 'notes' }, baseConfig)
 
@@ -203,7 +203,7 @@ describe('writeDocument', () => {
   })
 
   it('sends text/html for an .html filename when contentType is omitted', async () => {
-    mockedApiPut.mockResolvedValueOnce({ id: 'doc_4', filename: 'prd.html', issueId })
+    mockedApiPut.mockResolvedValueOnce({ data: { id: 'doc_4' }, status: 200 })
 
     await writeDocument({ issueId, filename: 'prd.html', content: '<p>hi</p>' }, baseConfig)
 
@@ -215,7 +215,7 @@ describe('writeDocument', () => {
   })
 
   it('keeps an explicit contentType over the filename default', async () => {
-    mockedApiPut.mockResolvedValueOnce({ id: 'doc_5', filename: 'x.html', issueId })
+    mockedApiPut.mockResolvedValueOnce({ data: { id: 'doc_5' }, status: 200 })
 
     await writeDocument(
       { issueId, filename: 'x.html', content: 'c', contentType: 'text/plain' },
@@ -226,7 +226,7 @@ describe('writeDocument', () => {
   })
 
   it('succeeds headlessly when there is no local project directory (no localPath configured)', async () => {
-    mockedApiPut.mockResolvedValueOnce({ id: 'doc_3', filename: 'prd.md', issueId })
+    mockedApiPut.mockResolvedValueOnce({ data: { id: 'doc_3' }, status: 200 })
     const headlessConfig: Config = { ...baseConfig, localPath: undefined, projects: undefined }
 
     const result = await writeDocument(
@@ -234,6 +234,6 @@ describe('writeDocument', () => {
       headlessConfig
     )
 
-    expect(result).toEqual({ id: 'doc_3', filename: 'prd.md', issueId })
+    expect(result).toMatchObject({ documentId: 'doc_3' })
   })
 })

@@ -1,60 +1,59 @@
 import { Config } from '../../config.js'
-import { apiPut } from '../../api.js'
+import * as fs from 'fs'
+import { apiPutWithStatus } from '../../api.js'
 import { conflictAsClearError } from '../doc-conflict.js'
-import { resolveLocalPath, writeDocumentFile } from '../../files.js'
+import { resolveAllowedFile } from './allowed-path.js'
 import { contentTypeFor } from '../../../lib/content-type.js'
 
 export const definition = {
   name: 'write_document',
-  description: 'Create or update a Work Item document by filename with full content (upsert). Works headlessly (workflow containers) — supersedes scaffold_document+Write for new documents. Pass baseContentHash (from read_document) when revising an existing document. Verify via the returned document response.',
+  description: 'Create or update a Work Item document by filename with full content or an uploaded file path (upsert). Works headlessly (workflow containers) — supersedes scaffold_document+Write for new documents. Pass baseContentHash (from read_document) when revising an existing document. Returns {documentId, contentHash, created}; keep contentHash as the next baseContentHash.',
   inputSchema: {
     type: 'object',
     properties: {
       issueId: { type: 'string', description: 'Work Item (issue) ID' },
       filename: { type: 'string', description: 'Document filename (e.g., prd.html, prd.md)' },
-      content: { type: 'string', description: 'Full document content' },
+      content: { type: 'string', description: 'Full document content. Give exactly one of content or path' },
+      path: { type: 'string', description: 'Upload this file instead of passing content. Must be a regular file inside the linked repo (relative paths resolve from the repo root); with no linked repo, only the installed Conductor assets. Give exactly one of content or path' },
       contentType: { type: 'string', description: 'MIME type (optional, defaults from the filename extension: .html text/html, .md text/markdown, .json application/json, else text/plain)' },
       baseContentHash: { type: 'string', description: 'contentHash from read_document. If the document changed since, the write is refused (409) — read again and redo' },
     },
-    required: ['issueId', 'filename', 'content'],
+    required: ['issueId', 'filename'],
   },
 }
 
 /**
  * Upsert a document's full content on the backend (works headlessly — no local project required).
- * Mirrors to the local file only best-effort: a workflow container has no `.conductor` checkout, so a
- * missing local path is expected there, not an error — the backend write is authoritative either way.
+ * Writes no local file: the backend is the only copy of record.
  */
 export async function writeDocument(
-  params: { issueId: string; filename: string; content: string; contentType?: string; baseContentHash?: string },
+  params: { issueId: string; filename: string; content?: string; path?: string; contentType?: string; baseContentHash?: string },
   config: Config
 ): Promise<Record<string, unknown>> {
+  const hasContent = params.content !== undefined
+  const hasPath = params.path !== undefined
+  if (hasContent === hasPath) {
+    throw new Error('write_document needs exactly one of `content` or `path` — not both, not neither.')
+  }
+  // Path is validated (and refused) before the file is read or any request is sent.
+  const content = hasPath ? fs.readFileSync(resolveAllowedFile(params.path!, config), 'utf8') : params.content!
+
   const body: Record<string, unknown> = {
-    content: params.content,
+    content,
     contentType: params.contentType ?? contentTypeFor(params.filename),
   }
   if (params.baseContentHash) body['baseContentHash'] = params.baseContentHash
 
-  let result: Record<string, unknown>
   try {
-    result = await apiPut<Record<string, unknown>>(
+    const { data, status } = await apiPutWithStatus<Record<string, unknown>>(
       `/api/v2/projects/${config.projectId}/work-items/${params.issueId}/documents/${encodeURIComponent(params.filename)}`,
       body,
       config
     )
+    return { documentId: data['id'], contentHash: data['contentHash'] ?? null, created: status === 201 }
   } catch (err) {
     throw conflictAsClearError(err)
   }
-
-  // backend PUT is authoritative; local mirror is display-only — deliberately no queueChange
-  try {
-    resolveLocalPath(config)
-    writeDocumentFile(config, params.issueId, params.filename, params.content)
-  } catch {
-    // No local project directory (e.g. running in a headless workflow container) — fine, skip the mirror.
-  }
-
-  return result
 }
 
 export const handler = (params: Record<string, unknown>, config: Config) =>
@@ -62,7 +61,8 @@ export const handler = (params: Record<string, unknown>, config: Config) =>
     {
       issueId: params['issueId'] as string,
       filename: params['filename'] as string,
-      content: params['content'] as string,
+      content: params['content'] as string | undefined,
+      path: params['path'] as string | undefined,
       contentType: params['contentType'] as string | undefined,
       baseContentHash: params['baseContentHash'] as string | undefined,
     },

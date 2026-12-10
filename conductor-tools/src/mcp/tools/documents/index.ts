@@ -15,3 +15,8 @@ export const DOCUMENT_HANDLERS: Record<string, Handler> = {
   [write.definition.name]: write.handler,
   [del.definition.name]: del.handler,
 }
+
+/** The handler for a document tool name, or undefined. Own keys only, so `constructor`/`toString` are not tools. */
+export function findDocumentHandler(name: string): Handler | undefined {
+  return Object.prototype.hasOwnProperty.call(DOCUMENT_HANDLERS, name) ? DOCUMENT_HANDLERS[name] : undefined
+}

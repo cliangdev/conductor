@@ -26,7 +26,7 @@ import {
   getForecast,
   draftHealthUpdate,
 } from './tools/delivery.js'
-import { DOCUMENT_TOOLS, DOCUMENT_HANDLERS } from './tools/documents/index.js'
+import { DOCUMENT_TOOLS, findDocumentHandler } from './tools/documents/index.js'
 import { listComments, addComment, respondToComment } from './tools/comments.js'
 import {
   listWorkflows,
@@ -578,9 +578,7 @@ export const TOOLS = [
       required: ['commentId'],
     },
   },
-  // Document tools live in ./tools/documents/ (one module per tool). cli-manifest-sync.test.ts reads this
-  // array's source for tool names, so they are listed here too:
-  // name: 'read_document', name: 'scaffold_document', name: 'write_document', name: 'delete_document'
+  // Document tools live in ./tools/documents/ (one module per tool).
   ...DOCUMENT_TOOLS,
   {
     name: 'list_workflows',
@@ -2502,7 +2500,7 @@ export async function runMcpServer(): Promise<void> {
           params[key] = await resolveCreativeId(params[key] as string, config)
         }
       }
-      const documentHandler = DOCUMENT_HANDLERS[name]
+      const documentHandler = findDocumentHandler(name)
       if (documentHandler) return successResponse(await documentHandler(params, config))
       switch (name) {
         case 'create_work_item': {

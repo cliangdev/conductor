@@ -2,29 +2,20 @@ import { describe, it, expect } from 'vitest'
 import * as fs from 'fs'
 import * as path from 'path'
 import { fileURLToPath } from 'url'
+import { TOOLS } from '../mcp/index.js'
 
 const __filename = fileURLToPath(import.meta.url)
 const __dirname = path.dirname(__filename)
 
 /**
- * Parses the live tool registry (src/mcp/index.ts) and diffs it against
+ * Reads the live exported tool registry (TOOLS in src/mcp/index.ts) and diffs it against
  * assets/cli-manifest.json's mcpTools[] in both directions, so a rename or
  * addition in the registry can't silently drift from the published manifest
  * (which drives the Settings -> CLI reference page).
  */
 function getRegisteredToolNames(): string[] {
-  const srcPath = path.join(__dirname, '..', 'mcp', 'index.ts')
-  const src = fs.readFileSync(srcPath, 'utf8')
-
-  // The registry is the TOOLS array: each entry is { name: '<tool_name>', ... }.
-  // Extract just that array's source so we don't accidentally match unrelated
-  // string literals elsewhere in the file.
-  const arrayMatch = src.match(/const TOOLS = \[([\s\S]*?)\n\]\n/)
-  if (!arrayMatch) throw new Error('Could not find TOOLS array in mcp/index.ts')
-  const arraySrc = arrayMatch[1]!
-
-  const names = [...arraySrc.matchAll(/name:\s*'([a-z_]+)'/g)].map((m) => m[1]!)
-  if (names.length === 0) throw new Error('Parsed zero tool names out of TOOLS array — regex likely stale')
+  const names = TOOLS.map((t) => t.name)
+  if (names.length === 0) throw new Error('The exported TOOLS registry is empty')
   return names
 }
 
