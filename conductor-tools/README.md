@@ -69,7 +69,7 @@ These commands are installed automatically when you run `conductor init` (projec
 | `conductor config show` | Print current config (API key redacted) |
 | `conductor config set-url <url>` | Hot-swap API URL without re-auth |
 | `conductor dashboard` | Live terminal view of daemon, sync queue, and active workflow runs |
-| `conductor lint [issueId]` | Validate local work-item files |
+| `conductor lint [issueId] [--file path]` | Lint a Work Item's PRD and tasks from Conductor, or a local file offline |
 | `conductor mcp` | Run the MCP server (stdio) — wired into Claude Code by `conductor init` |
 
 ### Update notice

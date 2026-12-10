@@ -96,6 +96,10 @@ interface Stub {
   /** override: status for every request, or a thrown network error */
   failAll?: number | 'network'
   noWorkItem?: boolean
+  /** other Work Item documents: filename → content (null → fetch fails with 500) */
+  docs?: Record<string, string | null>
+  listStatus?: number
+  displayId?: string
 }
 
 let fetchMock: ReturnType<typeof vi.fn>
@@ -112,13 +116,23 @@ function stubApi(stub: Stub): void {
     if (stub.failAll === 'network') throw new TypeError('fetch failed')
     if (stub.failAll) return json(stub.failAll, { detail: 'nope' })
     if (url.includes('/by-display/')) {
-      return stub.noWorkItem ? json(404, {}) : json(200, { id: WORK_ITEM_ID, displayId: ISSUE_ID })
+      return stub.noWorkItem ? json(404, {}) : json(200, { id: WORK_ITEM_ID, displayId: stub.displayId ?? ISSUE_ID })
     }
     if (url === `${BASE}/${WORK_ITEM_ID}/documents/by-filename/prd.html`) {
       return stub.prdHtml === undefined ? json(404, {}) : json(200, { content: stub.prdHtml, contentType: 'text/html' })
     }
     if (url === `${BASE}/${WORK_ITEM_ID}/documents/by-filename/prd.md`) {
       return stub.prdMd === undefined ? json(404, {}) : json(200, { content: stub.prdMd, contentType: 'text/markdown' })
+    }
+    if (url === `${BASE}/${WORK_ITEM_ID}/documents`) {
+      if (stub.listStatus) return json(stub.listStatus, {})
+      const names = [...(stub.prdHtml !== undefined ? ['prd.html'] : []), ...(stub.prdMd !== undefined ? ['prd.md'] : []), ...Object.keys(stub.docs ?? {})]
+      return json(200, names.map(filename => ({ filename })))
+    }
+    const m = url.match(/documents\/by-filename\/(.+)$/)
+    if (m && stub.docs && decodeURIComponent(m[1]) in stub.docs) {
+      const c = stub.docs[decodeURIComponent(m[1])]
+      return c === null ? json(500, {}) : json(200, { content: c, contentType: 'text/markdown' })
     }
     if (url === `${BASE}/${WORK_ITEM_ID}/tasks`) {
       return stub.tasks === undefined ? json(404, {}) : json(200, stub.tasks)
@@ -348,7 +362,7 @@ Free-form content.
     tmpDirs.push(cwd)
     const spy = vi.spyOn(process, 'cwd').mockReturnValue(cwd)
     const html = '<html><head></head><body></body></html>'
-    stubApi({ prdHtml: html, prdMd: '# should not be used', tasks: CLEAN_V2_TASKS })
+    stubApi({ prdHtml: html, prdMd: '# beside the html PRD', tasks: CLEAN_V2_TASKS })
 
     const { output } = await runLint([ISSUE_ID])
     spy.mockRestore()
@@ -358,7 +372,6 @@ Free-form content.
     const urls = fetchMock.mock.calls.map(c => String(c[0]))
     expect(urls[0]).toBe(`${BASE}/by-display/COND-60`)
     expect(urls).toContain(`${BASE}/${WORK_ITEM_ID}/documents/by-filename/prd.html`)
-    expect(urls).not.toContain(`${BASE}/${WORK_ITEM_ID}/documents/by-filename/prd.md`)
     expect(urls).toContain(`${BASE}/${WORK_ITEM_ID}/tasks`)
   })
 
@@ -453,7 +466,76 @@ Free-form content.
     expect(r.stderr.trim().split('\n')).toHaveLength(1)
     expect(r.exitCode).toBe(1)
   })
+
+  const BAD_MERMAID = '# Plan\n\n```mermaid\nsequenceDiagram\n  participant A\n  participant B\n  A->>B: first; second\n```\n'
+
+  it('TP-112 finding 2: a bad mermaid block in a non-PRD .md document fails lint with file:line', async () => {
+    setupConfig()
+    stubApi({ prdMd: CLEAN_V2_PRD, tasks: CLEAN_V2_TASKS, docs: { 'test-plan.md': BAD_MERMAID } })
+    const { output, exitCode } = await runLint([ISSUE_ID])
+    expect(output).toMatch(/mermaid: test-plan\.md:\d+:/)
+    expect(exitCode).toBe(1)
+  })
+
+  it('finding 2: a prd.md beside a winning prd.html is still mermaid-checked', async () => {
+    setupConfig()
+    stubApi({ prdHtml: '<html></html>', prdMd: BAD_MERMAID })
+    const { output } = await runLint([ISSUE_ID])
+    expect(output).toMatch(/mermaid: prd\.md:\d+:/)
+  })
+
+  it('finding 2: a failed fetch of one .md document is an error line and non-zero exit', async () => {
+    setupConfig()
+    stubApi({ prdMd: CLEAN_V2_PRD, tasks: CLEAN_V2_TASKS, docs: { 'notes.md': null } })
+    const { output, exitCode } = await runLint([ISSUE_ID])
+    expect(output).toContain('mermaid: notes.md: could not be read')
+    expect(exitCode).toBe(1)
+  })
+
+  it('finding 2: a 404 on the document list falls back to the PRD alone with a note', async () => {
+    setupConfig()
+    stubApi({ prdMd: CLEAN_V2_PRD, tasks: CLEAN_V2_TASKS, listStatus: 404 })
+    const { output, stderr, exitCode } = await runLint([ISSUE_ID])
+    expect(stderr).toContain('note: could not list')
+    expect(output).toContain('✓ prd.md')
+    expect(exitCode).toBe(0)
+  })
+
+  it('finding 1: a prefix from another project is refused with one line and no PRD fetch', async () => {
+    setupConfig()
+    stubApi({ prdMd: CLEAN_V2_PRD, displayId: 'RE-60' })
+    const { stderr, exitCode } = await runLint(['COND-60'])
+    expect(stderr).toBe('COND-60 is not in the active project Test\n')
+    expect(exitCode).toBe(1)
+    expect(fetchMock.mock.calls.map(c => String(c[0])).some(u => u.includes('/documents'))).toBe(false)
+  })
+
+  it('finding 1: the prefix matches case-insensitively, and the report names the project', async () => {
+    setupConfig()
+    stubMd(CLEAN_V2_PRD, CLEAN_V2_TASKS)
+    const { output, exitCode } = await runLint(['cond-60'])
+    expect(exitCode).toBe(0)
+    expect(output).toContain('project: Test')
+  })
+
+  it('finding 1: --json carries the project; a non-item body is "not found"; 403 is not a login hint', async () => {
+    setupConfig()
+    stubMd(CLEAN_V2_PRD, CLEAN_V2_TASKS)
+    const r = await runLint([ISSUE_ID, '--json'])
+    expect(JSON.parse(r.output).project).toBe('Test')
+
+    fetchMock = vi.fn(async () => json(200, [{ not: 'an item' }]))
+    vi.stubGlobal('fetch', fetchMock)
+    const bad = await runLint(['..'])
+    expect(bad.stderr).toBe('Work Item .. not found in project Test\n')
+
+    stubApi({ failAll: 403 })
+    const forbidden = await runLint([ISSUE_ID])
+    expect(forbidden.stderr).toContain('not a member')
+    expect(forbidden.stderr).not.toContain('conductor login')
+  })
 })
+
 
 afterAll(() => {
   for (const d of tmpDirs) fs.rmSync(d, { recursive: true, force: true })

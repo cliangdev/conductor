@@ -72,6 +72,7 @@ interface IssueLintResult {
   prd: { ok: boolean; errors: string[] }
   tasks: { ok: boolean; errors: string[] }
   tasksChecked: boolean
+  project?: string
   mermaid: { ok: boolean; errors: string[]; warnings: string[] }
   warnings: string[]
 }
@@ -512,7 +513,9 @@ function lintDocuments(
   issueId: string,
   prdFile: 'prd.html' | 'prd.md',
   prdContent: string,
-  tasksContent: string | null
+  tasksContent: string | null,
+  otherMarkdown: Array<{ file: string; content: string | null; error?: string }> = [],
+  project?: string
 ): IssueLintResult {
   const useHtml = prdFile === 'prd.html'
   const tasksResult: { ok: boolean; errors: string[] } = { ok: true, errors: [] }
@@ -538,7 +541,19 @@ function lintDocuments(
     }
   }
 
-  const mermaidFindings = useHtml ? { errors: [], warnings: [] } : lintDocMermaid(prdFile, prdContent)
+  // Every markdown document on the Work Item is checked, the PRD included when it is markdown.
+  const markdownDocs = [...otherMarkdown, ...(useHtml ? [] : [{ file: prdFile, content: prdContent }])]
+    .sort((a, b) => a.file.localeCompare(b.file))
+  const mermaidFindings: { errors: string[]; warnings: string[] } = { errors: [], warnings: [] }
+  for (const doc of markdownDocs) {
+    if (doc.content === null) {
+      mermaidFindings.errors.push(`${doc.file}: ${doc.error ?? 'could not be read'}`)
+      continue
+    }
+    const found = lintDocMermaid(doc.file, doc.content)
+    mermaidFindings.errors.push(...found.errors)
+    mermaidFindings.warnings.push(...found.warnings)
+  }
   const mermaid = {
     ok: mermaidFindings.errors.length === 0,
     errors: mermaidFindings.errors,
@@ -554,6 +569,7 @@ function lintDocuments(
     tasksChecked: tasksContent !== null,
     mermaid,
     warnings,
+    project,
   }
 }
 
@@ -577,8 +593,11 @@ function statusOf(err: unknown): number | undefined {
 /** Map an API failure to a one-line reason; 404s are handled by each caller. */
 function describeApiFailure(err: unknown, what: string): LintFailure {
   const status = statusOf(err)
-  if (status === 401 || status === 403) {
+  if (status === 401) {
     return new LintFailure('Not logged in, or the API key was rejected — run `conductor login`')
+  }
+  if (status === 403) {
+    return new LintFailure('You are not a member of the active project, or lack access to this Work Item')
   }
   if (status !== undefined) {
     return new LintFailure(`Could not read ${what}: the server answered ${status}`)
@@ -587,22 +606,39 @@ function describeApiFailure(err: unknown, what: string): LintFailure {
   return new LintFailure(`Could not reach Conductor to read ${what}: ${reason}`)
 }
 
-/** A Work Item id passes through; a display id ("COND-60") or bare sequence number ("60") is looked up. */
+/**
+ * A Work Item id passes through; a display id ("COND-60") or bare sequence number ("60") is looked up in the
+ * active project. The backend matches on the sequence number alone, so a prefixed ref is checked against the
+ * returned display id: "COND-60" must not lint another project's item #60.
+ */
 async function resolveWorkItemId(ref: string, config: Config): Promise<string> {
   if (UUID_REGEX.test(ref)) return ref
+  const project = config.projectName || config.projectId
+  let item: { id?: unknown; displayId?: unknown }
   try {
-    const item = await apiGet<{ id: string }>(
+    item = await apiGet<{ id?: unknown; displayId?: unknown }>(
       `/api/v2/projects/${config.projectId}/work-items/by-display/${encodeURIComponent(ref)}`,
       config.apiKey,
       config.apiUrl
     )
-    return item.id
   } catch (err) {
     if (statusOf(err) === 404) {
-      throw new LintFailure(`Work Item ${ref} not found in project ${config.projectName || config.projectId}`)
+      throw new LintFailure(`Work Item ${ref} not found in project ${project}`)
     }
     throw describeApiFailure(err, `Work Item ${ref}`)
   }
+  if (!item || typeof item.id !== 'string') {
+    throw new LintFailure(`Work Item ${ref} not found in project ${project}`)
+  }
+  const dash = ref.lastIndexOf('-')
+  if (dash > 0 && typeof item.displayId === 'string') {
+    const wanted = ref.slice(0, dash).toLowerCase()
+    const actual = item.displayId.slice(0, item.displayId.lastIndexOf('-')).toLowerCase()
+    if (wanted !== actual) {
+      throw new LintFailure(`${ref} is not in the active project ${project}`)
+    }
+  }
+  return item.id
 }
 
 /** The document's text, or null when the Work Item has no document of that name. */
@@ -639,6 +675,41 @@ async function fetchTasksText(workItemId: string, config: Config): Promise<strin
   }
 }
 
+/** The Work Item's other markdown documents, fetched one at a time; a failed fetch becomes an error entry. */
+async function fetchOtherMarkdown(
+  workItemId: string,
+  skip: string,
+  config: Config
+): Promise<Array<{ file: string; content: string | null; error?: string }>> {
+  let listed: Array<{ filename?: string }>
+  try {
+    listed = await apiGet<Array<{ filename?: string }>>(
+      `/api/v2/projects/${config.projectId}/work-items/${workItemId}/documents`,
+      config.apiKey,
+      config.apiUrl
+    )
+  } catch (err) {
+    // An older server without the list endpoint: lint the PRD alone.
+    if (statusOf(err) === 404) {
+      process.stderr.write('note: could not list the Work Item\'s documents; markdown mermaid checks cover the PRD only\n')
+      return []
+    }
+    throw describeApiFailure(err, 'the document list')
+  }
+  const names = [...new Set((Array.isArray(listed) ? listed : []).map(d => d.filename ?? ''))]
+    .filter(n => n.toLowerCase().endsWith('.md') && n !== skip)
+  const out: Array<{ file: string; content: string | null; error?: string }> = []
+  for (const name of names) {
+    try {
+      const text = await fetchDocumentText(workItemId, name, config)
+      out.push(text === null ? { file: name, content: null, error: 'could not be read (not found)' } : { file: name, content: text })
+    } catch (err) {
+      out.push({ file: name, content: null, error: `could not be read: ${err instanceof Error ? err.message : String(err)}` })
+    }
+  }
+  return out
+}
+
 async function lintFromConductor(ref: string, config: Config): Promise<IssueLintResult> {
   const workItemId = await resolveWorkItemId(ref, config)
   // prd.html wins when both exist, as the PRD skill does.
@@ -654,7 +725,9 @@ async function lintFromConductor(ref: string, config: Config): Promise<IssueLint
     )
   }
   const tasks = await fetchTasksText(workItemId, config)
-  return lintDocuments(ref, prdFile, prd, tasks)
+  // The PRD is already in hand when it is markdown; it is linted by lintDocuments, so skip it here.
+  const others = await fetchOtherMarkdown(workItemId, prdFile === 'prd.md' ? 'prd.md' : '', config)
+  return lintDocuments(ref, prdFile, prd, tasks, others, config.projectName || config.projectId)
 }
 
 function lintFromFile(filePath: string): IssueLintResult {
@@ -714,13 +787,14 @@ Examples:
             mermaid: { ok: r.mermaid.ok, errors: r.mermaid.errors, warnings: r.mermaid.warnings },
           })),
         }
-        process.stdout.write(JSON.stringify(payload, null, 2) + '\n')
+        process.stdout.write(JSON.stringify(result.project ? { project: result.project, ...payload } : payload, null, 2) + '\n')
         const anyError = results.some(r => !r.prd.ok || !r.tasks.ok || !r.mermaid.ok)
         process.exit(anyError ? 1 : 0)
         return
       }
 
       let anyError = false
+      if (result.project) console.log(`project: ${result.project}`)
       for (const r of results) {
         if (results.length > 1) {
           console.log(`\n${r.issueId}`)

@@ -320,7 +320,13 @@ function setupFs(files: Record<string, string>): void {
   vi.stubGlobal(
     'fetch',
     vi.fn(async (url: string) => {
-      if (url.includes('/by-display/')) return reply(200, { id: WI })
+      if (url.includes('/by-display/')) return reply(200, { id: WI, displayId: 'abc-123' })
+      if (url === `${BASE}/${WI}/documents`) {
+        return reply(200, [
+          ...(HTML_PATH in files ? [{ filename: 'prd.html' }] : []),
+          ...(MD_PATH in files ? [{ filename: 'prd.md' }] : []),
+        ])
+      }
       const doc = (name: string, p: string) =>
         url === `${BASE}/${WI}/documents/by-filename/${name}`
           ? p in files
