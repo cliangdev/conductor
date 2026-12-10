@@ -1,9 +1,12 @@
+import * as fs from 'fs'
 import * as os from 'os'
 import * as path from 'path'
 import { spawnSync, type SpawnSyncReturns } from 'child_process'
 import { Command } from 'commander'
 import chalk from 'chalk'
 import { clearCache, PACKAGE_NAME } from '../lib/update-check.js'
+import { PID_FILE } from './stop.js'
+import { readDaemonState } from '../daemon/state.js'
 import { getAssetSrcDir, getPluginInstallStatus } from '../lib/plugin-assets.js'
 
 export interface UpgradeDeps {
@@ -14,7 +17,21 @@ export interface UpgradeDeps {
   home: string
   clearCache: () => void
   pluginInstalled: (globalDir: string, localDir: string) => boolean
+  daemonRunning: () => boolean
+  /** Runs in the daemon's state file; a job counts as in flight while its status is 'running'. */
+  jobsInFlight: () => number
 }
+
+function isDaemonRunning(): boolean {
+  try {
+    const pid = parseInt(fs.readFileSync(PID_FILE, 'utf8').trim(), 10)
+    process.kill(pid, 0)
+    return true
+  } catch {
+    return false
+  }
+}
+
 
 function defaults(): UpgradeDeps {
   return {
@@ -25,6 +42,8 @@ function defaults(): UpgradeDeps {
     home: os.homedir(),
     clearCache: () => clearCache(),
     pluginInstalled: (g, l) => getPluginInstallStatus(getAssetSrcDir(), g, l).location !== 'none',
+    daemonRunning: isDaemonRunning,
+    jobsInFlight: () => (readDaemonState()?.activeRuns ?? []).filter((r) => r.status === 'running').length,
   }
 }
 
@@ -69,7 +88,25 @@ export function runUpgrade(overrides: Partial<UpgradeDeps> = {}): number {
   } else {
     deps.log('Run `conductor init` in each repo that uses Conductor to update its Claude commands.')
   }
+  restartDaemon(deps)
   return 0
+}
+
+/** Restarts a running daemon on the new version, but never while a job is in flight. */
+function restartDaemon(deps: UpgradeDeps): void {
+  if (!deps.daemonRunning()) return
+  const inFlight = deps.jobsInFlight()
+  if (inFlight > 0) {
+    deps.log(`The daemon is still running the old version because ${inFlight} job${inFlight === 1 ? ' is' : 's are'} in flight. When they finish, run: conductor stop && conductor start`)
+    return
+  }
+  const stopped = deps.spawn('conductor', ['stop'], { stdio: 'inherit' })
+  const started = stopped.status === 0 && !stopped.error ? deps.spawn('conductor', ['start'], { stdio: 'inherit' }) : stopped
+  if (started.status === 0 && !started.error) {
+    deps.log(chalk.green('✓ Daemon restarted on the new version.'))
+  } else {
+    deps.errLog('Could not restart the daemon. Run: conductor stop && conductor start')
+  }
 }
 
 export function registerUpgrade(program: Command): void {

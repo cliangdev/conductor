@@ -1,7 +1,7 @@
 import { describe, it, expect, vi } from 'vitest'
 import { runUpgrade } from '../commands/upgrade.js'
 
-function run(spawnResult: { status: number | null; error?: Error }, installed: boolean) {
+function run(spawnResult: { status: number | null; error?: Error }, installed: boolean, daemon: { running: boolean; jobs: number } = { running: false, jobs: 0 }) {
   const out: string[] = []
   const err: string[] = []
   const clear = vi.fn()
@@ -12,6 +12,8 @@ function run(spawnResult: { status: number | null; error?: Error }, installed: b
     errLog: (m) => err.push(m),
     clearCache: clear,
     pluginInstalled: () => installed,
+    daemonRunning: () => daemon.running,
+    jobsInFlight: () => daemon.jobs,
     cwd: '/repo',
     home: '/home',
   })
@@ -53,5 +55,26 @@ describe('conductor upgrade', () => {
     const r = run({ status: null, error: Object.assign(new Error('x'), { code: 'ENOENT' }) }, true)
     expect(r.code).toBe(1)
     expect(r.err).toContain('npm was not found')
+  })
+
+  it('TP-63: restarts a running daemon when no job is in flight', () => {
+    const r = run({ status: 0 }, true, { running: true, jobs: 0 })
+    const calls = r.spawn.mock.calls.map((c) => [c[0], c[1]])
+    expect(calls).toContainEqual(['conductor', ['stop']])
+    expect(calls).toContainEqual(['conductor', ['start']])
+    expect(calls.findIndex((c) => c[1][0] === 'stop')).toBeLessThan(calls.findIndex((c) => c[1][0] === 'start'))
+    expect(r.out).toContain('Daemon restarted')
+  })
+
+  it('TP-64: leaves the daemon running with a job in flight and prints the restart command', () => {
+    const r = run({ status: 0 }, true, { running: true, jobs: 1 })
+    expect(r.spawn).toHaveBeenCalledTimes(1)
+    expect(r.out).toContain('conductor stop && conductor start')
+    expect(r.code).toBe(0)
+  })
+
+  it('does nothing about the daemon when none is running', () => {
+    const r = run({ status: 0 }, true, { running: false, jobs: 0 })
+    expect(r.spawn).toHaveBeenCalledTimes(1)
   })
 })
