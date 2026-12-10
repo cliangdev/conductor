@@ -161,12 +161,12 @@ export function DocumentTabs({ documents, activeId, keepVisibleId = activeId, on
     document.fonts?.ready.then(() => {
       if (live) setMeasured(null)
     })
-    const wide = window.matchMedia?.('(min-width: 640px)')
     const remeasure = () => setMeasured(null)
-    wide?.addEventListener('change', remeasure)
+    const queries = ['(min-width: 640px)', '(min-width: 768px)'].map((q) => window.matchMedia?.(q))
+    queries.forEach((m) => m?.addEventListener('change', remeasure))
     return () => {
       live = false
-      wide?.removeEventListener('change', remeasure)
+      queries.forEach((m) => m?.removeEventListener('change', remeasure))
     }
   }, [])
 
@@ -198,7 +198,18 @@ export function DocumentTabs({ documents, activeId, keepVisibleId = activeId, on
   }
 
   return (
-    <div ref={stripRef} className="flex flex-1 min-w-0 items-center gap-1 overflow-x-clip max-md:min-w-[calc(10ch+1.75rem)]">
+    <div
+      ref={stripRef}
+      // On a phone the strip never shrinks below one tab; with documents tucked away it also keeps
+      // room for "+N more", or overflow-x-clip would cut the menu trigger off.
+      className={cn(
+        'flex flex-1 min-w-0 items-center gap-1 overflow-x-clip',
+        hidden.length > 0 && !measuring
+          ? 'max-md:min-w-[calc(10ch+1.5rem+var(--doc-more-w,0px))]'
+          : 'max-md:min-w-[calc(10ch+1.75rem)]',
+      )}
+      style={hidden.length > 0 && !measuring ? ({ '--doc-more-w': `${measured.more}px` } as React.CSSProperties) : undefined}
+    >
       {shown.map((i) => {
         const doc = documents[i]
         const active = doc.id === activeId
@@ -217,9 +228,10 @@ export function DocumentTabs({ documents, activeId, keepVisibleId = activeId, on
             aria-controls={panelId}
             tabIndex={active ? 0 : -1}
             onClick={() => onSelect(doc.id)}
-            // Measured at full width; after that min-w-0 lets the one tab left on a phone truncate its
+            // Measured at full width, but with the same phone minimum it renders with, so the measured
+            // widths match what fitTabs is fitting; after that min-w-0 lets the one tab left on a phone truncate its
             // name rather than push "+N more" out of the strip.
-            className={cn(TAB_CLASSES, measuring ? 'shrink-0' : 'min-w-0 overflow-hidden max-md:min-w-[calc(10ch+1.5rem)]', tabStateClasses(active))}
+            className={cn(TAB_CLASSES, 'max-md:min-w-[calc(10ch+1.5rem)]', measuring ? 'shrink-0' : 'min-w-0 overflow-hidden', tabStateClasses(active))}
             title={label}
             aria-label={label}
           >

@@ -641,10 +641,25 @@ describe('CommentableHtmlDocument', () => {
         it('treats a wrapper too narrow for the rail as a tablet even on a wide screen', async () => {
           narrowWrapper(720)
           apiGet.mockResolvedValue([comment({ id: 'c1', anchor: { exact: 'a' } })])
-          render(<CommentableHtmlDocument {...baseProps} />)
+          const utils = render(<CommentableHtmlDocument {...baseProps} />)
           await screen.findByRole('button', { name: /^Comments · 1$/ })
           expect(document.getElementById('html-comment-rail')).toBeNull()
+          // No gutter until there is a thread to show in it.
+          expect(document.getElementById('html-comment-bubbles')).toBeNull()
+          const win = frameWindow(utils.container)
+          fromFrame(win, bridge({ type: 'ready' }))
+          fromFrame(win, bridge({ type: 'anchored', results: [{ id: 'c1', found: true, top: 100 }] }))
+          fromFrame(win, bridge({ type: 'layout', scrollY: 0, viewportH: 800, tops: [{ id: 'c1', top: 100 }] }))
           expect(document.getElementById('html-comment-bubbles')).not.toBeNull()
+        })
+
+        it('reserves no bubbles column when there are no threads', async () => {
+          media('max-width: 1023px')
+          apiGet.mockResolvedValue([])
+          render(<CommentableHtmlDocument {...baseProps} />)
+          await waitFor(() => expect(apiGet).toHaveBeenCalled())
+          await act(async () => {})
+          expect(document.getElementById('html-comment-bubbles')).toBeNull()
         })
       })
 

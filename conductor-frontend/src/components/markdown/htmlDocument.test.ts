@@ -1,9 +1,11 @@
 import { describe, it, expect } from 'vitest'
-import { prepareHtmlDocument, HTML_DOCUMENT_CSP } from './htmlDocument'
+import { prepareHtmlDocument, HTML_DOCUMENT_CSP, HTML_BASE_STYLE } from './htmlDocument'
 
 const BRIDGE = 'window.__bridge = 1;'
 const BRIDGE_TAG = `<script>${BRIDGE}</script>`
-const CSP = `<meta http-equiv="Content-Security-Policy" content="${HTML_DOCUMENT_CSP}">`
+const CSP_META = `<meta http-equiv="Content-Security-Policy" content="${HTML_DOCUMENT_CSP}">`
+// The base style rides right behind the policy, so "the policy's slot" is both.
+const CSP = CSP_META + HTML_BASE_STYLE
 
 const prep = (html: string) => prepareHtmlDocument(html, { bridge: BRIDGE })
 
@@ -13,6 +15,17 @@ describe('prepareHtmlDocument', () => {
     expect(out).toBe(
       `<!doctype html>${CSP}<html><head><title>T</title></head><body><p>Hi</p>${BRIDGE_TAG}</body></html>`
     )
+  })
+
+  it('adds a zero-specificity base style right after the CSP meta, before any author CSS', () => {
+    const out = prep('<!doctype html><head><style>body{overflow-wrap:normal}</style></head><p>x</p>')
+    expect(out.indexOf(CSP_META)).toBeLessThan(out.indexOf(HTML_BASE_STYLE))
+    expect(out.indexOf(HTML_BASE_STYLE)).toBe(out.indexOf(CSP_META) + CSP_META.length)
+    expect(out.indexOf(HTML_BASE_STYLE)).toBeLessThan(out.indexOf('body{overflow-wrap:normal}'))
+    expect(HTML_BASE_STYLE).toContain(':where(body){overflow-wrap:break-word}')
+    expect(HTML_BASE_STYLE).toContain(':where(code,kbd,samp){overflow-wrap:anywhere}')
+    expect(HTML_BASE_STYLE).toContain(':where(pre code){overflow-wrap:normal}')
+    expect(HTML_BASE_STYLE).toContain(':where(img,video){max-width:100%;height:auto}')
   })
 
   it('puts the CSP at offset 0 when there is no doctype', () => {

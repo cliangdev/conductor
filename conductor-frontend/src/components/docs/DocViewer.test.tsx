@@ -85,6 +85,11 @@ describe('DocViewer', () => {
     vi.unstubAllGlobals()
   })
 
+  it('renders without the fixed-height pane, since the docs page already scrolls', async () => {
+    await renderViewer([])
+    expect(screen.queryByTestId('document-pane')).toBeNull()
+  })
+
   it('reads its comments from the unified resource by project doc id', async () => {
     await renderViewer([])
     expect(apiGet).toHaveBeenCalledTimes(1)

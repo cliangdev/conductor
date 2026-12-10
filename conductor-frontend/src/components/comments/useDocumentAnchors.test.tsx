@@ -186,6 +186,44 @@ describe('useDocumentAnchors', () => {
     delete (document as unknown as { caretRangeFromPoint?: unknown }).caretRangeFromPoint
   })
 
+  describe('scrollToAnchor inside a scrolling pane', () => {
+    afterEach(() => {
+      delete (Range.prototype as unknown as { getBoundingClientRect?: unknown }).getBoundingClientRect
+      vi.unstubAllGlobals()
+    })
+
+    function setup(paneRect: { top: number; bottom: number }, rangeRect: { top: number; bottom: number }) {
+      const scrollIntoView = vi.fn()
+      Element.prototype.scrollIntoView = scrollIntoView
+      render(
+        <div data-testid="pane" style={{ overflowY: 'auto' }}>
+          <Harness threads={[{ id: 'c1', anchor: { exact: 'Ship the thing' } }]} />
+        </div>
+      )
+      vi.spyOn(screen.getByTestId('pane'), 'getBoundingClientRect').mockReturnValue(
+        { ...paneRect, left: 0, right: 100, width: 100, height: paneRect.bottom - paneRect.top, x: 0, y: paneRect.top, toJSON() {} } as DOMRect
+      )
+      ;(Range.prototype as unknown as { getBoundingClientRect: () => unknown }).getBoundingClientRect = () => ({
+        ...rangeRect, left: 0, right: 10, width: 10, height: rangeRect.bottom - rangeRect.top, x: 0, y: rangeRect.top,
+      })
+      return scrollIntoView
+    }
+
+    it('scrolls when the highlight is inside the window but clipped by the pane', () => {
+      vi.stubGlobal('innerHeight', 900)
+      const scrollIntoView = setup({ top: 100, bottom: 500 }, { top: 600, bottom: 620 })
+      act(() => holder.current.scrollToAnchor('c1'))
+      expect(scrollIntoView).toHaveBeenCalled()
+    })
+
+    it('does not scroll when the highlight is comfortably inside the pane', () => {
+      vi.stubGlobal('innerHeight', 900)
+      const scrollIntoView = setup({ top: 100, bottom: 500 }, { top: 250, bottom: 270 })
+      act(() => holder.current.scrollToAnchor('c1'))
+      expect(scrollIntoView).not.toHaveBeenCalled()
+    })
+  })
+
   it('flashes the thread on scrollToAnchor and clears the flash after a moment', () => {
     vi.useFakeTimers()
     render(<Harness threads={[{ id: 'c1', anchor: { exact: 'Ship the thing' } }]} />)
