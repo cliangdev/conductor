@@ -11,7 +11,8 @@ import { startPoller } from './poller.js'
 import { RunQueue } from './run-queue.js'
 import type { WorkflowTriggerEvent } from './runner.js'
 import type { WorkflowJobEvent } from './job-runner.js'
-import { replayQueueEntries, ReplayHttpError, MAX_REPLAY_ATTEMPTS as SHARED_MAX_ATTEMPTS, type QueueEntry as SharedQueueEntry } from '../lib/queue-replay.js'
+import { runQueueUpgrade } from '../lib/upgrade-documents.js'
+import { replayQueueEntries, ReplayHttpError, isFileSyncEntry, MAX_REPLAY_ATTEMPTS as SHARED_MAX_ATTEMPTS, type QueueEntry as SharedQueueEntry } from '../lib/queue-replay.js'
 
 const CONDUCTOR_DIR = path.join(os.homedir(), '.conductor')
 export const SYNC_QUEUE_PATH = path.join(CONDUCTOR_DIR, 'sync-queue.json')
@@ -400,6 +401,8 @@ export async function replayQueue(getConfig: () => Config): Promise<void> {
           throw err
         }
       },
+      // Document writes and task uploads are never sent by anyone now; the first-run upgrade moves them to unsent/.
+      skip: isFileSyncEntry,
       lockPath: `${SYNC_QUEUE_PATH}.lock`,
       info: (m) => console.log(m),
       error: (m) => console.error(m),
@@ -407,6 +410,14 @@ export async function replayQueue(getConfig: () => Config): Promise<void> {
   } finally {
     replayInFlight = false
   }
+}
+
+let queueUpgraded = false
+
+/** The first-run document upgrade (once), then the replay; a replay never runs before the upgrade is done. */
+export async function replayAfterUpgrade(getConfig: () => Config): Promise<void> {
+  if (!queueUpgraded) queueUpgraded = await runQueueUpgrade(getConfig, (m) => console.log(m))
+  if (queueUpgraded) await replayQueue(getConfig)
 }
 
 /** The two chokidar calls {@link reloadWatchPaths} needs — narrowed so tests can pass a fake. */
@@ -520,7 +531,7 @@ export function startWatcher(getConfig: () => Config): void {
 
 /** Daemon startup after config is validated: sync, watcher (when a repo is linked) and the job poller. */
 export function startDaemonLoops(getConfig: () => Config): void {
-  replayQueue(getConfig).catch(console.error)
+  replayAfterUpgrade(getConfig).catch(console.error)
   syncExistingTasksFiles(getConfig).catch(console.error)
   startWatcher(getConfig)
 
@@ -528,7 +539,7 @@ export function startDaemonLoops(getConfig: () => Config): void {
   // transient failure keeps an item queued until the next daemon restart.
   const REPLAY_INTERVAL_MS = 60_000
   setInterval(() => {
-    replayQueue(getConfig).catch(console.error)
+    replayAfterUpgrade(getConfig).catch(console.error)
   }, REPLAY_INTERVAL_MS)
 
   const runQueue = new RunQueue(getConfig().maxConcurrentRuns ?? 1)

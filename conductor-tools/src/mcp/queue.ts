@@ -2,7 +2,7 @@ import * as fs from 'fs'
 import * as path from 'path'
 import * as os from 'os'
 import type { Config } from './config.js'
-import { replayQueueEntries, ReplayHttpError, type QueueEntry } from '../lib/queue-replay.js'
+import { replayQueueEntries, ReplayHttpError, isFileSyncEntry, type QueueEntry } from '../lib/queue-replay.js'
 
 export interface QueuedChange {
   method: string
@@ -64,14 +64,7 @@ function writeQueue(entries: QueueEntry[]): void {
   writeAtomically(queuePath(), JSON.stringify(entries, null, 2))
 }
 
-/**
- * A document write or delete the old file watcher parked (`…/documents/{filename}`), or its task-list upload
- * (`PUT …/tasks`). These are file syncs, not MCP calls: the MCP replay leaves them exactly as they are.
- */
-export function isFileSyncEntry(entry: QueueEntry): boolean {
-  const p = entry.path.split('?')[0]
-  return /\/documents(\/|$)/.test(p) || (entry.method === 'PUT' && /\/tasks$/.test(p))
-}
+export { isFileSyncEntry }
 
 const REPLAY_TIMEOUT_MS = 30_000
 

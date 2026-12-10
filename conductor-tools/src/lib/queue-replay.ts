@@ -70,7 +70,7 @@ function entryKey(e: QueueEntry): string {
  * rename a FRESH lock another replayer has just created. That owner then fails {@link holdsLock} before its
  * next send and before its final write, and stops, so only the new holder carries on.
  */
-function acquireLock(lockPath: string): string | null {
+export function acquireLock(lockPath: string): string | null {
   const token = randomUUID()
   for (let attempt = 0; attempt < 2; attempt++) {
     try {
@@ -91,7 +91,7 @@ function acquireLock(lockPath: string): string | null {
   return null
 }
 
-function holdsLock(lockPath: string, token: string): boolean {
+export function holdsLock(lockPath: string, token: string): boolean {
   try {
     return fs.readFileSync(lockPath, 'utf8') === token
   } catch {
@@ -99,7 +99,7 @@ function holdsLock(lockPath: string, token: string): boolean {
   }
 }
 
-function touchLock(lockPath: string): void {
+export function touchLock(lockPath: string): void {
   try {
     const now = new Date()
     fs.utimesSync(lockPath, now, now)
@@ -109,7 +109,7 @@ function touchLock(lockPath: string): void {
 }
 
 /** Removes the lock only while it is still ours. */
-function releaseLock(lockPath: string, token: string): void {
+export function releaseLock(lockPath: string, token: string): void {
   if (!holdsLock(lockPath, token)) return
   try {
     fs.unlinkSync(lockPath)
@@ -219,4 +219,14 @@ export async function replayQueueEntries(opts: ReplayOptions): Promise<void> {
   } finally {
     if (opts.lockPath && token !== null) releaseLock(opts.lockPath, token)
   }
+}
+
+/**
+ * A document write or delete the old file watcher parked (`…/documents/{filename}`), or its task-list upload
+ * (`PUT …/tasks`). These are file syncs, not MCP calls: no replayer sends them any more; the first-run
+ * upgrade ({@link ./upgrade-documents.ts}) moves them to `.conductor/unsent/`.
+ */
+export function isFileSyncEntry(entry: QueueEntry): boolean {
+  const p = entry.path.split('?')[0]
+  return /\/documents(\/|$)/.test(p) || (entry.method === 'PUT' && /\/tasks$/.test(p))
 }

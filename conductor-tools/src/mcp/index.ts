@@ -6,6 +6,7 @@ import type { RequestHandlerExtra } from '@modelcontextprotocol/sdk/shared/proto
 import { getConfig, resolveProject } from './config.js'
 import { ApiError } from './api.js'
 import { replayQueuedMcpCalls } from './queue.js'
+import { runQueueUpgrade, scanDifferingDocuments } from '../lib/upgrade-documents.js'
 import { refreshInstalledPluginAssets, getPackageVersion } from '../lib/plugin-assets.js'
 import { startUpdateNotifier, withUpdateNotice } from '../lib/update-check.js'
 import {
@@ -3823,8 +3824,13 @@ export async function runMcpServer(): Promise<void> {
   }
   const transport = new StdioServerTransport()
   await server.connect(transport)
-  // Background, once, after connect: never delays or breaks startup (see replayQueuedMcpCalls).
-  void replayQueuedMcpCalls(getConfig)
+  // Background, once, after connect: never delays or breaks startup. The first-run document upgrade moves
+  // the old daemon's queued document writes aside BEFORE the replay starts, so the replay never sees one;
+  // if it could not finish, the replay waits for the next start. The local-file check then runs GET-only.
+  void (async () => {
+    if (await runQueueUpgrade(getConfig)) await replayQueuedMcpCalls(getConfig)
+    await scanDifferingDocuments(getConfig)
+  })()
 }
 
 // Only auto-run if executed directly

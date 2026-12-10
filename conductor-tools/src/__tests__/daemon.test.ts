@@ -743,8 +743,8 @@ describe('queueChange and replayQueue', () => {
 
   it('replayQueue replays items and removes successful ones', async () => {
     const pendingEntry = {
-      method: 'PUT',
-      path: '/api/v2/projects/proj_123/work-items/iss_abc/documents/spec.md',
+      method: 'POST',
+      path: '/api/v2/projects/proj_123/work-items/iss_abc/comments/spec.md',
       body: { content: 'hello', filename: 'spec.md' },
       timestamp: '2026-01-01T00:00:00Z',
     }
@@ -767,8 +767,8 @@ describe('queueChange and replayQueue', () => {
       path.join(os.homedir(), '.conductor', 'sync-queue.json')
     )
     expect(mockFetch).toHaveBeenCalledWith(
-      'http://localhost:8080/api/v2/projects/proj_123/work-items/iss_abc/documents/spec.md',
-      expect.objectContaining({ method: 'PUT' })
+      'http://localhost:8080/api/v2/projects/proj_123/work-items/iss_abc/comments/spec.md',
+      expect.objectContaining({ method: 'POST' })
     )
 
     vi.unstubAllGlobals()
@@ -776,8 +776,8 @@ describe('queueChange and replayQueue', () => {
 
   it('replayQueue keeps failed items in sync-queue.json', async () => {
     const pendingEntry = {
-      method: 'PUT',
-      path: '/api/v2/projects/proj_123/work-items/iss_abc/documents/spec.md',
+      method: 'POST',
+      path: '/api/v2/projects/proj_123/work-items/iss_abc/comments/spec.md',
       body: { content: 'hello', filename: 'spec.md' },
       timestamp: '2026-01-01T00:00:00Z',
     }
@@ -804,6 +804,28 @@ describe('queueChange and replayQueue', () => {
     ])
 
     consoleSpy.mockRestore()
+    vi.unstubAllGlobals()
+  })
+
+  it('replayQueue sends no document write, delete or task upload (COND-121, AC-P0-10.3)', async () => {
+    const base = '/api/v2/projects/proj_123/work-items/iss_abc'
+    const queued = [
+      { method: 'PUT', path: `${base}/documents/spec.md`, body: { content: 'x' }, timestamp: '2026-01-01T00:00:00Z', attempts: 0 },
+      { method: 'DELETE', path: `${base}/documents/old.md`, timestamp: '2026-01-01T00:00:01Z', attempts: 0 },
+      { method: 'PUT', path: `${base}/tasks`, body: { tasks: [] }, timestamp: '2026-01-01T00:00:02Z', attempts: 0 },
+    ]
+    queueFs(JSON.stringify(queued))
+    mockFs.mkdirSync.mockReturnValue(undefined)
+    const mockFetch = vi.fn().mockResolvedValue({ ok: true, json: async () => ({}) })
+    vi.stubGlobal('fetch', mockFetch)
+
+    const { replayQueue } = await import('../daemon/watcher.js')
+    await replayQueue(() => mockConfig)
+
+    expect(mockFetch).not.toHaveBeenCalled()
+    expect(queueWrites()).toEqual([])
+    expect(mockFs.unlinkSync).not.toHaveBeenCalled()
+
     vi.unstubAllGlobals()
   })
 
@@ -890,8 +912,8 @@ describe('queueChange and replayQueue', () => {
 
   it('replayQueue abandons an entry after MAX_REPLAY_ATTEMPTS', async () => {
     const deadEntry = {
-      method: 'PUT',
-      path: '/api/v2/projects/proj_123/work-items/local_999/documents/prd.md',
+      method: 'POST',
+      path: '/api/v2/projects/proj_123/work-items/local_999/comments/prd.md',
       body: { content: 'x' },
       timestamp: '2026-01-01T00:00:00Z',
       attempts: 4, // one below the cap
@@ -919,8 +941,8 @@ describe('queueChange and replayQueue', () => {
 
   it('replayQueue bumps attempts on a recoverable failure instead of abandoning', async () => {
     const entry = {
-      method: 'PUT',
-      path: '/api/v2/projects/proj_123/work-items/iss_abc/documents/spec.md',
+      method: 'POST',
+      path: '/api/v2/projects/proj_123/work-items/iss_abc/comments/spec.md',
       body: { content: 'x' },
       timestamp: '2026-01-01T00:00:00Z',
       attempts: 0,
@@ -947,15 +969,15 @@ describe('queueChange and replayQueue', () => {
 
   it('replayQueue preserves entries appended during the drain (race-safe merge)', async () => {
     const original = {
-      method: 'PUT',
-      path: '/api/v2/projects/proj_123/work-items/iss_abc/documents/spec.md',
+      method: 'POST',
+      path: '/api/v2/projects/proj_123/work-items/iss_abc/comments/spec.md',
       body: { content: 'x' },
       timestamp: '2026-01-01T00:00:00Z',
       attempts: 0,
     }
     const appendedDuringDrain = {
-      method: 'PUT',
-      path: '/api/v2/projects/proj_123/work-items/iss_new/documents/prd.md',
+      method: 'POST',
+      path: '/api/v2/projects/proj_123/work-items/iss_new/comments/prd.md',
       body: { content: 'y' },
       timestamp: '2026-01-02T00:00:00Z',
       attempts: 0,
