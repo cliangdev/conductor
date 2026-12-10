@@ -981,7 +981,17 @@ paths:
               schema:
                 $ref: "#/components/schemas/ErrorResponse"
         "409":
-          description: baseContentHash does not match the current document — it changed since it was read
+          description: |
+            baseContentHash is not the current hash: the document changed since it was read (or, for a new
+            filename, another request created it first). `currentContentHash` is the hash to read against.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/DocumentConflictResponse"
+        "428":
+          description: |
+            The document already exists and the request has no baseContentHash. Read the document, then send
+            its `contentHash` as `baseContentHash`. Nothing is written.
           content:
             application/json:
               schema:
@@ -11340,8 +11350,22 @@ components:
         baseContentHash:
           type: string
           description: |
-            Optimistic lock. The `contentHash` the caller last read. When supplied and the document already
-            exists with a different hash, the write is refused with 409.
+            The `contentHash` the caller last read. Not needed to create a document. Required to overwrite one:
+            absent -> 428, not the current hash -> 409 with `currentContentHash`. A hash for a filename that has
+            no document is refused with 409 (the document was deleted), never silently created.
+
+    DocumentConflictResponse:
+      type: object
+      description: RFC 7807 problem body of a refused document write. Never carries document content.
+      properties:
+        status:
+          type: integer
+        detail:
+          type: string
+        currentContentHash:
+          type: string
+          nullable: true
+          description: The document's hash now; absent when the document no longer exists.
 
     TextQuoteAnchor:
       type: object

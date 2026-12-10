@@ -89,14 +89,23 @@ class DocumentReadByFilenameTest extends AbstractE2ETest {
         return rest.exchange(uri, HttpMethod.GET, new HttpEntity<>(headers), Map.class);
     }
 
+    private final Map<String, String> hashes = new java.util.HashMap<>();
+
+    /** Creates the file, or overwrites it with the hash the previous save returned. */
+    @SuppressWarnings("unchecked")
     private void put(String filename, String content) {
+        Map<String, Object> body = new java.util.HashMap<>(Map.of("content", content, "contentType", "text/markdown"));
+        if (hashes.get(filename) != null) {
+            body.put("baseContentHash", hashes.get(filename));
+        }
         String encoded = java.net.URLEncoder.encode(filename, java.nio.charset.StandardCharsets.UTF_8)
                 .replace("+", "%20");
         var resp = rest.exchange(
                 URI.create(url("/api/v2/projects/" + projectId + "/work-items/" + workItemId + "/documents/" + encoded)),
                 HttpMethod.PUT,
-                new HttpEntity<>(Map.of("content", content, "contentType", "text/markdown"), admin), Map.class);
+                new HttpEntity<>(body, admin), Map.class);
         assertThat(resp.getStatusCode().is2xxSuccessful()).as(resp.getStatusCode() + " " + resp.getBody()).isTrue();
+        hashes.put(filename, (String) resp.getBody().get("contentHash"));
     }
 
     private String createProject(String name) {

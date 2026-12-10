@@ -105,6 +105,17 @@ public class GlobalExceptionHandler {
         return problem;
     }
 
+    @ExceptionHandler(DocumentConflictException.class)
+    public ProblemDetail handleDocumentConflictException(DocumentConflictException e) {
+        ProblemDetail problem = ProblemDetail.forStatus(HttpStatus.CONFLICT);
+        problem.setType(URI.create("about:blank"));
+        problem.setDetail(e.getMessage());
+        if (e.currentContentHash() != null) {
+            problem.setProperty("currentContentHash", e.currentContentHash());
+        }
+        return problem;
+    }
+
     @ExceptionHandler(ConflictException.class)
     public ProblemDetail handleConflictException(ConflictException e) {
         ProblemDetail problem = ProblemDetail.forStatus(HttpStatus.CONFLICT);
