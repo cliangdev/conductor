@@ -117,16 +117,17 @@ describe('TP-66 the PRD skill switches HTML to markdown with delete_document', (
 })
 
 describe('the import route saves exactly what the agent intends', () => {
-  const step32 = importRef.match(/2\. `write_document\(\{issueId, filename: "prd\.html"[^\n]*/)![0]
+  const step32 = importRef.match(/2\. `write_document\(\{issueId, filename: "prd\.html"[\s\S]*?(?=\n   3\.)/)![0]
 
   it('a converted page is saved as the full restructured text in content, never by path', () => {
-    expect(step32).toMatch(/converted[^.]*`content`/i)
+    expect(step32).toMatch(/\*\*A converted page\*\*[^\n]*`content`/)
     expect(step32).toMatch(/restructured/)
     expect(step32).toMatch(/never `path`|not `path`/)
   })
 
   it('path is tied only to a page kept as it is', () => {
-    expect(step32).toMatch(/kept (verbatim|as it is)[^.]*`path`/i)
-    expect(step32).not.toMatch(/path[^.]*converted/i)
+    const withPath = step32.split('\n').filter((l) => l.includes('`path`') && !/never `path`/.test(l))
+    expect(withPath).toHaveLength(1)
+    expect(withPath[0]).toMatch(/kept as it is/)
   })
 })
