@@ -27,7 +27,7 @@ describe('/conductor:breakdown command', () => {
 
   it('gives the critic the inputs its slicing checks need', () => {
     const critic = fs.readFileSync(path.join(AGENTS, 'conductor-critic.md'), 'utf8')
-    expect(critic).not.toContain('read_document')
+    expect(critic.match(/^tools: (.*)$/m)?.[1].split(',').map((t) => t.trim())).toContain('mcp__conductor__read_document')
     expect(critic).toContain('**Layered task.**')
     expect(critic).toContain('**Security coverage.**')
     expect(critic).toContain('A `blockedBy` **cycle**')
