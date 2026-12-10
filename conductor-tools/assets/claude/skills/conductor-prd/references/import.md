@@ -23,8 +23,11 @@
      3. Confirm. No status transition.
 3. **Save the PRD** (it met the contract, or was converted):
    1. SKILL.md Phase 1, steps 1-2. The title comes from `<title>` or the `<h1>`.
-   2. `write_document({issueId, filename: "prd.html", path})` with the `.html` path when the file is inside the linked repo; otherwise its text, unchanged, as `content` (an artifact's saved file usually lies outside the repo). The page is saved verbatim. Keep the returned `contentHash`.
-   3. Make the changes below with `edit_document`, as SKILL.md's Ground rules describe: set `conductor:issue-id` (adding the meta tag if absent) and, when the page was converted or you were asked to, apply the contents upgrade.
+   2. `write_document({issueId, filename: "prd.html", ...})`, saving exactly the text you intend:
+      - **A page kept as it is** (it met the contract): `path` with the `.html` path when the file is inside the linked repo; otherwise its text, unchanged, as `content` (an artifact's saved file usually lies outside the repo).
+      - **A converted page**: the full restructured text, contents upgrade included, as `content`, never `path`: the file on disk is still the unconverted source.
+      Keep the returned `contentHash`.
+   3. For a page kept as it is, make the changes below with `edit_document`, as SKILL.md's Ground rules describe: set `conductor:issue-id` (adding the meta tag if absent) and, if you were asked to, apply the contents upgrade. A converted page already carries both, so skip this.
    4. SKILL.md Phase 6.
 
 **Contents upgrade** (adding the outline to an existing `prd.html`, imported or older):
