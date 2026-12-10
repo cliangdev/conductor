@@ -85,7 +85,7 @@ async function createWorkItemImpl(
       body,
       timestamp: new Date().toISOString(),
     })
-    warning = 'Sync failed — change queued'
+    warning = `Sync failed — change queued. ${issueId} is a placeholder: it cannot be used in other calls until the queue has synced.`
     queueSize = size
   }
 

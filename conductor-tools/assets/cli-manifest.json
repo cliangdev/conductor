@@ -401,7 +401,7 @@
     },
     {
       "name": "scaffold_document",
-      "description": "Create an empty document file locally and register it with the backend. Returns absolutePath for use with the Write tool. Prefer write_document in headless containers.",
+      "description": "Deprecated: use write_document. Creates an empty document in Conductor (no local file) and says to use write_document next; an existing document is left untouched.",
       "category": "documents",
       "requiredParams": [
         "issueId",

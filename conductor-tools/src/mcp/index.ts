@@ -5,6 +5,7 @@ import { ListToolsRequestSchema, CallToolRequestSchema, type CallToolRequest, ty
 import type { RequestHandlerExtra } from '@modelcontextprotocol/sdk/shared/protocol.js'
 import { getConfig, resolveProject } from './config.js'
 import { ApiError } from './api.js'
+import { replayQueuedMcpCalls } from './queue.js'
 import { refreshInstalledPluginAssets, getPackageVersion } from '../lib/plugin-assets.js'
 import { startUpdateNotifier, withUpdateNotice } from '../lib/update-check.js'
 import {
@@ -3822,6 +3823,8 @@ export async function runMcpServer(): Promise<void> {
   }
   const transport = new StdioServerTransport()
   await server.connect(transport)
+  // Background, once, after connect: never delays or breaks startup (see replayQueuedMcpCalls).
+  void replayQueuedMcpCalls(getConfig)
 }
 
 // Only auto-run if executed directly

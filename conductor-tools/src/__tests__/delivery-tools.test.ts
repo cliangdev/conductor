@@ -10,9 +10,6 @@ vi.mock('../mcp/api.js', () => ({
   isClientError: (err: unknown) => err instanceof Error && /API error 4\d\d\b/.test(err.message),
 }))
 vi.mock('../mcp/queue.js', () => ({ queueChange: vi.fn(() => 1) }))
-vi.mock('../mcp/files.js', () => ({
-  resolveLocalPath: vi.fn(() => '/tmp/proj'),
-}))
 
 import { apiGet, apiPost, apiPatch, apiPut, apiDelete } from '../mcp/api.js'
 import { createWorkItem, updateWorkItem, listWorkItems, buildListQuery, toCompactRow } from '../mcp/tools/issues.js'

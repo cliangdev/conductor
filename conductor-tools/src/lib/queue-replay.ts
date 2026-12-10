@@ -1,0 +1,222 @@
+import * as fs from 'fs'
+import { randomUUID } from 'crypto'
+
+/** One call parked in `~/.conductor/sync-queue.json` while the backend was unreachable. */
+export interface QueueEntry {
+  method: string
+  path: string
+  body?: unknown
+  timestamp: string
+  /** Number of failed replay attempts. Entries are abandoned past MAX_REPLAY_ATTEMPTS. */
+  attempts?: number
+}
+
+/**
+ * After this many failed replays an entry is dropped from the queue. Without this cap, entries that can
+ * never succeed (e.g. a call on a local-only issue that was never created server-side) would be retried
+ * forever and the queue would never reach zero.
+ */
+export const MAX_REPLAY_ATTEMPTS = 5
+
+/** A lock older than this is a replayer that died (or hung) — the next replayer takes it over. */
+export const LOCK_STALE_MS = 2 * 60_000
+
+/** An HTTP failure while replaying; the status tells a rejection (4xx) from an outage (5xx). */
+export class ReplayHttpError extends Error {
+  constructor(message: string, public readonly status: number) {
+    super(message)
+    this.name = 'ReplayHttpError'
+  }
+}
+
+export interface ReplayOptions {
+  /** Reads the queue. May throw for a corrupt file: the replay then leaves the file alone. */
+  read: () => QueueEntry[]
+  write: (entries: QueueEntry[]) => void
+  /** Sends one entry; throws on any failure (a {@link ReplayHttpError} when the server answered). */
+  send: (entry: QueueEntry) => Promise<void>
+  /** Entries this replayer must not touch; they stay in the queue exactly as they are. Default: replay all. */
+  skip?: (entry: QueueEntry) => boolean
+  /**
+   * Drop a 4xx-rejected entry at once instead of counting attempts (the server will never accept it).
+   * Statuses in `keepClientStatuses` are the exception: they say "not now" (expired login, throttling), so
+   * the entry is kept and counted like a 5xx.
+   */
+  dropOnClientError?: boolean
+  keepClientStatuses?: readonly number[]
+  /**
+   * A status that will fail every remaining entry the same way (an expired login): the replay counts the
+   * attempt on this entry, stops, and calls `error(stopMessage)` once. Later entries are left untouched.
+   */
+  stopOnStatuses?: readonly number[]
+  stopMessage?: string
+  /**
+   * Lock file excluding other replayers (the daemon, other MCP servers). Held for the whole replay and
+   * refreshed after every entry; when someone else holds it, this replay does nothing.
+   */
+  lockPath?: string
+  info: (message: string) => void
+  error: (message: string) => void
+}
+
+function entryKey(e: QueueEntry): string {
+  return `${e.method} ${e.path} ${e.timestamp}`
+}
+
+/**
+ * Takes the lock by exclusively creating the file with a unique token inside. A stale lock is first renamed
+ * to a name unique to this replayer, so two replayers taking over the same stale lock cannot both succeed
+ * (the second rename finds nothing). One slip remains: a replayer that already judged the lock stale may
+ * rename a FRESH lock another replayer has just created. That owner then fails {@link holdsLock} before its
+ * next send and before its final write, and stops, so only the new holder carries on.
+ */
+function acquireLock(lockPath: string): string | null {
+  const token = randomUUID()
+  for (let attempt = 0; attempt < 2; attempt++) {
+    try {
+      fs.writeFileSync(lockPath, token, { flag: 'wx' })
+      return token
+    } catch (err) {
+      if ((err as NodeJS.ErrnoException).code !== 'EEXIST') return null
+      try {
+        if (Date.now() - fs.statSync(lockPath).mtimeMs < LOCK_STALE_MS) return null
+        const aside = `${lockPath}.stale.${token}`
+        fs.renameSync(lockPath, aside)
+        fs.rmSync(aside, { force: true })
+      } catch {
+        return null
+      }
+    }
+  }
+  return null
+}
+
+function holdsLock(lockPath: string, token: string): boolean {
+  try {
+    return fs.readFileSync(lockPath, 'utf8') === token
+  } catch {
+    return false
+  }
+}
+
+function touchLock(lockPath: string): void {
+  try {
+    const now = new Date()
+    fs.utimesSync(lockPath, now, now)
+  } catch {
+    // A refresh that fails only makes the lock look stale sooner.
+  }
+}
+
+/** Removes the lock only while it is still ours. */
+function releaseLock(lockPath: string, token: string): void {
+  if (!holdsLock(lockPath, token)) return
+  try {
+    fs.unlinkSync(lockPath)
+  } catch {
+    // Already gone.
+  }
+}
+
+/**
+ * Drain the offline sync queue, in queue order, once.
+ *
+ * 2xx removes the entry. A 4xx removes it too when `dropOnClientError` is set (logged); otherwise, and for
+ * network failures and 5xx, the attempt counter is bumped and the entry kept until MAX_REPLAY_ATTEMPTS.
+ * The final write merges the decisions against a FRESH read so entries appended while the replay ran are
+ * preserved, and entries this replayer skipped are never rewritten.
+ */
+export async function replayQueueEntries(opts: ReplayOptions): Promise<void> {
+  let entries: QueueEntry[]
+  try {
+    entries = opts.read()
+  } catch (err) {
+    opts.error(`Sync queue unreadable, left as it is: ${(err as Error).message}`)
+    return
+  }
+  const skip = opts.skip ?? (() => false)
+  if (!entries.some((e) => !skip(e))) return
+
+  let token: string | null = null
+  if (opts.lockPath) {
+    token = acquireLock(opts.lockPath)
+    if (token === null) return
+  }
+  const owned = () => !opts.lockPath || holdsLock(opts.lockPath, token as string)
+  const lostLock = () => opts.error('Queue lock was taken over by another replayer; stopping without writing.')
+  try {
+    // Re-read under the lock: another replayer may have drained the queue while we waited on the lock check.
+    try {
+      entries = opts.read()
+    } catch (err) {
+      opts.error(`Sync queue unreadable, left as it is: ${(err as Error).message}`)
+      return
+    }
+    const todo = entries.filter((e) => !skip(e))
+    if (todo.length === 0) return
+
+    opts.info(`Replaying ${todo.length} queued item(s)...`)
+    const decisions = new Map<string, QueueEntry | 'drop'>()
+
+    for (const entry of todo) {
+      if (!owned()) return lostLock()
+      if (!entry.path.startsWith('/api/')) {
+        // The path is appended to the API URL with the Bearer key; anything else could name another host.
+        decisions.set(entryKey(entry), 'drop')
+        opts.error(`Dropping ${entry.method} ${entry.path}: not an API path`)
+        continue
+      }
+      let stop = false
+      try {
+        await opts.send(entry)
+        decisions.set(entryKey(entry), 'drop')
+        opts.info(`Replayed: ${entry.method} ${entry.path}`)
+      } catch (err) {
+        const status = err instanceof ReplayHttpError ? err.status : undefined
+        const rejected = status !== undefined && status >= 400 && status < 500
+        const attempts = (entry.attempts ?? 0) + 1
+        if (opts.dropOnClientError && rejected && !opts.keepClientStatuses?.includes(status)) {
+          decisions.set(entryKey(entry), 'drop')
+          opts.error(`Dropping ${entry.method} ${entry.path}, rejected by the server: ${(err as Error).message}`)
+        } else if (attempts >= MAX_REPLAY_ATTEMPTS) {
+          decisions.set(entryKey(entry), 'drop')
+          opts.error(
+            `Abandoning ${entry.method} ${entry.path} after ${attempts} failed attempts: ${(err as Error).message}`
+          )
+        } else {
+          decisions.set(entryKey(entry), { ...entry, attempts })
+          opts.error(
+            `Replay failed for ${entry.method} ${entry.path} (attempt ${attempts}/${MAX_REPLAY_ATTEMPTS}): ${(err as Error).message}`
+          )
+        }
+        if (status !== undefined && opts.stopOnStatuses?.includes(status)) {
+          stop = true
+          if (opts.stopMessage) opts.error(opts.stopMessage)
+        }
+      }
+      if (opts.lockPath) touchLock(opts.lockPath)
+      if (stop) break
+    }
+
+    if (!owned()) return lostLock()
+    let current: QueueEntry[]
+    try {
+      current = opts.read()
+    } catch (err) {
+      opts.error(`Sync queue unreadable after replay, left as it is: ${(err as Error).message}`)
+      return
+    }
+    const merged: QueueEntry[] = []
+    for (const e of current) {
+      const decision = decisions.get(entryKey(e))
+      if (decision === 'drop') continue
+      merged.push(decision ?? e)
+    }
+    opts.write(merged)
+
+    if (merged.length === 0) opts.info('All queued items replayed successfully.')
+    else opts.info(`${merged.length} item(s) still pending.`)
+  } finally {
+    if (opts.lockPath && token !== null) releaseLock(opts.lockPath, token)
+  }
+}
