@@ -1,12 +1,12 @@
 ---
 name: conductor:breakdown
-description: Break a Conductor PRD into vertical-slice child tasks. Each task is demoable on its own, carries a brief (behaviour, key interfaces, its test cases, file hints) and acceptance criteria tied to the PRD's AC ids, and passes a critic review of scope, coverage and testing. Writes the feature's test plan (new behaviour at every layer, regression, end-to-end journeys), sets the milestone and appetite, and writes the tasks.json mirror.
-allowed-tools: mcp__conductor__*, AskUserQuestion, Agent, Skill, Read, Write, Glob, Grep, Bash
+description: Break a Conductor PRD into vertical-slice child tasks. Each task is demoable on its own, carries a brief (behaviour, key interfaces, its test cases, file hints) and acceptance criteria tied to the PRD's AC ids, and passes a critic review of scope, coverage and testing. Writes the feature's test plan (new behaviour at every layer, regression, end-to-end journeys), sets the milestone and appetite, and saves the plan mirror as the PRD's task list.
+allowed-tools: mcp__conductor__*, AskUserQuestion, Agent, Skill, Read, Glob, Grep, Bash
 ---
 
 # /conductor:breakdown
 
-You turn an approved PRD into a plan: child Work Items with dependencies, acceptance criteria and a brief a coder can work from alone, plus the feature's **test plan** (`test-plan.md`), where every test case has an owning task. The plan lives in Conductor (the Plan tab, the ready queue, the forecast). Each task's brief lives in its Work Item description. `tasks.json` is only a mirror.
+You turn an approved PRD into a plan: child Work Items with dependencies, acceptance criteria and a brief a coder can work from alone, plus the feature's **test plan** (`test-plan.md`), where every test case has an owning task. The plan lives in Conductor (the Plan tab, the ready queue, the forecast). Each task's brief lives in its Work Item description. The PRD's task list is only a mirror.
 
 ## Trigger
 
@@ -16,9 +16,7 @@ This command runs when the user invokes `/conductor:breakdown [issueId]`.
 
 ## Prerequisites
 
-- **Headless run** (no local project: `~/.conductor/config.json` has no `localPath`, as in a workflow container): skip this check. The Work Items are created over MCP; only the local plan files are skipped (Step 8).
-- **Otherwise** run `conductor status`. If it reports `Daemon: not running`, stop and respond:
-  > The Conductor sync process isn't running, so the plan's files wouldn't reach Conductor. Run `conductor start`, then run `/conductor:breakdown` again.
+Conductor must be reachable and the project linked, because the plan is saved there. Step 1's first Conductor call (`list_work_items` or `get_work_item`) is the check: if it errors, stop and report the error rather than failing at the first save.
 
 ---
 
@@ -40,8 +38,8 @@ Store `issueId` (UUID) and `displayId`.
 
 ## Step 2 — PRD Context Loading
 
-1. Always call `get_work_item({issueId})`. Note `absolutePath` (the issue directory on disk, used for every Read and Write below) and any `appetite`. `prdPath` is `{absolutePath}prd.html` if it exists, otherwise `{absolutePath}prd.md`. Later steps need all three, even when the PRD is already in the conversation.
-2. Read `prdPath`, unless the PRD's content is already in the conversation and nobody has edited it since.
+1. Always call `get_work_item({issueId})` and note any `appetite`. Later steps need `issueId` and `appetite`, even when the PRD is already in the conversation.
+2. Read the PRD with `read_document({issueId, filename: "prd.html"})`, unless its content is already in the conversation and nobody has edited it since. No tool lists a Work Item's documents, so if the error says the document "was not found", try `filename: "prd.md"`; if that is not found too, stop (wrong id, or no PRD document). The filename that worked is `prdFilename`; later steps need it. A result with `partial: true` is the first part only: read on with `offset` and `limit` (line numbers in a range are not part of the text).
 3. **Acceptance-criteria IDs:**
    - `prd.html`: take them from the `data-ac` attributes (`<li data-ac="AC-P0-1.1">`, each inside the `<article data-feature>` it belongs to).
    - `prd.md`: use the checkbox regex ``^- \[[ x]\] `AC-P[01]-\d+\.\d+` ``.
@@ -59,7 +57,7 @@ Store `issueId` (UUID) and `displayId`.
 
 Call `get_work_item_tree({issueId})`. If the PRD has no children, continue to Step 4.
 
-If it has children, summarise them (count, how many DONE) and use AskUserQuestion:
+If it has children, read the PRD's current task list with `get_work_item_tasks({issueId})` (`{found: false}` means none) so Step 8 starts from it, then summarise the children (count, how many DONE) and use AskUserQuestion:
 
 ```json
 {
@@ -155,13 +153,13 @@ This is a proposal only. Nothing is created until Step 6.
 ## Step 5 — Critic Review and Granularity
 
 1. **Critic.** Spawn the `conductor-critic` subagent (`subagent_type: "conductor-critic"`) with:
-   - the `issueId` and `prdPath`;
+   - the PRD's Work Item id (`prdIssueId`: {issueId}) and its filename (`prdFilename`), and the filename `test-plan.md` on the same Work Item;
    - the AC list;
    - the appetite (from `get_work_item`, or "none");
    - the proposed tasks: for each one, its title, the AC ids it covers, its `blockedBy`, the layers it touches, and its file hints;
    - the draft test plan.
 
-   Show the verdict and mention that `critique.md` is now on the PRD.
+   The critic saves `critique.md` on the PRD itself (over MCP; a second run replaces the earlier critique, which is the point of a re-run). Show the verdict and mention that `critique.md` is now on the PRD.
 
    - **PROCEED**: continue.
    - **SPLIT**: show the split proposal and use AskUserQuestion: **Stop and split the PRD** / **Continue with one PRD**. On stop, end here and suggest one PRD per proposed slice.
@@ -207,7 +205,7 @@ Priority follows the highest feature tier the task covers (a P0 feature gives `P
 After each call, check for a `warning` field. If present, surface it and pause:
 
 > ⚠️ Create failed (queued): {warning}
-> Run `conductor start` to drain the sync queue, then verify in the UI before continuing.
+> The change is in the local offline queue, not in Conductor yet, and a queued Work Item's id is a placeholder you can't use in other calls. The Conductor MCP server replays its own queue when it next starts (restart Claude Code or reload its MCP servers once Conductor is reachable); `conductor start` does not drain it. Check the Work Items in the UI before continuing.
 
 Use AskUserQuestion with **Continue anyway** / **Abort**.
 
@@ -215,9 +213,9 @@ Use AskUserQuestion with **Continue anyway** / **Abort**.
 
 ## Step 6b — Write the Test Plan
 
-Replace each case's task number with the created task's `displayId`, then save the plan as the `conductor-test-plan` skill's **Saving the plan** says: `scaffold_document({issueId, filename: "test-plan.md"})`, then Write it to the returned `absolutePath`. The sync process uploads it.
-- **A plan already exists** (this PRD was broken down before): refresh it and Edit it. Keep every existing row and result, give new cases the next free ids, and mark rows owned by cancelled tasks `dropped: task cancelled`.
-- **Headless run:** save it with `write_document`, as the skill says.
+Replace each case's task number with the created task's `displayId`, then save the plan as the `conductor-test-plan` skill's **Saving the plan** says: `read_document({issueId, filename: "test-plan.md"})` first.
+- **Not found:** `write_document({issueId, filename: "test-plan.md", content})`, no hash.
+- **A plan already exists** (this PRD was broken down before): never write a fresh plan over it. Change it with `edit_document`, using the `contentHash` you read and then each reply's `contentHash`. Keep every existing row and result, give new cases the next free ids, and mark rows owned by cancelled tasks `dropped: task cancelled`. On a 409 read it again and redo only your edit.
 
 If a task's brief lists different cases from the plan, fix the brief with `update_work_item` so the two agree.
 
@@ -236,12 +234,11 @@ If a task's brief lists different cases from the plan, fix the brief with `updat
 
 ---
 
-## Step 8 — Write the tasks.json Mirror
+## Step 8 — Save the Task-List Mirror
 
-The Work Item briefs are the source of truth. Always write the mirror too: the sync process uploads it to the task list, and `/conductor:implement` reads each task's `files_owned` and `test_plan` from it.
+The Work Item briefs are the source of truth. Always save the mirror too: it is the PRD's task list, and `/conductor:implement` reads each task's `files_owned` and `test_plan` from it for plans made before briefs existed.
 
-1. If there is no `absolutePath` (a headless run, or no local project), skip this step.
-2. Otherwise write `{absolutePath}tasks.json` with the Write tool. The sync process uploads it.
+Save it with `set_work_item_tasks({issueId, tasks})`, where `issueId` is the PRD's UUID and `tasks` is the list below. It replaces the whole list. When Step 3 found an existing list ("Add missing" or "Replace"), start from what `get_work_item_tasks({issueId})` returned (whole, never a result marked `partial`), keep the entries of tasks that stay, and add or drop the rest. If the call fails (it is not queued offline), report the error and retry once Conductor is reachable; the Work Items already exist, so nothing is lost.
 
 Schema version 3 is the v2 shape plus `workItemId` on every task and epic. Fill `files_owned` from the brief's file hints, `contract` from the brief, `test_plan` from the task's cases, and `covers_acs` from Covers.
 
@@ -298,7 +295,7 @@ Valid values:
 report_step_run({
   issueId, stepKind: "skill", skill: "conductor:breakdown", status: "SUCCEEDED",
   inputBrief: "<one line: what the PRD asked for and the appetite>",
-  produced: [{kind: "document", ref: "critique.md"}, {kind: "document", ref: "test-plan.md"}, {kind: "document", ref: "tasks.json"}]  // tasks.json only when Step 8 wrote it
+  produced: [{kind: "document", ref: "critique.md"}, {kind: "document", ref: "test-plan.md"}]  // the task list is not a document, so it is not listed
 })
 ```
 

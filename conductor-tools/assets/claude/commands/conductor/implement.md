@@ -1,7 +1,7 @@
 ---
 name: conductor:implement
 description: Take a Conductor PRD to a reviewed PR. Advances it to IN_PROGRESS, works the plan from /conductor:breakdown with one git worktree per coder, runs each task through coder, verifier and a fresh-eyes reviewer with a capped fix loop, runs the feature's test plan (new behaviour at every layer, regression, end-to-end journeys on the running app), merges into one integration branch, reviews the whole branch, runs the repo's local gate, opens the PR, records decisions and a retro, and marks it CODE_REVIEW.
-allowed-tools: mcp__conductor__*, AskUserQuestion, Agent, Skill, SendMessage, Read, Write, Edit, Glob, Grep, Bash, ScheduleWakeup, TaskCreate, TaskUpdate
+allowed-tools: mcp__conductor__*, AskUserQuestion, Agent, Skill, SendMessage, Read, Glob, Grep, Bash, ScheduleWakeup, TaskCreate, TaskUpdate
 ---
 
 # /conductor:implement
@@ -16,8 +16,7 @@ This command runs when the user invokes `/conductor:implement [issueId]`.
 
 ## Prerequisites
 
-Run `conductor status`. If it reports `Daemon: not running`, stop and respond:
-> The Conductor sync process isn't running, so the test plan's results, the decision log and the retro wouldn't reach Conductor. Run `conductor start`, then run `/conductor:implement` again.
+Conductor must be reachable and the project linked, because the test plan's results, the decision log and the retro are saved there. Step 1's first Conductor call (`list_work_items` or `get_work_item`) is the check: if it errors, stop and report the error. Don't start a run that would fail at its first save.
 
 ## Ground rules
 
@@ -27,7 +26,7 @@ Run `conductor status`. If it reports `Daemon: not running`, stop and respond:
 - **Every `transition_work_item` response may carry a `warning`** (sync queued). Surface it:
 
   > ⚠️ Status update failed (queued): {warning}
-  > Run `conductor start` to drain the sync queue, then verify the status in the UI before continuing.
+  > The change is in the local offline queue, not in Conductor yet. The Conductor MCP server replays its own queue when it next starts (restart Claude Code or reload its MCP servers once Conductor is reachable); `conductor start` does not drain it. Check the status in the UI before continuing.
 
   Then ask **Continue anyway** / **Abort**.
 
@@ -53,14 +52,14 @@ Store `issueId` and `displayId`.
 
 ## Step 2 — PRD Context
 
-1. Call `get_work_item({issueId})` and note `absolutePath` (the issue directory on disk, used for every Read and Write of issue files below). Read `{absolutePath}prd.html` if it exists, otherwise `{absolutePath}prd.md`. This full path is `prdPath`; coders and reviewers read it from their worktrees.
+1. Call `get_work_item({issueId})`. Then read the PRD with `read_document({issueId, filename: "prd.html"})`. No tool lists a Work Item's documents, so if the error says the document "was not found", try `read_document({issueId, filename: "prd.md"})`. If that is not found too, stop: the id is wrong or the PRD has no document. The filename that worked is `prdFilename`, and `issueId` is `prdIssueId`: every agent below gets these two, never a path. A result with `partial: true` is the first part only: read on with `offset` and `limit` (the line numbers in a range are not part of the text).
 2. Acceptance-criteria IDs:
    - `prd.html`: from the `data-ac` attributes.
    - `prd.md`: from the checkbox regex ``^- \[[ x]\] `AC-P[01]-\d+\.\d+` ``.
 3. Note whether the PRD has a **Security & privacy** section. It switches on the reviewer's security axis.
-4. **Test plan.** Load the `conductor-test-plan` skill (`Skill(skill: "conductor-test-plan")`); it defines the plan's format and how cases run. Read `{absolutePath}test-plan.md`; this path is `testPlanPath`.
-   - If the file isn't on disk, or may have been edited in Conductor, refresh it as the skill's **Saving the plan** step 3 says.
-   - If the PRD has no test plan (a plan made before test plans existed), write one now with the skill's **Writing the plan** and **Saving the plan** steps, assigning each case to an existing task, before Step 5.
+4. **Test plan.** Load the `conductor-test-plan` skill (`Skill(skill: "conductor-test-plan")`); it defines the plan's format and how cases run. Read it with `read_document({issueId, filename: "test-plan.md"})` and keep its `contentHash` as `planHash`.
+   - **Recording results.** Only you edit the plan. Record every result and add every row with `edit_document({issueId, filename: "test-plan.md", baseContentHash: planHash, edits: [{oldText, newText}]})`, following the skill's **Saving the plan**: `oldText` is the row's id and the text up to its Result cell (or the whole row), and each `oldText` must match exactly once. Use the hash from your last read or last edit: the reply's `contentHash` becomes `planHash` for the next edit. On a 409 someone changed the plan: read it again and redo only your edit. On a 422 fix the edit it names; nothing was saved. Never write the whole plan back with `write_document`.
+   - If the PRD has no test plan (it was not found: a plan made before test plans existed), write one now with the skill's **Writing the plan** and **Saving the plan** steps, assigning each case to an existing task, before Step 5.
 
 ---
 
@@ -167,8 +166,8 @@ Spawn `conductor-coder` (`subagent_type: "conductor-coder"`). Send all of a batc
 - Repo CLAUDE.md: {path}; follow its build, test and heavy-job rules
 - Issue: {displayId} - {PRD title}
 - workItemId: {task id}   sessionKey: implement-{displayId}-{task displayId}
-- PRD: {prdPath}
-- Test plan: {testPlanPath}
+- PRD: prdIssueId: {issueId}   PRD filename: {prdFilename}
+- Test plan: `test-plan.md` on the same Work Item (prdIssueId); read it with `read_document`, never edit it
 ```
 
 Handle the coder's status:
@@ -184,15 +183,16 @@ Handle the coder's status:
 Spawn `conductor-verifier` with:
 - the coder worktree path, `workItemId` and `sessionKey`;
 - the criteria;
-- the task's test cases (or, for tasks made before test plans existed, the brief's Verify commands or `test_plan`).
+- the task's test cases (or, for tasks made before test plans existed, the brief's Verify commands or `test_plan`);
+- `prdIssueId` ({issueId}) and `test-plan.md`, for a case whose How or layer is unclear.
 
-It runs every case there, records evidence on the criteria with `mark_criterion_met`, and returns a result per case. It doesn't mark the session DONE; only a merge does (5f). Write each result into the case's Result cell in `testPlanPath` with Edit. Any case the coder added for a surface the plan missed gets a new row first.
+It runs every case there, records evidence on the criteria with `mark_criterion_met`, and returns a result per case. It doesn't mark the session DONE; only a merge does (5f). Record each result in the case's Result cell as Step 2 says (`edit_document`). Any case the coder added for a surface the plan missed gets a new row first.
 
 ### 5d. Reviewer
 
 Spawn `conductor-reviewer` with:
 - `mode: "task"`, the coder worktree, base `{base}` and head `feat/{displayId}--{task displayId}`;
-- the brief and criteria, `prdPath`, and the task's test cases with `testPlanPath`;
+- the brief and criteria; `prdIssueId` ({issueId}) and `prdFilename`; and the task's test cases, with `test-plan.md` on the same Work Item;
 - the coder's concerns.
 
 Turn on its security axis when the PRD has a Security & privacy section; it also decides from the diff. Its last line is a JSON verdict.
@@ -245,9 +245,9 @@ Re-query the ready queue after each merge, and start newly unblocked tasks as sl
 1. **Whole-branch review.** Spawn `conductor-reviewer` with:
    - `mode: "branch"`, the integration worktree;
    - base `$(git merge-base origin/<default> feat/{displayId})`, head `feat/{displayId}`;
-   - the PRD's `issueId`, `prdPath` and `testPlanPath`.
+   - the PRD's `issueId` (`prdIssueId`), `prdFilename`, and `test-plan.md` on the same Work Item.
 
-   This review always looks at security, and compares the whole diff with the test plan's surfaces: a changed surface with no case, or a case with no test, is a finding. Add a row to `testPlanPath` for every missing case before the fix wave writes its test.
+   This review always looks at security, and compares the whole diff with the test plan's surfaces: a changed surface with no case, or a case with no test, is a finding. Add a row to the test plan (`edit_document`, Step 2) for every missing case before the fix wave writes its test.
    - **One fix wave** for its Critical and Important findings:
      1. Create a fix worktree from the integration tip, as in 5a, named `--branch-fix`.
      2. Run one coder on all the findings, then a `fix`-mode review.
@@ -264,7 +264,7 @@ Re-query the ready queue after each merge, and start newly unblocked tasks as sl
 4. **End-to-end journeys.** Journey cases are owned by `branch`: they run here, once, against the running app, together with any other case owned by `branch`.
    1. **Missing specs.** When a journey's How names a spec file that doesn't exist yet, write the missing specs first: one coder in a fix worktree writes all of them, then a review and a merge as in 5f. This doesn't count as the journey fix wave.
    2. Start the app or stack the way CLAUDE.md documents (its dev stack, a simulator or emulator build, a local server), through its heavy-job wrapper and with its rules for long-running processes.
-   3. Run each case's How: its end-to-end suite, or drive the browser or simulator through the steps when the case says so. Record each result in `testPlanPath`, with a screenshot or log path as evidence where the tool gives one.
+   3. Run each case's How: its end-to-end suite, or drive the browser or simulator through the steps when the case says so. Record each result in the test plan (`edit_document`, Step 2), with a screenshot or log path as evidence where the tool gives one.
    4. Stop everything you started.
    - **A journey fails:** one fix wave, as for the gate. Then re-run the local gate (the fix may break something else) and the failing journeys. Still failing: list them under Known gaps.
    - **The app can't run here** (CLAUDE.md documents no way to run it, or it won't start): mark the journeys `not run: {reason}`, list them under Known gaps and continue. Never mark a journey `pass` without driving it.
@@ -310,11 +310,11 @@ Re-query the ready queue after each merge, and start newly unblocked tasks as sl
    record_asset({issueId, type: "github_pr", kind: "link", ref: <pr_url>, label: "Pull Request", done: true})
    ```
 
-2. **Decision log.** Write `{absolutePath}decisions.md` with the Write tool. The sync process uploads it.
+2. **Decision log.** Save `decisions.md` on the PRD. `read_document({issueId, filename: "decisions.md"})` first. Not found: `write_document({issueId, filename: "decisions.md", content})`, no hash. It exists (an earlier run): keep it, because it is a record, and add this run's entries under a new `## Run {date}` heading with `edit_document` (`oldText` the document's last line, `newText` that line plus the new section, `baseContentHash` the hash you read). Never overwrite it.
    - Record only decisions that pass all three tests: hard to reverse, surprising without context, and the result of a real trade-off.
    - One short paragraph each: the decision, the options considered, and why.
    - Skip the file when nothing qualifies.
-3. **Retro.** Write `{absolutePath}retro.md` with the Write tool. Keep it short, with these sections:
+3. **Retro.** Save `retro.md` the same way (`write_document({issueId, filename: "retro.md", content})` when it is not found; an earlier run's retro is kept and this run's is added under `## Run {date}`). Keep it short, with these sections:
    - **What slowed us**: navigation dead ends, missing context in briefs, flaky commands.
    - **Mistakes that repeated**: for each one, propose a deterministic check (a lint rule, a test or a hook) rather than a prose rule.
    - **Brief or PRD gaps**: what breakdown or the PRD should have said.
