@@ -39,7 +39,7 @@ describe('read_document', () => {
   it('reads a 404 as document not found, without a second request', async () => {
     mockGet.mockRejectedValueOnce(Object.assign(new Error('Document not found'), { status: 404 }))
 
-    await expect(handler({ issueId: 'w1', filename: 'nope.md' }, config)).rejects.toThrow('No document "nope.md"')
+    await expect(handler({ issueId: 'w1', filename: 'nope.md' }, config)).rejects.toThrow(/"nope.md" was not found.*wrong or not accessible.*older than this CLI/)
     expect(mockGet).toHaveBeenCalledTimes(1)
   })
 

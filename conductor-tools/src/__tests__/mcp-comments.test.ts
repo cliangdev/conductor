@@ -274,6 +274,7 @@ describe('read_document', () => {
       contentType: 'text/markdown',
       contentHash: 'abc',
       updatedAt: null,
+      totalLines: 1,
       content: '# Hi',
     })
   })
