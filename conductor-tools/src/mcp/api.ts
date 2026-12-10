@@ -175,6 +175,15 @@ export async function apiPut<T>(urlPath: string, body: unknown, config: Config):
   return request<T>('PUT', urlPath, body, config)
 }
 
+/** Like {@link apiPut}, but also returns the response status (201 created vs 200 updated). */
+export async function apiPutWithStatus<T>(
+  urlPath: string,
+  body: unknown,
+  config: Config
+): Promise<{ data: T; status: number }> {
+  return requestWithStatus<T>('PUT', urlPath, body, config)
+}
+
 export async function apiDelete(urlPath: string, config: Config): Promise<void> {
   await request<void>('DELETE', urlPath, undefined, config)
 }
