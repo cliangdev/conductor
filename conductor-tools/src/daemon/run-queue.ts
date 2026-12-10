@@ -5,13 +5,15 @@ import { readDaemonState, writeDaemonState } from './state.js'
 import { runWorkflowJob, type WorkflowJobEvent } from './job-runner.js'
 
 type QueueItem =
-  | { kind: 'trigger'; event: WorkflowTriggerEvent; getConfig: () => Config }
-  | { kind: 'job'; event: WorkflowJobEvent; getConfig: () => Config }
+  | { kind: 'trigger'; key: string; event: WorkflowTriggerEvent; getConfig: () => Config }
+  | { kind: 'job'; key: string; event: WorkflowJobEvent; getConfig: () => Config }
 
 export class RunQueue {
   private maxConcurrent: number
   private activeCount: number = 0
   private queue: QueueItem[] = []
+  /** Keys of jobs/runs queued or running; a later poll returning the same one is ignored. */
+  private inFlight = new Set<string>()
 
   constructor(maxConcurrent: number = 1) {
     this.maxConcurrent = maxConcurrent
@@ -19,13 +21,19 @@ export class RunQueue {
 
   /** Legacy `workflow.trigger` path: one event carries the whole run's jobs. */
   enqueue(event: WorkflowTriggerEvent, getConfig: () => Config): void {
-    this.queue.push({ kind: 'trigger', event, getConfig })
+    const key = `trigger:${event.workflowRunId}`
+    if (this.inFlight.has(key)) return
+    this.inFlight.add(key)
+    this.queue.push({ kind: 'trigger', key, event, getConfig })
     this.processNext()
   }
 
   /** Protocol-2 `workflow.job` path: one event per self-hosted job. */
   enqueueJob(event: WorkflowJobEvent, getConfig: () => Config): void {
-    this.queue.push({ kind: 'job', event, getConfig })
+    const key = `job:${event.workflowRunId}:${event.jobId}`
+    if (this.inFlight.has(key)) return
+    this.inFlight.add(key)
+    this.queue.push({ kind: 'job', key, event, getConfig })
     this.processNext()
   }
 
@@ -36,6 +44,7 @@ export class RunQueue {
     const run = item.kind === 'trigger' ? this.runTriggerItem(item) : this.runJobItem(item)
     run.finally(() => {
       this.activeCount--
+      this.inFlight.delete(item.key)
       this.processNext()
     })
   }

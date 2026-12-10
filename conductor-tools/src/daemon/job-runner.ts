@@ -269,6 +269,12 @@ async function fetchDispatchPayload(
     if (response.status === 404 || response.status === 410) {
       return 'not-found'
     }
+    if (response.status === 409) {
+      // The backend only answers 409 once the job is past AWAITING_PICKUP (finished, failed or
+      // cancelled): a redelivered event for work that is already handled. Drop and ack it.
+      console.log(`[job-runner] job ${event.jobId} of run ${event.workflowRunId} already handled; dropping event ${event.eventId}`)
+      return 'not-found'
+    }
     if (!response.ok) {
       console.error(`[job-runner] dispatch-payload fetch failed with status ${response.status}`)
       return null

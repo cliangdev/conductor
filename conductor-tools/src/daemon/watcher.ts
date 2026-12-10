@@ -501,8 +501,7 @@ export function startWatcher(getConfig: () => Config): void {
   const config = getConfig()
   const watchPaths = getAllWatchPaths(config)
   if (watchPaths.length === 0) {
-    console.error('No project paths configured — run conductor init first')
-    process.exit(1)
+    console.log('No linked repo — running without a file watcher; the runner still polls for jobs')
   }
 
   for (const watchPath of watchPaths) {
@@ -567,6 +566,35 @@ export function startWatcher(getConfig: () => Config): void {
   })
 }
 
+/** Daemon startup after config is validated: sync, watcher (when a repo is linked) and the job poller. */
+export function startDaemonLoops(getConfig: () => Config): void {
+  replayQueue(getConfig).catch(console.error)
+  syncExistingTasksFiles(getConfig).catch(console.error)
+  startWatcher(getConfig)
+
+  // Drain the offline queue on a cadence, not just at startup. Without this a
+  // transient failure keeps an item queued until the next daemon restart.
+  const REPLAY_INTERVAL_MS = 60_000
+  setInterval(() => {
+    replayQueue(getConfig).catch(console.error)
+  }, REPLAY_INTERVAL_MS)
+
+  const runQueue = new RunQueue(getConfig().maxConcurrentRuns ?? 1)
+
+  startPoller(getConfig, async (events) => {
+    for (const event of events) {
+      // The events API delivers {eventId, type, payload: {...}} — the runners consume a flat
+      // shape, so spread the payload and let the envelope's eventId/type win.
+      const flat = { ...event.payload, eventId: event.eventId, type: event.type }
+      if (event.type === 'workflow.trigger') {
+        runQueue.enqueue(flat as unknown as WorkflowTriggerEvent, getConfig)
+      } else if (event.type === 'workflow.job') {
+        runQueue.enqueueJob(flat as unknown as WorkflowJobEvent, getConfig)
+      }
+    }
+  })
+}
+
 // Only run as daemon entrypoint when this file is executed directly
 const __filename = fileURLToPath(import.meta.url)
 if (process.argv[1] === __filename) {
@@ -596,29 +624,5 @@ if (process.argv[1] === __filename) {
     syncQueueSize: 0,
   })
 
-  replayQueue(getConfig).catch(console.error)
-  syncExistingTasksFiles(getConfig).catch(console.error)
-  startWatcher(getConfig)
-
-  // Drain the offline queue on a cadence, not just at startup. Without this a
-  // transient failure keeps an item queued until the next daemon restart.
-  const REPLAY_INTERVAL_MS = 60_000
-  setInterval(() => {
-    replayQueue(getConfig).catch(console.error)
-  }, REPLAY_INTERVAL_MS)
-
-  const runQueue = new RunQueue(getConfig().maxConcurrentRuns ?? 1)
-
-  startPoller(getConfig, async (events) => {
-    for (const event of events) {
-      // The events API delivers {eventId, type, payload: {...}} — the runners consume a flat
-      // shape, so spread the payload and let the envelope's eventId/type win.
-      const flat = { ...event.payload, eventId: event.eventId, type: event.type }
-      if (event.type === 'workflow.trigger') {
-        runQueue.enqueue(flat as unknown as WorkflowTriggerEvent, getConfig)
-      } else if (event.type === 'workflow.job') {
-        runQueue.enqueueJob(flat as unknown as WorkflowJobEvent, getConfig)
-      }
-    }
-  })
+  startDaemonLoops(getConfig)
 }
