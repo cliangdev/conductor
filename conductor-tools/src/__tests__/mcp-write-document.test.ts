@@ -20,7 +20,8 @@ vi.mock('../mcp/api.js', () => ({
 import { writeDocument } from '../mcp/tools/documents/write.js'
 import { DOCUMENT_HANDLERS, DOCUMENT_TOOLS, findDocumentHandler } from '../mcp/tools/documents/index.js'
 import { apiPutWithStatus } from '../mcp/api.js'
-import { getAssetSrcDir } from '../lib/plugin-assets.js'
+import { getAssetSrcDir, installPluginAssets } from '../lib/plugin-assets.js'
+import { createHash } from 'crypto'
 import type { Config } from '../mcp/config.js'
 
 const mockedPut = vi.mocked(apiPutWithStatus)
@@ -193,5 +194,43 @@ describe('document tool dispatch', () => {
     for (const name of ['constructor', 'toString', 'hasOwnProperty', '__proto__']) {
       expect(findDocumentHandler(name)).toBeUndefined()
     }
+  })
+})
+
+describe('TP-65 the PRD template saved from its installed path', () => {
+  const shipped = path.join(getAssetSrcDir(), 'skills', 'conductor-prd', 'template.html')
+  const sha = (text: string) => createHash('sha256').update(text, 'utf8').digest('hex')
+
+  it('a project install inside the linked repo is saved byte-for-byte as HTML', async () => {
+    installPluginAssets(path.join(repo, '.claude'), getAssetSrcDir())
+    const installed = path.join(repo, '.claude', 'skills', 'conductor-prd', 'template.html')
+    await writeDocument({ issueId, filename: 'prd.html', path: installed }, config)
+    const body = mockedPut.mock.calls[0]![1] as { content: string; contentType: string; baseContentHash?: string }
+    const original = fs.readFileSync(shipped, 'utf8')
+    expect(body.content).toBe(original)
+    expect(sha(body.content)).toBe(sha(original))
+    expect(body.contentType).toBe('text/html')
+    expect(body.baseContentHash).toBeUndefined()
+    expect(mockedPut.mock.calls[0]![0]).toBe(`/api/v2/projects/proj_test/work-items/${issueId}/documents/prd.html`)
+  })
+
+  it('a user-level install outside the repo is refused, and its text passed as content is saved verbatim', async () => {
+    const home = path.join(tmp, 'home', '.claude')
+    installPluginAssets(home, getAssetSrcDir())
+    const installed = path.join(home, 'skills', 'conductor-prd', 'template.html')
+    await expect(writeDocument({ issueId, filename: 'prd.html', path: installed }, config)).rejects.toThrow(
+      /path refused: the path is outside the allowed directory\. write_document can only upload a regular file inside the linked repo/
+    )
+    expect(mockedPut).not.toHaveBeenCalled()
+    const text = fs.readFileSync(installed, 'utf8')
+    await writeDocument({ issueId, filename: 'prd.html', content: text }, config)
+    const body = mockedPut.mock.calls[0]![1] as { content: string; contentType: string }
+    expect(sha(body.content)).toBe(sha(fs.readFileSync(shipped, 'utf8')))
+    expect(body.contentType).toBe('text/html')
+  })
+
+  it('the template is far below the upload cap and the 150,000-character whole-read cap', () => {
+    const text = fs.readFileSync(shipped, 'utf8')
+    expect(Buffer.byteLength(text)).toBeLessThan(30_000)
   })
 })
