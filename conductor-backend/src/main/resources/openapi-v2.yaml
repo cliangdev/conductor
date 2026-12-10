@@ -997,6 +997,94 @@ paths:
               schema:
                 $ref: "#/components/schemas/ErrorResponse"
 
+    patch:
+      tags:
+        - work-item-documents
+      summary: Edit a document by exact text replacement
+      description: |
+        Replaces text in an existing document without sending the whole document. Each edit's `oldText` must
+        match the stored text exactly (case-sensitive, no trimming) and, for now, exactly once; one edit per
+        request. The edit is applied to the row under its write lock and saved like a PUT of the edited content,
+        so the base-hash check, comment re-anchoring and the no-op rule are the same. Never creates a document.
+        The response carries the new hash, the replacement count and the changed lines with two lines of
+        context (at most 600 characters), never the document.
+      operationId: editWorkItemDocument
+      security:
+        - bearerAuth: []
+        - apiKeyAuth: []
+      parameters:
+        - name: projectId
+          in: path
+          required: true
+          schema:
+            type: string
+        - name: workItemId
+          in: path
+          required: true
+          schema:
+            type: string
+        - name: filename
+          in: path
+          required: true
+          schema:
+            type: string
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/EditDocumentRequest"
+      responses:
+        "200":
+          description: Edit saved
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/EditDocumentResponse"
+        "401":
+          description: Not authenticated
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorResponse"
+        "403":
+          description: The caller may not edit documents in this project
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorResponse"
+        "404":
+          description: Work Item or document not found
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorResponse"
+        "409":
+          description: |
+            baseContentHash is not the current hash: the document changed since it was read.
+            `currentContentHash` is the hash to read against. Nothing is written.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/DocumentConflictResponse"
+        "422":
+          description: |
+            The edit cannot be applied: no match for `oldText`, more than one match, more than one edit,
+            `replaceAll`, an empty `oldText`, or `oldText` equal to `newText`. Nothing is written; the detail
+            never contains document text.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorResponse"
+        "428":
+          description: |
+            The request has no baseContentHash. Read the document, then send its `contentHash` as
+            `baseContentHash`. Nothing is written.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorResponse"
+
   /projects/{projectId}/work-items/{workItemId}/tree:
     get:
       tags:
@@ -11353,6 +11441,56 @@ components:
             The `contentHash` the caller last read. Not needed to create a document. Required to overwrite one:
             absent -> 428, not the current hash -> 409 with `currentContentHash`. A hash for a filename that has
             no document is refused with 409 (the document was deleted), never silently created.
+
+    EditDocumentRequest:
+      type: object
+      required:
+        - edits
+      properties:
+        baseContentHash:
+          type: string
+          description: |
+            The `contentHash` the caller last read. Required: absent or blank -> 428, not the current hash -> 409
+            with `currentContentHash`.
+        edits:
+          type: array
+          description: One edit per request for now; more is refused with 422.
+          items:
+            $ref: "#/components/schemas/DocumentEdit"
+
+    DocumentEdit:
+      type: object
+      required:
+        - oldText
+        - newText
+      properties:
+        oldText:
+          type: string
+          description: Text to find, matched exactly. Must be non-empty and occur exactly once.
+        newText:
+          type: string
+          description: The replacement. May be empty to delete `oldText`.
+        replaceAll:
+          type: boolean
+          description: Not supported yet; `true` is refused with 422.
+
+    EditDocumentResponse:
+      type: object
+      required:
+        - contentHash
+        - replacements
+        - changes
+      properties:
+        contentHash:
+          type: string
+          description: SHA-256 of the saved content; the `baseContentHash` for the next edit.
+        replacements:
+          type: integer
+        changes:
+          type: string
+          description: |
+            The changed lines (marked with `>`) and two lines of context each side, numbered, at most 600
+            characters, cut with a visible marker. Never the whole document.
 
     DocumentConflictResponse:
       type: object

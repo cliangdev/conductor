@@ -23,7 +23,8 @@ class WorkItemDocumentsControllerRoutingTest {
     @BeforeEach
     void setUp() {
         documentService = Mockito.mock(DocumentService.class);
-        mockMvc = MockMvcBuilders.standaloneSetup(new WorkItemDocumentsController(documentService)).build();
+        mockMvc = MockMvcBuilders.standaloneSetup(new WorkItemDocumentsController(documentService,
+                Mockito.mock(com.conductor.service.DocumentEditService.class))).build();
     }
 
     @Test

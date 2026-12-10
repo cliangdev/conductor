@@ -7,7 +7,7 @@ import { contentTypeFor } from '../../../lib/content-type.js'
 
 export const definition = {
   name: 'write_document',
-  description: 'Create or update a Work Item document by filename with full content or an uploaded file path (upsert). Works headlessly (workflow containers) — supersedes scaffold_document+Write for new documents. Pass baseContentHash (from read_document) when revising an existing document. Returns {documentId, contentHash, created}; keep contentHash as the next baseContentHash.',
+  description: 'Create or update a Work Item document by filename with full content or an uploaded file path (upsert). Works headlessly (workflow containers) — supersedes scaffold_document+Write for new documents. Overwriting an existing document requires baseContentHash (from read_document); creating one does not. For a small change prefer edit_document. Returns {documentId, contentHash, created}; keep contentHash as the next baseContentHash.',
   inputSchema: {
     type: 'object',
     properties: {
@@ -16,7 +16,7 @@ export const definition = {
       content: { type: 'string', description: 'Full document content. Give exactly one of content or path' },
       path: { type: 'string', description: 'Upload this file instead of passing content. Must be a regular file inside the linked repo (relative paths resolve from the repo root); with no linked repo, only the installed Conductor assets. Give exactly one of content or path' },
       contentType: { type: 'string', description: 'MIME type (optional, defaults from the filename extension: .html text/html, .md text/markdown, .json application/json, else text/plain)' },
-      baseContentHash: { type: 'string', description: 'contentHash from read_document. If the document changed since, the write is refused (409) — read again and redo' },
+      baseContentHash: { type: 'string', description: 'contentHash from read_document. Required to overwrite an existing document (the server answers 428 without it); not needed to create one. If the document changed since, the write is refused (409) — read again and redo' },
     },
     required: ['issueId', 'filename'],
   },
