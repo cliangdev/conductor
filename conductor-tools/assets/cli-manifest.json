@@ -446,7 +446,7 @@
     },
     {
       "name": "read_document",
-      "description": "Read a Work Item document's full text and contentHash, for a safe revise-and-write with baseContentHash.",
+      "description": "Read a Work Item document's text and contentHash (whole document up to 150,000 characters, or by line range with offset/limit), for a safe revise-and-write with baseContentHash.",
       "category": "documents",
       "requiredParams": [
         "issueId",
