@@ -20,6 +20,7 @@ import { PageHeader } from '@/components/layout/PageHeader';
 import { Button } from '@/components/ui/button';
 import { ConfirmModal } from '@/components/ui/confirm-modal';
 import { useCan } from '@/contexts/PermissionsContext';
+import { TikTokConnectChoice } from './TikTokConnectChoice';
 import { toastError } from '@/components/ui/toast';
 
 /** Connectors that feed a Marketing overview channel -> where their numbers are shown. */
@@ -45,6 +46,7 @@ export default function GenericConnectorPage({
 }) {
   const { accessToken } = useAuth();
   const canMutate = useCan('integration.manage');
+  const isAdmin = useCan('integration.appCredential.manage');
   const { item, refetch } = useConnectorCatalogItem();
   const [formValues, setFormValues] = useState<Record<string, string>>({});
   const [jsonFieldErrors, setJsonFieldErrors] = useState<Record<string, string>>({});
@@ -288,13 +290,25 @@ export default function GenericConnectorPage({
             <>
               {/* Without a platform app there is nothing to consent to — starting the flow anyway
                   only produces a server error naming an environment variable. */}
-              <Button
-                type="button"
-                onClick={handleOAuth}
-                disabled={appCredential?.credentialSource === 'NONE'}
-              >
-                Authorize
-              </Button>
+              {connectorId === 'tiktok' ? (
+                <TikTokConnectChoice
+                  projectId={projectId}
+                  connectorId={connectorId}
+                  accessToken={accessToken}
+                  sandboxAvailable={appCredential?.sandboxAvailable}
+                  isAdmin={isAdmin}
+                  disabled={appCredential?.credentialSource === 'NONE'}
+                  onError={setConnectError}
+                />
+              ) : (
+                <Button
+                  type="button"
+                  onClick={handleOAuth}
+                  disabled={appCredential?.credentialSource === 'NONE'}
+                >
+                  Authorize
+                </Button>
+              )}
               {appCredential?.credentialSource === 'NONE' && (
                 <p className="text-xs text-muted-foreground mt-2">
                   {appCredential.appOwnership === 'DEPLOYMENT_ONLY'

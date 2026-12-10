@@ -13,6 +13,7 @@ import { ShowDetails } from '@/components/ui/show-details'
 import { StatusBadge } from '@/components/ui/status-badge'
 import { FormatBadge } from '@/components/marketing/PostFormatSelector'
 import { cn } from '@/lib/utils'
+import { SandboxBadge } from '@/components/integrations/SandboxBadge'
 import { DestinationAudience, visibleAudience } from './DestinationAudience'
 import { DestinationMetrics } from './DestinationMetrics'
 import { PlatformIcon } from './PlatformIcon'
@@ -77,6 +78,7 @@ export function DestinationRow({
     <span className="flex min-w-0 items-center gap-2">
       <PlatformIcon platform={option.platform} />
       <span className="truncate text-sm font-medium text-foreground">{option.label}</span>
+      <SandboxBadge environment={option.appEnvironment} />
       <FormatBadge format={row.format} />
       {row.manual && (
         <span className="rounded-full border border-border px-1.5 text-[10px] font-medium leading-4 text-muted-foreground">

@@ -40,6 +40,8 @@ export interface PublishTargetOption {
   duetDisabled?: boolean | null
   stitchDisabled?: boolean | null
   maxVideoPostDurationSec?: number | null
+  /** TikTok only: the platform app that authorized the connection. Null/absent elsewhere. */
+  appEnvironment?: 'production' | 'sandbox' | null
   /** The handle the creator would recognise, for the consent step's "you are posting to @…". */
   creatorNickname?: string | null
   /** The `publishOptions` keys a target on this platform accepts, from the server's platform registry. */

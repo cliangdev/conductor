@@ -40,6 +40,14 @@ public interface OAuth2Connector extends Connector {
     /** OAuth2 scopes this connector needs, e.g. {@code https://www.googleapis.com/auth/webmasters.readonly}. */
     List<String> oauthScopes();
 
+    /**
+     * Scopes to request when authorizing under {@code environment} ({@link #ENVIRONMENT_PRODUCTION} or
+     * {@link #ENVIRONMENT_SANDBOX}). Defaults to {@link #oauthScopes()} for every environment.
+     */
+    default List<String> oauthScopes(String environment) {
+        return oauthScopes();
+    }
+
     /** Authorization endpoint the user is redirected to for consent. */
     default String authorizationUrl() {
         return "https://accounts.google.com/o/oauth2/v2/auth";
@@ -58,6 +66,21 @@ public interface OAuth2Connector extends Connector {
     /** Name of the environment/config property holding this provider's OAuth client secret. */
     default String clientSecretProperty() {
         return "GOOGLE_OAUTH_CLIENT_SECRET";
+    }
+
+    /** Connection config key holding the app environment a connection was authorized under. */
+    String APP_ENVIRONMENT_KEY = "appEnvironment";
+    String ENVIRONMENT_PRODUCTION = "production";
+    String ENVIRONMENT_SANDBOX = "sandbox";
+
+    /** Sandbox-app counterpart of {@link #clientIdProperty()}; null when the connector has no sandbox app. */
+    default String sandboxClientIdProperty() {
+        return null;
+    }
+
+    /** Sandbox-app counterpart of {@link #clientSecretProperty()}; null when the connector has no sandbox app. */
+    default String sandboxClientSecretProperty() {
+        return null;
     }
 
     /**

@@ -4,6 +4,7 @@ import com.conductor.entity.ChannelMetricDaily;
 import com.conductor.entity.ChannelMetricDefinitionRow;
 import com.conductor.entity.ChannelMetricTarget;
 import com.conductor.entity.Connection;
+import com.conductor.integration.ConnectionEnvironment;
 import com.conductor.exception.BusinessException;
 import com.conductor.exception.ConflictException;
 import com.conductor.integration.Direction;
@@ -328,8 +329,16 @@ public class MarketingOverviewQueryService {
 
     public record ColumnView(String key, String label, Unit unit) {}
 
-    /** @param state the member's current state (status, bid, ...) when its connector reports one; else null */
-    public record DimensionRowView(String key, String label, List<Double> values, Map<String, Object> state) {
+    /**
+     * @param state   the member's current state (status, bid, ...) when its connector reports one; else null
+     * @param sandbox true for a By platform row whose figures come from a Sandbox connection (a platform's test app)
+     */
+    public record DimensionRowView(String key, String label, List<Double> values, Map<String, Object> state,
+                                   boolean sandbox) {
+        public DimensionRowView(String key, String label, List<Double> values, Map<String, Object> state) {
+            this(key, label, values, state, false);
+        }
+
         public DimensionRowView(String key, String label, List<Double> values) {
             this(key, label, values, null);
         }
@@ -446,11 +455,30 @@ public class MarketingOverviewQueryService {
      * can be joined to the ADS ones by keyword id.
      */
     public record Snapshot(Overview overview, Map<MetricChannel, SnapshotChannel> channels,
-                           SettledDailyValues settled, RangeValues ranges) {
+                           SettledDailyValues settled, RangeValues ranges,
+                           Map<MetricChannel, SnapshotChannel> productionChannels) {
+
+        public Snapshot(Overview overview, Map<MetricChannel, SnapshotChannel> channels,
+                        SettledDailyValues settled, RangeValues ranges) {
+            this(overview, channels, settled, ranges, Map.of());
+        }
 
         public Snapshot(Overview overview, Map<MetricChannel, SnapshotChannel> channels,
                         SettledDailyValues settled) {
             this(overview, channels, settled, (channel, metric, from, to) -> null);
+        }
+
+        /**
+         * The channels as {@code channels} but read from Production connections only, for the channels a Sandbox
+         * connection feeds (others are absent). Benchmarks are judged on these, never on test-app figures.
+         */
+        public Map<MetricChannel, SnapshotChannel> benchmarkChannels() {
+            if (productionChannels.isEmpty()) {
+                return channels;
+            }
+            Map<MetricChannel, SnapshotChannel> merged = new LinkedHashMap<>(channels);
+            merged.putAll(productionChannels);
+            return merged;
         }
 
         public Snapshot(Overview overview, Map<MetricChannel, SnapshotChannel> channels) {
@@ -587,7 +615,8 @@ public class MarketingOverviewQueryService {
             Metric metric = build == null ? null : build.channel.metric(metricKey).orElse(null);
             return metric == null ? null : valueOver(ctx, build, metric, from, to);
         };
-        return new Snapshot(overview, channels, SettledDailyValues.of(rows, ctx.yesterday), ranges);
+        return new Snapshot(overview, channels, SettledDailyValues.of(rows, ctx.yesterday), ranges,
+                productionChannels(ctx));
     }
 
     private static java.util.function.Function<Dimension, TableOptions> reportTableOptions(MetricChannel channel) {
@@ -600,6 +629,29 @@ public class MarketingOverviewQueryService {
             case PRODUCT -> new TableOptions(null, REPORT_PRODUCT_KEYWORDS);
             default -> new TableOptions(null, DIMENSION_ROWS);
         };
+    }
+
+    /** Each channel a Sandbox connection feeds, built again from its Production connections only; empty without one. */
+    private Map<MetricChannel, SnapshotChannel> productionChannels(Context ctx) {
+        Map<MetricChannel, SnapshotChannel> out = new LinkedHashMap<>();
+        if (ctx.nonProductionConnectionIds.isEmpty()) {
+            return out;
+        }
+        ctx.productionOnly = true;
+        try {
+            for (MetricCatalog.Channel catalog : MetricCatalog.channels()) {
+                boolean fedBySandbox = ctx.connections.stream().anyMatch(c ->
+                        ctx.nonProductionConnectionIds.contains(c.getId()) && catalog.connectorIds().contains(c.getConnectorId()));
+                if (fedBySandbox) {
+                    ChannelBuild build = build(ctx, catalog);
+                    out.put(catalog.channel(), new SnapshotChannel(build.view(false), build.channel, List.of(),
+                            build.window, build.settledThrough));
+                }
+            }
+        } finally {
+            ctx.productionOnly = false;
+        }
+        return out;
     }
 
     /** How a dimension table is ranked and capped; a null {@code sortKey} ranks by the first column. */
@@ -896,6 +948,12 @@ public class MarketingOverviewQueryService {
         /** The alerts' view: every metric of every channel, including optional targeted ones that stopped reporting. */
         boolean everyMetric;
         final List<Connection> connections;
+        /** Active connections authorized under a platform's sandbox app. */
+        final Set<String> sandboxConnectionIds = new HashSet<>();
+        /** Sandbox plus unrecognised-environment connections: only production figures count in benchmarks. */
+        final Set<String> nonProductionConnectionIds = new HashSet<>();
+        /** While set, {@link #build} leaves the sandbox connections out (the benchmark view). */
+        boolean productionOnly;
         final List<ConnectorFeed> feeds;
         final Map<String, ChannelMetricTarget> targets;
         /** The in-app channel as the connected backends declared it. */
@@ -926,6 +984,15 @@ public class MarketingOverviewQueryService {
             this.connections = connectionRepository.findByProjectId(projectId).stream()
                     .filter(c -> "ACTIVE".equals(c.getStatus()))
                     .toList();
+            for (Connection c : connections) {
+                ConnectionEnvironment env = ConnectionEnvironment.of(c);
+                if (env == ConnectionEnvironment.SANDBOX) {
+                    sandboxConnectionIds.add(c.getId());
+                }
+                if (env != ConnectionEnvironment.PRODUCTION) {
+                    nonProductionConnectionIds.add(c.getId());
+                }
+            }
             this.feeds = feedRepository.findByProjectId(projectId).stream()
                     .filter(f -> MetricCatalog.FEED_INGEST_ID.equals(f.getIngestId()))
                     .toList();
@@ -1087,6 +1154,7 @@ public class MarketingOverviewQueryService {
         MetricCatalog.Channel channel = ctx.resolve(catalogChannel);
         List<Connection> connections = ctx.connections.stream()
                 .filter(c -> channel.connectorIds().contains(c.getConnectorId()))
+                .filter(c -> !ctx.productionOnly || !ctx.nonProductionConnectionIds.contains(c.getId()))
                 .toList();
         if (channel.connectorIds().isEmpty()) {
             return new ChannelBuild(channel, "COMING_SOON", null, List.of(), null, List.of(),
@@ -2066,7 +2134,7 @@ public class MarketingOverviewQueryService {
                         w.to().isBefore(ctx.today) ? ctx.today : w.to());
         for (Dimension dimension : channel.dimensions()) {
             DimensionTable table = dimensionTable(channel, dimension, rows, connectionIds, build.window,
-                    options.apply(dimension));
+                    options.apply(dimension), ctx.sandboxConnectionIds);
             // the in-app tables and the audience tables are optional breakdowns: no rows, no table
             if ((channel.channel() != MetricChannel.PRODUCT && !dimension.key().startsWith("audience_"))
                     || !table.rows().isEmpty()) {
@@ -2079,7 +2147,13 @@ public class MarketingOverviewQueryService {
     /** One table from the channel's shared dimension rows: this dimension's key prefix and the connections behind the channel. */
     private DimensionTable dimensionTable(MetricCatalog.Channel channel, Dimension dimension,
                                           List<ChannelMetricDaily> channelRows, Set<String> connectionIds, Window w,
-                                          TableOptions options) {
+                                          TableOptions options, Set<String> sandboxConnectionIds) {
+        // A By platform row from a Sandbox connection is its own row, so it never mixes into the Production one.
+        boolean splitSandbox = channel.channel() == MetricChannel.SOCIAL && dimension.keyPrefix() == null
+                && !sandboxConnectionIds.isEmpty();
+        java.util.function.Function<ChannelMetricDaily, String> keyOf = r ->
+                splitSandbox && sandboxConnectionIds.contains(r.getConnectionId())
+                        ? r.getDimensionKey() + SANDBOX_KEY_SUFFIX : r.getDimensionKey();
         List<ChannelMetricDaily> rows = channelRows.stream()
                 .filter(r -> !r.getDimensionKey().isEmpty() && connectionIds.contains(r.getConnectionId())
                         && (dimension.keyPrefix() == null || r.getDimensionKey().startsWith(dimension.keyPrefix())))
@@ -2092,8 +2166,8 @@ public class MarketingOverviewQueryService {
                 continue;
             }
             Map<String, Double> perKey = column.agg() == Aggregation.LEVEL
-                    ? latestPerSeries(latestSnapshotOnly(rows, column.source()), column.source())
-                    : sumPerKey(rows, column.source(), w.from(), w.to());
+                    ? latestPerSeries(latestSnapshotOnly(rows, column.source()), column.source(), keyOf)
+                    : sumPerKey(rows, column.source(), w.from(), w.to(), keyOf);
             perKey.forEach((key, value) -> byKey.computeIfAbsent(key, k -> new HashMap<>()).put(column.key(), value));
         }
         for (Map<String, Double> values : byKey.values()) {
@@ -2123,8 +2197,16 @@ public class MarketingOverviewQueryService {
                 dimension.columns().stream().map(c -> new ColumnView(c.key(), c.label(), c.unit())).toList(), out);
     }
 
+    /** Marks a By platform row built from Sandbox connections; stripped again in the row, never stored. */
+    private static final String SANDBOX_KEY_SUFFIX = "\u0000sandbox";
+
     private DimensionRowView toRow(MetricChannel channel, String dimensionKey, Map<String, Double> values,
                                    Dimension dimension, Map<String, Object> state) {
+        boolean sandbox = channel == MetricChannel.SOCIAL && dimension.keyPrefix() == null
+                && dimensionKey.endsWith(SANDBOX_KEY_SUFFIX);
+        if (sandbox) {
+            dimensionKey = dimensionKey.substring(0, dimensionKey.length() - SANDBOX_KEY_SUFFIX.length());
+        }
         String key = dimensionKey;
         String label = dimensionKey;
         if (channel == MetricChannel.ADS) {
@@ -2167,8 +2249,11 @@ public class MarketingOverviewQueryService {
                 label = rest;
             }
         }
+        if (sandbox) {
+            key = key + ":sandbox";
+        }
         List<Double> ordered = dimension.columns().stream().map(c -> values.get(c.key())).toList();
-        return new DimensionRowView(key, label, ordered, state == null || state.isEmpty() ? null : state);
+        return new DimensionRowView(key, label, ordered, state == null || state.isEmpty() ? null : state, sandbox);
     }
 
     /** Display label of an Instagram audience bucket: age as written, gender spelled out, country by name. */
@@ -2189,11 +2274,12 @@ public class MarketingOverviewQueryService {
     }
 
     private static Map<String, Double> sumPerKey(List<ChannelMetricDaily> rows, String metric, LocalDate from,
-                                                 LocalDate to) {
+                                                 LocalDate to,
+                                                 java.util.function.Function<ChannelMetricDaily, String> keyOf) {
         Map<String, Double> sums = new LinkedHashMap<>();
         for (ChannelMetricDaily row : rows) {
             if (row.getMetric().equals(metric) && !row.getDay().isBefore(from) && !row.getDay().isAfter(to)) {
-                sums.merge(row.getDimensionKey(), row.getValue().doubleValue(), Double::sum);
+                sums.merge(keyOf.apply(row), row.getValue().doubleValue(), Double::sum);
             }
         }
         return sums;
@@ -2223,7 +2309,8 @@ public class MarketingOverviewQueryService {
     }
 
     /** Latest value per (connection, key) in the window, summed across connections. */
-    private static Map<String, Double> latestPerSeries(List<ChannelMetricDaily> rows, String metric) {
+    private static Map<String, Double> latestPerSeries(List<ChannelMetricDaily> rows, String metric,
+                                                       java.util.function.Function<ChannelMetricDaily, String> keyOf) {
         Map<String, ChannelMetricDaily> latest = new HashMap<>();
         for (ChannelMetricDaily row : rows) {
             if (!row.getMetric().equals(metric)) {
@@ -2234,7 +2321,7 @@ public class MarketingOverviewQueryService {
         }
         Map<String, Double> sums = new LinkedHashMap<>();
         for (ChannelMetricDaily row : latest.values()) {
-            sums.merge(row.getDimensionKey(), row.getValue().doubleValue(), Double::sum);
+            sums.merge(keyOf.apply(row), row.getValue().doubleValue(), Double::sum);
         }
         return sums;
     }

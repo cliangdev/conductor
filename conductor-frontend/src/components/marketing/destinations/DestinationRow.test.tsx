@@ -66,3 +66,40 @@ describe('DestinationRow findings', () => {
     expect(screen.getByText('@acme')).toHaveClass('truncate')
   })
 })
+
+describe('DestinationRow sandbox badge', () => {
+  function renderTikTok(appEnvironment?: 'sandbox' | 'production' | null) {
+    const base = row([])
+    const model = {
+      ...base,
+      key: 'tiktok:c9',
+      option: { platform: 'tiktok', label: 'Acme Creator', connectionId: 'c9', appEnvironment },
+    } as unknown as DestinationRowModel
+    render(
+      <ul>
+        <DestinationRow
+          row={model}
+          mode="pick"
+          expanded={false}
+          hasDetails={false}
+          detailsId="d"
+          retrying={false}
+          onToggle={() => {}}
+          onExpand={() => {}}
+          onRetry={() => {}}
+          onMarkPublished={() => {}}
+        />
+      </ul>,
+    )
+  }
+
+  it('shows a Sandbox badge for a Sandbox TikTok destination', () => {
+    renderTikTok('sandbox')
+    expect(screen.getByText('Sandbox')).toBeInTheDocument()
+  })
+
+  it.each(['production', null, undefined] as const)('shows no badge when the environment is %s', (env) => {
+    renderTikTok(env)
+    expect(screen.queryByText('Sandbox')).not.toBeInTheDocument()
+  })
+})

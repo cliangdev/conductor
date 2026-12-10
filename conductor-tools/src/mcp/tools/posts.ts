@@ -70,6 +70,7 @@ interface AccountOption {
   label: string
   lane: string
   healthStatus?: string | null
+  appEnvironment?: string | null
   optionKeys?: string[]
   formats?: string[]
 }
@@ -200,7 +201,9 @@ function resolveAccount(accounts: AccountOption[], target: TargetInput): Account
   if (byLabel.length === 1) return byLabel[0]!
   const byPrefix = automated.filter((a) => String(a.label).toLowerCase().includes(lower))
   if (byLabel.length === 0 && byPrefix.length === 1) return byPrefix[0]!
-  const names = automated.map((a) => `"${a.label}" (${a.connectionId})`).join(', ')
+  const names = automated
+    .map((a) => `"${a.label}"${a.appEnvironment === 'sandbox' ? ' (Sandbox)' : ''} (${a.connectionId})`)
+    .join(', ')
   throw new Error(
     (byLabel.length > 1 || byPrefix.length > 1 ? `"${wanted}" matches more than one ` : `No `) +
       `${target.platform} account ${byLabel.length > 1 || byPrefix.length > 1 ? '' : `named "${wanted}" `}` +

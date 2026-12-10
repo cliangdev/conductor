@@ -282,4 +282,33 @@ describe('usePostDestinations', () => {
     expect(result.current.rows[0].stateLabel).toBe('Waiting')
     expect(onChanged).toHaveBeenCalled()
   })
+
+  describe('sandboxTikTok', () => {
+    async function load(available: PublishTargetOption[], selected: SelectedPublishTarget[]) {
+      availableTargets = available
+      selectedTargets = selected
+      const { result } = renderHook(() => usePostDestinations(args()))
+      await waitFor(() => expect(result.current.loading).toBe(false))
+      return result
+    }
+
+    it('is true when the selected TikTok target is a Sandbox connection', async () => {
+      const sandbox = tiktokOption('sbx', { appEnvironment: 'sandbox' })
+      const result = await load([sandbox], [selection(sandbox, WORK_ITEM)])
+      expect(result.current.sandboxTikTok).toBe(true)
+    })
+
+    it('is false for a selected Production TikTok target', async () => {
+      const prod = tiktokOption('prod', { appEnvironment: 'production' })
+      const result = await load([prod], [selection(prod, WORK_ITEM)])
+      expect(result.current.sandboxTikTok).toBe(false)
+    })
+
+    it('is false when the Sandbox option is offered but not selected', async () => {
+      const sandbox = tiktokOption('sbx', { appEnvironment: 'sandbox' })
+      const prod = tiktokOption('prod', { appEnvironment: 'production' })
+      const result = await load([sandbox, prod], [selection(prod, WORK_ITEM)])
+      expect(result.current.sandboxTikTok).toBe(false)
+    })
+  })
 })

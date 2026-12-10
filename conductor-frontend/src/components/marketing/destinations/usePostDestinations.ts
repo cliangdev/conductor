@@ -56,6 +56,8 @@ export interface UsePostDestinationsArgs {
 }
 
 export interface PostDestinationsState extends DestinationsState {
+  /** A selected TikTok destination is a Sandbox account (its posts are visible only to sandbox target users). */
+  sandboxTikTok: boolean
   /** Every selected, non-manual TikTok destination, as the consent gate reads it. */
   tiktokTargets: TikTokConsentTarget[]
   /** Why the Post can't be sent for review yet on TikTok's account, or null — the gate provider's input. */
@@ -211,6 +213,14 @@ export function usePostDestinations({
         ...(r.content.assetIds === null ? {} : { assetIds: r.content.assetIds }),
       }))
   }, [options, selected, draft, approvedOrLater, assets, caption])
+
+  const sandboxTikTok = useMemo(
+    () =>
+      tiktokTargets.some((t) =>
+        options.some((o) => o.connectionId === t.connectionId && o.appEnvironment === 'sandbox')
+      ),
+    [tiktokTargets, options]
+  )
 
   // What the creator is being asked to consent to. When it changes — an account swapped, a privacy
   // level edited, a different cut uploaded — the server's answer changes with it, so re-read.
@@ -411,6 +421,7 @@ export function usePostDestinations({
     consentSaving,
     actions,
     tiktokTargets,
+    sandboxTikTok,
     tiktokBlockedReason,
     failedCount: selected.filter((t) => t.state === 'FAILED').length,
     awaitingCount: selected.filter((t) => t.state === 'AWAITING_MANUAL').length,

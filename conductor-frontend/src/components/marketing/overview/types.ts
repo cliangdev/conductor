@@ -205,6 +205,8 @@ export interface OverviewDimensionRow {
   key: string
   label: string
   values: (number | null)[]
+  /** True on a Social By platform row whose figures come from a Sandbox connection (a test app). */
+  sandbox?: boolean | null
 }
 
 export interface OverviewDimension {

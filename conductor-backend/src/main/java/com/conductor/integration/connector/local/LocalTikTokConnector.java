@@ -1,5 +1,6 @@
 package com.conductor.integration.connector.local;
 
+import com.conductor.integration.ConnectionEnvironment;
 import com.conductor.integration.ActionConnector;
 import com.conductor.integration.ActionResult;
 import com.conductor.integration.ChannelMetricPoint;
@@ -162,6 +163,17 @@ public class LocalTikTokConnector implements OAuth2Connector, ActionConnector, C
         return true;
     }
 
+    /** Declares a sandbox app like the real connector, so the local stack can walk the Sandbox flow. */
+    @Override
+    public String sandboxClientIdProperty() {
+        return "TIKTOK_SANDBOX_CLIENT_KEY";
+    }
+
+    @Override
+    public String sandboxClientSecretProperty() {
+        return "TIKTOK_SANDBOX_CLIENT_SECRET";
+    }
+
     /** Mirrors the real connector: this platform's app is Conductor's own, not the workspace's. */
     @Override
     public AppOwnership appOwnership() {
@@ -226,11 +238,21 @@ public class LocalTikTokConnector implements OAuth2Connector, ActionConnector, C
         return text.isEmpty() ? fallback : text;
     }
 
-    /** Account identity for re-authorization: the creator's username, as the real connector does, so re-authorizing the stub creator merges. */
+    /**
+     * Account identity for re-authorization: the creator's username (as the real connector does), kept apart per app environment so a Sandbox authorization of an account never merges
+     * into its Production connection. No stored environment reads as production, so existing connections keep
+     * their identity; an unrecognised value has none, so it can never merge into anything.
+     */
     @Override
     public Optional<String> accountIdentity(Map<String, Object> config) {
-        return config != null && config.get(CONFIG_CREATOR_USERNAME) instanceof String value && !value.isBlank()
-                ? Optional.of(value) : Optional.empty();
+        if (config == null || !(config.get(CONFIG_CREATOR_USERNAME) instanceof String value) || value.isBlank()) {
+            return Optional.empty();
+        }
+        return switch (ConnectionEnvironment.of(config)) {
+            case PRODUCTION -> Optional.of(value);
+            case SANDBOX -> Optional.of(ENVIRONMENT_SANDBOX + ":" + value);
+            case UNKNOWN -> Optional.empty();
+        };
     }
 
     // -- ChannelMetricsSource: deterministic account stats for the local stack ----------------------
@@ -254,8 +276,13 @@ public class LocalTikTokConnector implements OAuth2Connector, ActionConnector, C
 
     @Override
     public List<ChannelMetricPoint> pullDaily(ConnectionContext ctx, LocalDate from, LocalDate to) {
-        return List.of(
-                ChannelMetricPoint.of("followers", "tiktok", to, LocalChannelSeries.value("tt-followers", to, 3100)),
-                ChannelMetricPoint.of("media_count", "tiktok", to, 47));
+        // Every day of the window, not only `to`: the overview reads full UTC days ending yesterday, so a
+        // reading dated only today would leave a fresh workspace's TikTok row empty until tomorrow.
+        List<ChannelMetricPoint> points = new java.util.ArrayList<>();
+        for (LocalDate day = from; !day.isAfter(to); day = day.plusDays(1)) {
+            points.add(ChannelMetricPoint.of("followers", "tiktok", day, LocalChannelSeries.value("tt-followers", day, 3100)));
+            points.add(ChannelMetricPoint.of("media_count", "tiktok", day, 47));
+        }
+        return points;
     }
 }

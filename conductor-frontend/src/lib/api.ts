@@ -27,6 +27,8 @@ export interface ConnectionSummary {
   fetchedAt?: string | null
   /** The OAuth grant is stored but no account was chosen for it; the picker has to run again. */
   awaitingAccountSelection?: boolean
+  /** The platform app the connection was authorized under; only TikTok reports it. */
+  appEnvironment?: 'production' | 'sandbox' | null
 }
 
 export interface ConnectionResponse {
@@ -237,6 +239,8 @@ export interface ConnectorAppCredentialStatus {
   missingProperties: string[]
   /** Where the platform app behind this connector's consent flow may live. See {@link ConnectorAppOwnership}. */
   appOwnership: ConnectorAppOwnership
+  /** True only for a connector with a sandbox app configured on the deployment (TikTok); absent otherwise. */
+  sandboxAvailable?: boolean
   updatedBy?: string | null
   updatedAt?: string | null
 }

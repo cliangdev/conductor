@@ -1,5 +1,6 @@
 package com.conductor.integration.connector.tiktok;
 
+import com.conductor.integration.ConnectionEnvironment;
 import com.conductor.integration.ActionConnector;
 import com.conductor.integration.ActionResult;
 import com.conductor.integration.ChannelMetricPoint;
@@ -13,6 +14,8 @@ import com.conductor.integration.ConnectorMetadata;
 import com.conductor.integration.ConnectorSpec;
 import com.conductor.integration.FieldType;
 import com.conductor.integration.OAuth2Connector;
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.context.annotation.Profile;
@@ -20,6 +23,7 @@ import org.springframework.stereotype.Component;
 
 import java.time.Duration;
 import java.time.LocalDate;
+import java.util.ArrayList;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
@@ -89,22 +93,29 @@ public class TikTokConnector implements OAuth2Connector, ActionConnector, Channe
      */
     static final Duration PUBLISH_TIMEOUT = Duration.ofMinutes(45);
 
-    /** Scopes Conductor's TikTok app was reviewed with; the consent request carries exactly these by default. */
+    /** Scopes Conductor's TikTok app was reviewed with; every environment requests all of them. */
     private static final List<String> APPROVED_SCOPES =
             List.of("user.info.basic", "video.publish", "video.upload", "video.list");
 
     /**
-     * The scope behind follower, video and like counts. Requested only when the stats flag is on, because a
-     * scope the TikTok app is not approved for can make TikTok reject the whole consent request.
+     * The scope behind follower, video and like counts. Declared pending: Sandbox requests it, Production
+     * only once the deployment lists it in {@code conductor.integrations.tiktok.production-approved-scopes},
+     * because a scope the TikTok app is not approved for can make TikTok reject the whole consent request.
      */
     static final String STATS_SCOPE = "user.info.stats";
 
-    /** Shown on the stats feed when the flag is on but this connection's token does not carry {@link #STATS_SCOPE}. */
+    /** Every scope beyond {@link #APPROVED_SCOPES} this connector knows; the only names the override may promote. */
+    private static final List<String> PENDING_SCOPES = List.of(STATS_SCOPE);
+
+    /** Shown on the stats feed when stats are requested but this connection's token does not carry {@link #STATS_SCOPE}. */
     static final String RECONNECT_FOR_STATS = "Reconnect TikTok to share follower counts";
+
+    private static final Logger log = LoggerFactory.getLogger(TikTokConnector.class);
 
     private final TikTokClient client;
     private final TikTokPublishAction publishAction;
-    private final boolean statsScopeEnabled;
+    private final List<String> productionScopes;
+    private final List<String> sandboxScopes;
 
     public TikTokConnector() {
         this(new TikTokClient(), null);
@@ -116,19 +127,37 @@ public class TikTokConnector implements OAuth2Connector, ActionConnector, Channe
 
     @Autowired
     public TikTokConnector(TikTokPublishAction publishAction,
-                           @Value("${conductor.integrations.tiktok.stats-scope-enabled:false}")
-                           boolean statsScopeEnabled) {
-        this(new TikTokClient(), publishAction, statsScopeEnabled);
+                           @Value("${conductor.integrations.tiktok.production-approved-scopes:}")
+                           String productionApprovedScopes) {
+        this(new TikTokClient(), publishAction, productionApprovedScopes);
     }
 
     TikTokConnector(TikTokClient client, TikTokPublishAction publishAction) {
-        this(client, publishAction, false);
+        this(client, publishAction, "");
     }
 
-    TikTokConnector(TikTokClient client, TikTokPublishAction publishAction, boolean statsScopeEnabled) {
+    TikTokConnector(TikTokClient client, TikTokPublishAction publishAction, String productionApprovedScopes) {
         this.client = client;
         this.publishAction = publishAction;
-        this.statsScopeEnabled = statsScopeEnabled;
+        List<String> production = new ArrayList<>(APPROVED_SCOPES);
+        for (String scope : parseScopes(productionApprovedScopes)) {
+            if (!PENDING_SCOPES.contains(scope)) {
+                log.warn("Ignoring unknown TikTok scope '{}' in production-approved-scopes", scope);
+            } else if (!production.contains(scope)) {
+                production.add(scope);
+            }
+        }
+        this.productionScopes = List.copyOf(production);
+        List<String> sandbox = new ArrayList<>(APPROVED_SCOPES);
+        sandbox.addAll(PENDING_SCOPES);
+        this.sandboxScopes = List.copyOf(sandbox);
+    }
+
+    private static List<String> parseScopes(String raw) {
+        if (raw == null) {
+            return List.of();
+        }
+        return java.util.Arrays.stream(raw.split("[,\\s]+")).filter(t -> !t.isBlank()).distinct().toList();
     }
 
     /**
@@ -162,18 +191,26 @@ public class TikTokConnector implements OAuth2Connector, ActionConnector, Channe
         ));
     }
 
+    /** The production scopes: the safe answer for any caller that does not name an environment. */
     @Override
     public List<String> oauthScopes() {
-        // video.list is what the post_metrics feed reads counters with; a connection made before it was
-        // requested answers that read with a scope error until the creator reconnects.
-        // user.info.stats is added only behind the server flag: with it off this is the list the TikTok app
-        // was reviewed with, so the consent request is unchanged.
-        if (!statsScopeEnabled) {
-            return APPROVED_SCOPES;
+        return productionScopes;
+    }
+
+    /**
+     * video.list is what the post_metrics feed reads counters with; a connection made before it was
+     * requested answers that read with a scope error until the creator reconnects. An unrecognised
+     * environment throws: it must never be read as production, nor given the pending scopes.
+     */
+    @Override
+    public List<String> oauthScopes(String environment) {
+        if (ENVIRONMENT_PRODUCTION.equals(environment)) {
+            return productionScopes;
         }
-        List<String> scopes = new java.util.ArrayList<>(APPROVED_SCOPES);
-        scopes.add(STATS_SCOPE);
-        return List.copyOf(scopes);
+        if (ENVIRONMENT_SANDBOX.equals(environment)) {
+            return sandboxScopes;
+        }
+        throw new IllegalArgumentException("Unknown app environment '" + environment + "'");
     }
 
     @Override
@@ -194,6 +231,16 @@ public class TikTokConnector implements OAuth2Connector, ActionConnector, Channe
     @Override
     public String clientSecretProperty() {
         return "TIKTOK_CLIENT_SECRET";
+    }
+
+    @Override
+    public String sandboxClientIdProperty() {
+        return "TIKTOK_SANDBOX_CLIENT_KEY";
+    }
+
+    @Override
+    public String sandboxClientSecretProperty() {
+        return "TIKTOK_SANDBOX_CLIENT_SECRET";
     }
 
     /**
@@ -359,12 +406,22 @@ public class TikTokConnector implements OAuth2Connector, ActionConnector, Channe
         return ActionResult.ok(Map.of("metrics", rows));
     }
 
-    /** Account identity for re-authorization: the creator's username. TikTok's open_id differs per OAuth app (sandbox vs production) while the
-     * username does not, so the username is what recognises the same creator re-authorizing. */
+    /**
+     * Account identity for re-authorization: the creator's username (open_id differs per OAuth app while the
+     * username does not), kept apart per app environment so a Sandbox authorization of an account never merges
+     * into its Production connection. No stored environment reads as production, so existing connections keep
+     * their identity; an unrecognised value has none, so it can never merge into anything.
+     */
     @Override
     public Optional<String> accountIdentity(Map<String, Object> config) {
-        return config != null && config.get(CONFIG_CREATOR_USERNAME) instanceof String value && !value.isBlank()
-                ? Optional.of(value) : Optional.empty();
+        if (config == null || !(config.get(CONFIG_CREATOR_USERNAME) instanceof String value) || value.isBlank()) {
+            return Optional.empty();
+        }
+        return switch (ConnectionEnvironment.of(config)) {
+            case PRODUCTION -> Optional.of(value);
+            case SANDBOX -> Optional.of(ENVIRONMENT_SANDBOX + ":" + value);
+            case UNKNOWN -> Optional.empty();
+        };
     }
 
     // ---- ChannelMetricsSource: account-level social stats -------------------------------------------
@@ -388,11 +445,11 @@ public class TikTokConnector implements OAuth2Connector, ActionConnector, Channe
     public boolean snapshot(String metric) { return true; }
 
     /**
-     * Follower, video and like totals for today. They need the {@code user.info.stats} scope, which
-     * {@link #oauthScopes()} requests only when the stats flag is on.
+     * Follower, video and like totals for today. They need the {@code user.info.stats} scope, which the
+     * connection's environment requests (Sandbox always, Production once approved).
      *
-     * <p>With the flag off this reads nothing and writes nothing: the feed stays quiet and the connection
-     * shows no message, because there is nothing for the creator to fix. With the flag on, the token's granted
+     * <p>When the environment does not request it this reads nothing and writes nothing: the feed stays quiet
+     * and the connection shows no message, because there is nothing for the creator to fix. Otherwise the token's granted
      * scopes are not persisted, so a connection made before the scope was requested is found out the only way
      * available: TikTok's scope error on the user info call (or a reply with none of the three counts) means
      * "not granted", and the feed reports {@link #RECONNECT_FOR_STATS} as setup required. That outcome touches
@@ -401,7 +458,7 @@ public class TikTokConnector implements OAuth2Connector, ActionConnector, Channe
      */
     @Override
     public List<ChannelMetricPoint> pullDaily(ConnectionContext ctx, LocalDate from, LocalDate to) {
-        if (!statsScopeEnabled) {
+        if (!oauthScopes(environmentOf(ctx)).contains(STATS_SCOPE)) {
             return List.of();
         }
         String token = ctx == null ? null : ctx.accessToken();
@@ -431,6 +488,15 @@ public class TikTokConnector implements OAuth2Connector, ActionConnector, Channe
             throw ChannelMetricsSourceException.setupRequired(RECONNECT_FOR_STATS);
         }
         return points;
+    }
+
+    /** A connection with no recorded environment predates the Sandbox switch and is production; anything unrecognised throws. */
+    private static String environmentOf(ConnectionContext ctx) {
+        ConnectionEnvironment env = ConnectionEnvironment.of(ctx == null ? null : ctx.config());
+        if (env == ConnectionEnvironment.UNKNOWN) {
+            return String.valueOf(ctx.config().get(APP_ENVIRONMENT_KEY));
+        }
+        return env.wire();
     }
 
     private static boolean isScopeError(String code) {

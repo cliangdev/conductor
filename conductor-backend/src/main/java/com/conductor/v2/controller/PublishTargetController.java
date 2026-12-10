@@ -288,6 +288,8 @@ public class PublishTargetController implements PublishTargetsApi {
                 .duetDisabled(option.duetDisabled())
                 .stitchDisabled(option.stitchDisabled())
                 .maxVideoPostDurationSec(option.maxVideoPostDurationSec())
+                .appEnvironment(option.appEnvironment() == null ? null
+                        : PublishTargetOption.AppEnvironmentEnum.fromValue(option.appEnvironment()))
                 .optionKeys(option.optionKeys());
     }
 

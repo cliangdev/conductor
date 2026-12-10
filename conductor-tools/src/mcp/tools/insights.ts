@@ -398,7 +398,7 @@ interface OverviewDimension {
   key: string
   label: string
   columns: { key: string; label: string; unit: string }[]
-  rows: { key: string; label: string; values: (number | null)[] }[]
+  rows: { key: string; label: string; values: (number | null)[]; sandbox?: boolean | null }[]
 }
 
 interface OverviewResponse {
@@ -545,7 +545,12 @@ function trimDimension(d: OverviewDimension): Record<string, unknown> {
     key: d.key,
     label: d.label,
     columns: d.columns.map((c) => c.key),
-    rows: d.rows.slice(0, MAX_DIMENSION_ROWS).map((r) => ({ label: r.label, values: r.values })),
+    rows: d.rows.slice(0, MAX_DIMENSION_ROWS).map((r) => ({
+      label: r.label,
+      values: r.values,
+      // A Sandbox TikTok connection's row shares its label with the Production one; this is the only difference.
+      ...(r.sandbox ? { sandbox: true } : {}),
+    })),
     ...(d.rows.length > MAX_DIMENSION_ROWS ? { totalRows: d.rows.length } : {}),
   }
 }

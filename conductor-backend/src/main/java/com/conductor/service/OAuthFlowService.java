@@ -5,6 +5,7 @@ import com.conductor.entity.IntegrationOAuthState;
 import com.conductor.exception.BusinessException;
 import com.conductor.integration.AuthType;
 import com.conductor.integration.ConnectionContext;
+import com.conductor.integration.ConnectionEnvironment;
 import com.conductor.integration.ConnectorRegistry;
 import com.conductor.integration.OAuth2Connector;
 import com.conductor.integration.OAuthReauthRequiredException;
@@ -104,9 +105,9 @@ public class OAuthFlowService {
     }
 
     /** Scopes for the consent URL: the connector's own declaration, else the legacy default. */
-    private List<String> scopesFor(String connectorId) {
+    private List<String> scopesFor(String connectorId, String environment) {
         return connectorRegistry.findOAuth2(connectorId)
-                .map(OAuth2Connector::oauthScopes)
+                .map(c -> c.oauthScopes(environment))
                 .filter(scopes -> !scopes.isEmpty())
                 .orElse(DEFAULT_GOOGLE_SCOPES);
     }
@@ -135,7 +136,19 @@ public class OAuthFlowService {
      * Integrations.
      */
     private OAuthCredentials requireOAuthConfig(String projectId, OAuth2Connector connector) {
-        var resolved = appCredentialService.resolve(projectId, connector);
+        return toCredentials(appCredentialService.resolve(projectId, connector), connector);
+    }
+
+    private OAuthCredentials requireOAuthConfig(String projectId, OAuth2Connector connector,
+                                                String appEnvironment) {
+        if (!OAuth2Connector.ENVIRONMENT_SANDBOX.equals(appEnvironment)) {
+            return requireOAuthConfig(projectId, connector);
+        }
+        return toCredentials(appCredentialService.resolve(projectId, connector, appEnvironment), connector);
+    }
+
+    private OAuthCredentials toCredentials(ConnectorAppCredentialService.ResolvedAppCredentials resolved,
+                                           OAuth2Connector connector) {
         if (!resolved.configured()) {
             if (resolved.missingProperties().isEmpty()) {
                 throw new IllegalStateException("No app credentials are configured for connector '"
@@ -167,14 +180,34 @@ public class OAuthFlowService {
         return branded ? oauthCallbackBaseUrl + CALLBACK_PATH : oauthCallbackUri();
     }
 
-    @Transactional
     public String buildAuthorizationUrl(String projectId, String connectorId, String redirectUri) {
+        return buildAuthorizationUrl(projectId, connectorId, redirectUri, OAuth2Connector.ENVIRONMENT_PRODUCTION);
+    }
+
+    /**
+     * @param environment the app the consent runs as: {@code production} (null reads as this) or
+     *        {@code sandbox}. Recorded on the state row and replayed by {@link #handleCallback}, which
+     *        never reads it from the callback request. Anything else, or a sandbox the connector or the
+     *        deployment does not have, is a 400 before any state row is written. Who may ask for
+     *        sandbox is the caller's rule, not this method's.
+     */
+    @Transactional
+    public String buildAuthorizationUrl(String projectId, String connectorId, String redirectUri,
+                                        String environment) {
         OAuth2Connector connector = requireOAuth2Connector(connectorId);
+        String appEnvironment = environment == null ? OAuth2Connector.ENVIRONMENT_PRODUCTION : environment;
+        boolean sandbox = OAuth2Connector.ENVIRONMENT_SANDBOX.equals(appEnvironment);
+        if (!sandbox && !OAuth2Connector.ENVIRONMENT_PRODUCTION.equals(appEnvironment)) {
+            throw new BusinessException("Unknown app environment; expected 'production' or 'sandbox'");
+        }
+        if (sandbox && !appCredentialService.sandboxAvailable(connector)) {
+            throw new BusinessException("A Sandbox app is not configured for connector '" + connectorId + "'");
+        }
         // A stub-authorizing connector has no provider to present credentials to, so it must not be
         // held to having any. Every real connector still resolves its app credentials first, and
         // still fails here — before a state row is written — when they are missing.
         boolean stubAuthorization = connector.usesStubAuthorization();
-        OAuthCredentials creds = stubAuthorization ? null : requireOAuthConfig(projectId, connector);
+        OAuthCredentials creds = stubAuthorization ? null : requireOAuthConfig(projectId, connector, appEnvironment);
         oAuthStateRepository.deleteByExpiresAtBefore(OffsetDateTime.now());
 
         byte[] bytes = new byte[16];
@@ -186,7 +219,7 @@ public class OAuthFlowService {
         oauthState.setProjectId(projectId);
         oauthState.setConnectorId(connectorId);
         oauthState.setExpiresAt(OffsetDateTime.now().plusMinutes(10));
-        oauthState.setConfigJson(Map.of());
+        oauthState.setConfigJson(Map.of(OAuth2Connector.APP_ENVIRONMENT_KEY, appEnvironment));
         oauthState.setRedirectUri(redirectUri);
         oAuthStateRepository.save(oauthState);
 
@@ -200,7 +233,7 @@ public class OAuthFlowService {
                     .build().toUriString();
         }
 
-        String scopes = String.join(connector.scopeDelimiter(), scopesFor(connectorId));
+        String scopes = String.join(connector.scopeDelimiter(), scopesFor(connectorId, appEnvironment));
         UriComponentsBuilder builder = UriComponentsBuilder.fromUriString(connector.authorizationUrl())
                 .queryParam(connector.clientIdParamName(), creds.clientId())
                 .queryParam("redirect_uri", redirectUri)
@@ -233,9 +266,10 @@ public class OAuthFlowService {
         // Resolved once, then used for the exchange AND the completion hook. Resolving separately in
         // each place is how a workspace's own app could authenticate the consent and the deployment's
         // app the long-lived swap that follows it.
+        String appEnvironment = appEnvironmentOf(oauthState);
         OAuthCredentials creds = connector.usesStubAuthorization()
                 ? null
-                : requireOAuthConfig(projectId, connector);
+                : requireOAuthConfig(projectId, connector, appEnvironment);
 
         String redirectUri = oauthState.getRedirectUri() != null ? oauthState.getRedirectUri() : fallbackRedirectUri;
         Map<String, Object> tokenResponse = exchangeCodeForTokens(connector, creds, code, redirectUri);
@@ -265,12 +299,46 @@ public class OAuthFlowService {
                 new OAuth2Connector.OAuthCompletionRequest(accessToken, refreshToken, null,
                         creds == null ? null : creds.clientId(),
                         creds == null ? null : creds.clientSecret()));
-        applyCompletion(conn, connector, completion, accessToken, refreshToken, expiresAt);
+        applyCompletion(conn, connector, withAppEnvironment(connector, completion, appEnvironment),
+                accessToken, refreshToken, expiresAt);
 
         oAuthStateRepository.delete(oauthState);
 
         log.info("OAuth callback completed for connector={} project={}", connectorId, projectId);
         return frontendUrl + "/app/projects/" + projectId + "/integrations/" + connectorId;
+    }
+
+    /**
+     * The environment recorded when this authorization started: the state row is the only source, so a
+     * callback request can never choose its own app. A row with none (any flow begun before sandbox
+     * existed, or for a connector without one) is production; an unrecognised value fails the callback.
+     */
+    private static String appEnvironmentOf(IntegrationOAuthState oauthState) {
+        Object stored = oauthState.getConfigJson() == null ? null
+                : oauthState.getConfigJson().get(OAuth2Connector.APP_ENVIRONMENT_KEY);
+        if (stored == null) {
+            return OAuth2Connector.ENVIRONMENT_PRODUCTION;
+        }
+        if (OAuth2Connector.ENVIRONMENT_PRODUCTION.equals(stored) || OAuth2Connector.ENVIRONMENT_SANDBOX.equals(stored)) {
+            return (String) stored;
+        }
+        throw new BusinessException("Invalid or expired OAuth state");
+    }
+
+    /**
+     * Stamps the environment onto the connection config for a connector that has a sandbox app, so the
+     * connection records which app it belongs to and {@link OAuth2Connector#accountIdentity} can keep a
+     * Sandbox authorization of an account apart from a Production one. Other connectors are untouched.
+     */
+    private static OAuth2Connector.OAuthCompletion withAppEnvironment(
+            OAuth2Connector connector, OAuth2Connector.OAuthCompletion completion, String appEnvironment) {
+        if (connector.sandboxClientIdProperty() == null) {
+            return completion;
+        }
+        Map<String, Object> config = new java.util.HashMap<>(completion.config());
+        config.put(OAuth2Connector.APP_ENVIRONMENT_KEY, appEnvironment);
+        return new OAuth2Connector.OAuthCompletion(completion.accessToken(), completion.refreshToken(),
+                completion.label(), config);
     }
 
     /**
@@ -539,7 +607,8 @@ public class OAuthFlowService {
                 .orElseThrow(() -> new IllegalStateException(
                         "Connector does not support OAuth2 refresh: " + conn.getConnectorId()));
         // The connection's own project, so a refresh uses the same app the authorization ran as.
-        OAuthCredentials creds = requireOAuthConfig(conn.getProjectId(), connector);
+        // And that app's own environment: a Sandbox token is never refreshed with the production pair.
+        OAuthCredentials creds = requireOAuthConfig(conn.getProjectId(), connector, appEnvironmentOf(conn));
 
         HttpHeaders headers = new HttpHeaders();
         headers.setContentType(MediaType.APPLICATION_FORM_URLENCODED);
@@ -587,6 +656,24 @@ public class OAuthFlowService {
         connectionHealthService.markHealthy(conn.getId());
         log.info("Access token refreshed for connection={}", conn.getId());
         return newAccessToken;
+    }
+
+    /**
+     * The connection's {@code appEnvironment}: a missing, null or blank key is production. Anything else
+     * must be exactly {@code production} or {@code sandbox}; an unreadable config or any other value
+     * fails rather than guessing, because refreshing with the other app's credentials would send one
+     * app's secret with the other app's token.
+     */
+    private String appEnvironmentOf(Connection conn) {
+        ConnectionEnvironment environment = ConnectionEnvironment.of(conn);
+        if (environment == ConnectionEnvironment.UNKNOWN) {
+            // A bad environment cannot be refreshed or guessed at, so the connection has to be re-authorized;
+            // callers already degrade on this exception, unlike a bare IllegalStateException.
+            throw new OAuthReauthRequiredException("Connection " + conn.getId()
+                    + " has an unreadable config or an unrecognised appEnvironment; expected 'production' or 'sandbox'"
+                    + " — reconnect the account", null);
+        }
+        return environment.wire();
     }
 
     /** Google (and most providers) return 400 {@code invalid_grant} both for a genuinely

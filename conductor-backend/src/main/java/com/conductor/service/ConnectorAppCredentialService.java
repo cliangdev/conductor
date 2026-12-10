@@ -107,7 +107,7 @@ public class ConnectorAppCredentialService {
     public record AppCredentialStatus(String connectorId, CredentialSource source, String clientId,
                                       String clientSecretLast4, List<String> missingProperties,
                                       String updatedBy, OffsetDateTime updatedAt,
-                                      AppOwnership appOwnership) {
+                                      AppOwnership appOwnership, boolean sandboxAvailable) {
         public boolean configured() {
             return source != CredentialSource.NONE;
         }
@@ -140,6 +140,24 @@ public class ConnectorAppCredentialService {
      * can never win a resolve.
      */
     public ResolvedAppCredentials resolve(String projectId, OAuth2Connector connector) {
+        return resolve(projectId, connector, OAuth2Connector.ENVIRONMENT_PRODUCTION);
+    }
+
+    /**
+     * {@link #resolve(String, OAuth2Connector)} for a named app environment ({@code production} or
+     * {@code sandbox}; null means production). Only a connector declaring sandbox property names has a
+     * sandbox pair, read from the deployment; asking for one that is unset reports it not configured,
+     * naming the missing env var. Production is never affected by the sandbox pair.
+     */
+    public ResolvedAppCredentials resolve(String projectId, OAuth2Connector connector, String appEnvironment) {
+        if (appEnvironment != null && !OAuth2Connector.ENVIRONMENT_PRODUCTION.equals(appEnvironment)
+                && !OAuth2Connector.ENVIRONMENT_SANDBOX.equals(appEnvironment)) {
+            throw new IllegalArgumentException(
+                    "Unknown app environment '" + appEnvironment + "'; expected 'production' or 'sandbox'");
+        }
+        if (OAuth2Connector.ENVIRONMENT_SANDBOX.equals(appEnvironment)) {
+            return resolveSandboxFromDeployment(connector);
+        }
         if (connector.appOwnership() == AppOwnership.DEPLOYMENT_ONLY) {
             return resolveFromDeployment(connector);
         }
@@ -266,14 +284,27 @@ public class ConnectorAppCredentialService {
         if (connector.appOwnership() == AppOwnership.WORKSPACE_ONLY) {
             return new ResolvedAppCredentials(connector.getId(), CredentialSource.NONE, null, null, List.of());
         }
-        String clientId = property(connector.clientIdProperty());
-        String clientSecret = property(connector.clientSecretProperty());
+        return resolveProperties(connector, connector.clientIdProperty(), connector.clientSecretProperty());
+    }
+
+    private ResolvedAppCredentials resolveSandboxFromDeployment(OAuth2Connector connector) {
+        if (connector.sandboxClientIdProperty() == null || connector.sandboxClientSecretProperty() == null) {
+            return new ResolvedAppCredentials(connector.getId(), CredentialSource.NONE, null, null, List.of());
+        }
+        return resolveProperties(connector, connector.sandboxClientIdProperty(),
+                connector.sandboxClientSecretProperty());
+    }
+
+    private ResolvedAppCredentials resolveProperties(OAuth2Connector connector, String idProperty,
+                                                     String secretProperty) {
+        String clientId = property(idProperty);
+        String clientSecret = property(secretProperty);
         List<String> missing = new ArrayList<>();
         if (isBlank(clientId)) {
-            missing.add(connector.clientIdProperty());
+            missing.add(idProperty);
         }
         if (isBlank(clientSecret)) {
-            missing.add(connector.clientSecretProperty());
+            missing.add(secretProperty);
         }
         if (!missing.isEmpty()) {
             return new ResolvedAppCredentials(connector.getId(), CredentialSource.NONE, null, null,
@@ -297,7 +328,7 @@ public class ConnectorAppCredentialService {
             }
             return new AppCredentialStatus(connector.getId(), CredentialSource.PROJECT, row.getClientId(),
                     row.getClientSecretLast4(), List.of(), row.getUpdatedBy(), row.getUpdatedAt(),
-                    connector.appOwnership());
+                    connector.appOwnership(), sandboxAvailable(connector));
         }
         ResolvedAppCredentials deployment = resolveFromDeployment(connector);
         // The integrations list and catalog endpoints this feeds are member-level, not admin, so a
@@ -307,7 +338,20 @@ public class ConnectorAppCredentialService {
         return new AppCredentialStatus(connector.getId(), deployment.source(),
                 exposeIdentity ? deployment.clientId() : null,
                 exposeIdentity ? last4(deployment.clientSecret()) : null,
-                deployment.missingProperties(), null, null, connector.appOwnership());
+                deployment.missingProperties(), null, null, connector.appOwnership(),
+                sandboxAvailable(connector));
+    }
+
+    /**
+     * Whether a Sandbox authorization can start: the connector has a sandbox app and the deployment
+     * supplies its pair (a stub-authorizing connector has no provider to present one to, so it only
+     * needs to declare the app). Sandbox is deployment-level, so a project row never affects this.
+     */
+    public boolean sandboxAvailable(OAuth2Connector connector) {
+        if (connector.sandboxClientIdProperty() == null || connector.sandboxClientSecretProperty() == null) {
+            return false;
+        }
+        return connector.usesStubAuthorization() || resolveSandboxFromDeployment(connector).configured();
     }
 
     /**

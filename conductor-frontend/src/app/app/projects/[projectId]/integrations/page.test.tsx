@@ -9,8 +9,12 @@ vi.mock('@/contexts/AuthContext', () => ({
   useAuth: () => ({ accessToken: 'test-token' }),
 }))
 
+let mockIsAdmin = true
 vi.mock('@/contexts/PermissionsContext', () => ({
-  usePermissions: () => ({ can: () => true, loading: false }),
+  usePermissions: () => ({
+    can: (capability: string) => capability !== 'integration.appCredential.manage' || mockIsAdmin,
+    loading: false,
+  }),
 }))
 
 vi.mock('@/components/ui/toast', () => ({
@@ -38,11 +42,12 @@ vi.mock('@/lib/api', () => {
 })
 
 vi.mock('@/components/ui/modal', () => ({
-  Modal: ({ open, children, title }: { open: boolean; children: React.ReactNode; title: string }) =>
+  Modal: ({ open, children, title, footer }: { open: boolean; children: React.ReactNode; title: string; footer?: React.ReactNode }) =>
     open ? (
       <div data-testid="modal">
         <h2>{title}</h2>
         {children}
+        {footer}
       </div>
     ) : null,
 }))
@@ -280,5 +285,76 @@ describe('IntegrationsPage — browse grid credential readiness', () => {
     await screen.findByRole('button', { name: /authorize/i })
     expect(screen.queryByText(/no platform app is configured/i)).not.toBeInTheDocument()
     expect(screen.queryByText('Set up')).not.toBeInTheDocument()
+  })
+})
+
+describe('IntegrationsPage — TikTok Production/Sandbox choice', () => {
+  const tiktok = (sandboxAvailable: boolean | undefined) => ({
+    ...oauthConnector('DEPLOYMENT_ONLY', 'DEPLOYMENT'),
+    connectorId: 'tiktok',
+    name: 'TikTok',
+    appCredential: {
+      connectorId: 'tiktok',
+      credentialSource: 'DEPLOYMENT' as const,
+      configured: true,
+      missingProperties: [],
+      appOwnership: 'DEPLOYMENT_ONLY' as const,
+      sandboxAvailable,
+    },
+  })
+  const URL = '/api/v1/projects/proj-1/integrations/tiktok/oauth/authorize'
+
+  beforeEach(() => {
+    vi.clearAllMocks()
+    mockIsAdmin = true
+    vi.mocked(api.apiPost).mockResolvedValue({ authorizationUrl: '#' })
+  })
+
+  it('an admin clicking a sandbox-available TikTok card gets the choice, and Sandbox posts environment=sandbox', async () => {
+    vi.mocked(api.apiGet).mockResolvedValue([tiktok(true)])
+    await openBrowse()
+
+    fireEvent.click(await screen.findByText('TikTok'))
+    expect(api.apiPost).not.toHaveBeenCalled()
+    const modal = await screen.findByTestId('modal')
+    expect((within(modal).getByLabelText('Production') as HTMLInputElement).checked).toBe(true)
+    fireEvent.click(within(modal).getByLabelText('Sandbox'))
+    fireEvent.click(within(modal).getByRole('button', { name: 'Authorize' }))
+
+    await waitFor(() =>
+      expect(api.apiPost).toHaveBeenCalledWith(URL, { environment: 'sandbox' }, 'test-token'),
+    )
+  })
+
+  it('the choice modal can be cancelled without starting authorization', async () => {
+    vi.mocked(api.apiGet).mockResolvedValue([tiktok(true)])
+    await openBrowse()
+
+    fireEvent.click(await screen.findByText('TikTok'))
+    fireEvent.click(within(await screen.findByTestId('modal')).getByRole('button', { name: 'Cancel' }))
+
+    expect(screen.queryByTestId('modal')).not.toBeInTheDocument()
+    expect(api.apiPost).not.toHaveBeenCalled()
+  })
+
+  it('a non-admin clicking the TikTok card posts {} directly and sees no modal', async () => {
+    mockIsAdmin = false
+    vi.mocked(api.apiGet).mockResolvedValue([tiktok(true)])
+    await openBrowse()
+
+    fireEvent.click(await screen.findByText('TikTok'))
+
+    await waitFor(() => expect(api.apiPost).toHaveBeenCalledWith(URL, {}, 'test-token'))
+    expect(screen.queryByTestId('modal')).not.toBeInTheDocument()
+  })
+
+  it('an admin with sandbox unavailable posts {} directly and sees no modal', async () => {
+    vi.mocked(api.apiGet).mockResolvedValue([tiktok(false)])
+    await openBrowse()
+
+    fireEvent.click(await screen.findByText('TikTok'))
+
+    await waitFor(() => expect(api.apiPost).toHaveBeenCalledWith(URL, {}, 'test-token'))
+    expect(screen.queryByTestId('modal')).not.toBeInTheDocument()
   })
 })

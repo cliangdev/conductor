@@ -6515,6 +6515,11 @@ components:
         configured:
           type: boolean
           description: True unless credentialSource is NONE.
+        sandboxAvailable:
+          type: boolean
+          description: >-
+            True only when the connector has a sandbox app and the deployment has its client pair
+            configured, so a Sandbox authorization can start. Always false for other connectors.
         clientId:
           type: string
           nullable: true
@@ -6703,6 +6708,13 @@ components:
       properties:
         id:
           type: string
+        appEnvironment:
+          type: string
+          enum: [production, sandbox]
+          nullable: true
+          description: >-
+            The platform app this connection was authorized under. Present only for a connector with a
+            sandbox app (TikTok); absent for every other connector.
         label:
           type: string
           nullable: true
@@ -6824,6 +6836,13 @@ components:
           type: string
           format: date-time
           nullable: true
+        appEnvironment:
+          type: string
+          enum: [production, sandbox]
+          nullable: true
+          description: >-
+            The platform app this connection was authorized under. Present only for a connector with a
+            sandbox app (TikTok); absent for every other connector.
 
     CreateRuntimeTargetRequest:
       type: object
@@ -7031,6 +7050,14 @@ components:
 
     OAuthAuthorizeRequest:
       type: object
+      properties:
+        environment:
+          type: string
+          enum: [production, sandbox]
+          description: >-
+            Which platform app the consent runs as. Omitted means production. `sandbox` is ADMIN-only
+            and only for a connector with a sandbox app configured on the deployment (TikTok); it
+            creates a connection of its own, never touching a production one.
 
     GcpProjectsResponse:
       type: object
