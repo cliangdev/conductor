@@ -48,33 +48,25 @@ describe('/conductor:prd HTML template', () => {
     expect(result.acIds).toEqual(['AC-P0-1.1', 'AC-P0-1.2', 'AC-P1-1.1'])
   })
 
-  it('copies the skeleton instead of retyping it, and saves through the sync process', () => {
+  it('creates the PRD from the template path instead of retyping it, and saves through write_document', () => {
     const md = read('SKILL.md')
-    expect(md).toContain('cp "${CLAUDE_SKILL_DIR}/template.html" "{prdPath}"')
-    expect(md).toContain('scaffold_document({issueId, filename: "prd.html"})')
-    expect(md).not.toMatch(/write_document\(/)
+    expect(md).toContain('write_document({issueId, filename: "prd.html", path: "${CLAUDE_SKILL_DIR}/template.html"})')
     // The styles and the contents script live only in template.html.
     expect(md).not.toContain(':root{--bg:')
     expect(md).not.toContain("document.querySelector('nav[data-prd-toc]')")
-  })
-
-  it('stops when the sync process is not running', () => {
-    const md = read('SKILL.md')
-    expect(md).toContain('conductor status')
-    expect(md).toContain('conductor start')
   })
 
   it('asks for the request when there is none, and settles the format before creating the file', () => {
     const md = read('SKILL.md')
     expect(md).toContain('"What are you trying to build?"')
     expect(md).toContain('No question dialog before Phase 3')
-    expect(md).toContain('rm "{prdPath}"')
+    expect(md).toContain('delete_document({issueId, documentId})')
   })
 
-  it('checks Conductor for changes before editing, and confirms the upload', () => {
+  it('reads Conductor again before editing after a wait, and chains the hash from each edit', () => {
     const md = read('SKILL.md')
-    expect(md).toContain('compare its `contentHash` with `shasum -a 256 "{prdPath}"`')
-    expect(md).toContain('grep -F "Synced: {prdPath}" ~/.conductor/daemon.log')
+    expect(md).toContain('Read once, then after any wait')
+    expect(md).toContain('edit_document')
   })
 
   it('keeps the main skill file under the 500-line guideline', () => {

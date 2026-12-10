@@ -12,14 +12,14 @@ For a feature with UI, add an HTML mockup unless the user declined one in Phase 
      - component vocabulary (each with its source file);
      - the layout skeleton and navigation model;
      - a "Captured: {date}" line and the list of source files.
-2. **The mockup.** `scaffold_document({issueId, filename: "mockup.html"})`, then Write the page to the returned `absolutePath`. It is a self-contained page under the same rules as the PRD (inline CSS, no fetch, no popups). It uses only the design-language tokens and components, and shows the default state plus empty, loading and error states. Add a small `<!-- note: … -->` comment wherever it approximates the real product.
+2. **The mockup.** `write_document({issueId, filename: "mockup.html", content})` with the page as `content`. Change it later with `read_document` and `edit_document`. It is a self-contained page under the same rules as the PRD (inline CSS, no fetch, no popups). It uses only the design-language tokens and components, and shows the default state plus empty, loading and error states. Add a small `<!-- note: … -->` comment wherever it approximates the real product.
 3. **Quality bar.**
    - The user's primary task is prominent, never buried in a menu.
    - Reuse the product's layout skeleton, navigation position, spacing scale and components; don't invent new patterns.
    - Use progressive disclosure: only what the user needs at each step.
    - Keep contrast adequate, label every control, and keep the flows keyboard-navigable.
    - Annotate any non-obvious layout choice with a one-line rationale.
-4. Link it from the PRD's Supporting Documents. Replace the placeholder paragraph ("Links are added here…") with a list, or add an item to the list if one is already there:
+4. Link it from the PRD's Supporting Documents. With `edit_document` on `prd.html`, replace the placeholder paragraph (`<p>Links are added here as supporting documents are created.</p>`) with a list, or add an item to the list if one is already there:
 
    ```html
    <ul>
