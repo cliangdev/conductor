@@ -8,6 +8,8 @@ import {
   releaseLock,
   touchLock,
   isFileSyncEntry,
+  isOldIssueMdPush,
+  isWellFormedEntry,
   type QueueEntry,
 } from './queue-replay.js'
 
@@ -53,7 +55,6 @@ interface UnsentIndex {
 
 interface Marker {
   version: number
-  queueStep?: { doneAt: string; moved: number }
   scan?: { complete?: boolean; checked: string[] }
 }
 
@@ -65,8 +66,6 @@ const SCAN_CONCURRENCY = 4
 const SCAN_MAX_FOLDERS_PER_RUN = 300
 const SCAN_BUDGET_MS = 90_000
 const SCAN_MAX_CONSECUTIVE_ERRORS = 3
-/** Keys the old issue.md push wrote (status was never queued). */
-const OLD_ISSUE_PUSH_KEYS = new Set(['title', 'description'])
 
 const conductorDir = () => path.join(os.homedir(), '.conductor')
 const queueFile = () => path.join(conductorDir(), 'sync-queue.json')
@@ -178,24 +177,6 @@ const TASKS_PATH = new RegExp(`^${ITEM}/tasks$`)
 const ITEM_PATH = new RegExp(`^${ITEM}$`)
 const ANY_ITEM = new RegExp(`^${ITEM}(?:/|$)`)
 
-/**
- * A title/description PATCH of a Work Item that the old file watcher queued from an `issue.md` edit. The
- * watcher queues through its own `queueChange`, which always writes `attempts: 0` and only ever carries
- * `title` and/or `description` (status is stripped before queuing). An MCP-queued update has no `attempts`
- * field until a failed replay adds one. So: an `attempts` field plus a body of only title/description is
- * treated as the watcher's. This can also catch an MCP update that already failed one replay; moving that
- * one to `unsent/` is the safe side (a listed update can be re-applied, an overwrite of newer text cannot be
- * undone).
- */
-function isOldIssueMdPush(entry: QueueEntry): boolean {
-  if (entry.method !== 'PATCH' || !ITEM_PATH.test(entry.path.split('?')[0])) return false
-  if (typeof entry.attempts !== 'number') return false
-  const body = entry.body
-  if (typeof body !== 'object' || body === null || Array.isArray(body)) return false
-  const keys = Object.keys(body)
-  return keys.length > 0 && keys.every((k) => OLD_ISSUE_PUSH_KEYS.has(k))
-}
-
 interface Planned {
   entry: QueueEntry
   projectId: string
@@ -206,6 +187,7 @@ interface Planned {
 }
 
 function plan(entry: QueueEntry): Planned | null {
+  if (!isWellFormedEntry(entry)) return null
   const p = entry.path.split('?')[0]
   const rawEntry = JSON.stringify(entry, null, 2)
   const doc = DOC_PATH.exec(p)
@@ -233,7 +215,7 @@ function plan(entry: QueueEntry): Planned | null {
     const [, projectId, issueId] = ITEM_PATH.exec(p) as RegExpExecArray
     return {
       entry, projectId, issueId, name: 'issue-update.json', content: JSON.stringify(entry.body, null, 2),
-      reason: 'queued title/description update from the old issue.md sync (it cannot be told apart from an offline update with certainty), kept here and not sent',
+      reason: `queued title/description update for Work Item ${issueId} was not sent; re-apply it from issue-update.json if you still need it`,
     }
   }
   if (isFileSyncEntry(entry)) {
@@ -289,16 +271,40 @@ async function acquireWithWait(lockPath: string): Promise<string | null> {
   }
 }
 
+/** The queue as parsed JSON entries. Missing or empty file: no entries. Anything else unparsable throws. */
+function readQueueStrict(): unknown[] {
+  let raw: string
+  try {
+    raw = fs.readFileSync(queueFile(), 'utf8')
+  } catch (err) {
+    if ((err as NodeJS.ErrnoException).code === 'ENOENT') return []
+    throw err
+  }
+  if (raw.trim() === '') return []
+  const parsed: unknown = JSON.parse(raw)
+  if (!Array.isArray(parsed)) throw new Error('not a JSON array')
+  return parsed
+}
+
 /**
- * Step 1. Returns true when the queue holds no old-daemon file-sync entry any more (now, or on an earlier
- * run, or because there is nothing to upgrade), so the caller may replay the queue. False means it could not
- * finish (queue unreadable, lock busy, disk error): the entries stay queued, nothing is marked done, and the
- * caller must not replay. Never throws; sends nothing.
+ * Step 1, run on EVERY start (MCP server, daemon) before any replay: an old daemon that is still running
+ * keeps queueing document writes and issue.md pushes after an upgrade, so this is not once-only. It is local,
+ * and does nothing at all (no lock, no write, no marker) when the queue holds nothing to move.
+ *
+ * Returns true when nothing is left behind in the queue that should have been moved. False means something
+ * stayed queued (queue unreadable, lock busy, one entry could not be saved): those entries are untouched and
+ * retried next start. The replays skip such entries themselves ({@link isFileSyncEntry}), so a false never
+ * needs to stop a replay. Never throws; sends nothing.
  */
 export async function runQueueUpgrade(getConfig: () => UpgradeConfig, log: (m: string) => void = stderrLog): Promise<boolean> {
   try {
     if (!fs.existsSync(conductorDir())) return true
-    if (readMarker()?.queueStep) return true
+    try {
+      if (!readQueueStrict().some((e) => plan(e as QueueEntry) !== null)) return true
+    } catch (err) {
+      log(`Document upgrade skipped: the sync queue is unreadable (${(err as Error).message}); it was left as it is.`)
+      return false
+    }
 
     const lockPath = `${queueFile()}.lock`
     const token = await acquireWithWait(lockPath)
@@ -307,49 +313,39 @@ export async function runQueueUpgrade(getConfig: () => UpgradeConfig, log: (m: s
       return false
     }
     try {
-      const marker = readMarker()
-      if (marker?.queueStep) return true
-
-      let entries: QueueEntry[] = []
+      let entries: unknown[]
       try {
-        const raw = fs.readFileSync(queueFile(), 'utf8')
-        if (raw.trim() !== '') {
-          const parsed: unknown = JSON.parse(raw)
-          if (!Array.isArray(parsed)) throw new Error('not a JSON array')
-          entries = parsed as QueueEntry[]
-        }
+        entries = readQueueStrict()
       } catch (err) {
-        if ((err as NodeJS.ErrnoException).code !== 'ENOENT') {
-          log(`Document upgrade skipped: the sync queue is unreadable (${(err as Error).message}); it was left as it is.`)
-          return false
-        }
+        log(`Document upgrade skipped: the sync queue is unreadable (${(err as Error).message}); it was left as it is.`)
+        return false
       }
+      const planned = entries.map((e) => plan(e as QueueEntry)).filter((p): p is Planned => p !== null)
+      if (planned.length === 0) return true
 
-      const planned = entries.map((e) => plan(e)).filter((p): p is Planned => p !== null)
       const { repos } = linkedRepos(getConfig)
-      const records = saveAll(planned, repos)
+      const { records, saved, failed } = saveAll(planned, repos, log)
       addToIndex('queued', records)
 
-      if (planned.length > 0) {
+      if (saved.length > 0) {
         if (!holdsLock(lockPath, token)) {
           log('Document upgrade paused: lost the queue lock; it will finish on the next start.')
           return false
         }
-        const moved = new Set(planned.map((p) => entryKey(p.entry)))
-        let current: QueueEntry[] = []
+        const moved = new Set(saved.map((p) => entryKey(p.entry)))
+        let current: unknown[]
         try {
-          current = JSON.parse(fs.readFileSync(queueFile(), 'utf8')) as QueueEntry[]
-        } catch {
-          current = []
+          current = readQueueStrict() // fresh read: entries appended meanwhile survive
+        } catch (err) {
+          log(`Document upgrade paused: the sync queue became unreadable (${(err as Error).message}); it was left as it is.`)
+          return false
         }
-        const remaining = current.filter((e) => !moved.has(entryKey(e)))
+        const remaining = current.filter((e) => !(isWellFormedEntry(e) && moved.has(entryKey(e))))
         if (remaining.length === 0) fs.rmSync(queueFile(), { force: true })
         else writeAtomically(queueFile(), JSON.stringify(remaining, null, 2))
-        log(`Saved ${planned.length} unsent document call(s) from the old sync under .conductor/unsent; none were sent. See conductor status.`)
+        log(`Saved ${saved.length} unsent document call(s) from the old sync under .conductor/unsent; none were sent. See conductor status.`)
       }
-
-      writeMarker({ ...(marker ?? { version: MARKER_VERSION }), version: MARKER_VERSION, queueStep: { doneAt: new Date().toISOString(), moved: planned.length } })
-      return true
+      return failed === 0
     } finally {
       releaseLock(lockPath, token)
     }
@@ -359,8 +355,11 @@ export async function runQueueUpgrade(getConfig: () => UpgradeConfig, log: (m: s
   }
 }
 
-/** Saves every planned entry (oldest first; with two for one file the newest keeps the plain name). */
-function saveAll(planned: Planned[], repos: Map<string, string>): IndexRecord[] {
+/**
+ * Saves every planned entry (oldest first; with two for one file the newest keeps the plain name). An entry
+ * whose save fails is left out of `saved`, so it stays queued untouched.
+ */
+function saveAll(planned: Planned[], repos: Map<string, string>, log: (m: string) => void): { records: IndexRecord[]; saved: Planned[]; failed: number } {
   const groups = new Map<string, Planned[]>()
   for (const p of planned) {
     const dir = unsentDir(p.projectId, p.issueId, repos)
@@ -368,23 +367,31 @@ function saveAll(planned: Planned[], repos: Map<string, string>): IndexRecord[] 
     groups.set(key, [...(groups.get(key) ?? []), p])
   }
   const records: IndexRecord[] = []
+  const saved: Planned[] = []
+  let failed = 0
   for (const [key, group] of groups) {
     const dir = key.split('\u0000')[0]
     const sorted = group
       .map((p, i) => ({ p, i }))
-      .sort((a, b) => a.p.entry.timestamp.localeCompare(b.p.entry.timestamp) || a.i - b.i)
+      .sort((a, b) => String(a.p.entry.timestamp).localeCompare(String(b.p.entry.timestamp)) || a.i - b.i)
       .map((x) => x.p)
     sorted.forEach((p, i) => {
       const base = safeSegment(p.name)
       const isNewest = i === sorted.length - 1
       const ext = path.extname(base)
       const name = isNewest ? base : `${ext ? base.slice(0, -ext.length) : base}.older-${i + 1}${ext}`
-      const saved = saveNoClobber(dir, name, p.content)
-      if (!saved.startsWith(dir + path.sep)) throw new Error('refused a path outside unsent/')
-      records.push({ projectId: p.projectId, issueId: p.issueId, filename: path.basename(saved), path: saved, reason: p.reason })
+      try {
+        const file = saveNoClobber(dir, name, p.content)
+        if (!file.startsWith(dir + path.sep)) throw new Error('refused a path outside unsent/')
+        records.push({ projectId: p.projectId, issueId: p.issueId, filename: path.basename(file), path: file, reason: p.reason })
+        saved.push(p)
+      } catch (err) {
+        failed++
+        log(`Could not save a queued call for ${p.issueId} under ${dir}; it stays queued: ${(err as Error).message}`)
+      }
     })
   }
-  return records
+  return { records, saved, failed }
 }
 
 /** SHA-256 of the file as the old daemon would have uploaded it: UTF-8 text, hashed as the server does. */
@@ -476,7 +483,7 @@ export async function scanDifferingDocuments(getConfig: () => UpgradeConfig, opt
   try {
     if (!fs.existsSync(conductorDir())) return
     const start = readMarker()
-    if (!start?.queueStep || start.scan?.complete) return
+    if (start?.scan?.complete) return
     const { config, repos } = linkedRepos(getConfig)
     if (!config) return
 
@@ -484,7 +491,7 @@ export async function scanDifferingDocuments(getConfig: () => UpgradeConfig, opt
     const token = acquireLock(lockPath)
     if (token === null) return
     try {
-      const marker = readMarker() ?? start
+      const marker: Marker = readMarker() ?? { version: MARKER_VERSION }
       if (marker.scan?.complete) return
       const checked = new Set(marker.scan?.checked ?? [])
       const fetchFn = opts.fetchFn ?? fetch

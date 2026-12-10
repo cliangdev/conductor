@@ -412,12 +412,10 @@ export async function replayQueue(getConfig: () => Config): Promise<void> {
   }
 }
 
-let queueUpgraded = false
-
-/** The first-run document upgrade (once), then the replay; a replay never runs before the upgrade is done. */
+/** The document upgrade step (every time: an old daemon may still be queueing), then the replay. */
 export async function replayAfterUpgrade(getConfig: () => Config): Promise<void> {
-  if (!queueUpgraded) queueUpgraded = await runQueueUpgrade(getConfig, (m) => console.log(m))
-  if (queueUpgraded) await replayQueue(getConfig)
+  await runQueueUpgrade(getConfig, (m) => console.log(m))
+  await replayQueue(getConfig)
 }
 
 /** The two chokidar calls {@link reloadWatchPaths} needs — narrowed so tests can pass a fake. */

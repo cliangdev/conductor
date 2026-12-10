@@ -9,6 +9,8 @@ export interface QueuedChange {
   path: string
   body?: unknown
   timestamp: string
+  /** Written by queueChange; tells the offline queue's MCP calls from the old file watcher's pushes. */
+  source?: 'mcp'
 }
 
 /** Resolved on each call (not at import) so the queue follows the current HOME. */
@@ -26,7 +28,7 @@ export function queueChange(change: QueuedChange): number {
     queue = []
   }
 
-  queue.push(change)
+  queue.push({ ...change, source: 'mcp' })
 
   fs.mkdirSync(path.dirname(queuePath()), { recursive: true })
   writeAtomically(queuePath(), JSON.stringify(queue, null, 2))

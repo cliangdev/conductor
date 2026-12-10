@@ -3825,10 +3825,12 @@ export async function runMcpServer(): Promise<void> {
   const transport = new StdioServerTransport()
   await server.connect(transport)
   // Background, once, after connect: never delays or breaks startup. The first-run document upgrade moves
-  // the old daemon's queued document writes aside BEFORE the replay starts, so the replay never sees one;
-  // if it could not finish, the replay waits for the next start. The local-file check then runs GET-only.
+  // the old daemon's queued document writes aside BEFORE the replay starts, on every start (a daemon left
+  // on the old version keeps queueing). The replay skips any such entry the step could not move, so it
+  // runs regardless. The local-file check then runs GET-only, once.
   void (async () => {
-    if (await runQueueUpgrade(getConfig)) await replayQueuedMcpCalls(getConfig)
+    await runQueueUpgrade(getConfig)
+    await replayQueuedMcpCalls(getConfig)
     await scanDifferingDocuments(getConfig)
   })()
 }

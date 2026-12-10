@@ -3,6 +3,7 @@ import * as fs from 'fs'
 import * as os from 'os'
 import * as path from 'path'
 import { createHash } from 'crypto'
+import { createRequire, syncBuiltinESMExports } from 'module'
 
 vi.mock('chokidar', () => ({ default: { watch: vi.fn() } }))
 
@@ -25,6 +26,9 @@ let logs: string[]
 let stdout: string[]
 
 const sha = (text: string) => createHash('sha256').update(text, 'utf8').digest('hex')
+const markerJson = (): { version?: number; scan?: { complete?: boolean; checked?: string[] } } => {
+  try { return JSON.parse(fs.readFileSync(path.join(home, '.conductor', 'upgrade-documents.json'), 'utf8')) } catch { return {} }
+}
 const queueFile = () => path.join(home, '.conductor', 'sync-queue.json')
 const entry = (method: string, p: string, body: unknown, n: number, extra: Record<string, unknown> = {}) => ({
   method, path: p, body, timestamp: `2026-01-01T00:00:0${n}Z`, ...extra,
@@ -279,7 +283,9 @@ describe('TP-58: local files that differ from Conductor are listed with their Wo
       { filename: 'prd.html', contentHash: sha('<p>conductor</p>') },
       { filename: 'same.md', contentHash: sha('same text') },
     ]
+    const mtimeBefore = fs.statSync(differs).mtimeMs
     await firstRun()
+    expect(fs.statSync(differs).mtimeMs).toBe(mtimeBefore)
     const { listUnsentDocuments } = await mod()
     const byName = Object.fromEntries(listUnsentDocuments().map((d) => [d.filename, d]))
     expect(Object.keys(byName).sort()).toEqual(['new.md', 'prd.html'])
@@ -341,14 +347,14 @@ describe('TP-58: local files that differ from Conductor are listed with their Wo
     server['iss_1'] = 500
     await firstRun()
     const m = await mod()
-    const marker = () => JSON.parse(fs.readFileSync(path.join(home, '.conductor', 'upgrade-documents.json'), 'utf8'))
+    const marker = () => markerJson() as { scan?: { complete?: boolean; checked?: string[] } }
     expect(marker().scan?.complete).toBeUndefined()
     expect(marker().scan?.checked ?? []).toEqual([])
     expect(m.listUnsentDocuments()).toEqual([])
 
     server['iss_1'] = []
     await m.scanDifferingDocuments(() => config, { log: () => {} })
-    expect(marker().scan.complete).toBe(true)
+    expect(marker().scan?.complete).toBe(true)
     expect(m.listUnsentDocuments().map((d) => d.reason)).toEqual(['not in Conductor'])
   })
 
@@ -359,8 +365,7 @@ describe('TP-58: local files that differ from Conductor are listed with their Wo
     const { listUnsentDocuments } = await mod()
     expect(listUnsentDocuments()).toEqual([])
     expect(requests.length).toBeLessThanOrEqual(4)
-    const marker = JSON.parse(fs.readFileSync(path.join(home, '.conductor', 'upgrade-documents.json'), 'utf8'))
-    expect(marker.scan?.complete).toBeUndefined()
+    expect(markerJson().scan?.complete).toBeUndefined()
   })
 
   it('caps one run and resumes with the unchecked folders', async () => {
@@ -446,10 +451,10 @@ describe('TP-59: the first run sends 0 document writes and 0 deletes', () => {
 })
 
 describe('TP-60: a second run does nothing', () => {
-  it('sends no request, reads no folder and rewrites no queue after the marker is set', async () => {
+  it('sends no request, reads no issue folder and rewrites nothing when the queue holds nothing new', async () => {
     localDoc('iss_1', 'a.md', 'a')
     server['iss_1'] = []
-    writeQueue([docPut('iss_1', 'q.md', 'queued')])
+    writeQueue([docPut('iss_1', 'q.md', 'queued'), entry('POST', P, { type: 'TASK', title: 'MCP create' }, 2, { source: 'mcp' })])
     expect(await firstRun()).toBe(true)
     const { listUnsentDocuments } = await mod()
     const listed = listUnsentDocuments()
@@ -459,25 +464,170 @@ describe('TP-60: a second run does nothing', () => {
     localDoc('iss_1', 'later.md', 'added after the first run')
     localDoc('iss_new', 'x.md', 'a folder that appeared after the first run')
     server['iss_new'] = []
-    writeQueue([docPut('iss_1', 'again.md', 'queued after the upgrade')])
-    const queueBefore = fs.readFileSync(queueFile(), 'utf8')
-    const mtime = fs.statSync(queueFile()).mtimeMs
+    const files = ['sync-queue.json', 'upgrade-documents.json', 'unsent-index.json'].map((n) => path.join(home, '.conductor', n))
+    const before = files.map((f) => [fs.readFileSync(f, 'utf8'), fs.statSync(f).mtimeMs])
     requests.length = 0
-
-    expect(await firstRun()).toBe(true)
+    const issuesDir = path.join(repo, '.conductor', 'issues')
+    const reads: string[] = []
+    const realReaddir = fs.readdirSync
+    const realRead = fs.readFileSync
+    const trace = (list: string[]) => (p: unknown) => { if (String(p).startsWith(issuesDir)) list.push(String(p)) }
+    // The module under test reads through the CJS fs object; patch it and re-sync the ESM named exports.
+    const cjs = createRequire(import.meta.url)('fs') as typeof fs
+    cjs.readdirSync = ((p: never, o: never) => { trace(reads)(p); return realReaddir(p, o) }) as never
+    cjs.readFileSync = ((p: never, o: never) => { trace(reads)(p); return realRead(p, o) }) as never
+    syncBuiltinESMExports()
+    try {
+      expect(await firstRun()).toBe(true)
+    } finally {
+      cjs.readdirSync = realReaddir
+      cjs.readFileSync = realRead
+      syncBuiltinESMExports()
+    }
 
     expect(requests).toEqual([])
-    expect(fs.readFileSync(queueFile(), 'utf8')).toBe(queueBefore)
-    expect(fs.statSync(queueFile()).mtimeMs).toBe(mtime)
-    expect(fs.existsSync(unsent('iss_1', 'again.md'))).toBe(false)
+    expect(reads).toEqual([])
+    expect(files.map((f) => [fs.readFileSync(f, 'utf8'), fs.statSync(f).mtimeMs])).toEqual(before)
     expect(listUnsentDocuments()).toEqual(listed)
+  })
+
+  it('does not take the lock or touch anything when the queue is absent or holds only MCP calls', async () => {
+    const m = await mod()
+    expect(await m.runQueueUpgrade(() => config, () => {})).toBe(true)
+    expect(fs.readdirSync(path.join(home, '.conductor'))).toEqual([])
+    writeQueue([entry('POST', P, { title: 't' }, 1, { source: 'mcp' }), entry('PATCH', `${P}/iss_1`, { title: 'x' }, 2, { source: 'mcp', attempts: 1 })])
+    const before = fs.statSync(queueFile()).mtimeMs
+    expect(await m.runQueueUpgrade(() => config, () => {})).toBe(true)
+    expect(fs.statSync(queueFile()).mtimeMs).toBe(before)
+    expect(fs.readdirSync(path.join(home, '.conductor')).sort()).toEqual(['sync-queue.json'])
   })
 
   it('records a version in the marker so a later release can add steps', async () => {
     await firstRun()
-    const marker = JSON.parse(fs.readFileSync(path.join(home, '.conductor', 'upgrade-documents.json'), 'utf8'))
-    expect(marker.version).toBe(1)
-    expect(marker.queueStep).toBeDefined()
+    expect(markerJson().version).toBe(1)
+    expect(markerJson().scan?.complete).toBe(true)
+  })
+})
+
+describe('an old daemon still running after the upgrade keeps queueing', () => {
+  it('moves a document PUT and a watcher issue.md PATCH enqueued after the first run, and never sends them', async () => {
+    expect(await firstRun()).toBe(true)
+    writeQueue([
+      docPut('iss_1', 'late.md', 'queued later by the old daemon', 1, { attempts: 0 }),
+      entry('PATCH', `${P}/iss_1`, { title: 'stale local title' }, 2, { attempts: 0 }),
+      entry('PATCH', `${P}/iss_2`, { title: 'offline MCP edit' }, 3, { source: 'mcp', attempts: 1 }),
+    ])
+    const m = await mod()
+    expect(await m.runQueueUpgrade(() => config, () => {})).toBe(true)
+    expect(fs.readFileSync(unsent('iss_1', 'late.md'), 'utf8')).toBe('queued later by the old daemon')
+    expect(fs.existsSync(unsent('iss_1', 'issue-update.json'))).toBe(true)
+    expect(readQueue().map((e) => e.path)).toEqual([`${P}/iss_2`])
+
+    vi.mocked(fetch).mockImplementation((async (url: string, init: RequestInit) => {
+      requests.push({ method: init?.method ?? 'GET', url: String(url) })
+      return new Response('{}', { status: 200 })
+    }) as never)
+    requests.length = 0
+    const { replayQueuedMcpCalls } = await import('../mcp/queue.js')
+    await replayQueuedMcpCalls(() => config as never)
+    expect(requests).toEqual([{ method: 'PATCH', url: `${API}${P}/iss_2` }])
+  })
+
+  it('marks every call the MCP server queues, and keeps the mark when a replay bumps attempts', async () => {
+    const { queueChange } = await import('../mcp/queue.js')
+    queueChange({ method: 'PATCH', path: `${P}/iss_1`, body: { title: 'MCP edit' }, timestamp: '2026-01-01T00:00:00Z' })
+    expect(readQueue()[0].source).toBe('mcp')
+    vi.mocked(fetch).mockImplementation((async () => new Response('x', { status: 503 })) as never)
+    const { replayQueuedMcpCalls } = await import('../mcp/queue.js')
+    await replayQueuedMcpCalls(() => config as never)
+    expect(readQueue()[0]).toMatchObject({ source: 'mcp', attempts: 1 })
+    const m = await mod()
+    await m.runQueueUpgrade(() => config, () => {})
+    expect(readQueue()).toHaveLength(1)
+    expect(fs.existsSync(unsent('iss_1', 'issue-update.json'))).toBe(false)
+  })
+})
+
+describe('an unreadable or bad queue is never treated as empty, and one bad entry blocks nothing', () => {
+  it('leaves the file untouched when the queue turns into partial JSON between the first read and the re-read', async () => {
+    writeQueue([docPut('iss_1', 'a.md', 'a'), entry('POST', P, { title: 'unrelated' }, 2, { source: 'mcp' })])
+    fs.writeFileSync(`${queueFile()}.lock`, 'held-by-another-replayer')
+    const m = await mod()
+    const pending = m.runQueueUpgrade(() => config, () => {})
+    await new Promise((r) => setTimeout(r, 100))
+    const partial = '[{"method":"PUT","path":"/api/v2/proj'
+    fs.writeFileSync(queueFile(), partial)
+    fs.rmSync(`${queueFile()}.lock`)
+    expect(await pending).toBe(false)
+    expect(fs.readFileSync(queueFile(), 'utf8')).toBe(partial)
+    expect(markerJson().scan).toBeUndefined()
+  })
+
+  it('moves the good entry, leaves the malformed one and the unsaveable one queued, and a later run finishes', async () => {
+    fs.mkdirSync(path.join(repo, '.conductor'), { recursive: true })
+    fs.writeFileSync(path.join(repo, '.conductor', 'unsent'), 'a file where the folder should be')
+    writeQueue([
+      null,
+      { method: 'PUT', body: { content: 'no path' }, timestamp: '2026-01-01T00:00:00Z' },
+      docPut('iss_1', 'blocked.md', 'cannot be saved yet', 2),
+      docPut('iss_1', 'good.md', 'also blocked here', 3),
+      entry('POST', P, { title: 'MCP create' }, 4, { source: 'mcp' }),
+    ])
+    const m = await mod()
+    const log: string[] = []
+    expect(await m.runQueueUpgrade(() => config, (s) => log.push(s))).toBe(false)
+    expect(readQueue()).toHaveLength(5)
+    expect(log.join('\n')).toContain('stays queued')
+
+    // The replay still runs: nothing malformed or file-sync is sent, the MCP create is.
+    vi.mocked(fetch).mockImplementation((async (url: string, init: RequestInit) => {
+      requests.push({ method: init?.method ?? 'GET', url: String(url) })
+      return new Response('{}', { status: 200 })
+    }) as never)
+    const { replayQueuedMcpCalls } = await import('../mcp/queue.js')
+    await replayQueuedMcpCalls(() => config as never)
+    expect(requests).toEqual([{ method: 'POST', url: `${API}${P}` }])
+    expect(readQueue().map((e) => e?.path ?? null)).toEqual([null, null, `${P}/iss_1/documents/blocked.md`, `${P}/iss_1/documents/good.md`])
+
+    // Unblock: the remaining PUTs are moved once; the malformed entries stay.
+    fs.rmSync(path.join(repo, '.conductor', 'unsent'))
+    expect(await m.runQueueUpgrade(() => config, () => {})).toBe(true)
+    expect(fs.readFileSync(unsent('iss_1', 'blocked.md'), 'utf8')).toBe('cannot be saved yet')
+    expect(fs.readFileSync(unsent('iss_1', 'good.md'), 'utf8')).toBe('also blocked here')
+    expect(readQueue()).toHaveLength(2)
+    expect(await m.runQueueUpgrade(() => config, () => {})).toBe(true)
+    expect(m.listUnsentDocuments()).toHaveLength(2)
+  })
+
+  it('moves the saveable entry while one whose repo folder is blocked stays queued', async () => {
+    config.projects = { [PROJECT]: { localPath: repo }, proj_b: { localPath: fs.mkdtempSync(path.join(os.tmpdir(), 'conductor-upgrade-repo-b-')) } }
+    fs.mkdirSync(path.join(config.projects.proj_b.localPath, '.conductor'), { recursive: true })
+    fs.writeFileSync(path.join(config.projects.proj_b.localPath, '.conductor', 'unsent'), 'blocker')
+    writeQueue([
+      docPut('iss_1', 'good.md', 'saved', 1),
+      entry('PUT', '/api/v2/projects/proj_b/work-items/iss_2/documents/bad.md', { content: 'blocked' }, 2),
+    ])
+    const m = await mod()
+    expect(await m.runQueueUpgrade(() => config, () => {})).toBe(false)
+    expect(fs.readFileSync(unsent('iss_1', 'good.md'), 'utf8')).toBe('saved')
+    expect(readQueue().map((e) => e.path)).toEqual(['/api/v2/projects/proj_b/work-items/iss_2/documents/bad.md'])
+    fs.rmSync(config.projects.proj_b.localPath, { recursive: true, force: true })
+  })
+
+  it('a watcher PATCH whose save failed is still not replayed', async () => {
+    fs.mkdirSync(path.join(repo, '.conductor'), { recursive: true })
+    fs.writeFileSync(path.join(repo, '.conductor', 'unsent'), 'blocker')
+    writeQueue([entry('PATCH', `${P}/iss_1`, { title: 'stale' }, 1, { attempts: 0 })])
+    const m = await mod()
+    expect(await m.runQueueUpgrade(() => config, () => {})).toBe(false)
+    vi.mocked(fetch).mockImplementation((async (url: string, init: RequestInit) => {
+      requests.push({ method: init?.method ?? 'GET', url: String(url) })
+      return new Response('{}', { status: 200 })
+    }) as never)
+    const { replayQueuedMcpCalls } = await import('../mcp/queue.js')
+    await replayQueuedMcpCalls(() => config as never)
+    expect(requests).toEqual([])
+    expect(readQueue()).toHaveLength(1)
   })
 })
 
