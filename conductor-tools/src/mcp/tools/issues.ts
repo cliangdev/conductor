@@ -1,7 +1,5 @@
-import * as path from 'path'
 import { Config } from '../config.js'
 import { apiGet, apiPost, apiPatch, isClientError } from '../api.js'
-import { writeIssueFile, readIssueFile, resolveLocalPath } from '../files.js'
 import { queueChange } from '../queue.js'
 
 interface IssueResponse {
@@ -28,26 +26,6 @@ const V2: WorkItemEndpoint = {
   item: (projectId, id) => `/api/v2/projects/${projectId}/work-items/${id}`,
 }
 
-function buildIssueFrontmatter(
-  issueId: string,
-  type: string,
-  title: string,
-  status: string,
-  description?: string
-): string {
-  const body = description ?? ''
-  const createdAt = new Date().toISOString()
-  return `---\nid: ${issueId}\ntype: ${type}\ntitle: ${title}\nstatus: ${status}\ncreatedAt: ${createdAt}\n---\n\n${body}`
-}
-
-function updateFrontmatterField(content: string, field: string, value: string): string {
-  const pattern = new RegExp(`^(${field}:\\s*)(.*)$`, 'm')
-  if (pattern.test(content)) {
-    return content.replace(pattern, `$1${value}`)
-  }
-  return content
-}
-
 async function createWorkItemImpl(
   params: {
     type: string
@@ -67,14 +45,6 @@ async function createWorkItemImpl(
   config: Config,
   endpoint: WorkItemEndpoint
 ): Promise<Record<string, unknown>> {
-  // Resolve through the per-project map like everything below does; the top-level localPath is only
-  // the last project initialised, so checking it alone refused (or misplaced) multi-project setups.
-  try {
-    resolveLocalPath(config)
-  } catch {
-    return { error: 'Run conductor init to set up local project directory' }
-  }
-
   // COND-18: bind the Work Item to a Workflow (slug). Omitted → backend defaults to ENGINEERING.
   const body = {
     type: params.type,
@@ -129,22 +99,6 @@ async function createWorkItemImpl(
     type: params.type,
     title: params.title,
     status: initialStatus,
-  }
-
-  // A child task never gets a local folder (one folder per task would swamp .conductor/issues), so
-  // localPath/absolutePath are absent for it. Documents can still be attached via write_document.
-  if (!params.parentWorkItemId) {
-    const content = buildIssueFrontmatter(
-      issueId,
-      params.type,
-      params.title,
-      initialStatus,
-      params.description
-    )
-    writeIssueFile(config, issueId, content)
-    result['localPath'] = `.conductor/issues/${issueId}/`
-    result['absolutePath'] =
-      path.join(resolveLocalPath(config), '.conductor', 'issues', issueId) + path.sep
   }
 
   if (warning !== undefined) {
@@ -222,15 +176,6 @@ async function updateWorkItemImpl(
     queueSize = size
   }
 
-  const existing = readIssueFile(config, params.issueId)
-  if (existing !== null) {
-    let updated = existing
-    if (params.title !== undefined) {
-      updated = updateFrontmatterField(updated, 'title', params.title)
-    }
-    writeIssueFile(config, params.issueId, updated)
-  }
-
   const result: Record<string, unknown> = { issueId: params.issueId, ...body }
   if (warning !== undefined) {
     result['warning'] = warning
@@ -265,12 +210,6 @@ async function setWorkItemStatusImpl(
     })
     warning = 'Sync failed — change queued'
     queueSize = size
-  }
-
-  const existing = readIssueFile(config, params.issueId)
-  if (existing !== null) {
-    const updated = updateFrontmatterField(existing, 'status', params.status)
-    writeIssueFile(config, params.issueId, updated)
   }
 
   const result: Record<string, unknown> = {
@@ -370,18 +309,8 @@ async function getWorkItemImpl(
   config: Config,
   endpoint: WorkItemEndpoint
 ): Promise<Record<string, unknown>> {
-  let absolutePath: string | undefined
-  try {
-    absolutePath = path.join(resolveLocalPath(config), '.conductor', 'issues', params.issueId) + path.sep
-  } catch {
-    // localPath not configured — omit absolutePath
-  }
-  const localPath = `.conductor/issues/${params.issueId}/`
-
-  // Always the server's view. The local file used to short-circuit this read, and its frontmatter is only
-  // ever updated by this client — so a status the backend changed on its own (a publish roll-up to
-  // Published or Failed, a bundle-guard revert) was invisible to an agent polling here. The local file
-  // still comes along, as what it is: the locally authored content.
+  // Always the server's view. No local file is read: a status the backend changed on its own (a publish roll-up
+  // to Published or Failed, a bundle-guard revert) must be visible to an agent polling here.
   const itemPath = endpoint.item(config.projectId, params.issueId)
   const [issue, criteria] = await Promise.all([
     apiGet<IssueResponse>(itemPath, config),
@@ -392,13 +321,9 @@ async function getWorkItemImpl(
       .then((rows) => (Array.isArray(rows) ? rows : null))
       .catch(() => null),
   ])
-  const local = readIssueFile(config, params.issueId)
   return {
     ...(issue as unknown as Record<string, unknown>),
     ...(criteria !== null ? { criteria } : { criteriaUnavailable: true }),
-    localPath,
-    ...(absolutePath ? { absolutePath } : {}),
-    ...(local !== null ? { localContent: local } : {}),
   }
 }
 

@@ -11,13 +11,10 @@ vi.mock('../mcp/api.js', () => ({
 }))
 vi.mock('../mcp/queue.js', () => ({ queueChange: vi.fn(() => 1) }))
 vi.mock('../mcp/files.js', () => ({
-  writeIssueFile: vi.fn(),
-  readIssueFile: vi.fn(() => null),
   resolveLocalPath: vi.fn(() => '/tmp/proj'),
 }))
 
 import { apiGet, apiPost, apiPatch, apiPut, apiDelete } from '../mcp/api.js'
-import { writeIssueFile } from '../mcp/files.js'
 import { createWorkItem, updateWorkItem, listWorkItems, buildListQuery, toCompactRow } from '../mcp/tools/issues.js'
 import {
   getWorkItemTree,
@@ -119,23 +116,22 @@ describe('list_work_items', () => {
 })
 
 describe('create/update_work_item delivery params', () => {
-  it('skips the local folder for a child task and omits localPath', async () => {
+  it('creates a child task without any local file or path', async () => {
     mock(apiPost).mockResolvedValue({ id: 'c1', displayId: 'C-5', status: 'TODO' })
     const result = await createWorkItem(
       { type: 'TASK', title: 'Child', parentWorkItemId: 'p1', priority: 'P2', blockedBy: ['b1'] },
       config
     )
-    expect(writeIssueFile).not.toHaveBeenCalled()
     expect(result).not.toHaveProperty('localPath')
     expect(result['issueId']).toBe('c1')
     expect(mock(apiPost).mock.calls[0]![1]).toMatchObject({ parentWorkItemId: 'p1', priority: 'P2', blockedBy: ['b1'] })
   })
 
-  it('still writes the local folder for a top-level item', async () => {
+  it('writes no local folder and returns no path for a top-level item', async () => {
     mock(apiPost).mockResolvedValue({ id: 'w1', displayId: 'C-1', status: 'DRAFT' })
     const result = await createWorkItem({ type: 'PRD', title: 'T', workflow: 'ENGINEERING' }, config)
-    expect(writeIssueFile).toHaveBeenCalledTimes(1)
-    expect(result['localPath']).toBe('.conductor/issues/w1/')
+    expect(result).not.toHaveProperty('localPath')
+    expect(result).not.toHaveProperty('absolutePath')
   })
 
   it('update sends assignee/parent/priority/milestone/appetite, null clearing with ""', async () => {
