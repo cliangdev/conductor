@@ -501,8 +501,7 @@ export function startWatcher(getConfig: () => Config): void {
   const config = getConfig()
   const watchPaths = getAllWatchPaths(config)
   if (watchPaths.length === 0) {
-    console.error('No project paths configured — run conductor init first')
-    process.exit(1)
+    console.log('No linked repo — running without a file watcher; the runner still polls for jobs')
   }
 
   for (const watchPath of watchPaths) {
