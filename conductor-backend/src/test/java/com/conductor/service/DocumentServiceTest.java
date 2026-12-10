@@ -223,6 +223,19 @@ class DocumentServiceTest {
     }
 
     @Test
+    void deletingATextDocumentSavedBeforeStorageWasDroppedStillDeletesItsLegacyObject() {
+        // TP-102: a markdown row that still carries its storage object is cleaned up with the row.
+        testDocument.setContentType("text/markdown");
+        when(workItemRepository.findById("issue-1")).thenReturn(Optional.of(testIssue));
+        when(documentRepository.findByIdAndWorkItemId("doc-1", "issue-1")).thenReturn(Optional.of(testDocument));
+
+        documentService.deleteDocument("proj-1", "issue-1", "doc-1");
+
+        verify(documentRepository).delete(testDocument);
+        verify(gcpStorageService).delete("proj-1/issues/issue-1/doc-1/spec.md");
+    }
+
+    @Test
     void deleteDocumentSkipsGcsDeleteWhenStoragePathIsNull() {
         testDocument.setStoragePath(null);
         when(workItemRepository.findById("issue-1")).thenReturn(Optional.of(testIssue));
