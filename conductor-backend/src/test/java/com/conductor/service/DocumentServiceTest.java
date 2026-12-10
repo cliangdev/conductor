@@ -197,7 +197,7 @@ class DocumentServiceTest {
 
         when(commentRepository.findAllByDocumentIdAndResolvedAtIsNull("doc-1")).thenReturn(List.of(staleComment));
 
-        documentService.upsertDocumentByFilename("proj-1", "issue-1", "spec.md", "one line only", null);
+        documentService.upsertDocumentByFilename("proj-1", "issue-1", "spec.md", "one line only", null, currentHash());
 
         assertThat(staleComment.isLineStale()).isTrue();
         verify(commentRepository).saveAll(any());
@@ -353,7 +353,7 @@ class DocumentServiceTest {
         when(documentRepository.findForUpdateByWorkItemIdAndFilename("issue-1", "spec.md")).thenReturn(Optional.of(testDocument));
         when(documentRepository.save(any(Document.class))).thenReturn(testDocument);
 
-        DocumentWriteResult result = documentService.upsertDocumentByFilename("proj-1", "issue-1", "spec.md", "# Updated Content", null);
+        DocumentWriteResult result = documentService.upsertDocumentByFilename("proj-1", "issue-1", "spec.md", "# Updated Content", null, currentHash());
 
         assertThat(result.created()).isFalse();
         assertThat(testDocument.getContent()).isEqualTo("# Updated Content");
@@ -389,13 +389,16 @@ class DocumentServiceTest {
         verify(documentRepository, org.mockito.Mockito.never()).save(any(Document.class));
     }
 
+    /** Changed under COND-115 (was "...StillCreatesWhenTheDocumentIsNew"): a hash for a missing document is a 409. */
     @Test
-    void upsertByFilenameWithBaseContentHashStillCreatesWhenTheDocumentIsNew() {
+    void upsertByFilenameWithBaseContentHashForAMissingDocumentIsAConflictNotACreate() {
         when(workItemRepository.findById("issue-1")).thenReturn(Optional.of(testIssue));
         when(documentRepository.findForUpdateByWorkItemIdAndFilename("issue-1", "new.md")).thenReturn(Optional.empty());
-        when(documentRepository.save(any(Document.class))).thenAnswer(i -> i.getArgument(0));
 
-        assertThat(documentService.upsertDocumentByFilename("proj-1", "issue-1", "new.md", "# New", null, "abc").created()).isTrue();
+        assertThatThrownBy(() -> documentService.upsertDocumentByFilename("proj-1", "issue-1", "new.md", "# New", null, "abc"))
+                .isInstanceOfSatisfying(com.conductor.exception.DocumentConflictException.class,
+                        e -> assertThat(e.currentContentHash()).isNull());
+        verify(documentRepository, never()).save(any(Document.class));
     }
 
     @Test
@@ -440,7 +443,7 @@ class DocumentServiceTest {
         when(documentRepository.findForUpdateByWorkItemIdAndFilename("issue-1", "spec.md")).thenReturn(Optional.of(testDocument));
         when(documentRepository.save(any(Document.class))).thenReturn(testDocument);
 
-        documentService.upsertDocumentByFilename("proj-1", "issue-1", "spec.md", "hello", null);
+        documentService.upsertDocumentByFilename("proj-1", "issue-1", "spec.md", "hello", null, currentHash());
 
         verify(gcpStorageService, never()).upload(anyString(), any(byte[].class), anyString());
         assertThat(testDocument.getStoragePath()).isNull();
@@ -490,17 +493,40 @@ class DocumentServiceTest {
         verify(documentRepository, never()).save(any(Document.class));
     }
 
+    /** Decision (COND-115): no hash on an existing document is refused even when the content is identical. */
     @Test
-    void identicalContentWithoutABaseIsANoOp() {
+    void identicalContentWithoutABaseIsRefusedWith428() {
         testDocument.setContentHash(DocumentContent.sha256Hex("# Original Content"));
         when(workItemRepository.findById("issue-1")).thenReturn(Optional.of(testIssue));
         when(documentRepository.findForUpdateByWorkItemIdAndFilename("issue-1", "spec.md")).thenReturn(Optional.of(testDocument));
 
-        DocumentWriteResult result = documentService.upsertDocumentByFilename("proj-1", "issue-1", "spec.md",
-                "# Original Content", "text/markdown");
-
-        assertThat(result.contentHash()).isEqualTo(DocumentContent.sha256Hex("# Original Content"));
+        assertThatThrownBy(() -> documentService.upsertDocumentByFilename("proj-1", "issue-1", "spec.md",
+                "# Original Content", "text/markdown"))
+                .isInstanceOf(com.conductor.exception.DocumentBaseHashRequiredException.class);
         verify(documentRepository, never()).save(any(Document.class));
+    }
+
+    @Test
+    void anOverwriteWithoutABaseHashIs428AndWritesNothing() {
+        when(workItemRepository.findById("issue-1")).thenReturn(Optional.of(testIssue));
+        when(documentRepository.findForUpdateByWorkItemIdAndFilename("issue-1", "spec.md")).thenReturn(Optional.of(testDocument));
+
+        assertThatThrownBy(() -> documentService.upsertDocumentByFilename("proj-1", "issue-1", "spec.md",
+                "# Changed", "text/markdown"))
+                .isInstanceOf(com.conductor.exception.DocumentBaseHashRequiredException.class);
+        assertThat(testDocument.getContent()).isEqualTo("# Original Content");
+        verify(documentRepository, never()).save(any(Document.class));
+    }
+
+    @Test
+    void aStaleBaseHashCarriesTheCurrentHash() {
+        when(workItemRepository.findById("issue-1")).thenReturn(Optional.of(testIssue));
+        when(documentRepository.findForUpdateByWorkItemIdAndFilename("issue-1", "spec.md")).thenReturn(Optional.of(testDocument));
+
+        assertThatThrownBy(() -> documentService.upsertDocumentByFilename("proj-1", "issue-1", "spec.md",
+                "# Changed", "text/markdown", DocumentContent.sha256Hex("older")))
+                .isInstanceOfSatisfying(com.conductor.exception.DocumentConflictException.class,
+                        e -> assertThat(e.currentContentHash()).isEqualTo(currentHash()));
     }
 
     @Test
@@ -510,7 +536,7 @@ class DocumentServiceTest {
         when(documentRepository.findForUpdateByWorkItemIdAndFilename("issue-1", "spec.md")).thenReturn(Optional.of(testDocument));
         when(documentRepository.save(any(Document.class))).thenReturn(testDocument);
 
-        documentService.upsertDocumentByFilename("proj-1", "issue-1", "spec.md", "# Original Content", "text/plain");
+        documentService.upsertDocumentByFilename("proj-1", "issue-1", "spec.md", "# Original Content", "text/plain", currentHash());
 
         assertThat(testDocument.getContentType()).isEqualTo("text/plain");
         verify(documentRepository).save(testDocument);
@@ -564,7 +590,7 @@ class DocumentServiceTest {
         when(documentRepository.findForUpdateByWorkItemIdAndFilename("issue-1", "spec.md")).thenReturn(Optional.of(testDocument));
         when(documentRepository.save(any(Document.class))).thenReturn(testDocument);
 
-        documentService.upsertDocumentByFilename("proj-1", "issue-1", "spec.md", "hello", null);
+        documentService.upsertDocumentByFilename("proj-1", "issue-1", "spec.md", "hello", null, currentHash());
 
         assertThat(testDocument.getContentHash()).isEqualTo(HELLO_SHA256);
     }
@@ -595,7 +621,7 @@ class DocumentServiceTest {
 
         when(commentRepository.findAllByDocumentIdAndResolvedAtIsNull("doc-1")).thenReturn(List.of(anchored, line));
 
-        documentService.upsertDocumentByFilename("proj-1", "issue-1", "spec.md", "one line only", null);
+        documentService.upsertDocumentByFilename("proj-1", "issue-1", "spec.md", "one line only", null, currentHash());
 
         // The anchored comment is judged by its quote (gone, so orphaned), never by a line number.
         assertThat(anchored.isLineStale()).isFalse();
@@ -615,7 +641,7 @@ class DocumentServiceTest {
         line.setQuotedText("# Original Content");
         when(commentRepository.findAllByDocumentIdAndResolvedAtIsNull("doc-1")).thenReturn(List.of(line));
 
-        documentService.upsertDocumentByFilename("proj-1", "issue-1", "spec.md", "<h1>Original</h1>\n<p>x</p>", "text/html");
+        documentService.upsertDocumentByFilename("proj-1", "issue-1", "spec.md", "<h1>Original</h1>\n<p>x</p>", "text/html", currentHash());
 
         assertThat(testDocument.getContentType()).isEqualTo("text/html");
         assertThat(line.getLineNumber()).isEqualTo(1);
@@ -717,5 +743,11 @@ class DocumentServiceTest {
         assertThatThrownBy(() -> documentService.deleteDocument("proj-1", "issue-1", "doc-1"))
                 .isInstanceOf(com.conductor.exception.ForbiddenException.class);
         verify(documentRepository, never()).save(any());
+    }
+
+    private String currentHash() {
+        return testDocument.getContentHash() != null
+                ? testDocument.getContentHash()
+                : DocumentContent.sha256Hex(testDocument.getContent());
     }
 }

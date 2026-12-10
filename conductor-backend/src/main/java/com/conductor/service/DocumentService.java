@@ -3,6 +3,8 @@ package com.conductor.service;
 import com.conductor.creative.AfterCommitStorageCleanup;
 import com.conductor.entity.Document;
 import com.conductor.entity.WorkItem;
+import com.conductor.exception.DocumentBaseHashRequiredException;
+import com.conductor.exception.DocumentConflictException;
 import com.conductor.exception.FileTooLargeException;
 import com.conductor.exception.ForbiddenException;
 import com.conductor.exception.StorageUploadException;
@@ -14,6 +16,8 @@ import com.conductor.service.view.DocumentView;
 import jakarta.persistence.EntityManager;
 import jakarta.persistence.EntityNotFoundException;
 import jakarta.persistence.PersistenceContext;
+import jakarta.persistence.PersistenceException;
+import org.springframework.dao.DataIntegrityViolationException;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
@@ -118,8 +122,9 @@ public class DocumentService {
     /**
      * Upsert by filename, in one short transaction: lock the row, check the base hash, write the row, flush, and
      * answer from the entity. A text document lives only in its database row; nothing slow runs while the lock is
-     * held. When {@code baseContentHash} is supplied and the document already exists, a base that is not the
-     * current hash is refused with a 409, even if the new content equals the current content.
+     * held. Creating needs no hash. Overwriting needs the current one: none is a 428, a different one a 409
+     * carrying the current hash, even if the new content equals the current content. A hash for a document that
+     * does not exist is a 409 too: the caller believes it is overwriting something that is gone.
      */
     @Transactional
     public DocumentWriteResult upsertDocumentByFilename(String projectId, String workItemId, String filename,
@@ -139,7 +144,7 @@ public class DocumentService {
         // Locked, so a concurrent write to the same document waits and the hash below is the current one.
         return documentRepository.findForUpdateByWorkItemIdAndFilename(workItemId, filename)
                 .map(existing -> overwrite(projectId, workItemId, existing, content, contentType, baseContentHash))
-                .orElseGet(() -> create(projectId, workItem, filename, content, contentType));
+                .orElseGet(() -> create(projectId, workItem, filename, content, contentType, baseContentHash));
     }
 
     private DocumentWriteResult overwrite(String projectId, String workItemId, Document existing, String content,
@@ -150,9 +155,12 @@ public class DocumentService {
         String currentHash = existing.getContentHash() != null
                 ? existing.getContentHash()
                 : DocumentContent.sha256Hex(existing.getContent());
-        if (baseContentHash != null && !baseContentHash.equalsIgnoreCase(currentHash)) {
-            throw new com.conductor.exception.ConflictException(
-                    "Document changed since you read it — read it again before writing.");
+        if (baseContentHash == null || baseContentHash.isBlank()) {
+            throw new DocumentBaseHashRequiredException();
+        }
+        if (!baseContentHash.equalsIgnoreCase(currentHash)) {
+            throw new DocumentConflictException(
+                    "Document changed since you read it — read it again before writing.", currentHash);
         }
         String newHash = DocumentContent.sha256Hex(content);
         if (newHash != null && newHash.equals(currentHash) && contentType.equals(existing.getContentType())) {
@@ -183,14 +191,27 @@ public class DocumentService {
     }
 
     private DocumentWriteResult create(String projectId, WorkItem workItem, String filename, String content,
-                                       String contentType) {
+                                       String contentType, String baseContentHash) {
+        if (baseContentHash != null && !baseContentHash.isBlank()) {
+            throw new DocumentConflictException(
+                    "This document no longer exists. Create it without baseContentHash, or read the Work Item's "
+                            + "documents first.", null);
+        }
         String documentId = UUID.randomUUID().toString();
         Document document = newDocument(workItem, documentId, filename, content, contentType);
         if (!isStoredInRow(contentType) && content != null) {
             uploadToGcs(document.getStoragePath(), content.getBytes(StandardCharsets.UTF_8), contentType);
         }
         documentRepository.save(document);
-        flush();
+        try {
+            flush();
+        } catch (PersistenceException | DataIntegrityViolationException raced) {
+            // No row existed to lock, so a concurrent create of this filename won the unique constraint.
+            // shortcut: the winner's hash is not read (this transaction is aborted); read it in a new one if callers need it.
+            throw new DocumentConflictException(
+                    "Another request created this document first. Read it, then send its contentHash as "
+                            + "baseContentHash.", null);
+        }
         return resultOf(document, true);
     }
 

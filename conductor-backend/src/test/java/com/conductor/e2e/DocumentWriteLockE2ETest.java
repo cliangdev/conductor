@@ -166,7 +166,8 @@ class DocumentWriteLockE2ETest extends AbstractE2ETest {
         machine.setAuthentication(new com.conductor.security.WorkflowRunAuthenticationToken(projectId, "run-1"));
         org.springframework.security.core.context.SecurityContextHolder.setContext(machine);
         try {
-            assertThat(documentService.upsertDocumentByFilename(projectId, workItemId, "spec.md", "v2", "text/markdown").created())
+            assertThat(documentService.upsertDocumentByFilename(projectId, workItemId, "spec.md", "v2", "text/markdown",
+                    DocumentContent.sha256Hex("v1")).created())
                     .as("existing document: updated, not created").isFalse();
             assertThat(jdbc.queryForObject("SELECT content FROM documents WHERE id = ?", String.class, documentId))
                     .isEqualTo("v2");

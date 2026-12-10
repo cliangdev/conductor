@@ -169,9 +169,18 @@ class CommentReanchoringE2ETest extends AbstractE2ETest {
         return resp.getBody();
     }
 
+    private String documentHash;
+
+    /** Creates spec.md, or overwrites it with the hash the previous save returned. */
     private String putDocument(String content) {
-        return (String) send("/api/v2/projects/" + projectId + "/work-items/" + workItemId + "/documents/spec.md", HttpMethod.PUT,
-                Map.of("content", content, "contentType", "text/markdown")).get("id");
+        Map<String, Object> body = new HashMap<>(Map.of("content", content, "contentType", "text/markdown"));
+        if (documentHash != null) {
+            body.put("baseContentHash", documentHash);
+        }
+        Map<String, Object> saved = send("/api/v2/projects/" + projectId + "/work-items/" + workItemId
+                + "/documents/spec.md", HttpMethod.PUT, body);
+        documentHash = (String) saved.get("contentHash");
+        return (String) saved.get("id");
     }
 
     private void putProjectDoc(String content) {

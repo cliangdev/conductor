@@ -285,10 +285,14 @@ class CommentSuggestionsE2ETest extends AbstractE2ETest {
 
     // --- helpers ---
 
+    /** Overwrites spec.md with the hash this test read from the database, as a client that read it first would. */
     private void put(String content) {
+        String current = jdbc.queryForObject("SELECT content_hash FROM documents WHERE work_item_id = ? AND filename = 'spec.md'",
+                String.class, workItemId);
         var resp = rest.exchange(url("/api/v2/projects/" + projectId + "/work-items/" + workItemId + "/documents/spec.md"),
-                HttpMethod.PUT, new HttpEntity<>(Map.of("content", content, "contentType", "text/markdown"), admin), Map.class);
-        assertThat(resp.getStatusCode().is2xxSuccessful()).isTrue();
+                HttpMethod.PUT, new HttpEntity<>(Map.of("content", content, "contentType", "text/markdown",
+                        "baseContentHash", current), admin), Map.class);
+        assertThat(resp.getStatusCode().is2xxSuccessful()).as(String.valueOf(resp.getBody())).isTrue();
     }
 
     @SuppressWarnings("unchecked")
