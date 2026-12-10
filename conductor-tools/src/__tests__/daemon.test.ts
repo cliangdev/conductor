@@ -955,7 +955,9 @@ describe('queueChange and replayQueue', () => {
     }
     // First read (drain snapshot) sees only the original; the post-drain merge
     // read sees a second entry the watcher appended meanwhile.
+    // (The first two reads — before and under the replay lock — see only the original.)
     mockFs.readFileSync
+      .mockReturnValueOnce(JSON.stringify([original]))
       .mockReturnValueOnce(JSON.stringify([original]))
       .mockReturnValue(JSON.stringify([original, appendedDuringDrain]))
     mockFs.writeFileSync.mockReturnValue(undefined)

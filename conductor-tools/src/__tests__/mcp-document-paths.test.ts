@@ -47,70 +47,58 @@ beforeEach(() => {
   mockedApiPut.mockReset()
   mockedApiPatch.mockReset()
   mockedApiDelete.mockReset()
+  vi.mocked(queueChange).mockClear()
 })
 
 afterEach(() => {
   fs.rmSync(tmpRoot, { recursive: true, force: true })
 })
 
-describe('scaffoldDocument absolutePath', () => {
+describe('scaffoldDocument (deprecated alias of write_document)', () => {
   const issueId = 'iss_abc123'
+  const notFound = Object.assign(new Error('API error 404'), { status: 404 })
 
-  it('returns an absolute path that the Write tool can use directly', async () => {
-    mockedApiPost.mockResolvedValueOnce({ id: 'doc_1', filename: 'prd.md', issueId })
+  it('creates an empty document in Conductor and writes no local file or path', async () => {
+    mockedApiGet.mockRejectedValueOnce(notFound)
+    mockedApiPut.mockResolvedValueOnce({ data: { id: 'doc_1' }, status: 201 })
 
     const result = await scaffoldDocument({ issueId, filename: 'prd.md' }, baseConfig)
 
-    expect(result['absolutePath']).toBe(
-      path.join(tmpRoot, '.conductor', 'issues', issueId, 'prd.md')
-    )
-    expect(path.isAbsolute(result['absolutePath'] as string)).toBe(true)
-    expect(result['localPath']).toBe(`.conductor/issues/${issueId}/prd.md`)
-    expect(fs.existsSync(result['absolutePath'] as string)).toBe(true)
+    expect(result['documentId']).toBe('doc_1')
+    expect(result['message']).toMatch(/write_document/)
+    expect(result['message']).toMatch(/no local file/i)
+    for (const field of ['localPath', 'absolutePath']) expect(result).not.toHaveProperty(field)
+    expect(fs.existsSync(path.join(tmpRoot, '.conductor'))).toBe(false)
   })
 
-  it('returns absolutePath when the file already exists', async () => {
-    const filePath = path.join(tmpRoot, '.conductor', 'issues', issueId, 'prd.md')
-    fs.mkdirSync(path.dirname(filePath), { recursive: true })
-    fs.writeFileSync(filePath, 'existing content', 'utf8')
+  it('leaves an existing document untouched and reports alreadyExists', async () => {
+    mockedApiGet.mockResolvedValueOnce({ id: 'doc_old', filename: 'prd.md' })
 
     const result = await scaffoldDocument({ issueId, filename: 'prd.md' }, baseConfig)
 
-    expect(result['alreadyExists']).toBe(true)
-    expect(result['absolutePath']).toBe(filePath)
+    expect(result).toMatchObject({ alreadyExists: true, documentId: 'doc_old' })
+    expect(result['message']).toMatch(/write_document/)
+    expect(mockedApiPut).not.toHaveBeenCalled()
     expect(mockedApiPost).not.toHaveBeenCalled()
   })
 
-  it('registers .html documents as text/html and .md as text/markdown', async () => {
-    mockedApiPost.mockResolvedValue({ id: 'doc_h', filename: 'prd.html', issueId })
+  it('creates .html documents as text/html and .md as text/markdown, with empty content and no base hash', async () => {
+    mockedApiGet.mockRejectedValue(notFound)
+    mockedApiPut.mockResolvedValue({ data: { id: 'doc_h' }, status: 201 })
 
     await scaffoldDocument({ issueId, filename: 'prd.html' }, baseConfig)
     await scaffoldDocument({ issueId, filename: 'prd.md' }, baseConfig)
 
-    expect(mockedApiPost.mock.calls[0][1]).toEqual({ filename: 'prd.html', contentType: 'text/html' })
-    expect(mockedApiPost.mock.calls[1][1]).toEqual({ filename: 'prd.md', contentType: 'text/markdown' })
+    expect(mockedApiPut.mock.calls[0][1]).toEqual({ content: '', contentType: 'text/html' })
+    expect(mockedApiPut.mock.calls[1][1]).toEqual({ content: '', contentType: 'text/markdown' })
   })
 
-  it('queues the retry with text/html for an .html file when the backend is down', async () => {
-    mockedApiPost.mockRejectedValueOnce(new Error('network down'))
+  it('throws when the backend is down instead of queueing a blind empty write', async () => {
+    mockedApiGet.mockRejectedValueOnce(new Error('network down'))
 
-    await scaffoldDocument({ issueId, filename: 'mockup.html' }, baseConfig)
-
-    expect(vi.mocked(queueChange).mock.calls.at(-1)?.[0].body).toEqual({
-      content: '',
-      contentType: 'text/html',
-    })
-  })
-
-  it('returns absolutePath even when backend sync fails (queued path)', async () => {
-    mockedApiPost.mockRejectedValueOnce(new Error('network down'))
-
-    const result = await scaffoldDocument({ issueId, filename: 'prd.md' }, baseConfig)
-
-    expect(result['absolutePath']).toBe(
-      path.join(tmpRoot, '.conductor', 'issues', issueId, 'prd.md')
-    )
-    expect(result['warning']).toMatch(/queued/i)
+    await expect(scaffoldDocument({ issueId, filename: 'prd.md' }, baseConfig)).rejects.toThrow(/network down/)
+    expect(queueChange).not.toHaveBeenCalled()
+    expect(mockedApiPut).not.toHaveBeenCalled()
   })
 })
 

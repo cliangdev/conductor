@@ -11,6 +11,7 @@ import { startPoller } from './poller.js'
 import { RunQueue } from './run-queue.js'
 import type { WorkflowTriggerEvent } from './runner.js'
 import type { WorkflowJobEvent } from './job-runner.js'
+import { replayQueueEntries, ReplayHttpError, MAX_REPLAY_ATTEMPTS as SHARED_MAX_ATTEMPTS, type QueueEntry as SharedQueueEntry } from '../lib/queue-replay.js'
 
 const CONDUCTOR_DIR = path.join(os.homedir(), '.conductor')
 export const SYNC_QUEUE_PATH = path.join(CONDUCTOR_DIR, 'sync-queue.json')
@@ -29,22 +30,10 @@ export function rotateDaemonLogIfNeeded(): void {
   }
 }
 
-export interface QueueEntry {
-  method: 'POST' | 'PUT' | 'PATCH' | 'DELETE'
-  path: string
-  body?: Record<string, unknown>
-  timestamp: string
-  /** Number of failed replay attempts. Entries are abandoned past MAX_REPLAY_ATTEMPTS. */
-  attempts?: number
-}
+export type QueueEntry = SharedQueueEntry
 
-/**
- * After this many failed replays an entry is dropped from the queue. Without
- * this cap, entries targeting resources that can never succeed (e.g. documents
- * under a local-only issue that was never created server-side) would be
- * retried forever and the queue would never reach zero.
- */
-export const MAX_REPLAY_ATTEMPTS = 5
+/** See {@link SHARED_MAX_ATTEMPTS}: the cap on failed replays before an entry is dropped. */
+export const MAX_REPLAY_ATTEMPTS = SHARED_MAX_ATTEMPTS
 
 export const debounceTimers = new Map<string, ReturnType<typeof setTimeout>>()
 
@@ -389,69 +378,31 @@ export async function syncExistingTasksFiles(getConfig: () => Config): Promise<v
 
 let replayInFlight = false
 
-function entryKey(e: QueueEntry): string {
-  return `${e.method} ${e.path} ${e.timestamp}`
-}
-
 /**
- * Drain the offline sync queue. Safe to call repeatedly (idle/active poll
- * cadence) — a re-entrancy guard prevents overlapping drains.
- *
- * Each entry is attempted in turn. On permanent-looking failure the attempt
- * counter is bumped and the entry is abandoned once it exceeds
- * MAX_REPLAY_ATTEMPTS, so unsyncable entries can't pin the queue open forever.
- *
- * The final write merges decisions against a FRESH read of the queue rather
- * than overwriting with a stale snapshot, so entries the watcher appended while
- * a drain was in progress are preserved instead of clobbered.
+ * Drain the offline sync queue. Safe to call repeatedly (idle/active poll cadence): a re-entrancy guard
+ * stops overlapping drains in this process, and the shared replay's lock file keeps this daemon and any MCP
+ * server replaying the same queue from sending an entry twice. The replay itself is
+ * {@link replayQueueEntries}, shared with the MCP server.
  */
 export async function replayQueue(getConfig: () => Config): Promise<void> {
   if (replayInFlight) return
-  const entries = readQueue()
-  if (entries.length === 0) return
-
   replayInFlight = true
   try {
-    console.log(`Replaying ${entries.length} queued item(s)...`)
-    // path -> updated entry to keep (with bumped attempts), or 'drop' to remove.
-    const decisions = new Map<string, QueueEntry | 'drop'>()
-
-    for (const entry of entries) {
-      try {
-        await callApi(entry.method, entry.path, entry.body, getConfig)
-        decisions.set(entryKey(entry), 'drop')
-        console.log(`Replayed: ${entry.method} ${entry.path}`)
-      } catch (err) {
-        const attempts = (entry.attempts ?? 0) + 1
-        if (attempts >= MAX_REPLAY_ATTEMPTS) {
-          decisions.set(entryKey(entry), 'drop')
-          console.error(
-            `Abandoning ${entry.method} ${entry.path} after ${attempts} failed attempts: ${(err as Error).message}`
-          )
-        } else {
-          decisions.set(entryKey(entry), { ...entry, attempts })
-          console.error(
-            `Replay failed for ${entry.method} ${entry.path} (attempt ${attempts}/${MAX_REPLAY_ATTEMPTS}): ${(err as Error).message}`
-          )
+    await replayQueueEntries({
+      read: () => readQueue(),
+      write: writeQueue,
+      send: async (entry) => {
+        try {
+          await callApi(entry.method, entry.path, entry.body as Record<string, unknown> | undefined, getConfig)
+        } catch (err) {
+          if (err instanceof ApiError) throw new ReplayHttpError(err.message, err.status)
+          throw err
         }
-      }
-    }
-
-    // Merge against the current queue so concurrent appends survive.
-    const current = readQueue()
-    const merged: QueueEntry[] = []
-    for (const e of current) {
-      const decision = decisions.get(entryKey(e))
-      if (decision === 'drop') continue
-      merged.push(decision ?? e) // decision carries bumped attempts; else untouched (newly appended)
-    }
-    writeQueue(merged)
-
-    if (merged.length === 0) {
-      console.log('All queued items replayed successfully.')
-    } else {
-      console.log(`${merged.length} item(s) still pending.`)
-    }
+      },
+      lockPath: `${SYNC_QUEUE_PATH}.lock`,
+      info: (m) => console.log(m),
+      error: (m) => console.error(m),
+    })
   } finally {
     replayInFlight = false
   }

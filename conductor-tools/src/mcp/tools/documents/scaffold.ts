@@ -1,20 +1,10 @@
-import * as fs from 'fs'
-import * as path from 'path'
-import { Config } from '../../config.js'
-import { apiPost } from '../../api.js'
-import { resolveLocalPath } from '../../files.js'
-import { queueChange } from '../../queue.js'
-import { contentTypeFor } from '../../../lib/content-type.js'
-
-interface DocumentResponse {
-  id: string
-  filename: string
-  issueId: string
-}
+import type { Config } from '../../config.js'
+import { apiGet } from '../../api.js'
+import { writeDocument } from './write.js'
 
 export const definition = {
   name: 'scaffold_document',
-  description: 'Create an empty document file locally and register it with the backend. Returns absolutePath (use this with the Write tool — Write requires absolute paths) and localPath (relative, for display). Prefer write_document — this tool requires the local daemon and does not work in headless containers.',
+  description: 'Deprecated: use write_document. Creates an empty document in Conductor (no local file is written) and returns its documentId; an existing document is left untouched (alreadyExists: true). Then call write_document with the content.',
   inputSchema: {
     type: 'object',
     properties: {
@@ -25,60 +15,34 @@ export const definition = {
   },
 }
 
+const NEXT_STEP =
+  'There is no local file: do not Write to .conductor/issues. Save content with write_document({issueId, filename, content}); scaffold_document is deprecated.'
+
+function isNotFound(err: unknown): boolean {
+  return (err as { status?: number } | null)?.status === 404 ||
+    (err instanceof Error && /API error 404\b/.test(err.message))
+}
+
+/**
+ * Deprecated alias that creates an empty document on the backend. Requests: GET by-filename, then (only on
+ * 404) PUT with empty content and no baseContentHash, through write_document's create path. The GET keeps an
+ * existing document from being emptied; if one appears between the two requests, the PUT overwrites it until
+ * COND-115 makes a base hash mandatory (428), after which that race is refused too.
+ */
 export async function scaffoldDocument(
   params: { issueId: string; filename: string },
   config: Config
 ): Promise<Record<string, unknown>> {
-  let localRoot: string
+  const base = `/api/v2/projects/${config.projectId}/work-items/${params.issueId}/documents`
   try {
-    localRoot = resolveLocalPath(config)
-  } catch {
-    return { error: 'Run conductor init to set up local project directory' }
-  }
-
-  const localFilePath = path.join(
-    localRoot,
-    '.conductor',
-    'issues',
-    params.issueId,
-    params.filename
-  )
-  const relativePath = `.conductor/issues/${params.issueId}/${params.filename}`
-
-  if (fs.existsSync(localFilePath)) {
-    return { localPath: relativePath, absolutePath: localFilePath, alreadyExists: true }
-  }
-
-  fs.mkdirSync(path.dirname(localFilePath), { recursive: true })
-  fs.writeFileSync(localFilePath, '', 'utf8')
-
-  let documentId: string
-  try {
-    const result = await apiPost<DocumentResponse>(
-      `/api/v2/projects/${config.projectId}/work-items/${params.issueId}/documents`,
-      { filename: params.filename, contentType: contentTypeFor(params.filename) },
-      config
-    )
-    documentId = result.id
+    const existing = await apiGet<{ id?: string }>(`${base}/by-filename/${encodeURIComponent(params.filename)}`, config)
+    return { documentId: existing?.id, alreadyExists: true, message: `Document already exists and was not changed. Read it with read_document, change it with write_document. ${NEXT_STEP}` }
   } catch (err) {
-    queueChange({
-      method: 'PUT',
-      path: `/api/v2/projects/${config.projectId}/work-items/${params.issueId}/documents/${encodeURIComponent(params.filename)}`,
-      body: { content: '', contentType: contentTypeFor(params.filename) },
-      timestamp: new Date().toISOString(),
-    })
-    return {
-      localPath: relativePath,
-      absolutePath: localFilePath,
-      warning: 'Backend sync failed — queued for retry',
-    }
+    if (!isNotFound(err)) throw err
   }
 
-  return {
-    documentId,
-    localPath: relativePath,
-    absolutePath: localFilePath,
-  }
+  const created = await writeDocument({ issueId: params.issueId, filename: params.filename, content: '' }, config)
+  return { documentId: created['documentId'], message: NEXT_STEP }
 }
 
 export const handler = (params: Record<string, unknown>, config: Config) =>
