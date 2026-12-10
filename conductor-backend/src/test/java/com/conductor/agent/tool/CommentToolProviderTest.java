@@ -269,6 +269,62 @@ class CommentToolProviderTest {
     }
 
     @Test
+    void overwritingAnExistingDocumentWithoutAHashChangesNothingAndTellsTheAgentToReadFirst() {
+        when(documentService.upsertDocumentByFilename(any(), any(), any(), any(), any(), isNull()))
+                .thenThrow(new com.conductor.exception.DocumentBaseHashRequiredException());
+
+        ToolResult result = call("write_document", Map.of("issueId", "wi-1", "filename", "prd.md", "content", "x"));
+
+        assertThat(result.ok()).isFalse();
+        assertThat(result.payload()).isEqualTo(CommentToolProvider.READ_FIRST_MESSAGE)
+                .contains("read_document").contains("contentHash").contains("baseContentHash")
+                .doesNotContain("write_document failed");
+        verify(documentService, times(1)).upsertDocumentByFilename(any(), any(), any(), any(), any(), any());
+    }
+
+    @Test
+    void aHashForADocumentThatNoLongerExistsSaysSoInsteadOfAskingForAReread() {
+        when(documentService.upsertDocumentByFilename(any(), any(), any(), any(), any(), eq("gone")))
+                .thenThrow(new com.conductor.exception.DocumentConflictException("gone", null));
+
+        ToolResult result = call("write_document", Map.of("issueId", "wi-1", "filename", "prd.md", "content", "x",
+                "baseContentHash", "gone"));
+
+        assertThat(result.ok()).isFalse();
+        assertThat(result.payload()).isEqualTo(CommentToolProvider.DOCUMENT_GONE_MESSAGE)
+                .contains("no longer exists").contains("without baseContentHash");
+    }
+
+    @Test
+    void aCreateRaceLoserWithNoHashIsToldToReadItFirstNotToWriteWithoutAHash() {
+        when(documentService.upsertDocumentByFilename(any(), any(), any(), any(), any(), isNull()))
+                .thenThrow(new com.conductor.exception.DocumentConflictException("Another request created this document first", null));
+
+        ToolResult result = call("write_document", Map.of("issueId", "wi-1", "filename", "prd.md", "content", "x"));
+
+        assertThat(result.ok()).isFalse();
+        assertThat(result.payload()).isEqualTo(CommentToolProvider.CREATED_MEANWHILE_MESSAGE)
+                .contains("read_document").contains("baseContentHash").doesNotContain("without baseContentHash");
+    }
+
+    @Test
+    void aStaleHashOnAStructuredConflictKeepsTheRedoMessage() {
+        when(documentService.upsertDocumentByFilename(any(), any(), any(), any(), any(), eq("old")))
+                .thenThrow(new com.conductor.exception.DocumentConflictException("changed", "newer"));
+
+        ToolResult result = call("write_document", Map.of("issueId", "wi-1", "filename", "prd.md", "content", "x",
+                "baseContentHash", "old"));
+
+        assertThat(result.payload()).isEqualTo(CommentToolProvider.CONFLICT_MESSAGE);
+    }
+
+    @Test
+    void writeDocumentSchemaSaysTheHashIsRequiredToOverwriteAndNotToCreate() {
+        AgentTool tool = provider.resolve(PROJECT, "comment:write_document").orElseThrow();
+        assertThat(tool.description()).contains("required to overwrite").contains("not needed to create");
+    }
+
+    @Test
     void contentTypeDefaultsFromTheFilenameLikeTheMcpTool() {
         assertThat(CommentToolProvider.contentTypeFor("a.html")).isEqualTo("text/html");
         assertThat(CommentToolProvider.contentTypeFor("A.MD")).isEqualTo("text/markdown");

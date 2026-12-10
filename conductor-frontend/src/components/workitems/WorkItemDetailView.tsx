@@ -104,6 +104,15 @@ function reviewDraftKey(workItemId: string, userId: string): string {
   return `wi_review_${workItemId}_${userId}`
 }
 
+interface PendingUpload {
+  /** The Work Item the upload was started for: a retry only ever goes to this one. */
+  projectId: string
+  workItemId: string
+  filename: string
+  content: string
+  contentType: DocumentContentType
+}
+
 interface ReviewDraft {
   /** Bumped if the persisted shape ever changes — readPersistedJSON's validator rejects a mismatch
    * (or a pre-versioning draft) instead of handing back a shape the rest of this file assumes. */
@@ -365,6 +374,16 @@ export function WorkItemDetailView({
   // Workflow field keys the last refused status move said were empty; marked in the Details card.
   const [missingFields, setMissingFields] = useState<string[]>([])
   const [documents, setDocuments] = useState<DetailDocument[]>([])
+  // An upload refused because its target changed since this page loaded; waits for the user's choice.
+  const [uploadConflict, setUploadConflict] = useState<{ upload: PendingUpload; currentHash: string | null } | null>(null)
+  const [uploadConflictBusy, setUploadConflictBusy] = useState(false)
+  if (
+    uploadConflict &&
+    (uploadConflict.upload.projectId !== projectId || uploadConflict.upload.workItemId !== workItemId)
+  ) {
+    // Another Work Item is on screen: the pending upload was for the previous one, so drop it.
+    setUploadConflict(null)
+  }
   const [assets, setAssets] = useState<MediaAsset[]>([])
   // Edits to the slide text of a Creative this Post uses, newest first (Posts only; empty otherwise).
   const [contentChanges, setContentChanges] = useState<PostContentChange[]>([])
@@ -706,15 +725,47 @@ export function WorkItemDetailView({
       })
   }, [accessToken, projectId, issueId, selectedDoc])
 
-  /** Saves an uploaded file as a document (a same-named one is replaced), then shows it. */
+  /**
+   * Saves an uploaded file as a document, then shows it. A same-named document is replaced only if it is
+   * still the version this page loaded: the hash the page holds goes with the file, and a document that
+   * changed (or appeared) since is left alone and the user is asked first.
+   */
   async function uploadDocument(filename: string, content: string, contentType: DocumentContentType) {
     if (!accessToken) return
+    const held = documents.find((d) => d.filename === filename)?.contentHash ?? undefined
+    await putDocument({ projectId, workItemId: issueId, filename, content, contentType }, held)
+  }
+
+  async function putDocument(upload: PendingUpload, baseContentHash: string | undefined, hadHash = baseContentHash !== undefined) {
+    const { filename, content, contentType } = upload
     try {
       await apiPut(
-        `/api/v2/projects/${projectId}/work-items/${issueId}/documents/${encodeURIComponent(filename)}`,
-        { content, contentType },
-        accessToken
+        `/api/v2/projects/${upload.projectId}/work-items/${upload.workItemId}/documents/${encodeURIComponent(filename)}`,
+        { content, contentType, ...(baseContentHash ? { baseContentHash } : {}) },
+        accessToken!
       )
+    } catch (err) {
+      const status = (err as { status?: number }).status
+      if (status === 409 || status === 428) {
+        const current = (err as { extensions?: { currentContentHash?: unknown } }).extensions?.currentContentHash
+        if (typeof current === 'string' && current) {
+          setUploadConflict({ upload, currentHash: current })
+          return
+        }
+        if (status === 409 && hadHash) {
+          // The document was deleted since the page loaded: there is nothing left to overwrite, so
+          // the upload simply creates it, which is what the user asked for.
+          await putDocument(upload, undefined, false)
+          return
+        }
+        // Created by someone else since the page loaded: a 428 carries no hash, so ask for it fresh.
+        setUploadConflict({ upload, currentHash: null })
+        return
+      }
+      toastError(apiErrorMessage(err, `Could not upload ${filename}`))
+      throw err
+    }
+    try {
       const docs = await fetchDocuments()
       const saved = docs.find((d) => d.filename === filename)
       if (saved) {
@@ -732,6 +783,26 @@ export function WorkItemDetailView({
     } catch (err) {
       toastError(apiErrorMessage(err, `Could not upload ${filename}`))
       throw err
+    }
+  }
+
+  async function replaceCurrentVersion() {
+    const conflict = uploadConflict
+    if (!conflict) return
+    setUploadConflict(null)
+    if (conflict.upload.projectId !== projectId || conflict.upload.workItemId !== issueId) return
+    setUploadConflictBusy(true)
+    try {
+      let hash = conflict.currentHash
+      if (!hash) {
+        const fresh = await fetchDocuments()
+        hash = fresh.find((d) => d.filename === conflict.upload.filename)?.contentHash ?? null
+      }
+      await putDocument(conflict.upload, hash ?? undefined, hash !== null)
+    } catch {
+      // putDocument has already told the user why.
+    } finally {
+      setUploadConflictBusy(false)
     }
   }
 
@@ -1822,6 +1893,22 @@ export function WorkItemDetailView({
             if (!deleting) setDeleteOpen(false)
           }}
         />
+
+        <ConfirmModal
+          open={uploadConflict !== null}
+          title={`${uploadConflict?.upload.filename ?? 'This document'} changed`}
+          confirmLabel="Replace current version"
+          busyLabel="Replacing…"
+          cancelLabel="Keep current version"
+          busy={uploadConflictBusy}
+          onConfirm={() => void replaceCurrentVersion()}
+          onCancel={() => setUploadConflict(null)}
+        >
+          <p className="text-sm text-muted-foreground">
+            This document changed since you opened this page, so your upload was not saved. Replacing swaps in your file and drops what they changed. Keeping the current version leaves the
+            document as it is now.
+          </p>
+        </ConfirmModal>
 
         <ConfirmModal
           open={cancelConfirmOpen}
