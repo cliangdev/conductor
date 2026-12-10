@@ -30,13 +30,27 @@ describe('conductor-test-plan skill', () => {
     expect(skill).toContain('Test only the API for a behaviour a user sees in the UI.')
   })
 
-  it('saves through the sync process, and only the orchestrator edits it', () => {
-    expect(skill).toContain('scaffold_document({issueId: <PRD id>, filename: "test-plan.md"})')
-    // write_document only for a headless run, where there is no local file to sync.
-    expect(skill.split('write_document(').length - 1).toBe(1)
-    expect(skill).toContain('**Headless run** (no local project')
+  it('saves with write_document, records results with edit_document, and only the orchestrator edits it', () => {
+    expect(skill).toContain('read_document({issueId, filename: "test-plan.md"})')
+    expect(skill).toContain('write_document({issueId, filename: "test-plan.md", content})')
+    expect(skill).toContain('edit_document')
+    expect(skill).toContain('baseContentHash')
     expect(skill).toContain('Never write a fresh plan over an existing one.')
     expect(skill).toContain('**Only the orchestrator edits `test-plan.md`.**')
+  })
+
+  it('has no local file, daemon or scaffold step left', () => {
+    for (const stale of ['scaffold_document', 'absolutePath', 'testPlanPath', 'sync process', 'Headless run', 'with the Write tool']) {
+      expect(skill).not.toContain(stale)
+    }
+    expect(skill).not.toMatch(/^allowed-tools:.*\b(Write|Edit)\b/m)
+  })
+
+  it('records a result by editing the row, keeping the anchor unique, and handles 409 and 422', () => {
+    expect(skill).toMatch(/Result cell/)
+    expect(skill).toMatch(/\| TP-n \||row's id/)
+    expect(skill).toMatch(/409/)
+    expect(skill).toMatch(/422/)
   })
 })
 
