@@ -125,6 +125,19 @@ describe('the import route saves exactly what the agent intends', () => {
     expect(step32).toMatch(/never `path`|not `path`/)
   })
 
+  it('a converted page carries the new Work Item id in its conductor:issue-id meta before it is saved', () => {
+    const converted = step32.split('**A converted page**')[1]!
+    expect(converted).toMatch(/`conductor:issue-id`[^\n]*Work Item/)
+    expect(converted).toMatch(/before (saving|the save)/)
+    expect(importRef).toMatch(/3\. Save the PRD[\s\S]*1\. SKILL\.md Phase 1, steps 1-2/)
+  })
+
+  it('the contents upgrade puts the CSS and script into a converted page before saving, and edits a saved one', () => {
+    const upgrade = importRef.slice(importRef.indexOf('**Contents upgrade**'))
+    expect(upgrade).toMatch(/converted page[^\n]*before saving/)
+    expect(upgrade).toContain('edit_document')
+  })
+
   it('path is tied only to a page kept as it is', () => {
     const withPath = step32.split('\n').filter((l) => l.includes('`path`') && !/never `path`/.test(l))
     expect(withPath).toHaveLength(1)
