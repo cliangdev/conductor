@@ -1,5 +1,6 @@
 package com.conductor.service;
 
+import com.conductor.creative.AfterCommitStorageCleanup;
 import com.conductor.entity.Document;
 import com.conductor.entity.WorkItem;
 import com.conductor.exception.FileTooLargeException;
@@ -209,7 +210,11 @@ public class DocumentService {
         return document;
     }
 
-    /** Text is stored in the row alone; everything else (binary) still keeps its bytes in storage. */
+    /**
+     * Text is stored in the row alone. Other types still upload (and are also written to the row): the web app
+     * opens a document that is neither markdown nor HTML through its storage URL, so dropping their storage needs
+     * a viewer change first.
+     */
     private static boolean isStoredInRow(String contentType) {
         return TEXT_CONTENT_TYPES.contains(contentType);
     }
@@ -221,7 +226,7 @@ public class DocumentService {
             return;
         }
         document.setStoragePath(null);
-        com.conductor.creative.AfterCommitStorageCleanup.deleteAfterCommit(
+        AfterCommitStorageCleanup.deleteAfterCommit(
                 gcpStorageService, List.of(legacyPath), LOG);
     }
 
@@ -232,8 +237,8 @@ public class DocumentService {
     }
 
     /**
-     * Built after the flush, so {@code updatedAt} is the value the row was saved with, in the precision and UTC
-     * offset a re-read from the database would show.
+     * Built after the flush, so {@code updatedAt} is the value the row was saved with (the entity already holds
+     * it at stored precision), in the UTC offset a re-read from the database would show.
      */
     private static DocumentWriteResult resultOf(Document document, boolean created) {
         return new DocumentWriteResult(document.getId(), document.getContentHash(),
@@ -242,7 +247,7 @@ public class DocumentService {
     }
 
     private static OffsetDateTime asStored(OffsetDateTime time) {
-        return time == null ? null : time.truncatedTo(ChronoUnit.MICROS).withOffsetSameInstant(ZoneOffset.UTC);
+        return time == null ? null : time.withOffsetSameInstant(ZoneOffset.UTC);
     }
 
     @Transactional(readOnly = true)
