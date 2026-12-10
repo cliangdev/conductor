@@ -174,7 +174,8 @@ describe('replay of queued MCP calls at start', () => {
 
     await replay()
 
-    expect(readQueue()).toEqual([create(2)])
+    // queueChange now marks the calls it queues as MCP's (source), which is how the document upgrade tells them from the old watcher's pushes.
+    expect(readQueue()).toEqual([{ ...create(2), source: 'mcp' }])
   })
 })
 

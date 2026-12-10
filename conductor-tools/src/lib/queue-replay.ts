@@ -9,6 +9,8 @@ export interface QueueEntry {
   timestamp: string
   /** Number of failed replay attempts. Entries are abandoned past MAX_REPLAY_ATTEMPTS. */
   attempts?: number
+  /** `'mcp'` on entries the MCP server queued. The old file watcher wrote none, which is how its pushes are told apart. */
+  source?: string
 }
 
 /**
@@ -70,7 +72,7 @@ function entryKey(e: QueueEntry): string {
  * rename a FRESH lock another replayer has just created. That owner then fails {@link holdsLock} before its
  * next send and before its final write, and stops, so only the new holder carries on.
  */
-function acquireLock(lockPath: string): string | null {
+export function acquireLock(lockPath: string): string | null {
   const token = randomUUID()
   for (let attempt = 0; attempt < 2; attempt++) {
     try {
@@ -91,7 +93,7 @@ function acquireLock(lockPath: string): string | null {
   return null
 }
 
-function holdsLock(lockPath: string, token: string): boolean {
+export function holdsLock(lockPath: string, token: string): boolean {
   try {
     return fs.readFileSync(lockPath, 'utf8') === token
   } catch {
@@ -99,7 +101,7 @@ function holdsLock(lockPath: string, token: string): boolean {
   }
 }
 
-function touchLock(lockPath: string): void {
+export function touchLock(lockPath: string): void {
   try {
     const now = new Date()
     fs.utimesSync(lockPath, now, now)
@@ -109,7 +111,7 @@ function touchLock(lockPath: string): void {
 }
 
 /** Removes the lock only while it is still ours. */
-function releaseLock(lockPath: string, token: string): void {
+export function releaseLock(lockPath: string, token: string): void {
   if (!holdsLock(lockPath, token)) return
   try {
     fs.unlinkSync(lockPath)
@@ -134,7 +136,9 @@ export async function replayQueueEntries(opts: ReplayOptions): Promise<void> {
     opts.error(`Sync queue unreadable, left as it is: ${(err as Error).message}`)
     return
   }
-  const skip = opts.skip ?? (() => false)
+  const userSkip = opts.skip ?? (() => false)
+  // A malformed entry (no string method/path) is never sent and never rewritten.
+  const skip = (e: QueueEntry) => !isWellFormedEntry(e) || userSkip(e)
   if (!entries.some((e) => !skip(e))) return
 
   let token: string | null = null
@@ -208,6 +212,10 @@ export async function replayQueueEntries(opts: ReplayOptions): Promise<void> {
     }
     const merged: QueueEntry[] = []
     for (const e of current) {
+      if (!isWellFormedEntry(e)) {
+        merged.push(e)
+        continue
+      }
       const decision = decisions.get(entryKey(e))
       if (decision === 'drop') continue
       merged.push(decision ?? e)
@@ -219,4 +227,42 @@ export async function replayQueueEntries(opts: ReplayOptions): Promise<void> {
   } finally {
     if (opts.lockPath && token !== null) releaseLock(opts.lockPath, token)
   }
+}
+
+const ITEM_PATH = /^\/api\/v\d+\/projects\/[^/]+\/(?:work-items|issues)\/[^/]+$/
+const OLD_ISSUE_PUSH_KEYS = new Set(['title', 'description'])
+
+/** Has the string `method` and `path` every replayer needs; anything else is left in the queue, unsent. */
+export function isWellFormedEntry(entry: unknown): entry is QueueEntry {
+  const e = entry as Partial<QueueEntry> | null
+  return typeof e === 'object' && e !== null && typeof e.method === 'string' && typeof e.path === 'string'
+}
+
+/**
+ * A title/description PATCH of a Work Item that the old file watcher queued from an `issue.md` edit. The
+ * watcher's `queueChange` always writes `attempts: 0`, never a `source`, and only ever carries `title` and/or
+ * `description` (status is stripped before queuing). The MCP server marks every call it queues with
+ * `source: 'mcp'`, so a marked entry is never one of these. Residual ambiguity: an UNMARKED update queued by
+ * an MCP server from before the marker existed, which had already failed one replay (it then carries
+ * `attempts`), looks the same and is treated as the watcher's, the safe side (a listed update can be
+ * re-applied; an overwrite of newer text cannot be undone).
+ */
+export function isOldIssueMdPush(entry: QueueEntry): boolean {
+  if (!isWellFormedEntry(entry) || entry.method !== 'PATCH' || entry.source === 'mcp') return false
+  if (!ITEM_PATH.test(entry.path.split('?')[0]) || typeof entry.attempts !== 'number') return false
+  const body = entry.body
+  if (typeof body !== 'object' || body === null || Array.isArray(body)) return false
+  const keys = Object.keys(body)
+  return keys.length > 0 && keys.every((k) => OLD_ISSUE_PUSH_KEYS.has(k))
+}
+
+/**
+ * An entry the old file sync parked: a document write or delete (`…/documents/{filename}`), its task-list
+ * upload (`PUT …/tasks`), or an `issue.md` title/description push ({@link isOldIssueMdPush}). No replayer
+ * sends these any more; the document upgrade (upgrade-documents.ts) moves them to `.conductor/unsent/`.
+ */
+export function isFileSyncEntry(entry: QueueEntry): boolean {
+  if (!isWellFormedEntry(entry)) return false
+  const p = entry.path.split('?')[0]
+  return /\/documents(\/|$)/.test(p) || (entry.method === 'PUT' && /\/tasks$/.test(p)) || isOldIssueMdPush(entry)
 }
