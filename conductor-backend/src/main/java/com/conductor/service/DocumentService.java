@@ -8,6 +8,7 @@ import com.conductor.exception.DocumentConflictException;
 import com.conductor.exception.FileTooLargeException;
 import com.conductor.exception.ForbiddenException;
 import com.conductor.exception.StorageUploadException;
+import com.conductor.exception.UnprocessableEntityException;
 import com.conductor.repository.CommentRepository;
 import com.conductor.repository.DocumentRepository;
 import com.conductor.repository.WorkItemRepository;
@@ -29,6 +30,7 @@ import java.time.temporal.ChronoUnit;
 import java.util.List;
 import java.util.Set;
 import java.util.UUID;
+import java.util.function.UnaryOperator;
 
 @Service
 public class DocumentService {
@@ -149,6 +151,39 @@ public class DocumentService {
 
     private DocumentWriteResult overwrite(String projectId, String workItemId, Document existing, String content,
                                           String contentType, String baseContentHash) {
+        String currentHash = requireCurrentHash(existing, baseContentHash);
+        return save(projectId, workItemId, existing, currentHash, content, contentType);
+    }
+
+    /**
+     * Applies an edit to the document's text and saves it, in one transaction, through the same checks and save as
+     * an overwrite. The row is locked and re-read first, the base hash is checked against that locked row, and
+     * {@code edit} is called with the text of that same row: the edit is computed from content whose hash is
+     * {@code baseContentHash}, and a concurrent writer waits for this commit, so no save can slip in between the
+     * read and the write. A missing document is a 404; an edit never creates one. Whatever {@code edit} throws
+     * rolls the transaction back, so a refused edit saves nothing.
+     */
+    @Transactional
+    public DocumentWriteResult editDocumentByFilename(String projectId, String workItemId, String filename,
+                                                      String baseContentHash, UnaryOperator<String> edit) {
+        findWorkItemInProject(projectId, workItemId);
+        projectSecurityService.requireProjectEditor(projectId);
+        Document existing = documentRepository.findForUpdateByWorkItemIdAndFilename(workItemId, filename)
+                .orElseThrow(() -> new EntityNotFoundException("Document not found"));
+        String currentHash = requireCurrentHash(existing, baseContentHash);
+        if (existing.getContent() == null) {
+            throw new UnprocessableEntityException("This document has no text to edit.");
+        }
+        String edited = edit.apply(existing.getContent());
+        if (edited.getBytes(StandardCharsets.UTF_8).length > MAX_CONTENT_BYTES) {
+            throw new FileTooLargeException("File exceeds maximum allowed size of 50 MB");
+        }
+        String contentType = existing.getContentType() != null ? existing.getContentType() : "text/markdown";
+        return save(projectId, workItemId, existing, currentHash, edited, contentType);
+    }
+
+    /** Re-reads the locked row and returns its current hash; a missing base hash is a 428, a different one a 409. */
+    private String requireCurrentHash(Document existing, String baseContentHash) {
         if (entityManager != null) {
             entityManager.refresh(existing);
         }
@@ -162,6 +197,11 @@ public class DocumentService {
             throw new DocumentConflictException(
                     "Document changed since you read it — read it again before writing.", currentHash);
         }
+        return currentHash;
+    }
+
+    private DocumentWriteResult save(String projectId, String workItemId, Document existing, String currentHash,
+                                     String content, String contentType) {
         String newHash = DocumentContent.sha256Hex(content);
         if (newHash != null && newHash.equals(currentHash) && contentType.equals(existing.getContentType())) {
             return resultOf(existing, false);

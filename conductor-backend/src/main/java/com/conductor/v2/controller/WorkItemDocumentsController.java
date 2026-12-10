@@ -4,7 +4,10 @@ import com.conductor.generated.v2.api.WorkItemDocumentsApi;
 import com.conductor.generated.v2.model.CreateDocumentRequest;
 import com.conductor.generated.v2.model.DocumentResponse;
 import com.conductor.generated.v2.model.DocumentSummaryResponse;
+import com.conductor.generated.v2.model.EditDocumentRequest;
+import com.conductor.generated.v2.model.EditDocumentResponse;
 import com.conductor.generated.v2.model.UpsertDocumentByFilenameRequest;
+import com.conductor.service.DocumentEditService;
 import com.conductor.service.DocumentService;
 import com.conductor.service.DocumentWriteResult;
 import com.conductor.service.view.DocumentView;
@@ -28,9 +31,11 @@ import java.util.List;
 public class WorkItemDocumentsController implements WorkItemDocumentsApi {
 
     private final DocumentService documentService;
+    private final DocumentEditService documentEditService;
 
-    public WorkItemDocumentsController(DocumentService documentService) {
+    public WorkItemDocumentsController(DocumentService documentService, DocumentEditService documentEditService) {
         this.documentService = documentService;
+        this.documentEditService = documentEditService;
     }
 
     @Override
@@ -81,6 +86,19 @@ public class WorkItemDocumentsController implements WorkItemDocumentsApi {
                 .contentHash(saved.contentHash())
                 .updatedAt(saved.updatedAt());
         return ResponseEntity.status(saved.created() ? 201 : 200).body(body);
+    }
+
+    @Override
+    public ResponseEntity<EditDocumentResponse> editWorkItemDocument(String projectId, String workItemId,
+                                                                     String filename, EditDocumentRequest request) {
+        List<DocumentEditService.TextEdit> edits = request.getEdits().stream()
+                .map(e -> new DocumentEditService.TextEdit(e.getOldText(), e.getNewText(),
+                        Boolean.TRUE.equals(e.getReplaceAll())))
+                .toList();
+        DocumentEditService.Result result = documentEditService.edit(projectId, workItemId, filename,
+                request.getBaseContentHash(), edits);
+        return ResponseEntity.ok(new EditDocumentResponse(result.contentHash(), result.replacements(),
+                result.changes()));
     }
 
     private static DocumentSummaryResponse toV2Summary(DocumentView v) {

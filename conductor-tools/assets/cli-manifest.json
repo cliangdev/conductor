@@ -410,11 +410,22 @@
     },
     {
       "name": "write_document",
-      "description": "Create or update a Work Item document by filename with full content (upsert). Works headlessly — supersedes scaffold_document+Write for new documents. Optional baseContentHash refuses the write if the document changed since read_document.",
+      "description": "Create or update a Work Item document by filename with full content (upsert). Works headlessly — supersedes scaffold_document+Write for new documents. baseContentHash (from read_document) is required to overwrite an existing document and refuses the write if it changed since.",
       "category": "documents",
       "requiredParams": [
         "issueId",
         "filename"
+      ]
+    },
+    {
+      "name": "edit_document",
+      "description": "Replace text in a Work Item document by exact match (oldText must occur exactly once) without sending the whole document. Requires baseContentHash from read_document; returns the new contentHash, the replacement count and the changed lines.",
+      "category": "documents",
+      "requiredParams": [
+        "issueId",
+        "filename",
+        "baseContentHash",
+        "edits"
       ]
     },
     {

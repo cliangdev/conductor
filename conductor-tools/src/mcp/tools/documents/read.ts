@@ -15,7 +15,7 @@ export const MAX_LINE_CHARS = 10_000
 
 export const definition = {
   name: 'read_document',
-  description: 'Read a Work Item document\'s text and its contentHash (always the whole document\'s hash). Pass that hash as baseContentHash to write_document so the write is refused if someone edited the document meanwhile. Without offset/limit a document up to ~150,000 characters is returned whole and raw; a larger one returns its first part numbered, with partial=true and a notice giving the next offset. offset/limit (1-based line numbers, like Read) return numbered lines (number, tab, line); lines over 10,000 characters are cut. For project docs use read_project_doc.',
+  description: 'Read a Work Item document\'s text and its contentHash (always the whole document\'s hash). Pass that hash as baseContentHash to write_document so the write is refused if someone edited the document meanwhile. Without offset/limit a document up to ~150,000 characters is returned whole and raw; a larger one returns its first part numbered, with partial=true and a notice giving the next offset. offset/limit (1-based line numbers, like Read) return numbered lines (number, tab, line) — the number and tab are not part of the document text and must not be included in edit_document\'s oldText; lines over 10,000 characters are cut. For project docs use read_project_doc.',
   inputSchema: {
     type: 'object',
     properties: {
