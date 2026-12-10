@@ -260,28 +260,24 @@ describe('respond_to_comment', () => {
 
 describe('read_document', () => {
   it('returns content and contentHash for a filename', async () => {
-    mockGet.mockImplementation(async (url: string) =>
-      url === DOCS
-        ? [{ id: 'd9', filename: 'prd.md' }]
-        : { id: 'd9', filename: 'prd.md', contentType: 'text/markdown', content: '# Hi', contentHash: 'abc' }
-    )
+    mockGet.mockResolvedValue({ id: 'd9', filename: 'prd.md', contentType: 'text/markdown', content: '# Hi', contentHash: 'abc' })
 
     const result = await readDocument({ issueId: 'w1', filename: 'prd.md' }, config)
 
-    expect(mockGet).toHaveBeenLastCalledWith(`${DOCS}/d9`, config)
+    expect(mockGet).toHaveBeenCalledTimes(1)
+    expect(mockGet).toHaveBeenLastCalledWith(`${DOCS}/by-filename/prd.md`, config)
     expect(result).toEqual({
       documentId: 'd9',
       filename: 'prd.md',
       contentType: 'text/markdown',
       contentHash: 'abc',
+      updatedAt: null,
       content: '# Hi',
     })
   })
 
   it('explains a document with no readable text', async () => {
-    mockGet.mockImplementation(async (url: string) =>
-      url === DOCS ? [{ id: 'd1', filename: 'a.png' }] : { id: 'd1', filename: 'a.png', contentType: 'image/png', content: null }
-    )
+    mockGet.mockResolvedValue({ id: 'd1', filename: 'a.png', contentType: 'image/png', content: null })
     await expect(readDocument({ issueId: 'w1', filename: 'a.png' }, config)).rejects.toThrow('no readable text')
   })
 })
