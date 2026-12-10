@@ -80,6 +80,28 @@ describe('write_document', () => {
     expect(mockedPut.mock.calls[0]![1]).toMatchObject({ content: 'abs' })
   })
 
+  it('refuses a non-UTF-8 file (PNG header) with no request', async () => {
+    const png = Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a, 0xff, 0xfe, 0x00])
+    fs.writeFileSync(path.join(repo, 'logo.png'), png)
+    await expect(writeDocument({ issueId, filename: 'logo.png', path: 'logo.png' }, config)).rejects.toThrow(
+      /not a UTF-8 text file; binary uploads are not supported by write_document/
+    )
+    expect(mockedPut).not.toHaveBeenCalled()
+  })
+
+  it('uploads multi-byte UTF-8 (non-ASCII and emoji) unchanged', async () => {
+    const text = 'Héllo wörld — 日本語 🚀\n'
+    fs.writeFileSync(path.join(repo, 'u.md'), text, 'utf8')
+    await writeDocument({ issueId, filename: 'prd.md', path: 'u.md' }, config)
+    expect(mockedPut.mock.calls[0]![1]).toMatchObject({ content: text })
+  })
+
+  it('keeps a UTF-8 byte-order mark so the saved content equals the file bytes', async () => {
+    fs.writeFileSync(path.join(repo, 'bom.md'), Buffer.concat([Buffer.from([0xef, 0xbb, 0xbf]), Buffer.from('hi')]))
+    await writeDocument({ issueId, filename: 'prd.md', path: 'bom.md' }, config)
+    expect((mockedPut.mock.calls[0]![1] as { content: string }).content).toBe('\uFEFFhi')
+  })
+
   it('TP-39 refuses ~/.ssh/id_rsa before reading, with no request', async () => {
     await expect(writeDocument({ issueId, filename: 'prd.md', path: '~/.ssh/id_rsa' }, config)).rejects.toThrow(/path refused.*inside the linked repo/)
     expect(readCallsFor('id_rsa')).toHaveLength(0)

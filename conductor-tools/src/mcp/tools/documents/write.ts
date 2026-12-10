@@ -22,6 +22,16 @@ export const definition = {
   },
 }
 
+/** Reads a file as UTF-8 text, keeping any byte-order mark; refuses bytes that are not valid UTF-8 rather than corrupting them. */
+function readUtf8File(realPath: string): string {
+  const bytes = fs.readFileSync(realPath)
+  try {
+    return new TextDecoder('utf-8', { fatal: true, ignoreBOM: true }).decode(bytes)
+  } catch {
+    throw new Error('path refused: not a UTF-8 text file; binary uploads are not supported by write_document.')
+  }
+}
+
 /**
  * Upsert a document's full content on the backend (works headlessly — no local project required).
  * Writes no local file: the backend is the only copy of record.
@@ -36,7 +46,7 @@ export async function writeDocument(
     throw new Error('write_document needs exactly one of `content` or `path` — not both, not neither.')
   }
   // Path is validated (and refused) before the file is read or any request is sent.
-  const content = hasPath ? fs.readFileSync(resolveAllowedFile(params.path!, config), 'utf8') : params.content!
+  const content = hasPath ? readUtf8File(resolveAllowedFile(params.path!, config)) : params.content!
 
   const body: Record<string, unknown> = {
     content,
