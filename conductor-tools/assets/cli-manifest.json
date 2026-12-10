@@ -415,12 +415,11 @@
     },
     {
       "name": "delete_document",
-      "description": "Delete a document from a Work Item, both locally and from the backend.",
+      "description": "Delete a document from a Work Item in Conductor. Returns {success: true}; verify with get_work_item.",
       "category": "documents",
       "requiredParams": [
         "issueId",
-        "documentId",
-        "filename"
+        "documentId"
       ]
     },
     {

@@ -12,8 +12,6 @@ vi.mock('../mcp/queue.js', () => ({
   queueChange: vi.fn(() => 1),
 }))
 vi.mock('../mcp/files.js', () => ({
-  writeIssueFile: vi.fn(),
-  readIssueFile: vi.fn(() => null),
   resolveLocalPath: vi.fn(() => '/tmp/proj'),
 }))
 

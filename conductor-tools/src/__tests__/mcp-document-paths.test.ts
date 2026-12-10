@@ -17,15 +17,17 @@ vi.mock('../mcp/queue.js', () => ({
   queueChange: vi.fn().mockReturnValue(1),
 }))
 
-import { scaffoldDocument, writeDocument } from '../mcp/tools/documents.js'
-import { createWorkItem, getWorkItem } from '../mcp/tools/issues.js'
-import { apiPost, apiGet, apiPutWithStatus } from '../mcp/api.js'
+import { scaffoldDocument, writeDocument, deleteDocument } from '../mcp/tools/documents.js'
+import { createWorkItem, getWorkItem, updateWorkItem, setWorkItemStatus } from '../mcp/tools/issues.js'
+import { apiPost, apiGet, apiPatch, apiDelete, apiPutWithStatus } from '../mcp/api.js'
 import { queueChange } from '../mcp/queue.js'
 import type { Config } from '../mcp/config.js'
 
 const mockedApiPost = vi.mocked(apiPost)
 const mockedApiGet = vi.mocked(apiGet)
 const mockedApiPut = vi.mocked(apiPutWithStatus)
+const mockedApiPatch = vi.mocked(apiPatch)
+const mockedApiDelete = vi.mocked(apiDelete)
 
 let tmpRoot: string
 let baseConfig: Config
@@ -43,6 +45,8 @@ beforeEach(() => {
   mockedApiPost.mockReset()
   mockedApiGet.mockReset()
   mockedApiPut.mockReset()
+  mockedApiPatch.mockReset()
+  mockedApiDelete.mockReset()
 })
 
 afterEach(() => {
@@ -110,62 +114,111 @@ describe('scaffoldDocument absolutePath', () => {
   })
 })
 
-describe('createWorkItem absolutePath', () => {
-  it('returns absolute issue directory path', async () => {
-    mockedApiPost.mockResolvedValueOnce({
-      id: 'iss_xyz',
-      displayId: 'COND-1',
-      type: 'PRD',
-      title: 'T',
-      status: 'DRAFT',
-    })
+function listTree(dir: string): string[] {
+  return fs.readdirSync(dir, { recursive: true }).map(String).sort()
+}
 
-    const result = await createWorkItem(
-      { type: 'PRD', title: 'Test PRD', workflow: 'ENGINEERING' },
-      baseConfig
-    )
+describe('MCP work item tools write no local files', () => {
+  it('create_work_item writes no file and returns no local path', async () => {
+    mockedApiPost.mockResolvedValueOnce({ id: 'iss_xyz', displayId: 'COND-1', type: 'PRD', title: 'T', status: 'DRAFT' })
+    const before = listTree(tmpRoot)
 
-    const expected = path.join(tmpRoot, '.conductor', 'issues', 'iss_xyz') + path.sep
-    expect(result['absolutePath']).toBe(expected)
-    expect(path.isAbsolute(result['absolutePath'] as string)).toBe(true)
-    expect(result['localPath']).toBe('.conductor/issues/iss_xyz/')
+    const result = await createWorkItem({ type: 'PRD', title: 'Test PRD', workflow: 'ENGINEERING' }, baseConfig)
+
+    expect(result).toMatchObject({ issueId: 'iss_xyz', displayId: 'COND-1', status: 'DRAFT' })
+    for (const field of ['localPath', 'absolutePath', 'localContent']) expect(result).not.toHaveProperty(field)
+    expect(listTree(tmpRoot)).toEqual(before)
+    expect(fs.existsSync(path.join(tmpRoot, '.conductor'))).toBe(false)
+  })
+
+  it('create_work_item works with no linked repo and says the call is queued when offline', async () => {
+    mockedApiPost.mockRejectedValueOnce(new Error('network down'))
+    const unlinked: Config = { ...baseConfig, localPath: undefined, projects: undefined }
+
+    const result = await createWorkItem({ type: 'PRD', title: 'T', workflow: 'ENGINEERING' }, unlinked)
+
+    expect(result).not.toHaveProperty('error')
+    expect(result['warning']).toMatch(/queued/i)
+    expect(result).not.toHaveProperty('localPath')
+    expect(vi.mocked(queueChange).mock.calls.at(-1)?.[0].method).toBe('POST')
+  })
+
+  it('update_work_item writes no issue.md and builds its request only from its params', async () => {
+    const issueDir = path.join(tmpRoot, '.conductor', 'issues', 'iss_u')
+    fs.mkdirSync(issueDir, { recursive: true })
+    const issueMd = path.join(issueDir, 'issue.md')
+    fs.writeFileSync(issueMd, '---\nid: iss_u\ntitle: Old title\n---\n\nSTALE LOCAL DESCRIPTION', 'utf8')
+    const before = fs.statSync(issueMd).mtimeMs
+    mockedApiPatch.mockResolvedValueOnce({})
+
+    const result = await updateWorkItem({ issueId: 'iss_u', title: 'New title' }, baseConfig)
+
+    expect(mockedApiPatch.mock.calls[0]![1]).toEqual({ title: 'New title' })
+    expect(JSON.stringify(mockedApiPatch.mock.calls)).not.toContain('STALE LOCAL')
+    expect(fs.readFileSync(issueMd, 'utf8')).toContain('title: Old title')
+    expect(fs.statSync(issueMd).mtimeMs).toBe(before)
+    expect(result).toEqual({ issueId: 'iss_u', title: 'New title' })
+  })
+
+  it('update_work_item with no local file creates none', async () => {
+    mockedApiPatch.mockResolvedValueOnce({})
+    await updateWorkItem({ issueId: 'iss_u2', description: 'D' }, baseConfig)
+    expect(fs.existsSync(path.join(tmpRoot, '.conductor'))).toBe(false)
+  })
+
+  it('update_work_item queues the call offline without touching files', async () => {
+    mockedApiPatch.mockRejectedValueOnce(new Error('network down'))
+    const result = await updateWorkItem({ issueId: 'iss_u3', title: 'T' }, baseConfig)
+    expect(result['warning']).toMatch(/queued/i)
+    expect(fs.existsSync(path.join(tmpRoot, '.conductor'))).toBe(false)
+  })
+
+  it('set_work_item_status writes no issue.md', async () => {
+    const issueDir = path.join(tmpRoot, '.conductor', 'issues', 'iss_s')
+    fs.mkdirSync(issueDir, { recursive: true })
+    const issueMd = path.join(issueDir, 'issue.md')
+    fs.writeFileSync(issueMd, '---\nstatus: DRAFT\n---\n', 'utf8')
+    mockedApiPatch.mockResolvedValueOnce({})
+
+    const result = await setWorkItemStatus({ issueId: 'iss_s', status: 'DONE' }, baseConfig)
+
+    expect(mockedApiPatch.mock.calls[0]![1]).toEqual({ status: 'DONE' })
+    expect(result).toEqual({ issueId: 'iss_s', status: 'DONE' })
+    expect(fs.readFileSync(issueMd, 'utf8')).toContain('status: DRAFT')
+  })
+
+  it('get_work_item returns the server view with no path fields and ignores a local issue.md', async () => {
+    const issueDir = path.join(tmpRoot, '.conductor', 'issues', 'iss_local')
+    fs.mkdirSync(issueDir, { recursive: true })
+    fs.writeFileSync(path.join(issueDir, 'issue.md'), '---\nstatus: SCHEDULED\n---\n', 'utf8')
+    mockedApiGet.mockResolvedValueOnce({ id: 'iss_local', status: 'PUBLISHED', title: 'Launch' })
+    mockedApiGet.mockResolvedValueOnce([])
+
+    const result = await getWorkItem({ issueId: 'iss_local' }, baseConfig)
+
+    expect(result['status']).toBe('PUBLISHED')
+    for (const field of ['localPath', 'absolutePath', 'localContent']) expect(result).not.toHaveProperty(field)
   })
 })
 
-describe('getWorkItem absolutePath', () => {
-  const issueId = 'iss_local'
-
-  it('returns the server view plus the local file for a local issue', async () => {
-    const issueDir = path.join(tmpRoot, '.conductor', 'issues', issueId)
+describe('deleteDocument', () => {
+  it('deletes in Conductor only and leaves a local file alone', async () => {
+    const issueDir = path.join(tmpRoot, '.conductor', 'issues', 'iss_d')
     fs.mkdirSync(issueDir, { recursive: true })
-    fs.writeFileSync(path.join(issueDir, 'issue.md'), '---\nid: iss_local\nstatus: SCHEDULED\n---\n', 'utf8')
-    // The local frontmatter says SCHEDULED; the server has since rolled the item up. The server wins —
-    // an agent polling here must never read a status this client alone remembers.
-    mockedApiGet.mockResolvedValueOnce({ id: issueId, status: 'PUBLISHED', title: 'Launch' })
+    const file = path.join(issueDir, 'prd.md')
+    fs.writeFileSync(file, 'keep me', 'utf8')
+    mockedApiDelete.mockResolvedValueOnce(undefined)
 
-    const result = await getWorkItem({ issueId }, baseConfig)
+    const result = await deleteDocument({ issueId: 'iss_d', documentId: 'doc_1', filename: 'prd.md' }, baseConfig)
 
-    expect(result['status']).toBe('PUBLISHED')
-    expect(String(result['localContent'])).toContain('status: SCHEDULED')
-    expect(result['absolutePath']).toBe(issueDir + path.sep)
-    expect(result['localPath']).toBe(`.conductor/issues/${issueId}/`)
+    expect(mockedApiDelete).toHaveBeenCalledWith('/api/v2/projects/proj_test/work-items/iss_d/documents/doc_1', baseConfig)
+    expect(result).toEqual({ success: true })
+    expect(fs.readFileSync(file, 'utf8')).toBe('keep me')
   })
 
-  it('returns absolutePath for a remote-only issue', async () => {
-    mockedApiGet.mockResolvedValueOnce({
-      id: issueId,
-      displayId: 'COND-9',
-      type: 'PRD',
-      title: 'T',
-      status: 'DRAFT',
-    })
-
-    const result = await getWorkItem({ issueId }, baseConfig)
-
-    expect(result['absolutePath']).toBe(
-      path.join(tmpRoot, '.conductor', 'issues', issueId) + path.sep
-    )
-    expect(result['localPath']).toBe(`.conductor/issues/${issueId}/`)
+  it('works without a filename and still propagates an API error (e.g. 404)', async () => {
+    mockedApiDelete.mockRejectedValueOnce(new Error('API error 404: not found'))
+    await expect(deleteDocument({ issueId: 'iss_d', documentId: 'nope' }, baseConfig)).rejects.toThrow(/404/)
   })
 })
 
