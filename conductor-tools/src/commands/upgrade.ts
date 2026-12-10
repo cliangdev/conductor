@@ -1,9 +1,12 @@
+import * as fs from 'fs'
 import * as os from 'os'
 import * as path from 'path'
 import { spawnSync, type SpawnSyncReturns } from 'child_process'
 import { Command } from 'commander'
 import chalk from 'chalk'
 import { clearCache, PACKAGE_NAME } from '../lib/update-check.js'
+import { PID_FILE } from './stop.js'
+import { readDaemonState } from '../daemon/state.js'
 import { getAssetSrcDir, getPluginInstallStatus } from '../lib/plugin-assets.js'
 
 export interface UpgradeDeps {
@@ -14,6 +17,32 @@ export interface UpgradeDeps {
   home: string
   clearCache: () => void
   pluginInstalled: (globalDir: string, localDir: string) => boolean
+  /** Pid of the running daemon, or null when none is. */
+  daemonPid: () => number | null
+  terminate: (pid: number) => void
+  isAlive: (pid: number) => boolean
+  sleep: (ms: number) => Promise<void>
+  removePidFile: () => void
+  /** Runs in the daemon's state file; a job counts as in flight while its status is 'running'. */
+  jobsInFlight: () => number
+}
+
+function runningDaemonPid(): number | null {
+  try {
+    const pid = parseInt(fs.readFileSync(PID_FILE, 'utf8').trim(), 10)
+    return Number.isFinite(pid) && isAlive(pid) ? pid : null
+  } catch {
+    return null
+  }
+}
+
+function isAlive(pid: number): boolean {
+  try {
+    process.kill(pid, 0)
+    return true
+  } catch {
+    return false
+  }
 }
 
 function defaults(): UpgradeDeps {
@@ -25,6 +54,24 @@ function defaults(): UpgradeDeps {
     home: os.homedir(),
     clearCache: () => clearCache(),
     pluginInstalled: (g, l) => getPluginInstallStatus(getAssetSrcDir(), g, l).location !== 'none',
+    daemonPid: runningDaemonPid,
+    terminate: (pid) => {
+      try {
+        process.kill(pid, 'SIGTERM')
+      } catch {
+        // already gone
+      }
+    },
+    isAlive,
+    sleep: (ms) => new Promise((resolve) => setTimeout(resolve, ms)),
+    removePidFile: () => {
+      try {
+        fs.unlinkSync(PID_FILE)
+      } catch {
+        // already removed
+      }
+    },
+    jobsInFlight: () => (readDaemonState()?.activeRuns ?? []).filter((r) => r.status === 'running').length,
   }
 }
 
@@ -33,7 +80,7 @@ function permissionHint(): string {
 }
 
 /** Returns the process exit code. */
-export function runUpgrade(overrides: Partial<UpgradeDeps> = {}): number {
+export async function runUpgrade(overrides: Partial<UpgradeDeps> = {}): Promise<number> {
   const deps = { ...defaults(), ...overrides }
   const npm = process.platform === 'win32' ? 'npm.cmd' : 'npm'
   deps.log(`Running: npm i -g ${PACKAGE_NAME}@latest`)
@@ -69,7 +116,42 @@ export function runUpgrade(overrides: Partial<UpgradeDeps> = {}): number {
   } else {
     deps.log('Run `conductor init` in each repo that uses Conductor to update its Claude commands.')
   }
+  await restartDaemon(deps)
   return 0
+}
+
+const STOP_WAIT_MS = 5000
+const STOP_POLL_MS = 250
+const MANUAL_RESTART = 'conductor stop && conductor start'
+
+/**
+ * Restarts a running daemon on the new version, but never while a job is in flight. The old process is
+ * signalled and waited on before the new one starts: its shutdown deletes daemon-state.json and
+ * daemon-watch.json, which would otherwise erase the new daemon's files.
+ */
+async function restartDaemon(deps: UpgradeDeps): Promise<void> {
+  const pid = deps.daemonPid()
+  if (pid === null) return
+  const inFlight = deps.jobsInFlight()
+  if (inFlight > 0) {
+    deps.log(`The daemon is still running the old version because ${inFlight} job${inFlight === 1 ? ' is' : 's are'} in flight. When they finish, run: ${MANUAL_RESTART}`)
+    return
+  }
+  deps.terminate(pid)
+  for (let waited = 0; waited < STOP_WAIT_MS && deps.isAlive(pid); waited += STOP_POLL_MS) {
+    await deps.sleep(STOP_POLL_MS)
+  }
+  if (deps.isAlive(pid)) {
+    deps.errLog(`The old daemon (PID ${pid}) did not exit in time, so it was not restarted. Run: ${MANUAL_RESTART}`)
+    return
+  }
+  deps.removePidFile()
+  const started = deps.spawn('conductor', ['start'], { stdio: 'inherit' })
+  if (started.status === 0 && !started.error) {
+    deps.log(chalk.green('✓ Daemon restarted on the new version.'))
+  } else {
+    deps.errLog(`Could not start the daemon. Run: conductor start`)
+  }
 }
 
 export function registerUpgrade(program: Command): void {
@@ -79,7 +161,7 @@ export function registerUpgrade(program: Command): void {
     .addHelpText('after', `
 Examples:
   conductor upgrade`)
-    .action(() => {
-      process.exitCode = runUpgrade()
+    .action(async () => {
+      process.exitCode = await runUpgrade()
     })
 }

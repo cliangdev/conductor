@@ -42,7 +42,7 @@ RUN curl -fsSL https://cli.github.com/packages/githubcli-archive-keyring.gpg | g
 # install's `conductor mcp` (see writeMcpConfig) and logs it at container start. Installed with npm's
 # default (ephemeral) cache, then cleaned — that cache would otherwise sit in the image holding tarballs
 # already extracted into node_modules, pure waste.
-ARG CONDUCTOR_TOOLS_VERSION=0.53.2
+ARG CONDUCTOR_TOOLS_VERSION=0.71.0
 ENV CONDUCTOR_TOOLS_VERSION=${CONDUCTOR_TOOLS_VERSION}
 # The entrypoint runs this global install's `conductor mcp` directly (no npx copy, no network at job start).
 # ffprobe-static ships every platform's binaries (~350 MB): keep only linux/x64, the platform this image is.
