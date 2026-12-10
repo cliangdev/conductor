@@ -313,6 +313,54 @@ describe('runWorkflowJob', () => {
     expect(fetchUrls(mockFetch).some((u) => u.includes('/daemon/events/ack'))).toBe(true)
   })
 
+  it('409 dispatch-payload (job already past pickup) → acks the event once, drops it, logs no error', async () => {
+    const mockFetch = vi.fn().mockImplementation((url: string) =>
+      Promise.resolve(jsonResponse(url.includes('/dispatch-payload') ? 409 : 200, {})))
+    vi.stubGlobal('fetch', mockFetch)
+    const errSpy = vi.spyOn(console, 'error').mockImplementation(() => undefined)
+    vi.spyOn(console, 'log').mockImplementation(() => undefined)
+
+    await runWorkflowJob(mockEvent, mockConfig)
+
+    expect(mockChildProcess.spawn).not.toHaveBeenCalled()
+    const urls = fetchUrls(mockFetch)
+    expect(urls).toHaveLength(2)
+    expect(urls[1]).toContain('/daemon/events/ack')
+    expect(errSpy).not.toHaveBeenCalled()
+  })
+
+  it('a failed ack then redelivery: the 409 payload fetch acks the event, and the next poll sees no event', async () => {
+    vi.spyOn(console, 'error').mockImplementation(() => undefined)
+    vi.spyOn(console, 'log').mockImplementation(() => undefined)
+    let acked = false
+    let ackAttempts = 0
+    let payload409s = 0
+    const mockFetch = vi.fn().mockImplementation((url: string) => {
+      if (url.includes('/dispatch-payload')) {
+        payload409s++
+        return Promise.resolve(jsonResponse(409, {}))
+      }
+      ackAttempts++
+      if (ackAttempts === 1) return Promise.resolve(jsonResponse(500, {})) // the first ack is lost
+      acked = true
+      return Promise.resolve(jsonResponse(200, {}))
+    })
+    vi.stubGlobal('fetch', mockFetch)
+    const poll = () => (acked ? [] : [mockEvent])
+    const deliver = async () => {
+      for (const e of poll()) await runWorkflowJob(e, mockConfig)
+    }
+
+    await deliver() // ack fails
+    await deliver() // redelivered: 409 -> ack lands
+    await deliver() // nothing comes back
+    await deliver()
+
+    expect(acked).toBe(true)
+    expect(payload409s).toBe(2)
+    expect(mockChildProcess.spawn).not.toHaveBeenCalled()
+  })
+
   it('does not ack on a transient (non-404/410) dispatch-payload failure, allowing redelivery', async () => {
     const mockFetch = vi.fn().mockResolvedValue(jsonResponse(500, {}))
     vi.stubGlobal('fetch', mockFetch)

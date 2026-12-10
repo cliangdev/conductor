@@ -38,7 +38,7 @@ export async function acknowledgeEvent(
   config: Config
 ): Promise<void> {
   try {
-    await fetch(`${config.apiUrl}/api/v1/projects/${projectId}/daemon/events/ack`, {
+    const response = await fetch(`${config.apiUrl}/api/v1/projects/${projectId}/daemon/events/ack`, {
       method: 'POST',
       headers: {
         'Content-Type': 'application/json',
@@ -46,6 +46,9 @@ export async function acknowledgeEvent(
       },
       body: JSON.stringify({ eventIds: [eventId] }),
     })
+    if (response && response.ok === false) {
+      console.error(`[run-lifecycle] Event ack failed with status ${response.status}`)
+    }
   } catch (err) {
     console.error('[run-lifecycle] Failed to acknowledge event:', err)
   }
