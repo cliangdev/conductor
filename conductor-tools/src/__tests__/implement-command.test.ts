@@ -45,6 +45,13 @@ describe('/conductor:implement command', () => {
     expect(md).toContain('Run CLAUDE.md\'s setup steps (dependency install) in the new worktree')
   })
 
+  it('reads and saves the older-schema task list over MCP, not from a tasks.json file', () => {
+    expect(md).toContain('get_work_item_tasks({issueId: <the PRD>})')
+    expect(md).toMatch(/older-schema task list \(schema 1 or 2, read with `get_work_item_tasks`/)
+    expect(md).toContain('set_work_item_tasks({issueId: <the PRD>, tasks})')
+    expect(md).not.toContain('tasks.json')
+  })
+
   it('records decisions and a retro on the PRD', () => {
     expect(md).toContain('Write `{absolutePath}decisions.md`')
     expect(md).toContain('Write `{absolutePath}retro.md`')

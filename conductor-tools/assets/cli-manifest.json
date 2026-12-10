@@ -457,6 +457,23 @@
       ]
     },
     {
+      "name": "set_work_item_tasks",
+      "description": "Replace a Work Item's whole task list (the /conductor:breakdown plan mirror); last write wins.",
+      "category": "documents",
+      "requiredParams": [
+        "issueId",
+        "tasks"
+      ]
+    },
+    {
+      "name": "get_work_item_tasks",
+      "description": "Read a Work Item's task list whole, or a compact outline plus one entry by id when it is too large.",
+      "category": "documents",
+      "requiredParams": [
+        "issueId"
+      ]
+    },
+    {
       "name": "list_workflows",
       "description": "List the project's Workflows. Discovery entry point — resolves workflow names to slugs before creating a Work Item.",
       "category": "workflows"

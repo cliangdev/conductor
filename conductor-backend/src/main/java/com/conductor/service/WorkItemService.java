@@ -1217,6 +1217,12 @@ public class WorkItemService {
     @Transactional
     public void saveWorkItemTasks(String projectId, String workItemId, JsonNode tasks) {
         WorkItem workItem = findWorkItemInProject(projectId, workItemId);
+        // Identical means equal as parsed JSON (the column is jsonb: key order and whitespace are not stored).
+        // An identical save writes nothing, so updated_at stays put. Stated here rather than left to Hibernate's
+        // dirty check, which is what keeps it from writing today.
+        if (tasks != null && tasks.equals(workItem.getWorkItemTasks())) {
+            return;
+        }
         workItem.setWorkItemTasks(tasks);
         workItemRepository.save(workItem);
     }

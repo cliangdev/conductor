@@ -86,13 +86,13 @@ Call `get_work_item_tree({issueId})`.
   - its **brief** in the description (Covers, behaviour, Key interfaces, Verify, Files (hints), Contract, Test seam, Out of scope);
   - its **test cases**: the rows of `test-plan.md` whose Task is this task;
   - its **criteria** (`criterionId`, `text`, `kind`, `externalRef`).
-- For a task made before briefs existed, read `contract`, `test_plan` and `files_owned` from `tasks.json` (schema 3, matched by `workItemId`), found under `get_work_item(issueId).absolutePath` when it exists.
+- For a task made before briefs existed, read `contract`, `test_plan` and `files_owned` from the PRD's task list (`get_work_item_tasks({issueId: <the PRD>})`, schema 3, matched by `workItemId`). With `{found: false}` there is no task list.
 
 **The PRD has no children:** print "No plan yet — run `/conductor:breakdown {displayId}` first" and stop.
-- One exception is an older-schema `tasks.json` (schema 1 or 2) at `{absolutePath}tasks.json`. Then run the same loop over its PENDING tasks in dependency order, with these differences:
+- One exception is an older-schema task list (schema 1 or 2, read with `get_work_item_tasks`; when the result is partial, fetch each epic's full entry with its `id`). Then run the same loop over its PENDING tasks in dependency order, with these differences:
   - These tasks have no Work Item, so skip every Conductor call for them (transitions, `report_agent_activity`, `mark_criterion_met`).
   - The verifier runs with no `workItemId` and reports in text only. A task may merge when that report shows every `auto` criterion met.
-  - After each merge, update the task's `status` and `met` in the file, set an epic `COMPLETED` when all its tasks are, and set the top-level `status` the same way.
+  - After each merge, update the task's `status` and `met` in the list, set an epic `COMPLETED` when all its tasks are, and set the top-level `status` the same way. Save with `set_work_item_tasks({issueId: <the PRD>, tasks})`, sending the whole list as read (it replaces the list; keep every other field unchanged).
 
 ---
 
