@@ -29,6 +29,7 @@ import {
   draftHealthUpdate,
 } from './tools/delivery.js'
 import { DOCUMENT_TOOLS, findDocumentHandler } from './tools/documents/index.js'
+import { TASK_TOOLS, findTaskHandler } from './tools/tasks.js'
 import { listComments, addComment, respondToComment } from './tools/comments.js'
 import {
   listWorkflows,
@@ -582,6 +583,8 @@ export const TOOLS = [
   },
   // Document tools live in ./tools/documents/ (one module per tool).
   ...DOCUMENT_TOOLS,
+  // Task-list tools live in ./tools/tasks.ts.
+  ...TASK_TOOLS,
   {
     name: 'list_workflows',
     description: 'List the project\'s Workflows, each flattened to {slug, name, area, noun, kind, state, version, workflowId, types, statuses} (plus description, a one-line summary of what the Workflow is for, when it has one). Discovery entry point: filter by kind=LIFECYCLE and match the user\'s intent to a Workflow (its area + allowed types) to pick the slug for create_work_item; kind=AUTOMATION lists YAML run-automations.',
@@ -2504,6 +2507,8 @@ export async function runMcpServer(): Promise<void> {
       }
       const documentHandler = findDocumentHandler(name)
       if (documentHandler) return successResponse(await documentHandler(params, config))
+      const taskHandler = findTaskHandler(name)
+      if (taskHandler) return successResponse(await taskHandler(params, config))
       switch (name) {
         case 'create_work_item': {
           const workflow = params['workflow'] as string | undefined
