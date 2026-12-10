@@ -9,11 +9,11 @@ const tasksPath = (config: Config, issueId: string) =>
 export const setDefinition = {
   name: 'set_work_item_tasks',
   description:
-    'Replace a Work Item\'s whole task list (the plan mirror /conductor:breakdown writes; schema 1, 2 or 3 stored unchanged). Last write wins: there is no lost-update protection, so get_work_item_tasks first and send the full list back. Not queued offline. Returns only {taskCount, bytes}, never the list; verify with get_work_item_tasks.',
+    'Replace a Work Item\'s whole task list (the /conductor:breakdown plan mirror). Last write wins; not queued offline; never send a list rebuilt from a partial read. Returns a small acknowledgement.',
   inputSchema: {
     type: 'object',
     properties: {
-      issueId: { type: 'string', description: 'Work Item ID' },
+      issueId: { type: 'string', description: 'Work Item id (UUID, not the display id)' },
       tasks: { type: 'object', description: 'The whole task-list object (e.g. {schema_version, epics:[...]}), sent exactly as given' },
     },
     required: ['issueId', 'tasks'],
@@ -23,11 +23,11 @@ export const setDefinition = {
 export const getDefinition = {
   name: 'get_work_item_tasks',
   description:
-    'Read a Work Item\'s task list (the plan mirror written by /conductor:breakdown). Returned whole when it fits in 150,000 characters; otherwise a compact outline (id, title, status, depends_on per epic and task) marked partial, and pass id (an epic or task id) to get that one entry in full. No list: {found:false}.',
+    'Read a Work Item\'s task list (the /conductor:breakdown plan mirror). Whole when it fits in 150,000 characters; otherwise a partial outline: pass id (epic, then task) for an entry. Partial results must never be saved back. No list: {found:false}.',
   inputSchema: {
     type: 'object',
     properties: {
-      issueId: { type: 'string', description: 'Work Item ID' },
+      issueId: { type: 'string', description: 'Work Item id (UUID, not the display id)' },
       id: { type: 'string', description: 'Epic or task id (e.g. "E1", "COND-120") to return just that entry in full' },
     },
     required: ['issueId'],
@@ -65,6 +65,14 @@ export async function setWorkItemTasks(
   if (!isObject(params.tasks)) {
     throw new Error('tasks must be the task-list JSON object (not a string, array or null). Nothing was saved.')
   }
+  const list: Json = params.tasks
+  const marker = ['partial', 'notice', 'outline'].find((k) => (k === 'partial' ? list[k] === true : k in list))
+  if (marker) {
+    throw new Error(
+      `tasks carries "${marker}", which only a partial get_work_item_tasks result has. Never save a partial read or a list rebuilt from one: ` +
+        'read the whole list (get_work_item_tasks without id, when it is not partial) and save that. Nothing was saved.'
+    )
+  }
   // No size limit exists on the endpoint, so none is enforced here.
   const bytes = Buffer.byteLength(JSON.stringify(params.tasks), 'utf8')
   try {
@@ -93,6 +101,8 @@ function findEntry(list: Json, id: string): Json | undefined {
   return undefined
 }
 
+const NOT_WHOLE = 'This is NOT the whole list: never pass it, or a list rebuilt from it, to set_work_item_tasks.'
+
 const pick = (o: Json) => ({ id: o['id'], title: o['title'], status: o['status'], depends_on: o['depends_on'] })
 
 function outline(list: Json, withTasks: boolean): Json {
@@ -103,6 +113,28 @@ function outline(list: Json, withTasks: boolean): Json {
       ...(withTasks ? { tasks: tasksOf(e).map(pick) } : {}),
     })),
   }
+}
+
+/** An entry over the cap: its own fields plus an outline of its tasks, cut to fit, so every task id stays reachable. */
+function partialEntry(issueId: string, id: string, entry: Json): Record<string, unknown> {
+  const { tasks, ...own } = entry
+  const outlined = Array.isArray(tasks) ? (tasks as unknown[]).filter(isObject).map(pick) : []
+  const build = (shown: number, notice: string) => ({
+    issueId, found: true, id, partial: true,
+    entry: { ...pick(own), ...(outlined.length > 0 ? { tasks: outlined.slice(0, shown) } : {}) },
+    notice,
+  })
+  const base = `Entry "${id}" is over ${MAX_RESULT_CHARS} characters, so only id, title, status and depends_on are shown` +
+    (outlined.length > 0 ? ' for the epic and each task; ask for a task by its id for its full entry.' : '.')
+  const full = build(outlined.length, `${base} ${NOT_WHOLE}`)
+  if (JSON.stringify(full).length <= MAX_RESULT_CHARS) return full
+  let shown = outlined.length
+  while (shown > 0) {
+    shown = Math.floor(shown / 2)
+    const cut = build(shown, `${base} Only the first ${shown} of ${outlined.length} tasks are listed (the outline is still too large). ${NOT_WHOLE}`)
+    if (JSON.stringify(cut).length <= MAX_RESULT_CHARS) return cut
+  }
+  return build(0, `${base} No tasks could be listed. ${NOT_WHOLE}`)
 }
 
 export async function getWorkItemTasks(
@@ -126,7 +158,7 @@ export async function getWorkItemTasks(
     if (!entry) return { issueId: params.issueId, found: true, notice: `No epic or task with id "${params.id}" in this list. Call without id for the outline.` }
     const result = { issueId: params.issueId, found: true, id: params.id, entry }
     if (JSON.stringify(result).length <= MAX_RESULT_CHARS) return result
-    return { issueId: params.issueId, found: true, id: params.id, partial: true, entry: pick(entry), notice: `Entry "${params.id}" exceeds ${MAX_RESULT_CHARS} characters; only its id, title, status and depends_on are shown.` }
+    return partialEntry(params.issueId, params.id, entry)
   }
 
   const whole = { issueId: params.issueId, found: true, taskCount, tasks: list }
@@ -134,7 +166,7 @@ export async function getWorkItemTasks(
 
   const notice =
     `PARTIAL: the list is over ${MAX_RESULT_CHARS} characters, so this is an outline (id, title, status, depends_on). ` +
-    'Call get_work_item_tasks with id set to an epic or task id for its full entry.'
+    `Call get_work_item_tasks with id set to an epic id (its task outline) and then a task id (its full entry). ${NOT_WHOLE}`
   for (const withTasks of [true, false]) {
     const compact = { issueId: params.issueId, found: true, partial: true, taskCount, notice, outline: outline(list, withTasks) }
     if (JSON.stringify(compact).length <= MAX_RESULT_CHARS) return compact

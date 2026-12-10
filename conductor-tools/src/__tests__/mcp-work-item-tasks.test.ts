@@ -137,6 +137,69 @@ describe('get_work_item_tasks', () => {
   })
 })
 
+describe('partial reads (never lossy, always reachable)', () => {
+  /** A schema-2 plan whose first epic alone is far over the cap. */
+  const bigEpicPlan = () => ({
+    schema_version: 2, status: 'PENDING',
+    epics: [
+      { id: 'E1', title: 'Huge', status: 'PENDING', tasks: Array.from({ length: 400 }, (_, i) => ({ id: `T${i + 1}`, title: `Task ${i + 1}`, status: 'PENDING', depends_on: [], description: 'x'.repeat(1000) })) },
+      { id: 'E2', title: 'Small', status: 'PENDING', tasks: [{ id: 'S1', title: 'small', status: 'PENDING' }] },
+    ],
+  })
+
+  it('an over-cap epic lookup lists every task id, within the cap, and says not to save it', async () => {
+    vi.mocked(apiGet).mockResolvedValue(bigEpicPlan())
+    const r = await getWorkItemTasks({ issueId: 'iss_1', id: 'E1' }, config)
+    expect(JSON.stringify(r).length).toBeLessThanOrEqual(MAX_RESULT_CHARS)
+    expect(r['partial']).toBe(true)
+    const ids = ((r['entry'] as { tasks: { id: string }[] }).tasks).map((t) => t.id)
+    expect(ids).toHaveLength(400)
+    expect(ids[399]).toBe('T400')
+    expect(String(r['notice'])).toMatch(/never pass it.*set_work_item_tasks/)
+    const task = await getWorkItemTasks({ issueId: 'iss_1', id: 'T400' }, config)
+    expect(task['partial']).toBeUndefined()
+    expect((task['entry'] as { id: string }).id).toBe('T400')
+  })
+
+  it('trims the task outline of an epic when even that is over the cap, and says so', async () => {
+    const plan = { epics: [{ id: 'E1', title: 'Giant', tasks: Array.from({ length: 6000 }, (_, i) => ({ id: `TASK-NUMBER-${i}`, title: 't'.repeat(40), status: 'PENDING', depends_on: [`TASK-NUMBER-${i - 1}`] })) }] }
+    vi.mocked(apiGet).mockResolvedValue(plan)
+    const r = await getWorkItemTasks({ issueId: 'iss_1', id: 'E1' }, config)
+    expect(JSON.stringify(r).length).toBeLessThanOrEqual(MAX_RESULT_CHARS)
+    expect(String(r['notice'])).toMatch(/Only the first \d+ of 6000 tasks/)
+  })
+
+  it('an outline-only plan still reaches a task through epic then task', async () => {
+    const plan = {
+      epics: Array.from({ length: 3000 }, (_, i) => ({
+        id: `EPIC-${i}`, title: 'e'.repeat(60), status: 'PENDING', depends_on: [`EPIC-${i - 1}`],
+        tasks: i === 2999 ? [{ id: 'LAST', title: 'last', status: 'PENDING', description: 'the full entry' }] : [],
+      })),
+    }
+    vi.mocked(apiGet).mockResolvedValue({ ...plan, pad: 'x'.repeat(200_000) })
+    const top = await getWorkItemTasks({ issueId: 'iss_1' }, config)
+    expect(JSON.stringify(top).length).toBeLessThanOrEqual(MAX_RESULT_CHARS)
+    expect(top['partial']).toBe(true)
+    expect(String(top['notice'])).toMatch(/never pass it.*set_work_item_tasks/)
+    const epic = await getWorkItemTasks({ issueId: 'iss_1', id: 'EPIC-2999' }, config)
+    expect(JSON.stringify(epic)).toContain('"LAST"')
+    const task = await getWorkItemTasks({ issueId: 'iss_1', id: 'LAST' }, config)
+    expect((task['entry'] as { description: string }).description).toBe('the full entry')
+  })
+
+  it('set_work_item_tasks refuses an object carrying the partial marker and sends nothing', async () => {
+    const partials = [
+      { partial: true, epics: [] },
+      { notice: 'PARTIAL: ...', epics: [] },
+      { outline: { epics: [] } },
+    ]
+    for (const tasks of partials) {
+      await expect(setWorkItemTasks({ issueId: 'iss_1', tasks }, config)).rejects.toThrow(/partial get_work_item_tasks result/)
+    }
+    expect(apiPut).not.toHaveBeenCalled()
+  })
+})
+
 describe('registration', () => {
   it('resolves both tools by name and nothing else', () => {
     expect(findTaskHandler('set_work_item_tasks')).toBeTypeOf('function')
