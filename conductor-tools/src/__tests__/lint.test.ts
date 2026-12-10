@@ -1,23 +1,21 @@
-import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest'
+import { describe, it, expect, beforeEach, afterEach, afterAll, vi } from 'vitest'
 import * as fs from 'fs'
+import * as os from 'os'
+import * as path from 'path'
 import { Command } from 'commander'
 
 const mockReadConfig = vi.fn()
+const tmpDirs: string[] = []
 
 vi.mock('../lib/config.js', () => ({
   readConfig: mockReadConfig,
   CONFIG_PATH: '/mock/home/.conductor/config.json',
 }))
 
-vi.mock('fs')
 
-const mockFs = vi.mocked(fs)
-
-const ISSUE_ID = 'abc-123'
-const LOCAL_PATH = '/mock/repo'
-const ISSUE_DIR = `${LOCAL_PATH}/.conductor/issues/${ISSUE_ID}`
-const PRD_PATH = `${ISSUE_DIR}/prd.md`
-const TASKS_PATH = `${ISSUE_DIR}/tasks.json`
+const ISSUE_ID = 'COND-60'
+const WORK_ITEM_ID = '11111111-2222-3333-4444-555555555555'
+const BASE = 'http://localhost:8080/api/v2/projects/proj_123/work-items'
 
 const CLEAN_V2_PRD = `---
 issueId: abc-123
@@ -91,17 +89,43 @@ const CLEAN_V2_TASKS = JSON.stringify({
   ],
 })
 
-function setupFsForIssue(prd: string, tasks: string): void {
-  mockFs.existsSync.mockImplementation((p: fs.PathLike) => {
-    const s = String(p)
-    return s === PRD_PATH || s === TASKS_PATH || s === ISSUE_DIR
+interface Stub {
+  prdHtml?: string
+  prdMd?: string
+  tasks?: string
+  /** override: status for every request, or a thrown network error */
+  failAll?: number | 'network'
+  noWorkItem?: boolean
+}
+
+let fetchMock: ReturnType<typeof vi.fn>
+
+function json(status: number, body: unknown): Response {
+  return new Response(typeof body === 'string' ? body : JSON.stringify(body), {
+    status,
+    headers: { 'Content-Type': 'application/json' },
   })
-  mockFs.readFileSync.mockImplementation((p: fs.PathOrFileDescriptor) => {
-    const s = String(p)
-    if (s === PRD_PATH) return prd
-    if (s === TASKS_PATH) return tasks
-    throw new Error(`unexpected readFileSync: ${s}`)
+}
+
+function stubApi(stub: Stub): void {
+  fetchMock = vi.fn(async (url: string) => {
+    if (stub.failAll === 'network') throw new TypeError('fetch failed')
+    if (stub.failAll) return json(stub.failAll, { detail: 'nope' })
+    if (url.includes('/by-display/')) {
+      return stub.noWorkItem ? json(404, {}) : json(200, { id: WORK_ITEM_ID, displayId: ISSUE_ID })
+    }
+    if (url === `${BASE}/${WORK_ITEM_ID}/documents/by-filename/prd.html`) {
+      return stub.prdHtml === undefined ? json(404, {}) : json(200, { content: stub.prdHtml, contentType: 'text/html' })
+    }
+    if (url === `${BASE}/${WORK_ITEM_ID}/documents/by-filename/prd.md`) {
+      return stub.prdMd === undefined ? json(404, {}) : json(200, { content: stub.prdMd, contentType: 'text/markdown' })
+    }
+    if (url === `${BASE}/${WORK_ITEM_ID}/tasks`) {
+      return stub.tasks === undefined ? json(404, {}) : json(200, stub.tasks)
+    }
+    throw new Error(`unexpected fetch: ${url}`)
   })
+  vi.stubGlobal('fetch', fetchMock)
 }
 
 function setupConfig(): void {
@@ -111,15 +135,20 @@ function setupConfig(): void {
     projectName: 'Test',
     email: 'user@example.com',
     apiUrl: 'http://localhost:8080',
-    localPath: LOCAL_PATH,
   })
+}
+
+function stubMd(prd: string, tasks: string): void {
+  stubApi({ prdMd: prd, tasks })
 }
 
 async function runLint(args: string[]): Promise<{
   output: string
+  stderr: string
   exitCode: number | undefined
 }> {
   const writeSpy = vi.spyOn(process.stdout, 'write').mockImplementation(() => true)
+  const errSpy = vi.spyOn(process.stderr, 'write').mockImplementation(() => true)
   const logSpy = vi.spyOn(console, 'log').mockImplementation(() => undefined)
   let exitCode: number | undefined
   const exitSpy = vi.spyOn(process, 'exit').mockImplementation(((code?: number) => {
@@ -142,16 +171,19 @@ async function runLint(args: string[]): Promise<{
     writeSpy.mock.calls.map(c => String(c[0])).join('') +
     logSpy.mock.calls.map(c => c.map(String).join(' ') + '\n').join('')
 
+  const stderr = errSpy.mock.calls.map(c => String(c[0])).join('')
+  errSpy.mockRestore()
   writeSpy.mockRestore()
   logSpy.mockRestore()
   exitSpy.mockRestore()
-  return { output, exitCode }
+  return { output, stderr, exitCode }
 }
 
 describe('conductor lint command', () => {
   beforeEach(() => {
     vi.resetAllMocks()
     vi.resetModules()
+    vi.unstubAllGlobals()
   })
 
   afterEach(() => {
@@ -160,7 +192,7 @@ describe('conductor lint command', () => {
 
   it('AC-P0-4.1: clean v2 PRD + tasks.json → exit 0 with ✓ lines per file', async () => {
     setupConfig()
-    setupFsForIssue(CLEAN_V2_PRD, CLEAN_V2_TASKS)
+    stubMd(CLEAN_V2_PRD, CLEAN_V2_TASKS)
 
     const { output, exitCode } = await runLint([ISSUE_ID])
 
@@ -172,7 +204,7 @@ describe('conductor lint command', () => {
   it('AC-P0-4.2: PRD missing Glossary → exit 1 with missing required section error', async () => {
     setupConfig()
     const prdNoGlossary = CLEAN_V2_PRD.replace(/## Glossary[\s\S]*?(?=## Goals)/, '')
-    setupFsForIssue(prdNoGlossary, CLEAN_V2_TASKS)
+    stubMd(prdNoGlossary, CLEAN_V2_TASKS)
 
     const { output, exitCode } = await runLint([ISSUE_ID])
 
@@ -201,7 +233,7 @@ describe('conductor lint command', () => {
         },
       ],
     })
-    setupFsForIssue(CLEAN_V2_PRD, badTasks)
+    stubMd(CLEAN_V2_PRD, badTasks)
 
     const { output, exitCode } = await runLint([ISSUE_ID])
 
@@ -216,7 +248,7 @@ describe('conductor lint command', () => {
       '  - [ ] `AC-P0-1.2` Second criterion',
       '  - [ ] `AC-P0-1.2` Second criterion\n  - [ ] `AC-P0-1.5` Uncovered criterion'
     )
-    setupFsForIssue(prdWithExtraAc, CLEAN_V2_TASKS)
+    stubMd(prdWithExtraAc, CLEAN_V2_TASKS)
 
     const { output, exitCode } = await runLint([ISSUE_ID])
 
@@ -226,7 +258,7 @@ describe('conductor lint command', () => {
 
   it('AC-P0-4.5: --json on a clean issue → valid JSON of expected shape', async () => {
     setupConfig()
-    setupFsForIssue(CLEAN_V2_PRD, CLEAN_V2_TASKS)
+    stubMd(CLEAN_V2_PRD, CLEAN_V2_TASKS)
 
     const { output, exitCode } = await runLint([ISSUE_ID, '--json'])
 
@@ -273,7 +305,7 @@ Free-form content.
       issue_id: ISSUE_ID,
       epics: [],
     })
-    setupFsForIssue(v1Prd, v1Tasks)
+    stubMd(v1Prd, v1Tasks)
 
     const { output, exitCode } = await runLint([ISSUE_ID])
 
@@ -301,7 +333,7 @@ Free-form content.
         },
       ],
     })
-    setupFsForIssue(CLEAN_V2_PRD, tasksMissingFilesOwned)
+    stubMd(CLEAN_V2_PRD, tasksMissingFilesOwned)
 
     const { output, exitCode } = await runLint([ISSUE_ID])
 
@@ -309,4 +341,120 @@ Free-form content.
     expect(output).not.toContain('TT1.1:')
     expect(exitCode).toBe(1)
   })
+
+  it('TP-55 AC-P0-9.1: display id from a cwd that is not a linked repo reads prd.html from Conductor', async () => {
+    setupConfig()
+    const cwd = fs.mkdtempSync(path.join(os.tmpdir(), 'lint-cwd-'))
+    tmpDirs.push(cwd)
+    const spy = vi.spyOn(process, 'cwd').mockReturnValue(cwd)
+    const html = '<html><head></head><body></body></html>'
+    stubApi({ prdHtml: html, prdMd: '# should not be used', tasks: CLEAN_V2_TASKS })
+
+    const { output } = await runLint([ISSUE_ID])
+    spy.mockRestore()
+
+    expect(output).toContain('prd.html: missing <meta name="conductor:schema-version" content="2">')
+    expect(output).not.toContain('prd.md')
+    const urls = fetchMock.mock.calls.map(c => String(c[0]))
+    expect(urls[0]).toBe(`${BASE}/by-display/COND-60`)
+    expect(urls).toContain(`${BASE}/${WORK_ITEM_ID}/documents/by-filename/prd.html`)
+    expect(urls).not.toContain(`${BASE}/${WORK_ITEM_ID}/documents/by-filename/prd.md`)
+    expect(urls).toContain(`${BASE}/${WORK_ITEM_ID}/tasks`)
+  })
+
+  it('AC-P0-9.1: a bare sequence number is resolved by display lookup; a UUID skips the lookup', async () => {
+    setupConfig()
+    stubMd(CLEAN_V2_PRD, CLEAN_V2_TASKS)
+    await runLint(['60'])
+    expect(String(fetchMock.mock.calls[0][0])).toBe(`${BASE}/by-display/60`)
+
+    stubMd(CLEAN_V2_PRD, CLEAN_V2_TASKS)
+    const { exitCode } = await runLint([WORK_ITEM_ID])
+    expect(String(fetchMock.mock.calls[0][0])).toBe(`${BASE}/${WORK_ITEM_ID}/documents/by-filename/prd.html`)
+    expect(exitCode).toBe(0)
+  })
+
+  it('AC-P0-9.1: falls back to prd.md when there is no prd.html, and lints a Work Item with no task list alone', async () => {
+    setupConfig()
+    stubApi({ prdMd: CLEAN_V2_PRD })
+    const { output, exitCode } = await runLint([ISSUE_ID])
+    expect(output).toContain('✓ prd.md')
+    expect(output).toContain('PRD linted alone')
+    expect(exitCode).toBe(0)
+  })
+
+  it('TP-56 AC-P0-9.2: --file lints a local file with no config and no network call', async () => {
+    mockReadConfig.mockReturnValue(null)
+    stubApi({})
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'lint-file-'))
+    tmpDirs.push(dir)
+    const file = path.join(dir, 'draft.md')
+    fs.writeFileSync(file, CLEAN_V2_PRD.replace(/## Glossary[\s\S]*?(?=## Goals)/, ''))
+
+    const { output, exitCode } = await runLint(['--file', file])
+
+    expect(fetchMock).not.toHaveBeenCalled()
+    expect(mockReadConfig).not.toHaveBeenCalled()
+    expect(output).toContain('prd.md: missing required section: Glossary')
+    expect(exitCode).toBe(1)
+  })
+
+  it('AC-P0-9.2: --file with an issue id is an error naming both', async () => {
+    stubApi({})
+    const { stderr, exitCode } = await runLint([ISSUE_ID, '--file', 'x.html'])
+    expect(stderr).toBe('Pass either a Work Item id or --file, not both\n')
+    expect(exitCode).toBe(1)
+    expect(fetchMock).not.toHaveBeenCalled()
+  })
+
+  it('AC-P0-9.2: --file on a missing path is a one-line error', async () => {
+    const { stderr, exitCode } = await runLint(['--file', '/nonexistent/draft.html'])
+    expect(stderr).toBe('Cannot read file /nonexistent/draft.html\n')
+    expect(exitCode).toBe(1)
+  })
+
+  it('TP-79: no argument and no --file is a one-line error without any read', async () => {
+    stubApi({})
+    const { stderr, exitCode } = await runLint([])
+    expect(stderr.trim().split('\n')).toHaveLength(1)
+    expect(stderr).toContain('--file')
+    expect(exitCode).toBe(1)
+    expect(fetchMock).not.toHaveBeenCalled()
+  })
+
+  it('TP-79: unknown Work Item → one-line reason, non-zero', async () => {
+    setupConfig()
+    stubApi({ noWorkItem: true })
+    const { stderr, exitCode } = await runLint(['COND-999'])
+    expect(stderr).toBe('Work Item COND-999 not found in project Test\n')
+    expect(exitCode).toBe(1)
+  })
+
+  it('TP-79: Work Item with no PRD document → one-line reason, non-zero', async () => {
+    setupConfig()
+    stubApi({})
+    const { stderr, exitCode } = await runLint([ISSUE_ID])
+    expect(stderr.trim().split('\n')).toHaveLength(1)
+    expect(stderr).toContain('has no PRD document')
+    expect(stderr).toContain('older than this CLI')
+    expect(exitCode).toBe(1)
+  })
+
+  it('TP-79: a 401 says to log in; a network failure says Conductor was unreachable', async () => {
+    setupConfig()
+    stubApi({ failAll: 401 })
+    let r = await runLint([ISSUE_ID])
+    expect(r.stderr).toContain('conductor login')
+    expect(r.exitCode).toBe(1)
+
+    stubApi({ failAll: 'network' })
+    r = await runLint([ISSUE_ID])
+    expect(r.stderr).toContain('Could not reach Conductor')
+    expect(r.stderr.trim().split('\n')).toHaveLength(1)
+    expect(r.exitCode).toBe(1)
+  })
+})
+
+afterAll(() => {
+  for (const d of tmpDirs) fs.rmSync(d, { recursive: true, force: true })
 })

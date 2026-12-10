@@ -1,8 +1,8 @@
 import * as fs from 'fs'
-import * as path from 'path'
 import { Command } from 'commander'
 import { parse as parseHtml, HTMLElement, NodeType } from 'node-html-parser'
-import { readConfig } from '../lib/config.js'
+import { readConfig, type Config } from '../lib/config.js'
+import { apiGet, ApiError } from '../lib/api.js'
 import { lintMermaid } from '../lib/mermaid-lint.js'
 
 const REQUIRED_SECTIONS = [
@@ -71,28 +71,19 @@ interface IssueLintResult {
   prdFile: string
   prd: { ok: boolean; errors: string[] }
   tasks: { ok: boolean; errors: string[] }
+  tasksChecked: boolean
   mermaid: { ok: boolean; errors: string[]; warnings: string[] }
   warnings: string[]
 }
 
-/** Lint every ```mermaid block across all .md docs in an issue directory. */
-function lintIssueMermaid(issueDir: string): { errors: string[]; warnings: string[] } {
+/** Lint every ```mermaid block in one markdown document. */
+function lintDocMermaid(file: string, content: string): { errors: string[]; warnings: string[] } {
   const errors: string[] = []
   const warnings: string[] = []
-  if (!fs.existsSync(issueDir)) return { errors, warnings }
-  let files: string[] = []
-  try {
-    files = (fs.readdirSync(issueDir) as unknown as string[]).filter(f => f.endsWith('.md'))
-  } catch {
-    return { errors, warnings }
-  }
-  for (const file of files.sort()) {
-    const content = String(fs.readFileSync(path.join(issueDir, file), 'utf8'))
-    for (const issue of lintMermaid(content)) {
-      const formatted = `${file}:${issue.line}: ${issue.message}`
-      if (issue.level === 'error') errors.push(formatted)
-      else warnings.push(formatted)
-    }
+  for (const issue of lintMermaid(content)) {
+    const formatted = `${file}:${issue.line}: ${issue.message}`
+    if (issue.level === 'error') errors.push(formatted)
+    else warnings.push(formatted)
   }
   return { errors, warnings }
 }
@@ -513,45 +504,33 @@ export function validateTasks(content: string, prdAcIds: string[]): TasksResult 
   return { errors, warnings, coveredAcs, isV2: true }
 }
 
-function lintIssue(localPath: string, issueId: string): IssueLintResult {
-  const issueDir = path.join(localPath, '.conductor', 'issues', issueId)
-  const htmlPrdPath = path.join(issueDir, 'prd.html')
-  const useHtml = fs.existsSync(htmlPrdPath)
-  const prdFile = useHtml ? 'prd.html' : 'prd.md'
-  const prdPath = useHtml ? htmlPrdPath : path.join(issueDir, 'prd.md')
-  const tasksPath = path.join(issueDir, 'tasks.json')
-
-  const prdResult: { ok: boolean; errors: string[] } = { ok: true, errors: [] }
+/**
+ * Lint a PRD (and, when there is one, the Work Item's task list) held in memory. `tasksContent` is null when
+ * the Work Item has no task list yet: the PRD is then linted alone.
+ */
+function lintDocuments(
+  issueId: string,
+  prdFile: 'prd.html' | 'prd.md',
+  prdContent: string,
+  tasksContent: string | null
+): IssueLintResult {
+  const useHtml = prdFile === 'prd.html'
   const tasksResult: { ok: boolean; errors: string[] } = { ok: true, errors: [] }
   const warnings: string[] = []
 
-  let prdValidation: PrdResult | null = null
+  const prdValidation = useHtml ? validatePrdHtml(prdContent) : validatePrd(prdContent)
+  const prdResult = { ok: prdValidation.errors.length === 0, errors: prdValidation.errors }
+  warnings.push(...prdValidation.warnings)
+
   let tasksValidation: TasksResult | null = null
-
-  if (!fs.existsSync(prdPath)) {
-    prdResult.ok = false
-    prdResult.errors.push(`${prdFile}: file not found at ${prdPath}`)
-  } else {
-    const content = String(fs.readFileSync(prdPath, 'utf8'))
-    prdValidation = useHtml ? validatePrdHtml(content) : validatePrd(content)
-    prdResult.errors = prdValidation.errors
-    prdResult.ok = prdValidation.errors.length === 0
-    warnings.push(...prdValidation.warnings)
-  }
-
-  if (!fs.existsSync(tasksPath)) {
-    tasksResult.ok = false
-    tasksResult.errors.push(`tasks.json: file not found at ${tasksPath}`)
-  } else {
-    const content = String(fs.readFileSync(tasksPath, 'utf8'))
-    const acIds = prdValidation ? prdValidation.acIds : []
-    tasksValidation = validateTasks(content, acIds)
+  if (tasksContent !== null) {
+    tasksValidation = validateTasks(tasksContent, prdValidation.acIds)
     tasksResult.errors = [...tasksValidation.errors]
     warnings.push(...tasksValidation.warnings)
   }
 
-  // Cross-file coverage check: only when both files are v2
-  if (prdValidation && prdValidation.isV2 && tasksValidation && tasksValidation.isV2) {
+  // Cross-file coverage check: only when both documents are v2
+  if (prdValidation.isV2 && tasksValidation && tasksValidation.isV2) {
     for (const acId of prdValidation.acIds) {
       if (!tasksValidation.coveredAcs.has(acId)) {
         tasksResult.errors.push(`coverage: ${acId} has no covering task`)
@@ -559,7 +538,7 @@ function lintIssue(localPath: string, issueId: string): IssueLintResult {
     }
   }
 
-  const mermaidFindings = lintIssueMermaid(issueDir)
+  const mermaidFindings = useHtml ? { errors: [], warnings: [] } : lintDocMermaid(prdFile, prdContent)
   const mermaid = {
     ok: mermaidFindings.errors.length === 0,
     errors: mermaidFindings.errors,
@@ -567,85 +546,164 @@ function lintIssue(localPath: string, issueId: string): IssueLintResult {
   }
 
   tasksResult.ok = tasksResult.errors.length === 0
-  return { issueId, prdFile, prd: prdResult, tasks: tasksResult, mermaid, warnings }
+  return {
+    issueId,
+    prdFile,
+    prd: prdResult,
+    tasks: tasksResult,
+    tasksChecked: tasksContent !== null,
+    mermaid,
+    warnings,
+  }
 }
 
-function listLocalIssues(localPath: string): string[] {
-  const issuesDir = path.join(localPath, '.conductor', 'issues')
-  if (!fs.existsSync(issuesDir)) return []
-  try {
-    const entries = fs.readdirSync(issuesDir, { withFileTypes: true }) as unknown as fs.Dirent[]
-    return entries.filter(e => e.isDirectory()).map(e => e.name)
-  } catch {
-    // Fallback: readdirSync without withFileTypes
-    try {
-      const names = fs.readdirSync(issuesDir) as unknown as string[]
-      return Array.isArray(names) ? names : []
-    } catch {
-      return []
-    }
+class LintFailure extends Error {
+  constructor(message: string, readonly exitCode = 1) {
+    super(message)
   }
+}
+
+interface DocumentRow {
+  content?: string | null
+  contentType?: string | null
+}
+
+const UUID_REGEX = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i
+
+function statusOf(err: unknown): number | undefined {
+  return err instanceof ApiError ? err.statusCode : undefined
+}
+
+/** Map an API failure to a one-line reason; 404s are handled by each caller. */
+function describeApiFailure(err: unknown, what: string): LintFailure {
+  const status = statusOf(err)
+  if (status === 401 || status === 403) {
+    return new LintFailure('Not logged in, or the API key was rejected — run `conductor login`')
+  }
+  if (status !== undefined) {
+    return new LintFailure(`Could not read ${what}: the server answered ${status}`)
+  }
+  const reason = err instanceof Error ? err.message : String(err)
+  return new LintFailure(`Could not reach Conductor to read ${what}: ${reason}`)
+}
+
+/** A Work Item id passes through; a display id ("COND-60") or bare sequence number ("60") is looked up. */
+async function resolveWorkItemId(ref: string, config: Config): Promise<string> {
+  if (UUID_REGEX.test(ref)) return ref
+  try {
+    const item = await apiGet<{ id: string }>(
+      `/api/v2/projects/${config.projectId}/work-items/by-display/${encodeURIComponent(ref)}`,
+      config.apiKey,
+      config.apiUrl
+    )
+    return item.id
+  } catch (err) {
+    if (statusOf(err) === 404) {
+      throw new LintFailure(`Work Item ${ref} not found in project ${config.projectName || config.projectId}`)
+    }
+    throw describeApiFailure(err, `Work Item ${ref}`)
+  }
+}
+
+/** The document's text, or null when the Work Item has no document of that name. */
+async function fetchDocumentText(workItemId: string, filename: string, config: Config): Promise<string | null> {
+  try {
+    const doc = await apiGet<DocumentRow>(
+      `/api/v2/projects/${config.projectId}/work-items/${workItemId}/documents/by-filename/${encodeURIComponent(filename)}`,
+      config.apiKey,
+      config.apiUrl
+    )
+    if (doc.content === null || doc.content === undefined) {
+      throw new LintFailure(`${filename} has no readable text content (content type ${doc.contentType ?? 'unknown'})`)
+    }
+    return doc.content
+  } catch (err) {
+    if (err instanceof LintFailure) throw err
+    if (statusOf(err) === 404) return null
+    throw describeApiFailure(err, filename)
+  }
+}
+
+/** The Work Item's task list as JSON text, or null when it has none (the endpoint answers 404). */
+async function fetchTasksText(workItemId: string, config: Config): Promise<string | null> {
+  try {
+    const tasks = await apiGet<unknown>(
+      `/api/v2/projects/${config.projectId}/work-items/${workItemId}/tasks`,
+      config.apiKey,
+      config.apiUrl
+    )
+    return JSON.stringify(tasks)
+  } catch (err) {
+    if (statusOf(err) === 404) return null
+    throw describeApiFailure(err, 'the task list')
+  }
+}
+
+async function lintFromConductor(ref: string, config: Config): Promise<IssueLintResult> {
+  const workItemId = await resolveWorkItemId(ref, config)
+  // prd.html wins when both exist, as the PRD skill does.
+  let prdFile: 'prd.html' | 'prd.md' = 'prd.html'
+  let prd = await fetchDocumentText(workItemId, 'prd.html', config)
+  if (prd === null) {
+    prdFile = 'prd.md'
+    prd = await fetchDocumentText(workItemId, 'prd.md', config)
+  }
+  if (prd === null) {
+    throw new LintFailure(
+      `Work Item ${ref} has no PRD document (prd.html or prd.md); if it has one, the server may be older than this CLI`
+    )
+  }
+  const tasks = await fetchTasksText(workItemId, config)
+  return lintDocuments(ref, prdFile, prd, tasks)
+}
+
+function lintFromFile(filePath: string): IssueLintResult {
+  let content: string
+  try {
+    content = fs.readFileSync(filePath, 'utf8')
+  } catch {
+    throw new LintFailure(`Cannot read file ${filePath}`)
+  }
+  const prdFile = /\.html?$/i.test(filePath) ? 'prd.html' : 'prd.md'
+  return lintDocuments(filePath, prdFile, content, null)
 }
 
 export function registerLint(program: Command): void {
   program
     .command('lint [issueId]')
-    .description('Lint local Conductor PRD and tasks.json artifacts against schema v2')
+    .description('Lint a Work Item\'s PRD and task list from Conductor (or a local file with --file) against schema v2')
+    .option('--file <path>', 'Lint a local PRD file (.html or .md) offline, with no login')
     .option('--json', 'Output results as JSON')
     .addHelpText(
       'after',
       `
 Examples:
-  conductor lint
-  conductor lint <issueId>
-  conductor lint <issueId> --json`
+  conductor lint COND-60
+  conductor lint 60 --json
+  conductor lint --file draft.html`
     )
-    .action(async (issueId: string | undefined, options: { json?: boolean }) => {
-      const config = readConfig()
-      if (!config) {
-        if (!options.json) {
-          console.log('No config found at ~/.conductor/config.json — run `conductor login` first')
+    .action(async (issueId: string | undefined, options: { json?: boolean; file?: string }) => {
+      let result: IssueLintResult
+      try {
+        if (options.file !== undefined) {
+          if (issueId) throw new LintFailure('Pass either a Work Item id or --file, not both')
+          result = lintFromFile(options.file)
         } else {
-          process.stdout.write(
-            JSON.stringify(
-              { error: 'No config found at ~/.conductor/config.json' },
-              null,
-              2
-            ) + '\n'
-          )
+          if (!issueId) throw new LintFailure('Pass a Work Item id (e.g. COND-60) or --file <path>')
+          const config = readConfig()
+          if (!config) {
+            throw new LintFailure('No config found at ~/.conductor/config.json — run `conductor login` first', 78)
+          }
+          result = await lintFromConductor(issueId, config)
         }
-        process.exit(78)
+      } catch (err) {
+        const failure = err instanceof LintFailure ? err : new LintFailure(err instanceof Error ? err.message : String(err))
+        process.stderr.write(`${failure.message}\n`)
+        process.exit(failure.exitCode)
         return
       }
 
-      const localPath = resolveLocalPath(config)
-      if (!localPath) {
-        if (!options.json) {
-          console.log(
-            'No localPath configured for the active project — run `conductor init` to set one up'
-          )
-        } else {
-          process.stdout.write(
-            JSON.stringify({ error: 'No localPath configured' }, null, 2) + '\n'
-          )
-        }
-        process.exit(1)
-        return
-      }
-
-      const targets = issueId ? [issueId] : listLocalIssues(localPath)
-
-      if (targets.length === 0) {
-        if (!options.json) {
-          console.log('No issues found to lint')
-        } else {
-          process.stdout.write(JSON.stringify({ issues: [] }, null, 2) + '\n')
-        }
-        process.exit(0)
-        return
-      }
-
-      const results = targets.map(id => lintIssue(localPath, id))
+      const results = [result]
 
       if (options.json) {
         const payload = {
@@ -683,7 +741,9 @@ Examples:
           }
         }
 
-        if (r.tasks.ok && r.tasks.errors.length === 0) {
+        if (!r.tasksChecked) {
+          console.log('- tasks: none on this Work Item, PRD linted alone')
+        } else if (r.tasks.ok && r.tasks.errors.length === 0) {
           console.log('✓ tasks.json')
         } else {
           anyError = true
@@ -709,17 +769,4 @@ Examples:
 
       process.exit(anyError ? 1 : 0)
     })
-}
-
-function resolveLocalPath(config: ReturnType<typeof readConfig>): string | null {
-  if (!config) return null
-  if (config.localPath) return config.localPath
-  if (config.projects) {
-    const active = config.projects[config.projectId]
-    if (active?.localPath) return active.localPath
-    for (const entry of Object.values(config.projects)) {
-      if (entry?.localPath) return entry.localPath
-    }
-  }
-  return null
 }

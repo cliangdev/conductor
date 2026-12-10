@@ -100,10 +100,14 @@
     },
     {
       "name": "lint",
-      "syntax": "conductor lint [issueId]",
-      "description": "Lint local Conductor PRD and tasks.json artifacts against the current schema. Useful for catching format errors before pushing.",
+      "syntax": "conductor lint [issueId] [--file <path>]",
+      "description": "Lint a Work Item's PRD and task list, read from Conductor, against the current schema. Takes a display id (COND-60), a sequence number or a Work Item id and works from any directory; with --file it lints a local PRD file offline instead.",
       "category": "debug",
       "options": [
+        {
+          "flag": "--file <path>",
+          "description": "Lint a local PRD file (.html or .md) with no network call and no login"
+        },
         {
           "flag": "--json",
           "description": "Output results as JSON"
