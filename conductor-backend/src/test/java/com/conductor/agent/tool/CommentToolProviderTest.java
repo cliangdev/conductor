@@ -219,9 +219,10 @@ class CommentToolProviderTest {
         when(documentService.upsertDocumentByFilename(eq(PROJECT), eq("wi-1"), eq("prd.md"), eq("new"),
                 eq("text/markdown"), eq("abc123"))).thenAnswer(inv -> {
                     seen.set(SecurityContextHolder.getContext().getAuthentication());
-                    return false;
+                    return new com.conductor.service.DocumentWriteResult("d-1", "def456", null, false,
+                            "text/markdown", null);
                 });
-        when(documentService.getDocumentByFilename(PROJECT, "wi-1", "prd.md")).thenReturn(view("d-1", "prd.md", "new", "def456"));
+        when(documentService.getDocumentByFilename(PROJECT, "wi-1", "prd.md")).thenReturn(view("d-1", "prd.md", "new", "stale-reread"));
 
         JsonNode out = json(call("write_document", Map.of("issueId", "wi-1", "filename", "prd.md", "content", "new",
                 "baseContentHash", "abc123")));

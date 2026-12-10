@@ -15,12 +15,12 @@ import java.util.List;
  * (a deleted Creative's render frame objects) and {@link CreativePhotoService} (a deleted photo's own
  * object).
  */
-final class AfterCommitStorageCleanup {
+public final class AfterCommitStorageCleanup {
 
     private AfterCommitStorageCleanup() {
     }
 
-    static void deleteAfterCommit(StorageService storageService, List<String> gcsPaths, Logger log) {
+    public static void deleteAfterCommit(StorageService storageService, List<String> gcsPaths, Logger log) {
         if (gcsPaths.isEmpty()) {
             return;
         }
