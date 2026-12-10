@@ -78,7 +78,7 @@ describe('test plan wiring', () => {
     expect(md).toContain('**End-to-end journeys.**')
     expect(md).toContain('Never mark a journey `pass` without driving it.')
     expect(md).toContain('a link to `test-plan.md` on the PRD')
-    expect(md).toMatch(/^allowed-tools:.*\bSkill\b.*\bEdit\b/m)
+    expect(md).toMatch(/^allowed-tools:.*mcp__conductor__\*.*\bSkill\b/m)
   })
 
   it('runs journeys once on the merged branch, and only regression cases whose owner has merged', () => {
