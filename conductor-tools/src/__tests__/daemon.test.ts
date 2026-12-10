@@ -685,6 +685,19 @@ describe('deleteFile', () => {
 
 // ─── T40: offline queue ───────────────────────────────────────────────────────
 
+// The replay takes a lock file holding a token and re-reads it to confirm ownership, so these tests give the
+// lock path its own contents and serve the queue reads from a sequence (the last value repeats).
+function queueFs(...reads: string[]) {
+  let token = ''
+  let i = 0
+  mockFs.writeFileSync.mockImplementation(((p: unknown, data: unknown) => {
+    if (String(p).endsWith('.lock')) token = String(data)
+  }) as never)
+  mockFs.readFileSync.mockImplementation(((p: unknown) =>
+    String(p).endsWith('.lock') ? token : reads[Math.min(i++, reads.length - 1)]) as never)
+}
+const queueWrites = () => mockFs.writeFileSync.mock.calls.filter((c) => !String(c[0]).endsWith('.lock'))
+
 describe('queueChange and replayQueue', () => {
   beforeEach(() => {
     vi.resetModules()
@@ -736,10 +749,9 @@ describe('queueChange and replayQueue', () => {
       timestamp: '2026-01-01T00:00:00Z',
     }
 
-    mockFs.readFileSync.mockReturnValue(JSON.stringify([pendingEntry]))
+    queueFs(JSON.stringify([pendingEntry]))
     mockFs.unlinkSync.mockReturnValue(undefined)
     mockFs.mkdirSync.mockReturnValue(undefined)
-    mockFs.writeFileSync.mockReturnValue(undefined)
 
     const mockFetch = vi.fn().mockResolvedValue({
       ok: true,
@@ -770,8 +782,7 @@ describe('queueChange and replayQueue', () => {
       timestamp: '2026-01-01T00:00:00Z',
     }
 
-    mockFs.readFileSync.mockReturnValue(JSON.stringify([pendingEntry]))
-    mockFs.writeFileSync.mockReturnValue(undefined)
+    queueFs(JSON.stringify([pendingEntry]))
     mockFs.mkdirSync.mockReturnValue(undefined)
 
     const mockFetch = vi.fn().mockResolvedValue({
@@ -788,11 +799,9 @@ describe('queueChange and replayQueue', () => {
     await replayQueue(() => mockConfig)
 
     // Failed replay → queue file rewritten with remaining entries
-    expect(mockFs.writeFileSync).toHaveBeenCalledWith(
-      path.join(os.homedir(), '.conductor', 'sync-queue.json'),
-      expect.stringContaining('spec.md'),
-      'utf8'
-    )
+    expect(queueWrites()).toEqual([
+      [path.join(os.homedir(), '.conductor', 'sync-queue.json'), expect.stringContaining('spec.md'), 'utf8'],
+    ])
 
     consoleSpy.mockRestore()
     vi.unstubAllGlobals()
@@ -833,7 +842,7 @@ describe('queueChange and replayQueue', () => {
       body: { content: 'new' },
     })
 
-    const written = JSON.parse(mockFs.writeFileSync.mock.calls[0][1] as string)
+    const written = JSON.parse(queueWrites()[0][1] as string)
     // Same path → exactly one entry, carrying the newest body
     expect(written).toHaveLength(1)
     expect(written[0].body.content).toBe('new')
@@ -851,7 +860,7 @@ describe('queueChange and replayQueue', () => {
     const { dequeueChange } = await import('../daemon/watcher.js')
     dequeueChange('/api/v2/projects/proj_123/work-items/iss_abc/documents/prd.md')
 
-    const written = JSON.parse(mockFs.writeFileSync.mock.calls[0][1] as string)
+    const written = JSON.parse(queueWrites()[0][1] as string)
     expect(written).toHaveLength(1)
     expect(written[0].path).toContain('iss_xyz')
   })
@@ -887,8 +896,7 @@ describe('queueChange and replayQueue', () => {
       timestamp: '2026-01-01T00:00:00Z',
       attempts: 4, // one below the cap
     }
-    mockFs.readFileSync.mockReturnValue(JSON.stringify([deadEntry]))
-    mockFs.writeFileSync.mockReturnValue(undefined)
+    queueFs(JSON.stringify([deadEntry]))
     mockFs.unlinkSync.mockReturnValue(undefined)
     mockFs.mkdirSync.mockReturnValue(undefined)
 
@@ -917,8 +925,7 @@ describe('queueChange and replayQueue', () => {
       timestamp: '2026-01-01T00:00:00Z',
       attempts: 0,
     }
-    mockFs.readFileSync.mockReturnValue(JSON.stringify([entry]))
-    mockFs.writeFileSync.mockReturnValue(undefined)
+    queueFs(JSON.stringify([entry]))
     mockFs.mkdirSync.mockReturnValue(undefined)
 
     const mockFetch = vi.fn().mockResolvedValue({
@@ -930,7 +937,7 @@ describe('queueChange and replayQueue', () => {
     const { replayQueue } = await import('../daemon/watcher.js')
     await replayQueue(() => mockConfig)
 
-    const written = JSON.parse(mockFs.writeFileSync.mock.calls[0][1] as string)
+    const written = JSON.parse(queueWrites()[0][1] as string)
     expect(written).toHaveLength(1)
     expect(written[0].attempts).toBe(1)
 
@@ -956,11 +963,7 @@ describe('queueChange and replayQueue', () => {
     // First read (drain snapshot) sees only the original; the post-drain merge
     // read sees a second entry the watcher appended meanwhile.
     // (The first two reads — before and under the replay lock — see only the original.)
-    mockFs.readFileSync
-      .mockReturnValueOnce(JSON.stringify([original]))
-      .mockReturnValueOnce(JSON.stringify([original]))
-      .mockReturnValue(JSON.stringify([original, appendedDuringDrain]))
-    mockFs.writeFileSync.mockReturnValue(undefined)
+    queueFs(JSON.stringify([original]), JSON.stringify([original]), JSON.stringify([original, appendedDuringDrain]))
     mockFs.unlinkSync.mockReturnValue(undefined)
     mockFs.mkdirSync.mockReturnValue(undefined)
 
@@ -971,7 +974,7 @@ describe('queueChange and replayQueue', () => {
     await replayQueue(() => mockConfig)
 
     // original drained successfully, but the concurrently-appended entry survives
-    const written = JSON.parse(mockFs.writeFileSync.mock.calls.at(-1)![1] as string)
+    const written = JSON.parse(queueWrites().at(-1)![1] as string)
     expect(written).toHaveLength(1)
     expect(written[0].path).toContain('iss_new')
 

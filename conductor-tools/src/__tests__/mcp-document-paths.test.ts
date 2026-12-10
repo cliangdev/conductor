@@ -60,11 +60,13 @@ describe('scaffoldDocument (deprecated alias of write_document)', () => {
 
   it('creates an empty document in Conductor and writes no local file or path', async () => {
     mockedApiGet.mockRejectedValueOnce(notFound)
-    mockedApiPut.mockResolvedValueOnce({ data: { id: 'doc_1' }, status: 201 })
+    mockedApiPut.mockResolvedValueOnce({ data: { id: 'doc_1', contentHash: 'hash_1' }, status: 201 })
 
     const result = await scaffoldDocument({ issueId, filename: 'prd.md' }, baseConfig)
 
     expect(result['documentId']).toBe('doc_1')
+    expect(result['contentHash']).toBe('hash_1')
+    expect(result['message']).toMatch(/baseContentHash/)
     expect(result['message']).toMatch(/write_document/)
     expect(result['message']).toMatch(/no local file/i)
     for (const field of ['localPath', 'absolutePath']) expect(result).not.toHaveProperty(field)
@@ -72,12 +74,14 @@ describe('scaffoldDocument (deprecated alias of write_document)', () => {
   })
 
   it('leaves an existing document untouched and reports alreadyExists', async () => {
-    mockedApiGet.mockResolvedValueOnce({ id: 'doc_old', filename: 'prd.md' })
+    mockedApiGet.mockResolvedValueOnce({ id: 'doc_old', filename: 'prd.md', contentHash: 'hash_old' })
 
     const result = await scaffoldDocument({ issueId, filename: 'prd.md' }, baseConfig)
 
-    expect(result).toMatchObject({ alreadyExists: true, documentId: 'doc_old' })
+    expect(result).toMatchObject({ alreadyExists: true, documentId: 'doc_old', contentHash: 'hash_old' })
+    expect(result['message']).toMatch(/read_document/)
     expect(result['message']).toMatch(/write_document/)
+    expect(result['message']).toMatch(/baseContentHash/)
     expect(mockedApiPut).not.toHaveBeenCalled()
     expect(mockedApiPost).not.toHaveBeenCalled()
   })

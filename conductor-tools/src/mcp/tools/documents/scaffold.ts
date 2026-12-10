@@ -15,8 +15,11 @@ export const definition = {
   },
 }
 
-const NEXT_STEP =
-  'There is no local file: do not Write to .conductor/issues. Save content with write_document({issueId, filename, content}); scaffold_document is deprecated.'
+const CREATED_MESSAGE =
+  'There is no local file: do not Write to .conductor/issues. Save content with write_document({issueId, filename, content, baseContentHash: <the contentHash returned here>}). scaffold_document is deprecated.'
+
+const EXISTS_MESSAGE =
+  'The document already exists with content and was not changed. Read it with read_document first; overwrite it only with write_document and its baseContentHash. There is no local file.'
 
 function isNotFound(err: unknown): boolean {
   return (err as { status?: number } | null)?.status === 404 ||
@@ -35,14 +38,14 @@ export async function scaffoldDocument(
 ): Promise<Record<string, unknown>> {
   const base = `/api/v2/projects/${config.projectId}/work-items/${params.issueId}/documents`
   try {
-    const existing = await apiGet<{ id?: string }>(`${base}/by-filename/${encodeURIComponent(params.filename)}`, config)
-    return { documentId: existing?.id, alreadyExists: true, message: `Document already exists and was not changed. Read it with read_document, change it with write_document. ${NEXT_STEP}` }
+    const existing = await apiGet<{ id?: string; contentHash?: string | null }>(`${base}/by-filename/${encodeURIComponent(params.filename)}`, config)
+    return { documentId: existing?.id, contentHash: existing?.contentHash ?? null, alreadyExists: true, message: EXISTS_MESSAGE }
   } catch (err) {
     if (!isNotFound(err)) throw err
   }
 
   const created = await writeDocument({ issueId: params.issueId, filename: params.filename, content: '' }, config)
-  return { documentId: created['documentId'], message: NEXT_STEP }
+  return { documentId: created['documentId'], contentHash: created['contentHash'] ?? null, message: CREATED_MESSAGE }
 }
 
 export const handler = (params: Record<string, unknown>, config: Config) =>

@@ -197,6 +197,7 @@ async function callApi(
       'Content-Type': 'application/json',
     },
     body: body !== undefined ? JSON.stringify(body) : undefined,
+    signal: AbortSignal.timeout(30_000),
   })
   if (!response.ok) {
     const text = await response.text().catch(() => response.statusText)

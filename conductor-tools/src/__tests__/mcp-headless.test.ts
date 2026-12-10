@@ -141,19 +141,24 @@ describe('env-only config (no config file, no linked repo)', () => {
       { method: 'PUT', url: `${docs}/prd.html`, body: { content: '', contentType: 'text/html' } },
     ])
     expect(result['documentId']).toBe('doc_new')
+    expect(result['contentHash']).toBe('h')
     expect(result['message']).toContain('write_document')
+    expect(result['message']).toContain('baseContentHash')
     for (const field of ['localPath', 'absolutePath']) expect(result).not.toHaveProperty(field)
     expect(listTree(home)).toEqual([])
     expect(listTree(cwd)).toEqual([])
   })
 
   it('scaffold_document on an existing document does not write it [TP-45]', async () => {
-    respond = () => ({ status: 200, body: { id: 'doc_old', content: 'keep me' } })
+    respond = () => ({ status: 200, body: { id: 'doc_old', content: 'keep me', contentHash: 'h_old' } })
     const { scaffoldDocument } = await import('../mcp/tools/documents/scaffold.js')
 
     const result = await scaffoldDocument({ issueId: 'wi_3', filename: 'prd.html' }, await loadConfig())
 
-    expect(result).toMatchObject({ alreadyExists: true, documentId: 'doc_old' })
+    expect(result).toMatchObject({ alreadyExists: true, documentId: 'doc_old', contentHash: 'h_old' })
+    expect(result['message']).toMatch(/read_document/)
+    expect(result['message']).toMatch(/baseContentHash/)
+    expect(result).not.toHaveProperty('content')
     expect(calls.map((c) => c.method)).toEqual(['GET'])
   })
 

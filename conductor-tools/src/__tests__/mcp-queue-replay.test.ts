@@ -234,3 +234,116 @@ describe('two replayers over one queue', () => {
     expect(readQueue()).toHaveLength(1)
   })
 })
+
+describe('which rejections the MCP replay keeps', () => {
+  it.each([[404], [400], [409], [422]])('drops a %i with one stderr line', async (code) => {
+    status = () => code
+    writeQueue([create(1)])
+
+    await replay()
+
+    expect(fs.existsSync(queueFile)).toBe(false)
+    expect(stderr.filter((l) => l.includes('Dropping POST'))).toHaveLength(1)
+  })
+
+  it.each([[408], [429], [500]])('keeps a %i and counts the attempt', async (code) => {
+    status = () => code
+    writeQueue([create(1), create(2)])
+
+    await replay()
+
+    expect(readQueue().map((e) => e['attempts'])).toEqual([1, 1])
+    expect(sent).toHaveLength(2)
+  })
+
+  it('abandons a kept status only after 5 attempts', async () => {
+    status = () => 429
+    writeQueue([{ ...create(1), attempts: 4 }])
+
+    await replay()
+
+    expect(fs.existsSync(queueFile)).toBe(false)
+    expect(stderr.some((l) => l.includes('Abandoning'))).toBe(true)
+  })
+
+  it.each([[401], [403]])('on %i keeps the entry, stops after the first, and says calls wait on a valid login', async (code) => {
+    status = () => code
+    writeQueue([create(1), create(2), create(3)])
+
+    await replay()
+
+    expect(sent).toHaveLength(1)
+    const left = readQueue()
+    expect(left).toHaveLength(3)
+    expect(left.map((e) => e['attempts'])).toEqual([1, undefined, undefined])
+    expect(stderr.filter((l) => l.includes('waiting on a valid login'))).toHaveLength(1)
+    expect(stdout).toEqual([])
+  })
+})
+
+describe('path hardening', () => {
+  it('drops an entry whose path is not an /api/ path without sending the key anywhere', async () => {
+    writeQueue([entry('POST', '@evil.example/x', { a: 1 }, 1), create(2)])
+
+    await replay()
+
+    expect(sent.map((s) => s.url)).toEqual([`${API}${P}`])
+    expect(fs.existsSync(queueFile)).toBe(false)
+    expect(stderr.some((l) => l.includes('not an API path'))).toBe(true)
+  })
+})
+
+describe('lock ownership', () => {
+  it('a replayer whose lock is replaced mid-run sends nothing further and does not write the queue', async () => {
+    writeQueue([create(1), create(2), create(3)])
+    const before = fs.readFileSync(queueFile, 'utf8')
+    vi.stubGlobal('fetch', vi.fn(async (url: string, init: RequestInit) => {
+      sent.push({ method: init.method ?? 'GET', url, body: undefined })
+      fs.writeFileSync(`${queueFile}.lock`, 'someone-elses-token')
+      return new Response('{}', { status: 200 })
+    }))
+
+    await replay()
+
+    expect(sent).toHaveLength(1)
+    expect(fs.readFileSync(queueFile, 'utf8')).toBe(before)
+    expect(fs.readFileSync(`${queueFile}.lock`, 'utf8')).toBe('someone-elses-token')
+    expect(stderr.some((l) => l.includes('taken over'))).toBe(true)
+  })
+
+  it('does not release a lock it no longer owns', async () => {
+    writeQueue([create(1)])
+    vi.stubGlobal('fetch', vi.fn(async () => {
+      fs.writeFileSync(`${queueFile}.lock`, 'other')
+      return new Response('{}', { status: 200 })
+    }))
+
+    await replay()
+
+    expect(fs.existsSync(`${queueFile}.lock`)).toBe(true)
+  })
+
+  it('two takeovers of one stale lock leave one winner', async () => {
+    writeQueue([create(1), create(2)])
+    const lock = `${queueFile}.lock`
+    fs.writeFileSync(lock, 'dead')
+    const old = new Date(Date.now() - 10 * 60_000)
+    fs.utimesSync(lock, old, old)
+    let release!: () => void
+    const gate = new Promise<void>((r) => { release = r })
+    vi.stubGlobal('fetch', vi.fn(async (url: string, init: RequestInit) => {
+      sent.push({ method: init.method ?? 'GET', url, body: JSON.parse(String(init.body)) })
+      await gate
+      return new Response('{}', { status: 200 })
+    }))
+
+    const a = replay()
+    const b = replay()
+    await vi.waitFor(() => expect(sent.length).toBeGreaterThan(0))
+    release()
+    await Promise.all([a, b])
+
+    expect(sent.map((s) => (s.body as { title: string }).title)).toEqual(['T1', 'T2'])
+    expect(fs.existsSync(queueFile)).toBe(false)
+  })
+})
