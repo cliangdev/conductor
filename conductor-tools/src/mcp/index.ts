@@ -26,8 +26,8 @@ import {
   getForecast,
   draftHealthUpdate,
 } from './tools/delivery.js'
-import { deleteDocument, scaffoldDocument, writeDocument } from './tools/documents.js'
-import { listComments, addComment, respondToComment, readDocument } from './tools/comments.js'
+import { DOCUMENT_TOOLS, DOCUMENT_HANDLERS } from './tools/documents/index.js'
+import { listComments, addComment, respondToComment } from './tools/comments.js'
 import {
   listWorkflows,
   getAvailableTransitions,
@@ -578,58 +578,10 @@ export const TOOLS = [
       required: ['commentId'],
     },
   },
-  {
-    name: 'read_document',
-    description: 'Read a Work Item document\'s full text and its contentHash. Pass that hash as baseContentHash to write_document so the write is refused if someone edited the document meanwhile. For project docs use read_project_doc.',
-    inputSchema: {
-      type: 'object',
-      properties: {
-        issueId: { type: 'string', description: 'Work Item ID' },
-        filename: { type: 'string', description: 'Document filename' },
-      },
-      required: ['issueId', 'filename'],
-    },
-  },
-  {
-    name: 'scaffold_document',
-    description: 'Create an empty document file locally and register it with the backend. Returns absolutePath (use this with the Write tool — Write requires absolute paths) and localPath (relative, for display). Prefer write_document — this tool requires the local daemon and does not work in headless containers.',
-    inputSchema: {
-      type: 'object',
-      properties: {
-        issueId: { type: 'string', description: 'Issue ID' },
-        filename: { type: 'string', description: 'Document filename (e.g., prd.html, prd.md); the extension sets the content type' },
-      },
-      required: ['issueId', 'filename'],
-    },
-  },
-  {
-    name: 'write_document',
-    description: 'Create or update a Work Item document by filename with full content (upsert). Works headlessly (workflow containers) — supersedes scaffold_document+Write for new documents. Pass baseContentHash (from read_document) when revising an existing document. Verify via the returned document response.',
-    inputSchema: {
-      type: 'object',
-      properties: {
-        issueId: { type: 'string', description: 'Work Item (issue) ID' },
-        filename: { type: 'string', description: 'Document filename (e.g., prd.html, prd.md)' },
-        content: { type: 'string', description: 'Full document content' },
-        contentType: { type: 'string', description: 'MIME type (optional, defaults from the filename extension: .html text/html, .md text/markdown, .json application/json, else text/plain)' },
-        baseContentHash: { type: 'string', description: 'contentHash from read_document. If the document changed since, the write is refused (409) — read again and redo' },
-      },
-      required: ['issueId', 'filename', 'content'],
-    },
-  },
-  {
-    name: 'delete_document',
-    description: 'Delete a document from an issue',
-    inputSchema: {
-      type: 'object',
-      properties: {
-        issueId: { type: 'string', description: 'Issue ID' },
-        documentId: { type: 'string', description: 'Document ID' },
-        filename: { type: 'string', description: 'Document filename for local deletion' },
-      },
-      required: ['issueId', 'documentId', 'filename'],
-    },
-  },
+  // Document tools live in ./tools/documents/ (one module per tool). cli-manifest-sync.test.ts reads this
+  // array's source for tool names, so they are listed here too:
+  // name: 'read_document', name: 'scaffold_document', name: 'write_document', name: 'delete_document'
+  ...DOCUMENT_TOOLS,
   {
     name: 'list_workflows',
     description: 'List the project\'s Workflows, each flattened to {slug, name, area, noun, kind, state, version, workflowId, types, statuses} (plus description, a one-line summary of what the Workflow is for, when it has one). Discovery entry point: filter by kind=LIFECYCLE and match the user\'s intent to a Workflow (its area + allowed types) to pick the slug for create_work_item; kind=AUTOMATION lists YAML run-automations.',
@@ -2550,6 +2502,8 @@ export async function runMcpServer(): Promise<void> {
           params[key] = await resolveCreativeId(params[key] as string, config)
         }
       }
+      const documentHandler = DOCUMENT_HANDLERS[name]
+      if (documentHandler) return successResponse(await documentHandler(params, config))
       switch (name) {
         case 'create_work_item': {
           const workflow = params['workflow'] as string | undefined
@@ -2817,40 +2771,6 @@ export async function runMcpServer(): Promise<void> {
             )
           )
         }
-        case 'scaffold_document': {
-          const result = await scaffoldDocument(
-            {
-              issueId: params['issueId'] as string,
-              filename: params['filename'] as string,
-            },
-            config
-          )
-          return successResponse(result)
-        }
-        case 'write_document': {
-          const result = await writeDocument(
-            {
-              issueId: params['issueId'] as string,
-              filename: params['filename'] as string,
-              content: params['content'] as string,
-              contentType: params['contentType'] as string | undefined,
-              baseContentHash: params['baseContentHash'] as string | undefined,
-            },
-            config
-          )
-          return successResponse(result)
-        }
-        case 'delete_document': {
-          const result = await deleteDocument(
-            {
-              issueId: params['issueId'] as string,
-              documentId: params['documentId'] as string,
-              filename: params['filename'] as string,
-            },
-            config
-          )
-          return successResponse(result)
-        }
         case 'update_work_item': {
           const result = await updateWorkItem(
             {
@@ -3030,13 +2950,6 @@ export async function runMcpServer(): Promise<void> {
               resolve: params['resolve'] as boolean | undefined,
               reopen: params['reopen'] as boolean | undefined,
             },
-            config
-          )
-          return successResponse(result)
-        }
-        case 'read_document': {
-          const result = await readDocument(
-            { issueId: params['issueId'] as string, filename: params['filename'] as string },
             config
           )
           return successResponse(result)

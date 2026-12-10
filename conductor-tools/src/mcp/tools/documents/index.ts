@@ -1,0 +1,17 @@
+import type { Config } from '../../config.js'
+import * as read from './read.js'
+import * as scaffold from './scaffold.js'
+import * as write from './write.js'
+import * as del from './delete.js'
+
+type Handler = (params: Record<string, unknown>, config: Config) => Promise<Record<string, unknown>>
+
+/** Document tool definitions, in the order they are listed to MCP clients. Add a tool by adding its module here. */
+export const DOCUMENT_TOOLS = [read.definition, scaffold.definition, write.definition, del.definition]
+
+export const DOCUMENT_HANDLERS: Record<string, Handler> = {
+  [read.definition.name]: read.handler,
+  [scaffold.definition.name]: scaffold.handler,
+  [write.definition.name]: write.handler,
+  [del.definition.name]: del.handler,
+}
