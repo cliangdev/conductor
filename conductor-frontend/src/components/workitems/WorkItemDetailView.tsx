@@ -105,6 +105,9 @@ function reviewDraftKey(workItemId: string, userId: string): string {
 }
 
 interface PendingUpload {
+  /** The Work Item the upload was started for: a retry only ever goes to this one. */
+  projectId: string
+  workItemId: string
   filename: string
   content: string
   contentType: DocumentContentType
@@ -374,6 +377,13 @@ export function WorkItemDetailView({
   // An upload refused because its target changed since this page loaded; waits for the user's choice.
   const [uploadConflict, setUploadConflict] = useState<{ upload: PendingUpload; currentHash: string | null } | null>(null)
   const [uploadConflictBusy, setUploadConflictBusy] = useState(false)
+  if (
+    uploadConflict &&
+    (uploadConflict.upload.projectId !== projectId || uploadConflict.upload.workItemId !== workItemId)
+  ) {
+    // Another Work Item is on screen: the pending upload was for the previous one, so drop it.
+    setUploadConflict(null)
+  }
   const [assets, setAssets] = useState<MediaAsset[]>([])
   // Edits to the slide text of a Creative this Post uses, newest first (Posts only; empty otherwise).
   const [contentChanges, setContentChanges] = useState<PostContentChange[]>([])
@@ -723,14 +733,14 @@ export function WorkItemDetailView({
   async function uploadDocument(filename: string, content: string, contentType: DocumentContentType) {
     if (!accessToken) return
     const held = documents.find((d) => d.filename === filename)?.contentHash ?? undefined
-    await putDocument({ filename, content, contentType }, held)
+    await putDocument({ projectId, workItemId: issueId, filename, content, contentType }, held)
   }
 
   async function putDocument(upload: PendingUpload, baseContentHash: string | undefined, hadHash = baseContentHash !== undefined) {
     const { filename, content, contentType } = upload
     try {
       await apiPut(
-        `/api/v2/projects/${projectId}/work-items/${issueId}/documents/${encodeURIComponent(filename)}`,
+        `/api/v2/projects/${upload.projectId}/work-items/${upload.workItemId}/documents/${encodeURIComponent(filename)}`,
         { content, contentType, ...(baseContentHash ? { baseContentHash } : {}) },
         accessToken!
       )
@@ -780,6 +790,7 @@ export function WorkItemDetailView({
     const conflict = uploadConflict
     if (!conflict) return
     setUploadConflict(null)
+    if (conflict.upload.projectId !== projectId || conflict.upload.workItemId !== issueId) return
     setUploadConflictBusy(true)
     try {
       let hash = conflict.currentHash
@@ -1889,7 +1900,6 @@ export function WorkItemDetailView({
           confirmLabel="Replace current version"
           busyLabel="Replacing…"
           cancelLabel="Keep current version"
-          destructive={false}
           busy={uploadConflictBusy}
           onConfirm={() => void replaceCurrentVersion()}
           onCancel={() => setUploadConflict(null)}

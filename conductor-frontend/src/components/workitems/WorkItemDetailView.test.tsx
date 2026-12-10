@@ -1404,6 +1404,23 @@ describe('HTML documents', () => {
         expect(screen.queryByTestId('modal')).not.toBeInTheDocument()
       })
 
+      it('drops the pending upload, and sends nothing, when another Work Item is shown', async () => {
+        DOCS = [{ id: 'doc-1', filename: 'prd.html', contentType: 'text/html', content: HTML, contentHash: 'h1' }]
+        apiPut.mockRejectedValueOnce(apiError(409, 'h2'))
+        const { rerender } = await renderView()
+        await upload('prd.html', '<p>new</p>')
+        await confirmReplace()
+        await screen.findByRole('button', { name: 'Replace current version' })
+
+        rerender(<WorkItemDetailView projectId="proj-1" workItemId="wi-2" slug="ENGINEERING" />)
+
+        await waitFor(() => expect(getUrls.some((u) => u.includes('/work-items/wi-2'))).toBe(true))
+        await screen.findByText('My PRD')
+        await new Promise((r) => setTimeout(r, 50))
+        expect(screen.queryByRole('button', { name: 'Replace current version' })).not.toBeInTheDocument()
+        expect(apiPut).toHaveBeenCalledTimes(1)
+      })
+
       it('holds the new hash after an upload, so a second upload does not clash with the first', async () => {
         DOCS = [{ id: 'doc-1', filename: 'prd.html', contentType: 'text/html', content: HTML, contentHash: 'h1' }]
         apiPut.mockImplementationOnce(async () => {

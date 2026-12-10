@@ -296,6 +296,18 @@ class CommentToolProviderTest {
     }
 
     @Test
+    void aCreateRaceLoserWithNoHashIsToldToReadItFirstNotToWriteWithoutAHash() {
+        when(documentService.upsertDocumentByFilename(any(), any(), any(), any(), any(), isNull()))
+                .thenThrow(new com.conductor.exception.DocumentConflictException("Another request created this document first", null));
+
+        ToolResult result = call("write_document", Map.of("issueId", "wi-1", "filename", "prd.md", "content", "x"));
+
+        assertThat(result.ok()).isFalse();
+        assertThat(result.payload()).isEqualTo(CommentToolProvider.CREATED_MEANWHILE_MESSAGE)
+                .contains("read_document").contains("baseContentHash").doesNotContain("without baseContentHash");
+    }
+
+    @Test
     void aStaleHashOnAStructuredConflictKeepsTheRedoMessage() {
         when(documentService.upsertDocumentByFilename(any(), any(), any(), any(), any(), eq("old")))
                 .thenThrow(new com.conductor.exception.DocumentConflictException("changed", "newer"));
