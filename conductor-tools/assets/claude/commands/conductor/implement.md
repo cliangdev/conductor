@@ -92,7 +92,7 @@ Call `get_work_item_tree({issueId})`.
 - One exception is an older-schema task list (schema 1 or 2, read with `get_work_item_tasks`; when the result is partial, fetch each epic's entry, then each task's, with `id`). Then run the same loop over its PENDING tasks in dependency order, with these differences:
   - These tasks have no Work Item, so skip every Conductor call for them (transitions, `report_agent_activity`, `mark_criterion_met`).
   - The verifier runs with no `workItemId` and reports in text only. A task may merge when that report shows every `auto` criterion met.
-  - After each merge, update the task's `status` and `met` in the list, set an epic `COMPLETED` when all its tasks are, and set the top-level `status` the same way. Save with `set_work_item_tasks({issueId: <the PRD's id>, tasks})`, sending the whole list as read (it replaces the list; keep every other field unchanged, and never save from a result marked partial).
+  - After each merge, update the task's `status` and `met` in the list, set an epic `COMPLETED` when all its tasks are, and set the top-level `status` the same way. Save with `set_work_item_tasks({issueId: <the PRD's id>, tasks})`, passing the list itself (`tasks` from the read), whole (it replaces the list; keep every other field unchanged, and never save from a result marked partial).
 
 ---
 

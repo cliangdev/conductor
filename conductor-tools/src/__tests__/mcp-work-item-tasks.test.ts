@@ -166,7 +166,7 @@ describe('partial reads (never lossy, always reachable)', () => {
     vi.mocked(apiGet).mockResolvedValue(plan)
     const r = await getWorkItemTasks({ issueId: 'iss_1', id: 'E1' }, config)
     expect(JSON.stringify(r).length).toBeLessThanOrEqual(MAX_RESULT_CHARS)
-    expect(String(r['notice'])).toMatch(/Only the first \d+ of 6000 tasks/)
+    expect(String(r['notice'])).toMatch(/Only the first \d+ of 6000 tasks.*rest are not listed here/)
   })
 
   it('an outline-only plan still reaches a task through epic then task', async () => {
@@ -197,6 +197,62 @@ describe('partial reads (never lossy, always reachable)', () => {
       await expect(setWorkItemTasks({ issueId: 'iss_1', tasks }, config)).rejects.toThrow(/partial get_work_item_tasks result/)
     }
     expect(apiPut).not.toHaveBeenCalled()
+  })
+})
+
+describe('get result wrappers are not task lists', () => {
+  const list = { schema_version: 3, status: 'PENDING', epics: [{ id: 'E1', tasks: [{ id: 'T1', status: 'PENDING' }] }] }
+
+  it('refuses the whole get result, and an entry result, sending nothing', async () => {
+    for (const tasks of [
+      { issueId: 'iss_1', found: true, taskCount: 1, tasks: list },
+      { issueId: 'iss_1', found: true, id: 'T1', entry: { id: 'T1' } },
+      { tasks: list },
+    ]) {
+      await expect(setWorkItemTasks({ issueId: 'iss_1', tasks }, config)).rejects.toThrow(/`tasks` value from get_work_item_tasks, not the whole result/)
+    }
+    expect(apiPut).not.toHaveBeenCalled()
+  })
+
+  it('still accepts a flat {tasks: [...]} list', async () => {
+    vi.mocked(apiPut).mockResolvedValue({ message: 'saved' })
+    const flat = { schema_version: 1, tasks: [{ id: 'T1' }, { id: 'T2' }] }
+    const r = await setWorkItemTasks({ issueId: 'iss_1', tasks: flat }, config)
+    expect(vi.mocked(apiPut).mock.calls[0]![1]).toEqual(flat)
+    expect(r['taskCount']).toBe(2)
+  })
+
+  it('round trip: get, change one status, set result.tasks sends exactly the modified list', async () => {
+    vi.mocked(apiGet).mockResolvedValue(structuredClone(list))
+    vi.mocked(apiPut).mockResolvedValue({ message: 'saved' })
+    const got = await getWorkItemTasks({ issueId: 'iss_1' }, config)
+    const tasks = got['tasks'] as typeof list
+    tasks.epics[0]!.tasks[0]!.status = 'COMPLETED'
+    await setWorkItemTasks({ issueId: 'iss_1', tasks }, config)
+    const expected = structuredClone(list)
+    expected.epics[0]!.tasks[0]!.status = 'COMPLETED'
+    expect(vi.mocked(apiPut).mock.calls[0]![1]).toEqual(expected)
+  })
+})
+
+describe('the cap holds on every return', () => {
+  it('30,000 epics', async () => {
+    const epics = Array.from({ length: 30_000 }, (_, i) => ({ id: `EPIC-${i}`, title: `Epic number ${i}`, status: 'PENDING', depends_on: [], tasks: [] }))
+    vi.mocked(apiGet).mockResolvedValue({ epics })
+    const r = await getWorkItemTasks({ issueId: 'iss_1' }, config)
+    expect(JSON.stringify(r).length).toBeLessThanOrEqual(MAX_RESULT_CHARS)
+    expect(r['partial']).toBe(true)
+    expect(String(r['notice'])).toMatch(/NOT the whole list/)
+  })
+
+  it('one epic with a 300 KB title, top level and by id', async () => {
+    const epics = [{ id: 'E1', title: 't'.repeat(300_000), status: 'PENDING', tasks: [{ id: 'T1', title: 'x' }] }]
+    vi.mocked(apiGet).mockResolvedValue({ epics })
+    for (const id of [undefined, 'E1']) {
+      const r = await getWorkItemTasks({ issueId: 'iss_1', id }, config)
+      expect(JSON.stringify(r).length).toBeLessThanOrEqual(MAX_RESULT_CHARS)
+      expect(r['partial']).toBe(true)
+    }
   })
 })
 

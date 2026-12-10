@@ -14,7 +14,7 @@ export const setDefinition = {
     type: 'object',
     properties: {
       issueId: { type: 'string', description: 'Work Item id (UUID, not the display id)' },
-      tasks: { type: 'object', description: 'The whole task-list object (e.g. {schema_version, epics:[...]}), sent exactly as given' },
+      tasks: { type: 'object', description: 'The task-list object itself (the `tasks` value of a get_work_item_tasks result, e.g. {schema_version, epics:[...]}), sent exactly as given. Not the whole result' },
     },
     required: ['issueId', 'tasks'],
   },
@@ -71,6 +71,14 @@ export async function setWorkItemTasks(
     throw new Error(
       `tasks carries "${marker}", which only a partial get_work_item_tasks result has. Never save a partial read or a list rebuilt from one: ` +
         'read the whole list (get_work_item_tasks without id, when it is not partial) and save that. Nothing was saved.'
+    )
+  }
+  const wrapped = ['found', 'entry'].find((k) => k in list) ??
+    (isObject(list['tasks']) ? 'tasks' : undefined)
+  if (wrapped) {
+    throw new Error(
+      `tasks has a top-level "${wrapped}"${wrapped === 'tasks' ? ' that is an object' : ''}, which is the shape of a get_work_item_tasks result, not of a task list. ` +
+        'Pass the `tasks` value from get_work_item_tasks, not the whole result. Nothing was saved.'
     )
   }
   // No size limit exists on the endpoint, so none is enforced here.
@@ -131,13 +139,28 @@ function partialEntry(issueId: string, id: string, entry: Json): Record<string, 
   let shown = outlined.length
   while (shown > 0) {
     shown = Math.floor(shown / 2)
-    const cut = build(shown, `${base} Only the first ${shown} of ${outlined.length} tasks are listed (the outline is still too large). ${NOT_WHOLE}`)
+    const cut = build(shown, `${base} Only the first ${shown} of ${outlined.length} tasks are listed (the outline is still too large); the rest are not listed here and can be fetched only by a known id. ${NOT_WHOLE}`)
     if (JSON.stringify(cut).length <= MAX_RESULT_CHARS) return cut
   }
   return build(0, `${base} No tasks could be listed. ${NOT_WHOLE}`)
 }
 
+/** The cap holds on every return: a result still over it after all trimming is replaced by counts and a notice. */
 export async function getWorkItemTasks(
+  params: { issueId: string; id?: string },
+  config: Config
+): Promise<Record<string, unknown>> {
+  const result = await readTasks(params, config)
+  if (JSON.stringify(result).length <= MAX_RESULT_CHARS) return result
+  return {
+    found: true,
+    partial: true,
+    taskCount: result['taskCount'] ?? null,
+    notice: `PARTIAL: the result is over ${MAX_RESULT_CHARS} characters even trimmed (very many epics or very long titles), so only this notice is returned. ${NOT_WHOLE}`,
+  }
+}
+
+async function readTasks(
   params: { issueId: string; id?: string },
   config: Config
 ): Promise<Record<string, unknown>> {

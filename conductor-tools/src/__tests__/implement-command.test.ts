@@ -50,6 +50,7 @@ describe('/conductor:implement command', () => {
     expect(md).toMatch(/older-schema task list \(schema 1 or 2, read with `get_work_item_tasks`/)
     expect(md).toContain("set_work_item_tasks({issueId: <the PRD's id>, tasks})")
     expect(md).toContain('never save from a result marked partial')
+    expect(md).toContain('passing the list itself (`tasks` from the read), whole')
     expect(md).not.toContain('tasks.json')
   })
 
