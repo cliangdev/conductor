@@ -1,6 +1,6 @@
 ---
 name: conductor:comments
-description: Work through the open comment threads on a Conductor document — a PRD, marketing brief, wiki page or any Work Item document or project doc. Reads each document once, decides per thread whether to edit, answer, ask or leave it, writes each document once with an optimistic lock, replies on every thread, and resolves only when asked.
+description: Work through the open comment threads on a Conductor document — a PRD, marketing brief, wiki page or any Work Item document or project doc. Reads each document once, decides per thread whether to edit, answer, ask or leave it, edits each document with exact-match edits saved through the hash check, replies on every thread, and resolves only when asked.
 allowed-tools: mcp__conductor__*, AskUserQuestion, Read, Glob, Grep
 ---
 
@@ -34,7 +34,7 @@ Call `list_comments` (status defaults to `open`). Each thread has an `id`, a `ki
 
 ## Step 3 — Read each document once
 
-Group the threads by document. For each document read it a single time: `read_document` (Work Item documents, returns `content` and `contentHash`) or `read_project_doc` (project docs, returns `content` and `contentHash`). Keep the hash; you need it to write.
+Group the threads by document. For each document read it a single time: `read_document` (Work Item documents, returns `content` and `contentHash`; a `partial: true` result is the first part, so read on with `offset` and `limit`) or `read_project_doc` (project docs, returns `content` and `contentHash`). Keep the hash; you need it to save.
 
 Quotes on an HTML document are the page's rendered text, not its source. Find them loosely, ignoring tags and whitespace.
 
@@ -42,21 +42,21 @@ Quotes on an HTML document are the page's rendered text, not its source. Find th
 
 For every thread choose exactly one:
 
-1. **Edit** — the comment asks for a change you can make with confidence. Apply it to your in-memory copy of the document.
+1. **Edit** — the comment asks for a change you can make with confidence. Work out the exact text to replace and its replacement.
 2. **Answer** — the comment is a question or an observation. Reply with the answer, grounded in the document or in the work item; do not change the document.
 3. **Ask** — the request is ambiguous, conflicts with another thread, or needs a decision only a person can make. Reply with one specific clarifying question.
 4. **Leave** — you should not act (out of scope, needs information you do not have, disagrees with the document's purpose). Reply with the reason in a sentence.
 
 When two threads touch the same passage, reconcile them in one edit rather than editing the passage twice. Make the smallest edit that satisfies the comment; do not rewrite surrounding text or fix unrelated issues.
 
-## Step 5 — Write each document once
+## Step 5 — Save the edits
 
-Make **one** write per document that has at least one Edit:
+Make **one** `edit_document` call per document that has at least one Edit, carrying one `{oldText, newText}` per thread (up to 50, applied in order, all or nothing). Never send the whole document back.
 
-- Work Item document: `write_document` with `issueId`, `filename`, the full revised `content` and `baseContentHash` set to the hash you read.
-- Project doc: `write_project_doc` with `path`, the full revised `content` and `baseContentHash`.
+- Work Item document: `edit_document({issueId, filename, baseContentHash, edits})` with the `contentHash` you read. Take each `oldText` from the stored source you read, not the comment's rendered quote (a quote that spans `<strong>` or `<a>` won't match the HTML), and widen it from the surrounding text until it matches exactly once (`replaceAll` only when the comment asks for every occurrence). Edits apply in order and are matched against the result of the earlier ones, so reconcile threads that touch the same text first. The reply's `contentHash` is the base for any further edit.
+- Project doc: `write_project_doc` with `path`, the full revised `content` and `baseContentHash` (project docs have no edit tool).
 
-If the write is refused because the document changed since you read it, nothing was written. Read the document again, redo your edits on the new content (a thread may no longer apply), and write once more. Do not write without `baseContentHash`.
+On a 409 (the document changed since you read it) nothing was saved: read the document again and redo only your edits on the new content (a thread may no longer apply). On a 422 the reply names the edit that did not match: nothing was saved, so fix that `oldText` (it must be the stored text, ignoring the line numbers of a ranged read) and call again. Do not edit without `baseContentHash`.
 
 Preserve everything you were not asked to change: frontmatter, headings, formatting and any content type conventions of that document.
 
@@ -69,7 +69,7 @@ Use `respond_to_comment` for each thread you handled:
 - Ask: reply with the question.
 - Leave: reply with the reason.
 
-Only after the document write has succeeded may you say `Changed:`. Add `resolve: true` only when `--resolve` was passed and the thread is fully handled (an Edit that satisfies the comment, or an Answer that closes it). Never resolve a thread you Asked or Left.
+Only after the edit has succeeded may you say `Changed:`. Add `resolve: true` only when `--resolve` was passed and the thread is fully handled (an Edit that satisfies the comment, or an Answer that closes it). Never resolve a thread you Asked or Left.
 
 ## Step 7 — Check and summarise
 

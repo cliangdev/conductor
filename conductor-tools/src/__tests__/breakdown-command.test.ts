@@ -10,11 +10,21 @@ const AGENTS = path.join(here, '..', '..', 'assets', 'claude', 'agents')
 describe('/conductor:breakdown command', () => {
   const md = fs.readFileSync(path.join(COMMANDS, 'breakdown.md'), 'utf8')
 
-  it('reads the PRD from the local file the sync process uploads', () => {
-    expect(md).toContain('`prdPath` is `{absolutePath}prd.html`')
+  it('reads the PRD over MCP, with no local file and no daemon check', () => {
+    expect(md).toContain('read_document({issueId, filename: "prd.html"})')
     expect(md).toContain('Always call `get_work_item({issueId})`')
-    expect(md).not.toContain('read_document(')
-    expect(md).toContain('conductor status')
+    expect(md).not.toContain('conductor status')
+    expect(md).not.toContain('absolutePath')
+  })
+
+  // TP-114 · AC-P0-8.1
+  it('saves the task-list mirror with set_work_item_tasks, not a tasks.json file', () => {
+    expect(md).toContain('set_work_item_tasks({issueId, tasks})')
+    expect(md).toContain('get_work_item_tasks')
+    expect(md).not.toMatch(/tasks\.json/)
+    expect(md).not.toMatch(/Write tool/)
+    expect(md).toContain('write_document({issueId, filename: "test-plan.md"')
+    expect(md).toContain('edit_document')
   })
 
   it('slices vertically and writes a brief into each task description', () => {
