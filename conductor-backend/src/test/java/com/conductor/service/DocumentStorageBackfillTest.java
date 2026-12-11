@@ -300,4 +300,32 @@ class DocumentStorageBackfillTest extends AbstractNoneWebIntegrationTest {
             assertMoved(ids.get(i), "text " + i);
         }
     }
+
+    @Test
+    void aDocumentDeletedBetweenUploadAndCommitLeavesNoObjectBehind() {
+        String id = legacyRow("a.md", "doomed", null, null);
+        onUpload = (p, b) -> jdbc.update("DELETE FROM documents WHERE id = ?", id);
+
+        Result result = backfill(100).run(project.getId());
+
+        assertThat(result.moved()).isZero();
+        assertThat(objects.keySet()).noneMatch(k -> k.contains("/" + id + "/"));
+    }
+
+    // Empty text is moved, not skipped: content "" is non-null, so skipping it would keep `remaining` above 0 and
+    // block dropping the column; a save of "" also writes an (empty) object.
+    @org.junit.jupiter.params.ParameterizedTest
+    @org.junit.jupiter.params.provider.ValueSource(strings = {"", "a\r\nb", "\uFEFFx", "\uD83D\uDE00 \u00fc"})
+    void movesTextByteExactlyWithTheSameHashAsTheSavePath(String text) {
+        String id = legacyRow("t.md", text, null, null);
+
+        Result result = backfill(100).run(project.getId());
+
+        assertThat(result.moved()).isEqualTo(1);
+        assertMoved(id, text);
+        Document moved = documentRepository.findById(id).orElseThrow();
+        assertThat(moved.getContentHash()).isEqualTo(DocumentContent.sha256Hex(text));
+        assertThat(new DocumentContentReader(storage).read(moved)).isEqualTo(text);
+        assertThat(objects.get(path(id, text))).isEqualTo(text.getBytes(StandardCharsets.UTF_8));
+    }
 }

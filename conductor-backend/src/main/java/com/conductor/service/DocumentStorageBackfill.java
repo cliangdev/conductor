@@ -127,22 +127,33 @@ public class DocumentStorageBackfill {
             throw new IllegalStateException("object " + path + " does not hash to " + hash + " after upload");
         }
 
-        boolean moved = Boolean.TRUE.equals(writeTx.execute(status -> commit(seen, hash, path)));
+        Outcome outcome = writeTx.execute(status -> commit(seen, hash, path));
+        if (outcome == Outcome.GONE) {
+            // The document was deleted after the snapshot and its folder cleaned before our upload recreated the
+            // object. The folder is keyed by this unique document id, so nothing else can point at the object.
+            deleteQuietly(path);
+        }
+        boolean moved = outcome == Outcome.MOVED;
         if (moved && DocumentService.isLegacyStoragePath(seen.storagePath(),
                 seen.contentHash() != null ? seen.contentHash() : hash)
                 && !path.equals(seen.storagePath())) {
-            deleteLegacyQuietly(seen.storagePath());
+            deleteQuietly(seen.storagePath());
         }
         return moved;
     }
 
-    private boolean commit(Snapshot seen, String hash, String path) {
+    private enum Outcome { MOVED, SKIPPED, GONE }
+
+    private Outcome commit(Snapshot seen, String hash, String path) {
         Document locked = documentRepository.findForUpdateById(seen.id()).orElse(null);
-        if (locked == null || locked.getContent() == null
+        if (locked == null) {
+            return Outcome.GONE;
+        }
+        if (locked.getContent() == null
                 || !hash.equals(DocumentContent.sha256Hex(locked.getContent()))
                 || !Objects.equals(locked.getContentHash(), seen.contentHash())
                 || !Objects.equals(locked.getStoragePath(), seen.storagePath())) {
-            return false;
+            return Outcome.SKIPPED;
         }
         if (seen.contentHash() != null && !seen.contentHash().equals(hash)) {
             LOG.warn("document-storage-backfill: document {} stored hash {} did not match its text; set to {}",
@@ -152,7 +163,7 @@ public class DocumentStorageBackfill {
         locked.setContent(null);
         locked.setContentHash(hash);
         documentRepository.save(locked);
-        return true;
+        return Outcome.MOVED;
     }
 
     private static Snapshot snapshot(Document d) {
@@ -160,11 +171,11 @@ public class DocumentStorageBackfill {
                 d.getContentType(), d.getContent(), d.getContentHash(), d.getStoragePath());
     }
 
-    private void deleteLegacyQuietly(String path) {
+    private void deleteQuietly(String path) {
         try {
             storageService.delete(path);
         } catch (RuntimeException e) {
-            LOG.warn("document-storage-backfill: could not delete legacy object {}: {}", path, e.toString());
+            LOG.warn("document-storage-backfill: could not delete object {}: {}", path, e.toString());
         }
     }
 }
