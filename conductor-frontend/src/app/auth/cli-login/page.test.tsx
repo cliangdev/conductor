@@ -2,8 +2,9 @@ import { describe, it, expect, vi, beforeEach } from 'vitest'
 import { render, screen, waitFor } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 
+let searchParams: Record<string, string | null> = { port: '3131' }
 vi.mock('next/navigation', () => ({
-  useSearchParams: () => ({ get: (key: string) => (key === 'port' ? '9876' : null) }),
+  useSearchParams: () => ({ get: (key: string) => searchParams[key] ?? null }),
 }))
 
 vi.mock('@/lib/firebase', () => ({
@@ -53,6 +54,7 @@ function mockApiGetWith(cliKeys: typeof CLI_KEYS_WITH_VALUE | never[]) {
 beforeEach(() => {
   vi.clearAllMocks()
   mockWindowLocation.href = ''
+  searchParams = { port: '3131' }
 
   vi.mocked(firebaseAuth.signInWithPopup).mockResolvedValue({
     user: { emailVerified: true },
@@ -84,7 +86,7 @@ describe('CliLoginPage', () => {
     })
 
     await waitFor(() => {
-      expect(mockWindowLocation.href).toContain('localhost:9876')
+      expect(mockWindowLocation.href).toMatch(/^http:\/\/127\.0\.0\.1:3131\/oauth\/callback\?/)
       expect(mockWindowLocation.href).toContain('apiKey=uk_newkey1234')
       expect(mockWindowLocation.href).toContain('projectId=proj-1')
     })
@@ -238,4 +240,61 @@ describe('CliLoginPage', () => {
     expect(api.apiPost).not.toHaveBeenCalled()
     expect(mockWindowLocation.href).toBe('')
   })
+})
+
+describe('CliLoginPage callback hardening', () => {
+  const STATE = 'abcdefghijklmnop0123456789_-ABCD'
+
+  it('redirects to the exact loopback URL for a valid port and echoes state', async () => {
+    searchParams = { port: '3131', state: STATE }
+    render(<CliLoginPage />)
+    await userEvent.click(screen.getByRole('button', { name: /continue with google/i }))
+    await waitFor(() => expect(mockWindowLocation.href).not.toBe(''))
+    expect(mockWindowLocation.href).toBe(
+      `http://127.0.0.1:3131/oauth/callback?state=${STATE}&apiKey=uk_newkey1234&projectId=proj-1&projectName=My+Project&email=user%40example.com`,
+    )
+  })
+
+  it('omits state from the redirect when none was given (old CLI)', async () => {
+    render(<CliLoginPage />)
+    await userEvent.click(screen.getByRole('button', { name: /continue with google/i }))
+    await waitFor(() => expect(mockWindowLocation.href).not.toBe(''))
+    expect(mockWindowLocation.href).not.toContain('state=')
+  })
+
+  it.each([
+    ['1@evil.example'],
+    ['3131@evil'],
+    ['3131/../x'],
+    ['99999'],
+    ['80'],
+    ['3130'],
+    ['3200'],
+    [''],
+    ['03131x'],
+  ])('rejects port %j: shows an error, creates no key, never redirects', async (port) => {
+    searchParams = { port }
+    render(<CliLoginPage />)
+    expect(screen.getByText(/this sign-in link is broken/i)).toBeInTheDocument()
+    expect(screen.queryByRole('button', { name: /continue with google/i })).not.toBeInTheDocument()
+    expect(api.apiPost).not.toHaveBeenCalled()
+    expect(firebaseAuth.signInWithPopup).not.toHaveBeenCalled()
+    expect(mockWindowLocation.href).toBe('')
+  })
+
+  it('rejects a missing port', () => {
+    searchParams = {}
+    render(<CliLoginPage />)
+    expect(screen.getByText(/this sign-in link is broken/i)).toBeInTheDocument()
+  })
+
+  it.each([['short'], ['has space 0123456789'], ['evil&x=1abcdefghijklmnop'], ['a'.repeat(129)], ['']])(
+    'rejects bad state %j',
+    (state) => {
+      searchParams = { port: '3131', state }
+      render(<CliLoginPage />)
+      expect(screen.getByText(/this sign-in link is broken/i)).toBeInTheDocument()
+      expect(api.apiPost).not.toHaveBeenCalled()
+    },
+  )
 })

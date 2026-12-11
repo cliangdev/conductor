@@ -9,6 +9,7 @@ import ora from 'ora'
 import { readConfig, writeConfig } from '../lib/config.js'
 import { apiGet, apiPost } from '../lib/api.js'
 import { findAvailablePort, waitForOAuthCallback } from '../lib/oauth-server.js'
+import { newLoginState, buildLoginUrl } from '../lib/login-state.js'
 import { ensureDaemonWatching } from './start.js'
 import { installPluginAssets, getAssetSrcDir, writePluginVersionMarker, getPackageVersion, computeInstalledFileHashes } from '../lib/plugin-assets.js'
 import { printNextSteps } from '../lib/next-steps.js'
@@ -107,9 +108,10 @@ async function performBrowserLogin(
   const spinner = ora('Opening browser for authentication... (Ctrl+C to cancel)').start()
   const port = await findAvailablePort()
   const { default: open } = await import('open')
-  const loginUrl = `${frontendUrl}/auth/cli-login?port=${port}`
+  const state = newLoginState()
+        const loginUrl = buildLoginUrl(frontendUrl, port, state)
   await open(loginUrl)
-  const payload = await waitForOAuthCallback(port, spinner)
+  const payload = await waitForOAuthCallback(port, spinner, state)
   spinner.succeed(chalk.green(`Logged in as ${payload.email}`))
   return { apiKey: payload.apiKey, email: payload.email }
 }

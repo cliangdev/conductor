@@ -8,6 +8,7 @@ import { Button } from '@/components/ui/button'
 import { AuthCard, AuthDivider, GoogleSignInButton } from '@/components/auth/AuthCard'
 import { EmailPasswordForm } from '@/components/auth/EmailPasswordForm'
 import { apiGet, apiPost } from '@/lib/api'
+import { buildCliCallbackUrl, parseCliCallbackTarget } from './callback'
 import { authErrorMessage, isEmailNotVerifiedError } from '@/lib/auth-errors'
 import {
   createEmailAccount,
@@ -37,7 +38,7 @@ interface CreateApiKeyResponse {
 
 function CliLoginContent() {
   const searchParams = useSearchParams()
-  const port = searchParams.get('port')
+  const target = parseCliCallbackTarget(searchParams.get('port'), searchParams.get('state'))
   const [status, setStatus] = useState<'idle' | 'loading' | 'pick' | 'pick-project' | 'success' | 'error'>('idle')
   const [isCreating, setIsCreating] = useState(false)
   const [error, setError] = useState<string | null>(null)
@@ -48,7 +49,8 @@ function CliLoginContent() {
   const [profileEmail, setProfileEmail] = useState<string>('')
 
   function redirectToCli(apiKey: string, project: { id: string; name: string }, email: string) {
-    const callbackUrl = new URL(`http://localhost:${port}/oauth/callback`)
+    if (!target) return
+    const callbackUrl = buildCliCallbackUrl(target)
     callbackUrl.searchParams.set('apiKey', apiKey)
     callbackUrl.searchParams.set('projectId', project.id)
     callbackUrl.searchParams.set('projectName', project.name)
@@ -96,10 +98,7 @@ function CliLoginContent() {
   }
 
   async function handleSignIn() {
-    if (!port) {
-      setError('Missing port parameter')
-      return
-    }
+    if (!target) return
     setStatus('loading')
     setError(null)
     try {
@@ -121,11 +120,7 @@ function CliLoginContent() {
   /** Email/password path. Auth failures throw back into the form (which owns their messaging);
    * everything after we hold an accessToken reports on the page, like the Google path. */
   async function handleEmailSignIn(email: string, password: string) {
-    if (!port) {
-      setError('Missing port parameter')
-      setStatus('error')
-      return
-    }
+    if (!target) return
     setError(null)
     const { accessToken } = await signInWithEmailExchange(email, password)
     setStatus('loading')
@@ -157,6 +152,17 @@ function CliLoginContent() {
     } finally {
       setIsCreating(false)
     }
+  }
+
+  if (!target) {
+    return (
+      <AuthCard className="text-center">
+        <h1 className="mb-2 text-2xl font-bold text-foreground">This sign-in link is broken</h1>
+        <p className="text-sm text-muted-foreground">
+          Run <code className="font-mono text-xs">conductor login</code> again.
+        </p>
+      </AuthCard>
+    )
   }
 
   if (status === 'success') {

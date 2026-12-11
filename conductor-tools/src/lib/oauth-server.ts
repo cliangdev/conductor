@@ -1,10 +1,21 @@
 import * as http from 'http'
 import * as net from 'net'
+import { timingSafeEqual } from 'crypto'
 import type { Ora } from 'ora'
 
 const PORT_MIN = 3131
 const PORT_MAX = 3199
 const DEFAULT_TIMEOUT_MS = 120_000
+const LOOPBACK = '127.0.0.1'
+
+const OLD_WEB_APP_MESSAGE =
+  'Your Conductor web app is older than this CLI; try again in a few minutes.'
+
+function stateMatches(expected: string, received: string): boolean {
+  const a = Buffer.from(expected)
+  const b = Buffer.from(received)
+  return a.length === b.length && timingSafeEqual(a, b)
+}
 
 export interface OAuthCallbackPayload {
   apiKey: string
@@ -20,7 +31,7 @@ function isPortAvailable(port: number): Promise<boolean> {
     server.once('listening', () => {
       server.close(() => resolve(true))
     })
-    server.listen(port)
+    server.listen(port, LOOPBACK)
   })
 }
 
@@ -35,14 +46,39 @@ export async function findAvailablePort(): Promise<number> {
 export async function waitForOAuthCallback(
   port: number,
   spinner: Ora,
+  state: string,
   timeoutMs: number = DEFAULT_TIMEOUT_MS
 ): Promise<OAuthCallbackPayload> {
   return new Promise((resolve, reject) => {
+    let settled = false
     const server = http.createServer((req, res) => {
-      const url = new URL(req.url ?? '/', `http://localhost:${port}`)
+      if (settled) {
+        res.writeHead(410, { Connection: 'close' })
+        res.end('Already used')
+        return
+      }
+      const url = new URL(req.url ?? '/', `http://${LOOPBACK}:${port}`)
       if (url.pathname !== '/oauth/callback') {
         res.writeHead(404)
         res.end('Not found')
+        return
+      }
+      if (req.method !== 'GET') {
+        res.writeHead(405)
+        res.end('Method not allowed')
+        return
+      }
+
+      // Bad or missing state is ignored (not fatal) so a stray request can't abort a real login.
+      const receivedState = url.searchParams.get('state')
+      if (!receivedState) {
+        res.writeHead(400)
+        res.end(OLD_WEB_APP_MESSAGE)
+        return
+      }
+      if (!stateMatches(state, receivedState)) {
+        res.writeHead(403)
+        res.end('Invalid state')
         return
       }
 
@@ -52,14 +88,16 @@ export async function waitForOAuthCallback(
       const email = url.searchParams.get('email')
 
       if (!apiKey || !projectId || !projectName || !email) {
-        res.writeHead(400)
+        settled = true
+        res.writeHead(400, { Connection: 'close' })
         res.end('Missing required parameters')
         cleanup()
         reject(new Error('OAuth callback missing required parameters'))
         return
       }
 
-      res.writeHead(200, { 'Content-Type': 'text/html' })
+      settled = true
+      res.writeHead(200, { 'Content-Type': 'text/html', Connection: 'close' })
       res.end(
         '<html><body><h1>Authentication successful!</h1><p>You can close this tab and return to the terminal.</p></body></html>'
       )
@@ -68,7 +106,7 @@ export async function waitForOAuthCallback(
       resolve({ apiKey, projectId, projectName, email })
     })
 
-    server.listen(port)
+    server.listen(port, LOOPBACK)
 
     const timeout = setTimeout(() => {
       cleanup()
