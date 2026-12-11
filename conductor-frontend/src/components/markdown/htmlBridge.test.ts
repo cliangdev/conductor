@@ -259,8 +259,10 @@ describe('bridgeSource', () => {
       expect(click('rel')).toBe(true)
       expect(click('js')).toBe(true)
       await vi.waitFor(() => {
-        const links = posted.filter((p) => p.type === 'openLink').map((p) => p.href)
-        expect(links).toEqual(['https://example.com/x', 'mailto:a@b.co'])
+        const sent = posted.filter((p) => p.type === 'openLink')
+        expect(sent.map((p) => p.href)).toEqual(['https://example.com/x', 'mailto:a@b.co'])
+        // Each carries the time of the click it came from, for the app to check against its own clock.
+        for (const p of sent) expect(Math.abs(Date.now() - (p.at as number))).toBeLessThan(2000)
       })
     })
 

@@ -3,7 +3,7 @@ import * as path from 'path'
 import * as os from 'os'
 import { Command } from 'commander'
 import { identifyDaemon, readPidFile, type DaemonIdentity } from '../lib/daemon-process.js'
-import { readQueueFileStrict, isFileSyncEntry } from '../lib/queue-replay.js'
+import { readQueueFileStrict, isFileSyncEntry, isUnsafePathEntry } from '../lib/queue-replay.js'
 import { listUnsentDocuments, type UnsentDocument } from '../lib/upgrade-documents.js'
 import { readDaemonState } from '../daemon/state.js'
 
@@ -103,7 +103,7 @@ export type QueuedCalls = { count: number } | { count: null; error: string }
 /** Queued MCP calls. A file that does not parse is "could not be read", never 0; document-sync leftovers are not MCP calls. */
 export function readQueuedMcpCalls(): QueuedCalls {
   try {
-    return { count: readQueueFileStrict(SYNC_QUEUE_PATH).filter((e) => !isFileSyncEntry(e)).length }
+    return { count: readQueueFileStrict(SYNC_QUEUE_PATH).filter((e) => !isFileSyncEntry(e) && !isUnsafePathEntry(e)).length }
   } catch (err) {
     return { count: null, error: `could not be read (${SYNC_QUEUE_PATH} is ${(err as Error).message}); it was left as it is` }
   }

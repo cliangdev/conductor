@@ -69,10 +69,31 @@ export function readQueueFileStrict(file: string): QueueEntry[] {
   return parsed as QueueEntry[]
 }
 
-/** Temp file + rename, so a replayer reading the queue never sees it half-written. */
+/** Owner-only modes for everything Conductor keeps under `~/.conductor` that can hold queued bodies or ids. */
+export const PRIVATE_FILE_MODE = 0o600
+export const PRIVATE_DIR_MODE = 0o700
+
+/**
+ * Tightens a file or folder that may already exist (made by an older CLI at 0644/0755): the `mode` option of
+ * writeFileSync/mkdirSync only applies at creation. Best effort and a no-op on Windows, where modes do not apply.
+ */
+export function restrictMode(target: string, mode: number): void {
+  if (process.platform === 'win32') return
+  try {
+    fs.chmodSync(target, mode)
+  } catch {
+    // Not ours to change, or gone: the write it follows has already succeeded.
+  }
+}
+
+/**
+ * Temp file + rename, so a replayer reading the queue never sees it half-written. The temp file is created
+ * 0600 and `rename` keeps its mode, so a queue rewritten here becomes owner-only even if it was 0644 before.
+ */
 export function writeFileAtomically(file: string, content: string): void {
   const tmp = `${file}.${process.pid}.tmp`
-  fs.writeFileSync(tmp, content, 'utf8')
+  fs.rmSync(tmp, { force: true }) // a leftover temp keeps the mode it was made with
+  fs.writeFileSync(tmp, content, { encoding: 'utf8', mode: PRIVATE_FILE_MODE })
   fs.renameSync(tmp, file)
 }
 
@@ -82,7 +103,8 @@ export function writeQueueFile(file: string, entries: QueueEntry[]): void {
     fs.rmSync(file, { force: true })
     return
   }
-  fs.mkdirSync(path.dirname(file), { recursive: true })
+  fs.mkdirSync(path.dirname(file), { recursive: true, mode: PRIVATE_DIR_MODE })
+  restrictMode(path.dirname(file), PRIVATE_DIR_MODE)
   writeFileAtomically(file, JSON.stringify(entries, null, 2))
 }
 
@@ -146,7 +168,7 @@ export function acquireLock(lockPath: string): string | null {
   const token = randomUUID()
   for (let attempt = 0; attempt < 2; attempt++) {
     try {
-      fs.writeFileSync(lockPath, token, { flag: 'wx' })
+      fs.writeFileSync(lockPath, token, { flag: 'wx', mode: PRIVATE_FILE_MODE })
       return token
     } catch (err) {
       if ((err as NodeJS.ErrnoException).code !== 'EEXIST') return null
@@ -208,8 +230,9 @@ export async function replayQueueEntries(opts: ReplayOptions): Promise<void> {
     return
   }
   const userSkip = opts.skip ?? (() => false)
-  // A malformed entry (no string method/path) is never sent and never rewritten.
-  const skip = (e: QueueEntry) => !isWellFormedEntry(e) || userSkip(e)
+  // A malformed entry (no string method/path) is never sent and never rewritten. Neither is one whose path
+  // could leave the API: it stays put, unsent, until the upgrade step files it under unsent/.
+  const skip = (e: QueueEntry) => !isWellFormedEntry(e) || isUnsafePathEntry(e) || userSkip(e)
   if (!entries.some((e) => !skip(e))) return
 
   let token: string | null = null
@@ -264,12 +287,6 @@ export async function replayQueueEntries(opts: ReplayOptions): Promise<void> {
     for (const entry of todo) {
       if (opts.shouldStop?.()) break
       if (!owned()) return lostLock()
-      if (!entry.path.startsWith('/api/')) {
-        // The path is appended to the API URL with the Bearer key; anything else could name another host.
-        opts.error(`Dropping ${entry.method} ${entry.path}: not an API path`)
-        if (!settle(entry, 'drop')) return
-        continue
-      }
       let stop = false
       let decision: QueueEntry | 'drop'
       try {
@@ -309,6 +326,34 @@ export async function replayQueueEntries(opts: ReplayOptions): Promise<void> {
   } finally {
     if (opts.lockPath && token !== null) releaseLock(opts.lockPath, token)
   }
+}
+
+const API_PATH = /^\/api\/v\d+\//
+
+/**
+ * A stored call may only name a path under `/api/vN/`. A path that does not start with a slash (`@evil.com/x`
+ * turns `https://api.host` + path into host evil.com), has `//` (a scheme or protocol-relative host), an `@`, a
+ * backslash or a control character or space is never built into a URL, so the API key never goes with it.
+ */
+export function isSafeApiPath(p: string): boolean {
+  // eslint-disable-next-line no-control-regex
+  return API_PATH.test(p) && !p.includes('//') && !p.includes('@') && !/[\\\u0000-\u0020\u007f]/.test(p)
+}
+
+/** A well-formed entry whose path fails {@link isSafeApiPath}: never sent, filed under unsent/ by the upgrade step. */
+export function isUnsafePathEntry(entry: unknown): boolean {
+  return isWellFormedEntry(entry) && !isSafeApiPath(entry.path)
+}
+
+/**
+ * The URL a stored call is sent to: the configured API URL plus its path, and only when that URL's origin is
+ * the API's own origin. Throws otherwise; the replayers build every URL through this, right before `fetch`.
+ */
+export function buildReplayUrl(apiUrl: string, p: string): string {
+  if (!isSafeApiPath(p)) throw new Error(`unsafe path: ${p.slice(0, 80)}`)
+  const url = `${apiUrl}${p}`
+  if (new URL(url).origin !== new URL(apiUrl).origin) throw new Error('unsafe path: the call would leave the configured API origin')
+  return url
 }
 
 const ITEM_PATH = /^\/api\/v\d+\/projects\/[^/]+\/(?:work-items|issues)\/[^/]+$/

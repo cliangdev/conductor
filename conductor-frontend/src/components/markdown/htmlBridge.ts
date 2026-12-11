@@ -236,7 +236,7 @@ function bridgeMain(buildQuote: any, findQuote: any, flattenText: any, rangeFor:
       else if (!id) w.scrollTo(0, 0)
       return
     }
-    if (/^(https?|mailto|tel):/i.test(href)) post({ type: 'openLink', href: href })
+    if (/^(https?|mailto|tel):/i.test(href)) post({ type: 'openLink', href: href, at: Date.now() })
   }
 
   document.addEventListener('mouseup', function () {

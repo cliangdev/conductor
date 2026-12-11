@@ -5,7 +5,7 @@ import { randomUUID } from 'crypto'
 import type { Config } from './config.js'
 import {
   replayQueueEntries, ReplayHttpError, QueueFormatError, isFileSyncEntry, readQueueFileStrict, writeQueueFile, writeFileAtomically,
-  SHARED_REPLAY_POLICY, type QueueEntry,
+  SHARED_REPLAY_POLICY, buildReplayUrl, isSafeApiPath, PRIVATE_DIR_MODE, PRIVATE_FILE_MODE, restrictMode, type QueueEntry,
 } from '../lib/queue-replay.js'
 
 export interface QueuedChange {
@@ -42,6 +42,8 @@ function unreadableAsidePath(file: string): string {
  * and the change is not queued.
  */
 export function queueChange(change: QueuedChange, notes?: string[]): number {
+  // Only a path under /api/vN/ is ever queued; the replayers refuse anything else, so refuse it at the source too.
+  if (!isSafeApiPath(change.path)) throw new Error('The change was NOT queued: its path is not an /api/vN/ path.')
   const file = queuePath()
   let queue: QueuedChange[]
   try {
@@ -62,6 +64,11 @@ export function queueChange(change: QueuedChange, notes?: string[]): number {
         `The offline queue (${file}) is ${err.message} and could not be moved aside, so this change was NOT queued and the file was left as it is.`
       )
     }
+    try {
+      fs.chmodSync(aside, PRIVATE_FILE_MODE) // it holds queued request bodies; an older CLI may have made it world-readable
+    } catch {
+      // The file was moved; a mode that cannot be tightened is not worth failing the queued change.
+    }
     notes?.push(
       `The offline queue file was ${err.message}, so it was moved to ${aside} (kept, nothing deleted); this change was queued in a fresh queue. Calls queued before are in that file.`
     )
@@ -70,7 +77,8 @@ export function queueChange(change: QueuedChange, notes?: string[]): number {
 
   queue.push({ ...change, id: randomUUID(), source: 'mcp' })
 
-  fs.mkdirSync(path.dirname(file), { recursive: true })
+  fs.mkdirSync(path.dirname(file), { recursive: true, mode: PRIVATE_DIR_MODE })
+  restrictMode(path.dirname(file), PRIVATE_DIR_MODE)
   writeFileAtomically(file, JSON.stringify(queue, null, 2))
 
   return queue.length
@@ -84,7 +92,7 @@ export { isFileSyncEntry }
 const REPLAY_TIMEOUT_MS = 30_000
 
 async function sendEntry(entry: QueueEntry, config: Config): Promise<void> {
-  const response = await fetch(`${config.apiUrl}${entry.path}`, {
+  const response = await fetch(buildReplayUrl(config.apiUrl, entry.path), {
     method: entry.method,
     headers: { Authorization: `Bearer ${config.apiKey}`, 'Content-Type': 'application/json' },
     body: entry.body !== undefined ? JSON.stringify(entry.body) : undefined,

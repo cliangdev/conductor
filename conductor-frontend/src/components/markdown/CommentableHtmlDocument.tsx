@@ -24,8 +24,10 @@ import { prepareHtmlDocument } from './htmlDocument'
 import { bridgeSource } from './htmlBridge'
 import {
   buildThemeMessage,
+  isFreshLinkGesture,
   openFrameLink,
   parseBridgeMessage,
+  userActivationIsActive,
   type AnchorResult,
   type FrameAnchor,
   type SelectionRect,
@@ -470,7 +472,8 @@ function HtmlDocumentFrame({
           })
           break
         case 'openLink':
-          openFrameLink(msg.href)
+          // Only right after a real click in the frame; a page's own script cannot make the app open tabs.
+          if (isFreshLinkGesture(msg, Date.now(), userActivationIsActive())) openFrameLink(msg.href)
           break
         case 'key':
           if (msg.key === 'Escape') setActiveId(null)

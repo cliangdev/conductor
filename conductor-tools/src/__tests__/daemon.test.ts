@@ -91,7 +91,7 @@ describe('conductor start', () => {
     await vi.runAllTimersAsync()
     await parsePromise
 
-    expect(mockFs.writeFileSync).toHaveBeenCalledWith(PID_FILE, '12345', 'utf8')
+    expect(mockFs.writeFileSync).toHaveBeenCalledWith(PID_FILE, '12345', { encoding: 'utf8', mode: 0o600 })
     expect(fakeDaemon.unref).toHaveBeenCalled()
     expect(consoleSpy).toHaveBeenCalledWith(expect.stringContaining('12345'))
 
@@ -186,7 +186,7 @@ describe('conductor start', () => {
     await program.parseAsync(['node', 'conductor', 'start'])
 
     expect(mockFs.unlinkSync).toHaveBeenCalledWith(PID_FILE)
-    expect(mockFs.writeFileSync).toHaveBeenCalledWith(PID_FILE, '77777', 'utf8')
+    expect(mockFs.writeFileSync).toHaveBeenCalledWith(PID_FILE, '77777', { encoding: 'utf8', mode: 0o600 })
 
     killSpy.mockRestore()
     consoleSpy.mockRestore()
@@ -254,7 +254,7 @@ describe('conductor start with a daemon from an older install still running', ()
     const [, args] = mockChildProcess.spawn.mock.calls[0] as unknown as [string, string[]]
     expect(path.basename(args[0])).toBe('main.js')
     expect(path.basename(path.dirname(args[0]))).toBe('daemon')
-    expect(mockFs.writeFileSync).toHaveBeenCalledWith(PID_FILE, String(NEW_PID), 'utf8')
+    expect(mockFs.writeFileSync).toHaveBeenCalledWith(PID_FILE, String(NEW_PID), { encoding: 'utf8', mode: 0o600 })
     expect(output).not.toContain('already running')
   })
 
@@ -295,7 +295,7 @@ describe('conductor start with a daemon from an older install still running', ()
     expect(mockFs.unlinkSync).toHaveBeenCalledWith(PID_FILE)
     expect(mockFs.unlinkSync).toHaveBeenCalledWith(STATE_FILE)
     expect(mockChildProcess.spawn).toHaveBeenCalledTimes(1)
-    expect(mockFs.writeFileSync).toHaveBeenCalledWith(PID_FILE, String(NEW_PID), 'utf8')
+    expect(mockFs.writeFileSync).toHaveBeenCalledWith(PID_FILE, String(NEW_PID), { encoding: 'utf8', mode: 0o600 })
     expect(output).not.toContain('already running')
   })
 
@@ -568,7 +568,7 @@ describe('queueChange and replayQueue', () => {
     // Failed replay → queue file rewritten with remaining entries
     // Written to a temp file and renamed over the queue, so a reader never sees it half-written
     expect(queueWrites()).toEqual([
-      [expect.stringMatching(/sync-queue\.json\.\d+\.tmp$/), expect.stringContaining('spec.md'), 'utf8'],
+      [expect.stringMatching(/sync-queue\.json\.\d+\.tmp$/), expect.stringContaining('spec.md'), { encoding: 'utf8', mode: 0o600 }],
     ])
     expect(mockFs.renameSync).toHaveBeenCalledWith(expect.stringMatching(/sync-queue\.json\.\d+\.tmp$/), path.join(os.homedir(), '.conductor', 'sync-queue.json'))
 

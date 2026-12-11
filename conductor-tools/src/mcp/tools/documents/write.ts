@@ -2,7 +2,7 @@ import { Config } from '../../config.js'
 import * as fs from 'fs'
 import { apiPutWithStatus } from '../../api.js'
 import { conflictAsClearError } from '../doc-conflict.js'
-import { resolveAllowedFile } from './allowed-path.js'
+import { resolveAllowedFile, MAX_UPLOAD_BYTES } from './allowed-path.js'
 import { contentTypeFor } from '../../../lib/content-type.js'
 
 export const definition = {
@@ -22,9 +22,37 @@ export const definition = {
   },
 }
 
+/**
+ * Opens `realPath` for reading without following a symlink at the last component (O_NOFOLLOW), checks the open
+ * descriptor is a regular file within the size cap, and reads from the descriptor, so a file swapped for a link
+ * after the path check is refused instead of followed. Where the platform has no O_NOFOLLOW (Windows) it opens
+ * by path as before.
+ */
+function openChecked(realPath: string): number {
+  const flags = fs.constants.O_RDONLY | (fs.constants.O_NOFOLLOW ?? 0)
+  let fd: number
+  try {
+    fd = fs.openSync(realPath, flags)
+  } catch {
+    throw new Error('path refused: the file could not be opened (it may be a symlink or have changed); pass `content` instead.')
+  }
+  const stat = fs.fstatSync(fd)
+  if (!stat.isFile() || stat.size > MAX_UPLOAD_BYTES) {
+    fs.closeSync(fd)
+    throw new Error('path refused: it is not a regular file within the size limit; pass `content` instead.')
+  }
+  return fd
+}
+
 /** Reads a file as UTF-8 text, keeping any byte-order mark; refuses bytes that are not valid UTF-8 rather than corrupting them. */
-function readUtf8File(realPath: string): string {
-  const bytes = fs.readFileSync(realPath)
+export function readUtf8File(realPath: string): string {
+  const fd = openChecked(realPath)
+  let bytes: Buffer
+  try {
+    bytes = fs.readFileSync(fd)
+  } finally {
+    fs.closeSync(fd)
+  }
   try {
     return new TextDecoder('utf-8', { fatal: true, ignoreBOM: true }).decode(bytes)
   } catch {

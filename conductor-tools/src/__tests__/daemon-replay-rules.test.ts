@@ -369,3 +369,81 @@ describe('queueChange (the MCP offline queue) on an unparsable file', () => {
     expect(queued()?.map((e) => e.path)).toEqual(['/api/v2/a', '/api/v2/b'])
   })
 })
+
+// ─── COND-136: a stored call can only reach the configured API origin, under /api/vN/ ───────────────────
+
+const UNSAFE_PATHS = [
+  '@evil.com/x', '.evil.com/x', '//evil.com/x', 'https://evil.com/x', '/other/x',
+  '/api/v2//evil.com/x', '/api/v2/x@evil.com', '/api/x', '/api/v2', 'http://evil.com/api/v2/x', '/api/v2/x\\@evil.com',
+]
+const unsentRoot = () => path.join(home, '.conductor', 'unsent')
+const unsentFiles = (): string[] => {
+  const out: string[] = []
+  const walk = (d: string) => {
+    if (!fs.existsSync(d)) return
+    for (const e of fs.readdirSync(d, { withFileTypes: true })) (e.isDirectory() ? walk(path.join(d, e.name)) : out.push(path.join(d, e.name)))
+  }
+  walk(unsentRoot())
+  return out
+}
+
+describe.each<Who>(['daemon', 'mcp'])('TP-134 the %s replay refuses stored calls that could leave the API', (who) => {
+  async function runWhole(): Promise<void> {
+    vi.resetModules()
+    if (who === 'daemon') {
+      const { replayAfterUpgrade } = await import('../daemon/main.js')
+      await replayAfterUpgrade(() => config as never)
+    } else {
+      const { runQueueUpgrade } = await import('../lib/upgrade-documents.js')
+      const { replayQueuedMcpCalls } = await import('../mcp/queue.js')
+      await runQueueUpgrade(() => config as never, () => undefined)
+      await replayQueuedMcpCalls(() => config as never)
+    }
+  }
+
+  it.each(UNSAFE_PATHS)('%s is never sent, and is moved to unsent/ with its reason', async (bad) => {
+    writeQueue([{ method: 'POST', path: bad, body: { secret: 'S' }, timestamp: '2026-01-01T00:00:01Z', source: 'mcp' }, call(2)])
+
+    await runWhole()
+
+    expect(requests).toEqual([`PATCH ${API}${P}/iss_2`])
+    expect(requests.join(' ')).not.toContain('evil.com')
+    expect(fs.existsSync(queueFile())).toBe(false)
+    const files = unsentFiles()
+    expect(files.some((f) => f.endsWith('.json') && fs.readFileSync(f, 'utf8').includes(JSON.stringify(bad).slice(1, -1)))).toBe(true)
+    const { listUnsentDocuments } = await import('../lib/upgrade-documents.js')
+    expect(listUnsentDocuments().map((u) => u.reason).join(' ')).toContain('unsafe path')
+  })
+
+  it.each(UNSAFE_PATHS)('%s stays unsent and is never fetched even when the upgrade step has not run', async (bad) => {
+    writeQueue([{ method: 'POST', path: bad, timestamp: 't', source: 'mcp' }])
+    await (await startReplay(who)).done
+    expect(requests).toEqual([])
+  })
+
+  it('a normal /api/v2/ call (query string included) still replays', async () => {
+    writeQueue([call(1, { path: `${P}/iss_1?since=2026-01-01T00:00:00Z` })])
+    await runWhole()
+    expect(requests).toEqual([`PATCH ${API}${P}/iss_1?since=2026-01-01T00:00:00Z`])
+    expect(unsentFiles()).toEqual([])
+  })
+})
+
+describe('TP-134 the URL built right before a send must keep the configured origin', () => {
+  it('builds the URL for a safe path and refuses one that changes the origin, or an unusable API URL', async () => {
+    const { buildReplayUrl } = await import('../lib/queue-replay.js')
+    expect(buildReplayUrl(API, `${P}/iss_1`)).toBe(`${API}${P}/iss_1`)
+    expect(() => buildReplayUrl(API, '@evil.com/x')).toThrow(/unsafe path/)
+    expect(() => buildReplayUrl('not a url', `${P}/iss_1`)).toThrow()
+    // a configured API URL that itself ends in userinfo-style text must not let the path re-point the host
+    expect(() => buildReplayUrl('https://api.replay-rules.test@', `${P}/x`)).toThrow()
+  })
+})
+
+describe('TP-134 status does not count refused entries as queued calls', () => {
+  it('leaves them out of the queued-call count', async () => {
+    writeQueue([{ method: 'POST', path: '@evil.com/x', timestamp: 't' }, call(1)])
+    const { readQueuedMcpCalls } = await import('../commands/status.js')
+    expect(readQueuedMcpCalls()).toEqual({ count: 1 })
+  })
+})
