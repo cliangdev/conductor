@@ -5,7 +5,7 @@ import { randomUUID } from 'crypto'
 import type { Config } from './config.js'
 import {
   replayQueueEntries, ReplayHttpError, QueueFormatError, isFileSyncEntry, readQueueFileStrict, writeQueueFile, writeFileAtomically,
-  SHARED_REPLAY_POLICY, buildReplayUrl, isSafeApiPath, PRIVATE_DIR_MODE, PRIVATE_FILE_MODE, type QueueEntry,
+  SHARED_REPLAY_POLICY, buildReplayUrl, isSafeApiPath, PRIVATE_DIR_MODE, PRIVATE_FILE_MODE, restrictMode, type QueueEntry,
 } from '../lib/queue-replay.js'
 
 export interface QueuedChange {
@@ -78,6 +78,7 @@ export function queueChange(change: QueuedChange, notes?: string[]): number {
   queue.push({ ...change, id: randomUUID(), source: 'mcp' })
 
   fs.mkdirSync(path.dirname(file), { recursive: true, mode: PRIVATE_DIR_MODE })
+  restrictMode(path.dirname(file), PRIVATE_DIR_MODE)
   writeFileAtomically(file, JSON.stringify(queue, null, 2))
 
   return queue.length

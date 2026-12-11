@@ -14,6 +14,7 @@ import {
   readQueueFileStrict,
   PRIVATE_DIR_MODE,
   PRIVATE_FILE_MODE,
+  restrictMode,
   type QueueEntry,
 } from './queue-replay.js'
 
@@ -247,6 +248,11 @@ function ignoreUnsentFolder(dir: string): void {
   let root = dir
   for (let up = 0; up < 3 && path.basename(root) !== 'unsent'; up++) root = path.dirname(root)
   if (path.basename(root) !== 'unsent') return
+  // Folders an older CLI made at 0755: tighten `unsent/` and every folder down to `dir`.
+  for (let d = dir; ; d = path.dirname(d)) {
+    restrictMode(d, PRIVATE_DIR_MODE)
+    if (d === root) break
+  }
   try {
     fs.writeFileSync(path.join(root, '.gitignore'), '*\n', { flag: 'wx', mode: PRIVATE_FILE_MODE })
   } catch {

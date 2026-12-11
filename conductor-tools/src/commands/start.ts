@@ -10,6 +10,7 @@ import { refreshInstalledPluginAssets } from '../lib/plugin-assets.js'
 import { readDaemonState, deleteDaemonState } from '../daemon/state.js'
 import { identifyDaemon, isProcessAlive, readPidFile } from '../lib/daemon-process.js'
 import { compareVersions } from '../lib/version.js'
+import { restrictMode } from '../lib/queue-replay.js'
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url))
 
@@ -19,6 +20,7 @@ export const PID_FILE = path.join(CONDUCTOR_DIR, 'daemon.pid')
 /** Owner-only (0600), like the rest of ~/.conductor; an existing pid file keeps the mode it has. */
 export function writePidFile(pid: number, file: string = PID_FILE): void {
   fs.writeFileSync(file, String(pid), { encoding: 'utf8', mode: 0o600 })
+  restrictMode(file, 0o600)
 }
 export const LOG_FILE = path.join(CONDUCTOR_DIR, 'daemon.log')
 
@@ -61,7 +63,9 @@ export async function startDaemon(): Promise<boolean> {
   }
 
   fs.mkdirSync(CONDUCTOR_DIR, { recursive: true, mode: 0o700 })
+  restrictMode(CONDUCTOR_DIR, 0o700)
   const logStream = fs.openSync(LOG_FILE, 'a', 0o600)
+  restrictMode(LOG_FILE, 0o600)
 
   const daemonPath = path.join(__dirname, '..', 'daemon', 'main.js')
 

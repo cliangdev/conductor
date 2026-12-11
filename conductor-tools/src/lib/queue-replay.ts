@@ -74,6 +74,19 @@ export const PRIVATE_FILE_MODE = 0o600
 export const PRIVATE_DIR_MODE = 0o700
 
 /**
+ * Tightens a file or folder that may already exist (made by an older CLI at 0644/0755): the `mode` option of
+ * writeFileSync/mkdirSync only applies at creation. Best effort and a no-op on Windows, where modes do not apply.
+ */
+export function restrictMode(target: string, mode: number): void {
+  if (process.platform === 'win32') return
+  try {
+    fs.chmodSync(target, mode)
+  } catch {
+    // Not ours to change, or gone: the write it follows has already succeeded.
+  }
+}
+
+/**
  * Temp file + rename, so a replayer reading the queue never sees it half-written. The temp file is created
  * 0600 and `rename` keeps its mode, so a queue rewritten here becomes owner-only even if it was 0644 before.
  */
@@ -91,6 +104,7 @@ export function writeQueueFile(file: string, entries: QueueEntry[]): void {
     return
   }
   fs.mkdirSync(path.dirname(file), { recursive: true, mode: PRIVATE_DIR_MODE })
+  restrictMode(path.dirname(file), PRIVATE_DIR_MODE)
   writeFileAtomically(file, JSON.stringify(entries, null, 2))
 }
 

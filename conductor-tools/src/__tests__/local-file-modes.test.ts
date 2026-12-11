@@ -115,4 +115,50 @@ describe.skipIf(!posix)('TP-135 owner-only local files', () => {
     expect(fs.readFileSync(PID_FILE, 'utf8')).toBe('4242')
     expect(mode(PID_FILE)).toBe(0o600)
   })
+
+  describe('files and folders an older CLI already made keep no loose mode', () => {
+    const loose = (p: string, m: number, isDir = false) => {
+      if (isDir) fs.mkdirSync(p, { recursive: true })
+      else fs.writeFileSync(p, '')
+      fs.chmodSync(p, m)
+    }
+
+    it('daemon-state.json at 0644 in a 0755 ~/.conductor becomes 0600 / 0700', async () => {
+      loose(dir(), 0o755, true)
+      loose(path.join(dir(), 'daemon-state.json'), 0o644)
+      const { writeDaemonState, STATE_FILE_PATH } = await import('../daemon/state.js')
+      writeDaemonState({ pid: 1, startedAt: 't', pollMode: 'idle', lastPollAt: null, consecutiveErrors: 0, eventsThisSession: 0, activeRuns: [], syncQueueSize: 0 })
+      expect(mode(STATE_FILE_PATH)).toBe(0o600)
+      expect(mode(dir())).toBe(0o700)
+    })
+
+    it('daemon.pid at 0644 becomes 0600', async () => {
+      loose(dir(), 0o755, true)
+      loose(path.join(dir(), 'daemon.pid'), 0o644)
+      const { writePidFile, PID_FILE } = await import('../commands/start.js')
+      writePidFile(7)
+      expect(mode(PID_FILE)).toBe(0o600)
+    })
+
+    it('a 0755 ~/.conductor holding the queue becomes 0700 when a change is queued', async () => {
+      loose(dir(), 0o755, true)
+      const { queueChange } = await import('../mcp/queue.js')
+      queueChange({ method: 'POST', path: '/api/v2/x', timestamp: 't' })
+      expect(mode(dir())).toBe(0o700)
+    })
+
+    it('an existing 0755 unsent/ and issue folder become 0700 when a file is saved there', async () => {
+      const unsent = path.join(repo, '.conductor', 'unsent')
+      loose(unsent, 0o755, true)
+      loose(path.join(unsent, 'iss_1'), 0o755, true)
+      fs.mkdirSync(dir(), { recursive: true })
+      fs.writeFileSync(path.join(dir(), 'sync-queue.json'), JSON.stringify([
+        { method: 'PUT', path: '/api/v2/projects/p1/work-items/iss_1/documents/prd.md', body: { content: 'hi' }, timestamp: '2026-01-01T00:00:00Z' },
+      ]))
+      const { runQueueUpgrade } = await import('../lib/upgrade-documents.js')
+      await runQueueUpgrade(() => ({ apiKey: 'k', apiUrl: API, projectId: 'p1', localPath: repo }), () => undefined)
+      expect(mode(unsent)).toBe(0o700)
+      expect(mode(path.join(unsent, 'iss_1'))).toBe(0o700)
+    })
+  })
 })

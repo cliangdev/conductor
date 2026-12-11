@@ -24,9 +24,9 @@ function refusal(label: string, why: string): Error {
 }
 
 const SECRET_DIRS = new Set(['.git', '.ssh', '.aws', '.gnupg', '.kube', '.docker', '.conductor'])
-const SECRET_EXACT = new Set(['.env', '.npmrc', '.netrc', '.pypirc', '.git-credentials', 'terraform.tfvars'])
-const SECRET_PREFIXES = ['.env.', 'id_rsa', 'id_ed25519', 'id_ecdsa']
-const SECRET_SUFFIXES = ['.env', '.pem', '.key', '.p12', '.pfx', '.jks', '.keystore', '.tfstate']
+const SECRET_EXACT = new Set(['.env', '.npmrc', '.netrc', '.pypirc', '.git-credentials', 'terraform.tfvars', '.htpasswd', '.pgpass', 'secrets.yaml', 'secrets.yml', '.dockercfg'])
+const SECRET_PREFIXES = ['.env.', 'id_rsa', 'id_ed25519', 'id_ecdsa', 'id_dsa']
+const SECRET_SUFFIXES = ['.env', '.pem', '.key', '.p12', '.pfx', '.jks', '.keystore', '.tfstate', '.tfvars', '.p8', '.ppk', '.kdbx']
 
 /**
  * Whether a path relative to the repo root names a credentials or secrets file (the denylist the user approved).
