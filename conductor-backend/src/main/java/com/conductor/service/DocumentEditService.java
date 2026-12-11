@@ -2,11 +2,21 @@ package com.conductor.service;
 
 import com.conductor.exception.DocumentEditRefusedException;
 import com.conductor.exception.FileTooLargeException;
+import com.fasterxml.jackson.core.JsonProcessingException;
+import com.fasterxml.jackson.databind.ObjectMapper;
 import org.springframework.stereotype.Service;
 
+import java.io.ByteArrayOutputStream;
+import java.io.DataOutputStream;
+import java.io.IOException;
+import java.nio.charset.StandardCharsets;
+import java.security.MessageDigest;
+import java.security.NoSuchAlgorithmException;
 import java.util.ArrayList;
 import java.util.Comparator;
+import java.util.HexFormat;
 import java.util.List;
+import java.util.Locale;
 import java.util.concurrent.atomic.AtomicReference;
 
 /**
@@ -66,14 +76,95 @@ public class DocumentEditService {
 
     public Result edit(String projectId, String workItemId, String filename, String baseContentHash,
                        List<TextEdit> edits) {
+        return edit(projectId, workItemId, filename, baseContentHash, edits, null);
+    }
+
+    /**
+     * As above; with an {@code idempotencyKey} a retry of the same request returns the first response instead of
+     * applying the edits again, and the same key with different edits is a 422 (see
+     * {@link DocumentService#editDocumentByFilename}). No key: no idempotency.
+     */
+    public Result edit(String projectId, String workItemId, String filename, String baseContentHash,
+                       List<TextEdit> edits, String idempotencyKey) {
         AtomicReference<Applied> applied = new AtomicReference<>();
-        DocumentWriteResult saved = documentService.editDocumentByFilename(projectId, workItemId, filename,
-                baseContentHash, () -> checkRequest(edits), current -> {
+        DocumentService.IdempotentEdit idempotent = idempotencyKey == null ? null
+                : new DocumentService.IdempotentEdit(idempotencyKey, fingerprint(baseContentHash, edits),
+                        () -> toJson(applied.get()));
+        DocumentService.EditOutcome outcome = documentService.editDocumentByFilename(projectId, workItemId,
+                filename, baseContentHash, () -> checkRequest(edits), current -> {
                     Applied result = apply(current, edits);
                     applied.set(result);
                     return result.content();
-                });
-        return new Result(saved.contentHash(), applied.get().replacements(), applied.get().changes());
+                }, idempotent);
+        if (outcome.storedResponse() != null) {
+            return fromJson(outcome.storedResponse());
+        }
+        return new Result(outcome.saved().contentHash(), applied.get().replacements(), applied.get().changes());
+    }
+
+    private static final ObjectMapper JSON = new ObjectMapper();
+
+    /** The body stored with a key and replayed: exactly the three fields of the 200 response. */
+    private static String toJson(Applied applied) {
+        Result response = new Result(DocumentContent.sha256Hex(applied.content()), applied.replacements(),
+                applied.changes());
+        try {
+            return JSON.writeValueAsString(response);
+        } catch (JsonProcessingException e) {
+            throw new IllegalStateException("Edit response is not serialisable", e);
+        }
+    }
+
+    /**
+     * SHA-256 (lower-case hex) of the canonical form of the request, the same for the same request however the client
+     * spelled it. Canonical form, every string as a 4-byte big-endian length of its UTF-8 bytes followed by them:
+     * <pre>
+     *   "edit-v1"
+     *   baseContentHash, lower-cased and trimmed ("" when absent)
+     *   number of edits (4-byte big-endian)
+     *   per edit, in order: oldText, newText, one byte 1 when replaceAll else 0
+     * </pre>
+     * Length prefixes make the form unambiguous (no text can run into the next field). The line-ending mode is not
+     * written: it is a function of the stored text at the base hash, so the same base and edits always have the same
+     * mode, and the fast path computes this before any download. The filename is not written either: keys are
+     * scoped to the document. A null edit (refused later by the request check) is written as length -1.
+     */
+    static String fingerprint(String baseContentHash, List<TextEdit> edits) {
+        ByteArrayOutputStream bytes = new ByteArrayOutputStream();
+        DataOutputStream out = new DataOutputStream(bytes);
+        try {
+            writeString(out, "edit-v1");
+            writeString(out, baseContentHash == null ? "" : baseContentHash.trim().toLowerCase(Locale.ROOT));
+            out.writeInt(edits == null ? -1 : edits.size());
+            if (edits != null) {
+                for (TextEdit edit : edits) {
+                    writeString(out, edit == null ? null : edit.oldText());
+                    writeString(out, edit == null ? null : edit.newText());
+                    out.writeByte(edit != null && edit.replaceAll() ? 1 : 0);
+                }
+            }
+            return HexFormat.of().formatHex(MessageDigest.getInstance("SHA-256").digest(bytes.toByteArray()));
+        } catch (IOException | NoSuchAlgorithmException e) {
+            throw new IllegalStateException(e);
+        }
+    }
+
+    private static void writeString(DataOutputStream out, String text) throws IOException {
+        if (text == null) {
+            out.writeInt(-1);
+            return;
+        }
+        byte[] utf8 = text.getBytes(StandardCharsets.UTF_8);
+        out.writeInt(utf8.length);
+        out.write(utf8);
+    }
+
+    private static Result fromJson(String stored) {
+        try {
+            return JSON.readValue(stored, Result.class);
+        } catch (JsonProcessingException e) {
+            throw new IllegalStateException("Stored edit response is not readable", e);
+        }
     }
 
     private record Applied(String content, int replacements, String changes) { }

@@ -2,6 +2,7 @@ package com.conductor.service;
 
 import com.conductor.creative.AfterCommitStorageCleanup;
 import com.conductor.entity.Document;
+import com.conductor.entity.DocumentEditKey;
 import com.conductor.entity.WorkItem;
 import com.conductor.exception.DocumentBaseHashRequiredException;
 import com.conductor.exception.DocumentConflictException;
@@ -10,6 +11,7 @@ import com.conductor.exception.ForbiddenException;
 import com.conductor.exception.StorageUploadException;
 import com.conductor.exception.UnprocessableEntityException;
 import com.conductor.repository.CommentRepository;
+import com.conductor.repository.DocumentEditKeyRepository;
 import com.conductor.repository.DocumentRepository;
 import com.conductor.repository.WorkItemRepository;
 import com.conductor.service.anchoring.CommentAnchorService;
@@ -39,6 +41,7 @@ import java.util.Optional;
 import java.util.Set;
 import java.util.UUID;
 import java.util.concurrent.atomic.AtomicBoolean;
+import java.util.function.Consumer;
 import java.util.function.Predicate;
 import java.util.function.Supplier;
 import java.util.function.UnaryOperator;
@@ -67,6 +70,7 @@ public class DocumentService {
     private final CommentAnchorService commentAnchorService;
     private final int signedUrlExpiryMinutes;
     private final DocumentContentReader contentReader;
+    private final DocumentEditKeyRepository editKeyRepository;
 
     /** Wraps one short database step; null only in plain unit tests, where the step simply runs. */
     private final TransactionTemplate tx;
@@ -90,7 +94,8 @@ public class DocumentService {
                            CommentAnchorService commentAnchorService,
                            int signedUrlExpiryMinutes) {
         this(documentRepository, workItemRepository, gcpStorageService, commentRepository, projectSecurityService,
-                commentAnchorService, signedUrlExpiryMinutes, new DocumentContentReader(gcpStorageService), null);
+                commentAnchorService, signedUrlExpiryMinutes, new DocumentContentReader(gcpStorageService), null,
+                null);
     }
 
     @Autowired
@@ -102,7 +107,8 @@ public class DocumentService {
                            CommentAnchorService commentAnchorService,
                            @Value("${gcp.signed-url.expiry-minutes:15}") int signedUrlExpiryMinutes,
                            DocumentContentReader contentReader,
-                           PlatformTransactionManager transactionManager) {
+                           PlatformTransactionManager transactionManager,
+                           DocumentEditKeyRepository editKeyRepository) {
         this.documentRepository = documentRepository;
         this.workItemRepository = workItemRepository;
         this.gcpStorageService = gcpStorageService;
@@ -111,6 +117,7 @@ public class DocumentService {
         this.commentAnchorService = commentAnchorService;
         this.signedUrlExpiryMinutes = signedUrlExpiryMinutes;
         this.contentReader = contentReader;
+        this.editKeyRepository = editKeyRepository;
         if (transactionManager == null) {
             this.tx = null;
             this.readTx = null;
@@ -204,7 +211,7 @@ public class DocumentService {
         }
         requireBase(Seen.of(seen).hash(), baseContentHash);
         return saveOver(projectId, workItemId, filename, seen, baseContentHash, content, contentType, false,
-                withinCommit);
+                withinCommit, null);
     }
 
     /**
@@ -217,19 +224,29 @@ public class DocumentService {
      *
      * <p>{@code checkRequest} validates the request itself (limits, shape of the edits). It runs after the access
      * checks, so a caller who may not edit never learns anything from it, and before anything is read.
+     *
+     * <p>With {@code idempotent} (COND-127) a retry is safe. The first read also fetches this caller's key row for the
+     * document: the same request returns the stored response at once (no lock, no storage call, even if the document
+     * has changed since), a different request under the same key is a 422. Otherwise the key is stored in the commit
+     * transaction, under the row lock and before the base hash is compared, so a duplicate that arrived while the
+     * first was still running waits for the lock, finds the key and replays the first response instead of failing
+     * on the new hash. A refused edit stores nothing (its transaction rolls back, key included).
      */
-    public DocumentWriteResult editDocumentByFilename(String projectId, String workItemId, String filename,
-                                                      String baseContentHash, Runnable checkRequest,
-                                                      UnaryOperator<String> edit) {
-        findWorkItemInProject(projectId, workItemId);
-        projectSecurityService.requireProjectEditor(projectId);
+    public EditOutcome editDocumentByFilename(String projectId, String workItemId, String filename,
+                                              String baseContentHash, Runnable checkRequest,
+                                              UnaryOperator<String> edit, IdempotentEdit idempotent) {
+        requireEditorHidingProject(projectId);
         checkRequest.run();
+        String actor = idempotent == null ? null : projectSecurityService.currentActorId();
 
         Document seen = null;
         String text = null;
         for (int attempt = 0; text == null; attempt++) {
-            seen = inReadTx(() -> documentRepository.findByWorkItemIdAndFilename(workItemId, filename))
-                    .orElseThrow(() -> new EntityNotFoundException("Document not found"));
+            EditRead read = readForEdit(projectId, workItemId, filename, actor, idempotent);
+            seen = read.document();
+            if (read.key() != null && read.key().getExpiresAt().isAfter(OffsetDateTime.now())) {
+                return new EditOutcome(null, replayOf(read.key(), idempotent));
+            }
             requireBase(Seen.of(seen).hash(), baseContentHash);
             try {
                 text = contentReader.read(seen);
@@ -247,7 +264,104 @@ public class DocumentService {
         String edited = edit.apply(text);
         checkSize(edited);
         String contentType = seen.getContentType() != null ? seen.getContentType() : "text/markdown";
-        return saveOver(projectId, workItemId, filename, seen, baseContentHash, edited, contentType, true, null);
+        Consumer<Document> underLock = idempotent == null ? null : locked -> storeKey(locked, actor, idempotent);
+        try {
+            return new EditOutcome(saveOver(projectId, workItemId, filename, seen, baseContentHash, edited,
+                    contentType, true, null, underLock), null);
+        } catch (EditReplayed replayed) {
+            return new EditOutcome(null, replayed.response);
+        }
+    }
+
+    /** What an edit returned: the save, or the stored response of the first call when this one is a replay. */
+    public record EditOutcome(DocumentWriteResult saved, String storedResponse) { }
+
+    /**
+     * The retry key of an edit: the client's key, the fingerprint of the request it was first sent with, and the
+     * body to store with the key (called only when the edit is about to commit).
+     */
+    public record IdempotentEdit(String key, String fingerprint, Supplier<String> response) { }
+
+    private static final java.time.Duration KEY_LIFETIME = java.time.Duration.ofHours(24);
+
+    private static final String KEY_REUSED = "This idempotency key was already used on this document with different "
+            + "edits. Send a new key for a different edit; nothing was saved.";
+
+    /** Signals, from inside the commit transaction, that the first call with this key already committed. */
+    private static final class EditReplayed extends RuntimeException {
+        final transient String response;
+
+        EditReplayed(String response) {
+            super(null, null, false, false);
+            this.response = response;
+        }
+    }
+
+    private record EditRead(Document document, DocumentEditKey key) { }
+
+    /**
+     * One statement: the document, the caller's key row for it (if the request carries a key) and the check that the
+     * Work Item is in the project. When nothing comes back a second read says which of the two is missing.
+     */
+    private EditRead readForEdit(String projectId, String workItemId, String filename, String actor,
+                                 IdempotentEdit idempotent) {
+        List<Object[]> rows = inReadTx(() -> documentRepository.findForEdit(projectId, workItemId, filename, actor,
+                idempotent == null ? null : idempotent.key()));
+        if (rows.isEmpty()) {
+            findWorkItemInProject(projectId, workItemId);
+            throw new EntityNotFoundException("Document not found");
+        }
+        return new EditRead((Document) rows.get(0)[0], (DocumentEditKey) rows.get(0)[1]);
+    }
+
+    private static String replayOf(DocumentEditKey stored, IdempotentEdit idempotent) {
+        if (!stored.getRequestFingerprint().equals(idempotent.fingerprint())) {
+            throw new UnprocessableEntityException(KEY_REUSED);
+        }
+        return stored.getResponse();
+    }
+
+    /**
+     * Stores the key inside the commit transaction, right after the row lock. One statement stores it, replaces an
+     * expired row under the same key and removes up to 100 other expired keys. If a live key was already there, the
+     * first call committed (we hold the lock it released): replay it, or refuse a different request.
+     */
+    private void storeKey(Document locked, String actor, IdempotentEdit idempotent) {
+        OffsetDateTime now = OffsetDateTime.now();
+        int stored = editKeyRepository.insertIfAbsent(UUID.randomUUID().toString(), locked.getId(), actor,
+                idempotent.key(), idempotent.fingerprint(), idempotent.response().get(), now,
+                now.plus(KEY_LIFETIME));
+        if (stored == 0) {
+            DocumentEditKey existing = editKeyRepository.findByDocumentIdAndUserIdAndIdempotencyKey(locked.getId(),
+                    actor, idempotent.key()).orElseThrow();
+            throw new EditReplayed(replayOf(existing, idempotent));
+        }
+    }
+
+    /**
+     * Refuses a caller who may not edit. A non-member gets the not-found a missing Work Item gets, a member who is
+     * not an editor the 403. The common case (an editor) is one membership read, not the two that checking access
+     * and then the role would be.
+     */
+    private void requireEditorHidingProject(String projectId) {
+        try {
+            projectSecurityService.requireProjectEditor(projectId);
+        } catch (ForbiddenException refused) {
+            try {
+                projectSecurityService.requireProjectAccess(projectId);
+            } catch (ForbiddenException notAMember) {
+                throw new EntityNotFoundException("Work Item not found");
+            }
+            throw refused;
+        }
+    }
+
+    /** Edit without a retry key: for callers that do not need one. */
+    public DocumentWriteResult editDocumentByFilename(String projectId, String workItemId, String filename,
+                                                      String baseContentHash, Runnable checkRequest,
+                                                      UnaryOperator<String> edit) {
+        return editDocumentByFilename(projectId, workItemId, filename, baseContentHash, checkRequest, edit, null)
+                .saved();
     }
 
     /** What a save saw when it read the row: enough to know the version it started from. */
@@ -277,7 +391,8 @@ public class DocumentService {
      */
     private DocumentWriteResult saveOver(String projectId, String workItemId, String filename, Document seenRow,
                                          String baseContentHash, String content, String contentType,
-                                         boolean isEdit, Runnable withinCommit) {
+                                         boolean isEdit, Runnable withinCommit,
+                                         Consumer<Document> underLock) {
         Seen seen = Seen.of(seenRow);
         String newHash = DocumentContent.sha256Hex(content);
         if (newHash != null && newHash.equals(seen.hash()) && contentType.equals(seenRow.getContentType())) {
@@ -306,6 +421,14 @@ public class DocumentService {
                             : new DocumentConflictException(NO_LONGER_EXISTS, null));
             if (inCallersTransaction) {
                 refresh(locked);
+            }
+            if (underLock != null) {
+                try {
+                    underLock.accept(locked); // before the hash check: a duplicate of a committed edit replays, not 409s
+                } catch (EditReplayed replay) {
+                    cleanup.replayed();
+                    throw replay;
+                }
             }
             String lockedHash = Seen.of(locked).hash();
             requireBase(lockedHash, baseContentHash);
@@ -395,6 +518,7 @@ public class DocumentService {
         private final String documentId;
         private final String previousPath;
         private final String newPath;
+        private volatile boolean replayed;
 
         VersionCleanup(String documentId, String previousPath, String newPath) {
             this.documentId = documentId;
@@ -414,8 +538,17 @@ public class DocumentService {
          * shortcut: a same-content writer that uploaded but has not committed yet can still lose its object to this
          * check-then-delete; upgrade to object generation preconditions if such races show up in the logs.
          */
+        /**
+         * The save was not applied because an earlier call with the same key already committed. That call owns the
+         * object this one uploaded (same content, same name) and a later save may have moved the row on, so the
+         * "is it still referenced" check below cannot be trusted: leave storage alone.
+         */
+        void replayed() {
+            replayed = true;
+        }
+
         void failed() {
-            if (newPath == null) {
+            if (newPath == null || replayed) {
                 return;
             }
             try {

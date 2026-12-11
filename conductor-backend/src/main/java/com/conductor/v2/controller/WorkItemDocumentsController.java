@@ -96,7 +96,7 @@ public class WorkItemDocumentsController implements WorkItemDocumentsApi {
                         Boolean.TRUE.equals(e.getReplaceAll())))
                 .toList();
         DocumentEditService.Result result = documentEditService.edit(projectId, workItemId, filename,
-                request.getBaseContentHash(), edits);
+                request.getBaseContentHash(), edits, request.getIdempotencyKey());
         return ResponseEntity.ok(new EditDocumentResponse(result.contentHash(), result.replacements(),
                 result.changes()));
     }

@@ -1,3 +1,4 @@
+import { randomUUID } from 'node:crypto'
 import { Config } from '../../config.js'
 import { apiPatch } from '../../api.js'
 import { editConflictAsClearError } from '../doc-conflict.js'
@@ -42,13 +43,39 @@ interface Edit {
 export const BASE_HASH_REQUIRED_MESSAGE =
   'This document already exists. Read it first, then send its contentHash as baseContentHash.'
 
+/** Calls tried before giving up on a request that may or may not have reached the server. */
+const MAX_ATTEMPTS = 3
+const RETRY_DELAY_MS = 300
+const GATEWAY_STATUSES = new Set([502, 503, 504])
+
+export interface EditRetry {
+  attempts?: number
+  sleep?: (ms: number) => Promise<void>
+}
+
+const wait = (ms: number) => new Promise<void>((resolve) => setTimeout(resolve, ms))
+
+/**
+ * Whether the outcome of the request is unknown: no HTTP status at all (a timeout, a dropped connection) or a
+ * gateway error. The server may have applied the edit, so the only safe repeat is one that carries the same key.
+ */
+function outcomeUnknown(err: unknown): boolean {
+  const status = (err as { status?: unknown })?.status
+  return typeof status !== 'number' || GATEWAY_STATUSES.has(status)
+}
+
 /**
  * Applies exact-text edits on the backend, which locks the document, checks the hash and saves. Never queued
- * offline: an edit is only meaningful against the text it was read from, so a network failure is an error.
+ * offline: an edit is only meaningful against the text it was read from.
+ *
+ * Each call makes one random idempotency key and sends it with every attempt, so when a request times out or the
+ * connection drops after the server applied the edit, the repeat returns the first result instead of failing on the
+ * new hash or applying twice. A new call (a new edit decision by the agent) always gets a new key.
  */
 export async function editDocument(
   params: { issueId: string; filename: string; baseContentHash: string; edits: Edit[] },
-  config: Config
+  config: Config,
+  retry: EditRetry = {}
 ): Promise<Record<string, unknown>> {
   if (!params.baseContentHash) {
     throw new Error(BASE_HASH_REQUIRED_MESSAGE)
@@ -57,20 +84,31 @@ export async function editDocument(
     throw new Error('edit_document needs edits: 1 to 50 {oldText, newText} edits.')
   }
 
-  try {
-    const data = await apiPatch<Record<string, unknown>>(
-      `/api/v2/projects/${config.projectId}/work-items/${params.issueId}/documents/${encodeURIComponent(params.filename)}`,
-      { baseContentHash: params.baseContentHash, edits: params.edits },
-      config
-    )
-    return { contentHash: data['contentHash'], replacements: data['replacements'], changes: data['changes'] }
-  } catch (err) {
-    const clear = editConflictAsClearError(err, params.filename, params.baseContentHash)
-    if (clear !== err) throw clear
-    if (typeof (err as { status?: unknown })?.status !== 'number') {
-      throw new Error(`Could not reach Conductor, so nothing was saved. Try the edit again. (${err instanceof Error ? err.message : String(err)})`)
+  const attempts = retry.attempts ?? MAX_ATTEMPTS
+  const sleep = retry.sleep ?? wait
+  const idempotencyKey = randomUUID()
+  const path = `/api/v2/projects/${config.projectId}/work-items/${params.issueId}/documents/${encodeURIComponent(params.filename)}`
+  const body = { baseContentHash: params.baseContentHash, edits: params.edits, idempotencyKey }
+
+  for (let attempt = 1; ; attempt++) {
+    try {
+      const data = await apiPatch<Record<string, unknown>>(path, body, config)
+      return { contentHash: data['contentHash'], replacements: data['replacements'], changes: data['changes'] }
+    } catch (err) {
+      if (outcomeUnknown(err) && attempt < attempts) {
+        await sleep(RETRY_DELAY_MS * attempt)
+        continue
+      }
+      const clear = editConflictAsClearError(err, params.filename, params.baseContentHash)
+      if (clear !== err) throw clear
+      if (outcomeUnknown(err)) {
+        throw new Error(
+          `Could not reach Conductor after ${attempt} tries, so the edit may or may not have been saved. ` +
+            `Read the document again with read_document and check before redoing it. (${err instanceof Error ? err.message : String(err)})`
+        )
+      }
+      throw err
     }
-    throw err
   }
 }
 
