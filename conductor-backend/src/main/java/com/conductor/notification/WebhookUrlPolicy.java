@@ -13,7 +13,8 @@ import java.util.Set;
  * too).
  *
  * <ul>
- *   <li>DISCORD: {@code https://discord.com/api/webhooks/...} or the same path on {@code discordapp.com};
+ *   <li>DISCORD: {@code https://discord.com/api/webhooks/...} on one of {@link #DISCORD_HOSTS} (discord.com,
+ *       discordapp.com and their canary/ptb hosts);
  *       nothing else, so no DNS or address question arises;</li>
  *   <li>any other provider: https plus the {@link OutboundUrlGuard} address rules. Those providers have
  *       no sender yet; the rule is here so the first one cannot ship unguarded.</li>
@@ -21,7 +22,11 @@ import java.util.Set;
  */
 public final class WebhookUrlPolicy {
 
-    private static final Set<String> DISCORD_HOSTS = Set.of("discord.com", "discordapp.com");
+    /** The one list of hosts a Discord webhook may live on; every place that stores or sends one uses it. */
+    public static final Set<String> DISCORD_HOSTS = Set.of(
+            "discord.com", "discordapp.com",
+            "canary.discord.com", "ptb.discord.com",
+            "canary.discordapp.com", "ptb.discordapp.com");
     private static final String DISCORD_PATH = "/api/webhooks/";
     private static final OutboundUrlGuard STRICT = new OutboundUrlGuard(false);
 
@@ -32,7 +37,7 @@ public final class WebhookUrlPolicy {
         if (provider == ProviderType.DISCORD) {
             if (!isDiscordWebhook(url)) {
                 throw new IllegalArgumentException(
-                        "A Discord webhook URL must start with https://discord.com/api/webhooks/");
+                        "A Discord webhook URL must look like https://discord.com/api/webhooks/...");
             }
             return;
         }

@@ -197,6 +197,25 @@ class DiscordActionConnectorTest {
         assertThat(result.success()).isTrue();
     }
 
+    @Test
+    void postMessage_canaryAndPtbHostsAccepted_lookalikesRejected() {
+        RestTemplate restTemplate = mock(RestTemplate.class);
+        when(restTemplate.exchange(anyUrl(), eq(HttpMethod.POST), any(), eq(String.class)))
+                .thenReturn(ResponseEntity.ok("{\"id\":\"1\",\"channel_id\":\"2\"}"));
+        DiscordActionConnector connector = new DiscordActionConnector(new ObjectMapper(), restTemplate);
+        for (String host : new String[] {"canary.discord.com", "ptb.discord.com", "canary.discordapp.com",
+                "ptb.discordapp.com", "discordapp.com"}) {
+            ConnectionContext ok = new ConnectionContext("proj", "discord", "conn",
+                    "https://" + host + "/api/webhooks/1/token", null, null, Map.of(), null);
+            assertThat(connector.invoke("post_message", Map.of("content", "hi"), ok).success()).as(host).isTrue();
+        }
+        for (String bad : new String[] {"https://evil-discord.com/api/webhooks/1/t",
+                "https://discord.com.evil.com/api/webhooks/1/t", "https://canary.discord.com.evil.com/api/webhooks/1/t"}) {
+            ConnectionContext evil = new ConnectionContext("proj", "discord", "conn", bad, null, null, Map.of(), null);
+            assertThat(connector.invoke("post_message", Map.of("content", "hi"), evil).success()).as(bad).isFalse();
+        }
+    }
+
     private static String anyUrl() {
         return org.mockito.ArgumentMatchers.contains("wait=true");
     }
