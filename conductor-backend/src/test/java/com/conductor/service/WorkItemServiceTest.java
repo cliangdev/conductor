@@ -105,6 +105,12 @@ class WorkItemServiceTest {
     @Mock
     private ApplicationEventPublisher eventPublisher;
 
+    @Mock
+    private com.conductor.repository.DocumentRepository documentRepository;
+
+    @Mock
+    private StorageService storageService;
+
     @InjectMocks
     private WorkItemService workItemService;
 
