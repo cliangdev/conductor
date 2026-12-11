@@ -61,6 +61,7 @@ class DocumentContentReaderBatchTest {
     }
 
     @Test
+    @org.junit.jupiter.api.Timeout(30)
     void readAllIsNotThrottledWhileSnapshotDownloadsHoldEveryPermit() throws Exception {
         java.util.concurrent.CountDownLatch release = new java.util.concurrent.CountDownLatch(1);
         java.util.concurrent.CountDownLatch started = new java.util.concurrent.CountDownLatch(4);
@@ -76,16 +77,18 @@ class DocumentContentReaderBatchTest {
         }
         java.util.concurrent.CompletableFuture<List<String>> snapshot = java.util.concurrent.CompletableFuture
                 .supplyAsync(() -> new DocumentContentReader(slow).readAllOrNull(batch));
-        assertThat(started.await(5, java.util.concurrent.TimeUnit.SECONDS)).isTrue();
+        try {
+            assertThat(started.await(5, java.util.concurrent.TimeUnit.SECONDS)).isTrue();
+            StorageService fast = mock(StorageService.class);
+            when(fast.download(anyString())).thenReturn("text".getBytes(StandardCharsets.UTF_8));
+            List<String> interactive = java.util.concurrent.CompletableFuture
+                    .supplyAsync(() -> new DocumentContentReader(fast).readAll(List.of(versioned("i", "text"))))
+                    .get(3, java.util.concurrent.TimeUnit.SECONDS);
 
-        StorageService fast = mock(StorageService.class);
-        when(fast.download(anyString())).thenReturn("text".getBytes(StandardCharsets.UTF_8));
-        List<String> interactive = java.util.concurrent.CompletableFuture
-                .supplyAsync(() -> new DocumentContentReader(fast).readAll(List.of(versioned("i", "text"))))
-                .get(3, java.util.concurrent.TimeUnit.SECONDS);
-
-        assertThat(interactive).containsExactly("text");
-        release.countDown();
+            assertThat(interactive).containsExactly("text");
+        } finally {
+            release.countDown();
+        }
         assertThat(snapshot.get(5, java.util.concurrent.TimeUnit.SECONDS)).hasSize(4);
     }
 }
