@@ -18,8 +18,9 @@ function walk(rel: string): string[] {
   for (const entry of fs.readdirSync(abs, { withFileTypes: true })) {
     const child = path.posix.join(rel, entry.name)
     if (entry.isDirectory()) {
-      // docs/private is never read: it is local-only and never committed.
-      if (['node_modules', 'dist', '.next', '__tests__', 'tests', 'private'].includes(entry.name)) continue
+      if (['node_modules', 'dist', '.next', '__tests__', 'tests'].includes(entry.name)) continue
+      // docs/private is local-only and never committed, so it is never read.
+      if (child === 'docs/private') continue
       out.push(...walk(child))
     } else if (TEXT_EXT.test(entry.name) && !/\.(test|spec)\.tsx?$/.test(entry.name)) {
       out.push(child)
@@ -54,7 +55,16 @@ describe('no local document files in shipped text', () => {
   })
 
   it('TP-72: docs, READMEs, manifest, web app and CLI strings describe one cloud copy', () => {
-    const banned = [/sync daemon/i, /file watcher/i, /file sync/i, /\.conductor\/issues/]
+    const banned = [
+      /sync daemon/i,
+      /file watcher/i,
+      /file sync/i,
+      /\.conductor\/issues/,
+      /auth\/sync/i,
+      /local mirror/i,
+      /sync process/i,
+      /mirrored by the daemon/i,
+    ]
     const files = [
       'README.md',
       'CLAUDE.md',
@@ -65,9 +75,14 @@ describe('no local document files in shipped text', () => {
       // CLI user-facing strings: command help and the next steps printed after init.
       ...walk('conductor-tools/src/commands'),
       'conductor-tools/src/lib/next-steps.ts',
+      // MCP tool descriptions are shown to agents.
+      ...walk('conductor-tools/src/mcp'),
     ]
     const allow: Record<string, string> = {
       'docs/work-item-documents.md': 'states that there is no local mirror and no file watcher',
+      'conductor-tools/src/mcp/tools/documents/scaffold.ts': 'its description warns agents not to Write to .conductor/issues',
+      'conductor-tools/src/mcp/queue.ts': 'code comment telling MCP queue entries from the old file watcher\'s',
+      'conductor-frontend/src/components/marketing/creatives/CreativeEditor.tsx': '"local mirror" there is a type shim, unrelated to documents',
       'conductor-tools/src/commands/init.ts': 'code comment on the upgrade path that leaves an existing .conductor/issues alone',
     }
     expect(offenders(files, banned, allow)).toEqual([])
@@ -100,5 +115,9 @@ describe('no local document files in shipped text', () => {
       expect(readme).toContain(`\`${tool}\``)
     }
     expect(read('README.md')).toContain('docs/work-item-documents.md')
+  })
+
+  it('prd-tracking and CLAUDE.md do not describe a tasks.json on disk', () => {
+    expect(offenders(['docs/prd-tracking.md', 'CLAUDE.md'], [/tasks\.json/])).toEqual([])
   })
 })

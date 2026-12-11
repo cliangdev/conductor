@@ -8,7 +8,7 @@
 
 Conductor is the coordination layer for an agentic organization: AI agents do the work — author specs, write code, run automations, maintain the knowledge base — and humans review, approve, and steer. The platform combines work items with review gates, lifecycle + automation workflows, named agents, a Knowledge Center, and third-party integrations.
 
-This package is the local toolkit: a CLI for auth/sync and an MCP server that gives Claude Code (or any MCP client) full access to the platform.
+This package is the local toolkit: a CLI for auth, setup and the workflow runner, plus an MCP server that gives Claude Code (or any MCP client) full access to the platform.
 
 ## How it works
 

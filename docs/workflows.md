@@ -1575,7 +1575,7 @@ Cost: Cloud Scheduler gives 3 jobs free per billing account, then about $0.10 pe
 
 ### Running the daemon
 
-Self-hosted workflow execution is handled by the **conductor daemon**. If you've already run `conductor init`, just start the daemon:
+Self-hosted workflow execution is handled by the **conductor daemon**. If you've already run `conductor init`, just start the daemon (it is optional: documents and the MCP tools do not depend on it, see [work-item-documents.md](work-item-documents.md)):
 
 ```bash
 conductor start

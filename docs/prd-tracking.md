@@ -114,8 +114,9 @@ defaults the same way and returns compact rows, so an agent sees PRDs, not three
 
 Since `/conductor:breakdown` writes a brief into each task's description (covers, desired behaviour, key
 interfaces, verify commands, file hints, contract), the brief is the source of truth for a task.
-`tasks.json` is still written alongside it: the sync process uploads it, and `/conductor:implement` reads
-each task's `files_owned` and `test_plan` from it. A headless run with no local project skips the mirror.
+`/conductor:breakdown` also saves the task list with `set_work_item_tasks`, and `/conductor:implement` reads each
+task's `files_owned` and `test_plan` from it with `get_work_item_tasks` for plans made before briefs existed.
+Nothing is written to disk.
 
 ## Test plan
 
