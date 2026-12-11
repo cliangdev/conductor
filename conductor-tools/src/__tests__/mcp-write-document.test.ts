@@ -64,7 +64,7 @@ describe('write_document', () => {
   })
 
   it('still turns a 409 into the clear re-read error', async () => {
-    mockedPut.mockRejectedValue(Object.assign(new Error('conflict'), { status: 409 }))
+    mockedPut.mockRejectedValue(Object.assign(new Error('conflict'), { status: 409, currentContentHash: 'c'.repeat(64) }))
     await expect(writeDocument({ issueId, filename: 'prd.md', content: 'x', baseContentHash: 'old' }, config)).rejects.toThrow(/read it again/)
   })
 

@@ -105,7 +105,9 @@ class KnowledgeSignalSinkTest {
     }
 
     private void stubSnapshot(WorkItemSnapshot snapshot) {
-        when(snapshotService.snapshot(WORK_ITEM_ID)).thenReturn(Optional.of(snapshot));
+        WorkItemSnapshotService.PendingSnapshot pending = new WorkItemSnapshotService.PendingSnapshot(List.of(), t -> snapshot);
+        when(snapshotService.load(WORK_ITEM_ID)).thenReturn(Optional.of(pending));
+        when(snapshotService.complete(pending)).thenReturn(snapshot);
     }
 
     // ---- subscriber contract (unchanged) ----
@@ -150,7 +152,7 @@ class KnowledgeSignalSinkTest {
 
         sink.onSignal(statusChangedSignal(payload));
 
-        verify(snapshotService, never()).snapshot(any());
+        verify(snapshotService, never()).load(any());
         verify(ingestionService, never()).submit(any());
     }
 
@@ -176,7 +178,7 @@ class KnowledgeSignalSinkTest {
 
         sink.onSignal(statusChangedSignal(terminalTransitionPayload()));
 
-        verify(snapshotService, never()).snapshot(any());
+        verify(snapshotService, never()).load(any());
         verify(ingestionService, never()).submit(any());
     }
 
@@ -194,7 +196,7 @@ class KnowledgeSignalSinkTest {
 
         sink.onSignal(statusChangedSignal(payload));
 
-        verify(snapshotService, never()).snapshot(any());
+        verify(snapshotService, never()).load(any());
         verify(ingestionService, never()).submit(any());
     }
 
@@ -372,7 +374,7 @@ class KnowledgeSignalSinkTest {
     @Test
     void snapshotThrows_swallowedNoSubmit() {
         when(projectSettingsService.isKnowledgeEnabled(PROJECT_ID)).thenReturn(true);
-        when(snapshotService.snapshot(WORK_ITEM_ID)).thenThrow(new RuntimeException("db down"));
+        when(snapshotService.load(WORK_ITEM_ID)).thenThrow(new RuntimeException("db down"));
 
         assertThatNoException().isThrownBy(() -> sink.onSignal(statusChangedSignal(terminalTransitionPayload())));
         verify(ingestionService, never()).submit(any());
@@ -381,7 +383,7 @@ class KnowledgeSignalSinkTest {
     @Test
     void snapshotEmpty_noSubmitNoThrow() {
         when(projectSettingsService.isKnowledgeEnabled(PROJECT_ID)).thenReturn(true);
-        when(snapshotService.snapshot(WORK_ITEM_ID)).thenReturn(Optional.empty());
+        when(snapshotService.load(WORK_ITEM_ID)).thenReturn(Optional.empty());
 
         assertThatNoException().isThrownBy(() -> sink.onSignal(statusChangedSignal(terminalTransitionPayload())));
         verify(ingestionService, never()).submit(any());

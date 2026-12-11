@@ -12,6 +12,7 @@ import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.ExecutionException;
 import java.util.concurrent.Executor;
 import java.util.concurrent.Executors;
+import java.util.concurrent.Semaphore;
 
 /**
  * The one place that knows where a Work Item document's text lives. A document saved since cloud storage became
@@ -27,8 +28,10 @@ public class DocumentContentReader {
 
     private static final Logger LOG = LoggerFactory.getLogger(DocumentContentReader.class);
 
-    /** Downloads of one batch run side by side; a virtual thread per download, nothing is queued or capped. */
+    /** Downloads of one batch run side by side on virtual threads. {@link #readAllOrNull} (the background snapshot path) never has more than this many going at once, so it cannot crowd out an interactive read; {@link #readAll} is uncapped. */
+    private static final int MAX_CONCURRENT_DOWNLOADS = 4;
     private static final Executor PARALLEL = Executors.newVirtualThreadPerTaskExecutor();
+    private static final Semaphore DOWNLOAD_SLOTS = new Semaphore(MAX_CONCURRENT_DOWNLOADS);
 
     private final StorageService storageService;
 
@@ -101,6 +104,36 @@ public class DocumentContentReader {
             throw failure;
         }
         return texts;
+    }
+
+    /**
+     * As {@link #readAll}, but a document that cannot be read comes back as null and a warning names its id (never
+     * its text), instead of failing the batch.
+     */
+    public List<String> readAllOrNull(List<Document> documents) {
+        List<CompletableFuture<String>> pending = documents.stream()
+                .map(document -> CompletableFuture.supplyAsync(() -> readOrNull(document), PARALLEL))
+                .toList();
+        return pending.stream().map(CompletableFuture::join).toList();
+    }
+
+    private String readOrNull(Document document) {
+        try {
+            return readWithinLimit(document);
+        } catch (RuntimeException e) {
+            LOG.warn("Document {} text is unavailable ({}); continuing without it", document.getId(),
+                    e.getClass().getSimpleName());
+            return null;
+        }
+    }
+
+    private String readWithinLimit(Document document) {
+        DOWNLOAD_SLOTS.acquireUninterruptibly();
+        try {
+            return read(document);
+        } finally {
+            DOWNLOAD_SLOTS.release();
+        }
     }
 
     private static boolean isNotFound(RuntimeException e) {

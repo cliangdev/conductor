@@ -29,8 +29,8 @@ function isNotFound(err: unknown): boolean {
 /**
  * Deprecated alias that creates an empty document on the backend. Requests: GET by-filename, then (only on
  * 404) PUT with empty content and no baseContentHash, through write_document's create path. The GET keeps an
- * existing document from being emptied; if one appears between the two requests, the PUT overwrites it until
- * COND-115 makes a base hash mandatory (428), after which that race is refused too.
+ * existing document from being emptied; if one appears between the two requests, the backend refuses the PUT
+ * (428, a base hash is mandatory for an existing document) and nothing is overwritten.
  */
 export async function scaffoldDocument(
   params: { issueId: string; filename: string },
