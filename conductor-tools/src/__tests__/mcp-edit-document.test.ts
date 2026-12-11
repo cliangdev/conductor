@@ -15,11 +15,12 @@ import { editDocument, BASE_HASH_REQUIRED_MESSAGE } from '../mcp/tools/documents
 import * as read from '../mcp/tools/documents/read.js'
 import * as write from '../mcp/tools/documents/write.js'
 import { DOCUMENT_HANDLERS, DOCUMENT_TOOLS, findDocumentHandler } from '../mcp/tools/documents/index.js'
-import { apiPatch, apiGet, apiPost } from '../mcp/api.js'
+import { apiPatch, apiGet, apiPost, apiPutWithStatus } from '../mcp/api.js'
 import { conflictAsClearError } from '../mcp/tools/doc-conflict.js'
 import type { Config } from '../mcp/config.js'
 
 const mockedPatch = vi.mocked(apiPatch)
+const mockedPutStatus = vi.mocked(apiPutWithStatus)
 const config: Config = { apiKey: 'k', projectId: 'proj_test', projectName: 'T', email: 'u@x.test', apiUrl: 'http://localhost' }
 const issueId = 'iss_1'
 const edits = [{ oldText: 'March', newText: 'April' }]
@@ -86,6 +87,29 @@ describe('edit_document', () => {
       'prd.html changed since you read it (you read old; it may since have been deleted or recreated). Read it again and redo the edit.'
     )
     expect((err as Error).message).not.toMatch(/undefined/)
+  })
+
+  it('TP-141 a write_document 409 with no current hash says the document is gone when a base hash was sent', async () => {
+    mockedPutStatus.mockRejectedValue(apiError(409, 'x'))
+    const err = await write
+      .writeDocument({ issueId, filename: 'a.md', content: 'x', baseContentHash: 'h'.repeat(64) }, config)
+      .catch((e: Error) => e)
+    expect((err as Error).message).toMatch(/no longer exists/)
+    expect((err as Error).message).not.toMatch(/read it again/)
+  })
+
+  it('TP-141 a write_document 409 with no current hash says a create won when no base hash was sent', async () => {
+    mockedPutStatus.mockRejectedValue(apiError(409, 'x'))
+    const err = await write.writeDocument({ issueId, filename: 'a.md', content: 'x' }, config).catch((e: Error) => e)
+    expect((err as Error).message).toMatch(/created that document at the same moment/)
+  })
+
+  it('TP-141 a write_document 409 that carries the current hash still says to read again', async () => {
+    mockedPutStatus.mockRejectedValue(Object.assign(apiError(409, 'x'), { currentContentHash: 'c'.repeat(64) }))
+    const err = await write
+      .writeDocument({ issueId, filename: 'a.md', content: 'x', baseContentHash: 'h'.repeat(64) }, config)
+      .catch((e: Error) => e)
+    expect((err as Error).message).toMatch(/Document changed since you read it/)
   })
 
   it('TP-27 write_document keeps its own 409 wording', async () => {

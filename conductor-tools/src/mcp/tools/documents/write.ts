@@ -90,7 +90,7 @@ export async function writeDocument(
     )
     return { documentId: data['id'], contentHash: data['contentHash'] ?? null, created: status === 201 }
   } catch (err) {
-    throw conflictAsClearError(err)
+    throw conflictAsClearError(err, { sentBaseHash: Boolean(params.baseContentHash) })
   }
 }
 
