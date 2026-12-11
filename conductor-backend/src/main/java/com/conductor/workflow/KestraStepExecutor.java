@@ -1,6 +1,7 @@
 package com.conductor.workflow;
 
 import com.conductor.entity.WorkflowRunStatus;
+import com.conductor.integration.GuardedHttp;
 import com.conductor.repository.WorkflowRunRepository;
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
@@ -10,6 +11,7 @@ import org.springframework.http.*;
 import org.springframework.stereotype.Component;
 import org.springframework.web.client.RestTemplate;
 
+import java.time.Duration;
 import java.util.HashMap;
 import java.util.Map;
 
@@ -25,9 +27,12 @@ public class KestraStepExecutor implements WorkflowExecutionBackend {
     private final ObjectMapper objectMapper;
     private final RestTemplate restTemplate;
     private final WorkflowRunRepository runRepository;
+    private final GuardedHttp guardedHttp;
 
     public KestraStepExecutor(WorkflowInterpolator interpolator, ObjectMapper objectMapper,
-                               RestTemplate restTemplate, WorkflowRunRepository runRepository) {
+                               RestTemplate restTemplate, WorkflowRunRepository runRepository,
+                               GuardedHttp guardedHttp) {
+        this.guardedHttp = guardedHttp;
         this.interpolator = interpolator;
         this.objectMapper = objectMapper;
         this.restTemplate = restTemplate;
@@ -57,12 +62,35 @@ public class KestraStepExecutor implements WorkflowExecutionBackend {
 
         // Resolution order: step config (interpolated — so `${{ secrets.X }}` works) → the
         // deployment's env vars (existing self-hosted/Cloud Run config) → the conductor-hosted default.
-        String baseUrl = resolveConfigString(stepDef, "base_url", ctx,
-                System.getenv().getOrDefault("KESTRA_BASE_URL", DEFAULT_BASE_URL));
+        // Only a base_url written in the step is user-controlled: it must be https and public, and is
+        // called through GuardedHttp (pinned address, no redirects). The env/default URL is operator
+        // config and keeps using the shared client, so a self-hosted Kestra on an internal address works.
+        String stepBaseUrl = resolveConfigString(stepDef, "base_url", ctx, null);
+        String baseUrl = stepBaseUrl != null ? stepBaseUrl
+                : System.getenv().getOrDefault("KESTRA_BASE_URL", DEFAULT_BASE_URL);
         String apiToken = resolveConfigString(stepDef, "api_token", ctx, System.getenv("KESTRA_API_TOKEN"));
+        if (stepBaseUrl != null) {
+            try {
+                guardedHttp.validate(stepBaseUrl);
+            } catch (IllegalArgumentException e) {
+                String msg = "Step 'base_url' is not allowed: " + e.getMessage();
+                return StepResult.failed("✗ " + msg, msg);
+            }
+        }
 
         Map<String, String> interpolatedInputs = interpolateInputs(stepDef, ctx);
 
+        try (GuardedHttp.Client guarded = stepBaseUrl != null ? guardedHttp.client(Duration.ofSeconds(30)) : null) {
+            RestTemplate http = guarded != null ? guarded.restTemplate() : restTemplate;
+            return runExecution(context, stepDef, http, baseUrl, apiToken, namespace, flowId, interpolatedInputs,
+                    wait, timeoutMinutes, failOnWarning);
+        }
+    }
+
+    private StepResult runExecution(StepExecutionContext context, Map<String, Object> stepDef, RestTemplate http,
+                                    String baseUrl, String apiToken, String namespace, String flowId,
+                                    Map<String, String> interpolatedInputs, boolean wait, int timeoutMinutes,
+                                    boolean failOnWarning) {
         StringBuilder logBuilder = new StringBuilder();
         logBuilder.append("→ POST ").append(baseUrl).append("/api/v1/executions/")
                 .append(namespace).append("/").append(flowId).append("\n");
@@ -72,7 +100,7 @@ public class KestraStepExecutor implements WorkflowExecutionBackend {
 
         String executionId;
         try {
-            executionId = triggerExecution(baseUrl, apiToken, namespace, flowId, interpolatedInputs);
+            executionId = triggerExecution(http, baseUrl, apiToken, namespace, flowId, interpolatedInputs);
             logBuilder.append("← Execution started: ").append(executionId).append("\n");
         } catch (Exception e) {
             String msg = "Failed to trigger Kestra execution: " + e.getMessage();
@@ -84,11 +112,11 @@ public class KestraStepExecutor implements WorkflowExecutionBackend {
             return StepResult.success(logBuilder.toString(), Map.of("executionId", executionId));
         }
 
-        return pollUntilTerminal(baseUrl, apiToken, executionId, context.getRun().getId(), timeoutMinutes,
+        return pollUntilTerminal(http, baseUrl, apiToken, executionId, context.getRun().getId(), timeoutMinutes,
                 failOnWarning, stepDef, logBuilder);
     }
 
-    private String triggerExecution(String baseUrl, String apiToken, String namespace, String flowId,
+    private String triggerExecution(RestTemplate restTemplate, String baseUrl, String apiToken, String namespace, String flowId,
                                     Map<String, String> inputs) throws Exception {
         HttpHeaders headers = buildHeaders(apiToken);
         headers.setContentType(MediaType.APPLICATION_JSON);
@@ -111,7 +139,7 @@ public class KestraStepExecutor implements WorkflowExecutionBackend {
         return responseJson.path("id").asText();
     }
 
-    private StepResult pollUntilTerminal(String baseUrl, String apiToken, String executionId, String runId,
+    private StepResult pollUntilTerminal(RestTemplate restTemplate, String baseUrl, String apiToken, String executionId, String runId,
                                          int timeoutMinutes, boolean failOnWarning,
                                          Map<String, Object> stepDef, StringBuilder logBuilder) {
         long deadlineMs = System.currentTimeMillis() + (long) timeoutMinutes * 60 * 1000;
@@ -123,7 +151,7 @@ public class KestraStepExecutor implements WorkflowExecutionBackend {
                 return StepResult.failed(logBuilder.toString(), "Polling interrupted");
             }
             if (runRepository.findStatusById(runId).orElse(null) == WorkflowRunStatus.CANCELLING) {
-                killExecution(baseUrl, apiToken, executionId);
+                killExecution(restTemplate, baseUrl, apiToken, executionId);
                 logBuilder.append("✗ Cancelled (executionId: ").append(executionId).append(")\n");
                 return StepResult.cancelled(logBuilder.toString());
             }
@@ -151,7 +179,7 @@ public class KestraStepExecutor implements WorkflowExecutionBackend {
     }
 
     /** Best-effort kill of a running Kestra execution — a failure here still cancels the step. */
-    private void killExecution(String baseUrl, String apiToken, String executionId) {
+    private void killExecution(RestTemplate restTemplate, String baseUrl, String apiToken, String executionId) {
         String url = baseUrl + "/api/v1/executions/" + executionId + "/kill";
         try {
             restTemplate.exchange(url, HttpMethod.DELETE, new HttpEntity<>(buildHeaders(apiToken)), String.class);

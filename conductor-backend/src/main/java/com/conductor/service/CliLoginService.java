@@ -20,16 +20,23 @@ public class CliLoginService {
 
     private final UserApiKeyService userApiKeyService;
     private final ProjectRepository projectRepository;
+    private final ProjectSecurityService projectSecurityService;
 
     public CliLoginService(
             UserApiKeyService userApiKeyService,
-            ProjectRepository projectRepository) {
+            ProjectRepository projectRepository,
+            ProjectSecurityService projectSecurityService) {
         this.userApiKeyService = userApiKeyService;
         this.projectRepository = projectRepository;
+        this.projectSecurityService = projectSecurityService;
     }
 
     @Transactional
     public CliCallbackResponse generateCredentials(int port, String projectId, User caller) {
+        // A non-member gets the same 404 as a missing project, so the id's existence is not revealed.
+        if (!projectSecurityService.isProjectMember(projectId, caller.getId())) {
+            throw new EntityNotFoundException("Project not found");
+        }
         Project project = projectRepository.findById(projectId)
                 .orElseThrow(() -> new EntityNotFoundException("Project not found"));
 

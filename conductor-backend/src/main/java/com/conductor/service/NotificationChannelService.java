@@ -10,6 +10,7 @@ import com.conductor.notification.EventType;
 import com.conductor.notification.NotificationDeliveryService;
 import com.conductor.notification.NotificationMessage;
 import com.conductor.notification.ProviderType;
+import com.conductor.notification.WebhookUrlPolicy;
 import com.conductor.repository.NotificationChannelConfigRepository;
 import jakarta.persistence.EntityNotFoundException;
 import org.slf4j.Logger;
@@ -56,6 +57,9 @@ public class NotificationChannelService {
             throw new BusinessException("webhookUrl must not be blank");
         }
 
+        ProviderType provider = ProviderType.valueOf(request.getProvider().getValue());
+        requireAllowedWebhook(provider, request.getWebhookUrl());
+
         Optional<NotificationChannelConfig> existing =
                 channelConfigRepository.findByProjectIdAndEventType(projectId, eventType);
 
@@ -67,12 +71,20 @@ public class NotificationChannelService {
             config.setEventType(eventType);
         }
 
-        config.setProvider(ProviderType.valueOf(request.getProvider().getValue()));
+        config.setProvider(provider);
         config.setWebhookUrl(request.getWebhookUrl());
         config.setEnabled(Boolean.TRUE.equals(request.getEnabled()));
 
         NotificationChannelConfig saved = channelConfigRepository.save(config);
         return new UpsertResult(saved, isNew);
+    }
+
+    private static void requireAllowedWebhook(ProviderType provider, String webhookUrl) {
+        try {
+            WebhookUrlPolicy.requireAllowed(provider, webhookUrl);
+        } catch (IllegalArgumentException e) {
+            throw new BusinessException(e.getMessage());
+        }
     }
 
     @Transactional

@@ -292,6 +292,23 @@ class InviteServiceTest {
     }
 
     @Test
+    void cancelInviteOfAnotherWorkspaceIsNotFoundAndLeavesTheInviteAlone() {
+        when(projectSecurityService.isProjectAdmin("proj-1", "admin-id")).thenReturn(true);
+        Project other = new Project();
+        other.setId("proj-OTHER");
+        Invite foreign = buildPendingInvite("token-x", MemberRole.CREATOR, OffsetDateTime.now().plusHours(24));
+        foreign.setProject(other);
+        foreign.setId("invite-foreign");
+        when(inviteRepository.findById("invite-foreign")).thenReturn(Optional.of(foreign));
+
+        assertThatThrownBy(() -> inviteService.cancelInvite("proj-1", "invite-foreign", admin))
+                .isInstanceOf(EntityNotFoundException.class);
+
+        assertThat(foreign.getStatus()).isEqualTo("PENDING");
+        verify(inviteRepository, never()).save(any(Invite.class));
+    }
+
+    @Test
     void cancelledTokenIsSubsequentlyRejectedOnAccept() {
         when(projectSecurityService.isProjectAdmin("proj-1", "admin-id")).thenReturn(true);
         Invite invite = buildPendingInvite("token-to-cancel", MemberRole.CREATOR, OffsetDateTime.now().plusHours(24));

@@ -149,6 +149,13 @@ public class CloudRunClientFactory {
     }
 
     private static Clients buildClients(String serviceAccountKeyJson) throws IOException {
+        // The key is user-supplied: refuse a foreign token_uri / non-service-account type before Google's
+        // auth library can POST anywhere with it.
+        try {
+            com.conductor.integration.connector.gcp.GcpServiceAccountKey.requireSafe(serviceAccountKeyJson);
+        } catch (IllegalArgumentException e) {
+            throw new BusinessException("Invalid GCP service-account key: " + e.getMessage());
+        }
         GoogleCredentials credentials =
                 GoogleCredentials.fromStream(new ByteArrayInputStream(serviceAccountKeyJson.getBytes(StandardCharsets.UTF_8)))
                         .createScoped("https://www.googleapis.com/auth/cloud-platform");

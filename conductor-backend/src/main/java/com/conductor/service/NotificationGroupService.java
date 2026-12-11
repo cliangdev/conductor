@@ -12,6 +12,7 @@ import com.conductor.notification.EventType;
 import com.conductor.notification.NotificationDeliveryService;
 import com.conductor.notification.NotificationMessage;
 import com.conductor.notification.ProviderType;
+import com.conductor.notification.WebhookUrlPolicy;
 import com.conductor.repository.NotificationGroupConfigRepository;
 import com.conductor.repository.NotificationRollupRepository;
 import jakarta.persistence.EntityNotFoundException;
@@ -68,6 +69,13 @@ public class NotificationGroupService {
             throw new BusinessException("webhookUrl must not be blank");
         }
 
+        ProviderType provider = ProviderType.valueOf(request.getProvider().getValue());
+        try {
+            WebhookUrlPolicy.requireAllowed(provider, request.getWebhookUrl());
+        } catch (IllegalArgumentException e) {
+            throw new BusinessException(e.getMessage());
+        }
+
         // Validate that all requested event types belong to this group
         List<String> groupEventNames = channelGroup.getEventTypes().stream()
                 .map(EventType::name)
@@ -99,7 +107,7 @@ public class NotificationGroupService {
         }
 
         String previousWebhook = config.getWebhookUrl();
-        config.setProvider(ProviderType.valueOf(request.getProvider().getValue()));
+        config.setProvider(provider);
         config.setWebhookUrl(request.getWebhookUrl());
         config.setEnabled(Boolean.TRUE.equals(request.getEnabled()));
         config.setEnabledEventTypes(new HashSet<>(enabledEventTypes));

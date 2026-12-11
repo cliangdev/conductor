@@ -111,6 +111,7 @@ public class InviteService {
         }
 
         Invite invite = inviteRepository.findById(inviteId)
+                .filter(i -> i.getProject() != null && projectId.equals(i.getProject().getId()))
                 .orElseThrow(() -> new EntityNotFoundException("Invite not found"));
 
         invite.setStatus("CANCELLED");

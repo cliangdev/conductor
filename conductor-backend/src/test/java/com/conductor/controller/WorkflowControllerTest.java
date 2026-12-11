@@ -611,6 +611,27 @@ class WorkflowControllerTest {
         verify(runFailureNotifier, org.mockito.Mockito.never()).notifyFailed(any());
     }
 
+    @Test
+    void updateWorkflowRunStatus_checksTheCallerAgainstTheRunsOwnProjectAndWritesNothingWhenRefused() {
+        WorkflowRun run = new WorkflowRun();
+        run.setId("run-1");
+        run.setWorkflow(automationWorkflow());
+        run.setStatus(WorkflowRunStatus.RUNNING);
+        when(runRepository.findByIdWithWorkflow("run-1")).thenReturn(Optional.of(run));
+        org.mockito.Mockito.doThrow(new com.conductor.exception.ForbiddenException("API key does not belong to project"))
+                .when(projectSecurityService).requireRunScope(PROJECT_ID, "run-1");
+
+        UpdateWorkflowRunStatusRequest request = new UpdateWorkflowRunStatusRequest();
+        request.setStatus("FAILED");
+
+        org.assertj.core.api.Assertions.assertThatThrownBy(() -> controller.updateWorkflowRunStatus("run-1", request))
+                .isInstanceOf(com.conductor.exception.ForbiddenException.class);
+
+        verify(runRepository, never()).save(any());
+        verify(workflowJobOrchestrator, never()).completeRemoteJob(any(), any(), any(), any());
+        assertThat(run.getStatus()).isEqualTo(WorkflowRunStatus.RUNNING);
+    }
+
     private WorkflowRun runWithStatus(String id, WorkflowRunStatus status) {
         WorkflowRun run = new WorkflowRun();
         run.setId(id);

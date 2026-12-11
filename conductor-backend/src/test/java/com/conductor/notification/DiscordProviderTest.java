@@ -22,8 +22,10 @@ import java.util.Map;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatNoException;
 import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.ArgumentMatchers.anyString;
 import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.Mockito.verify;
+import static org.mockito.Mockito.verifyNoInteractions;
 import static org.mockito.Mockito.when;
 
 @ExtendWith(MockitoExtension.class)
@@ -451,6 +453,30 @@ class DiscordProviderTest {
 
         assertThat(result).contains("\\\"quotes\\\"");
         assertThat(result).contains("\\n");
+    }
+
+    @Test
+    void sendAcceptsCanaryAndPtbWebhooksAndRefusesLookalikes() {
+        String canary = "https://canary.discord.com/api/webhooks/1/t";
+        when(restTemplate.postForEntity(eq(canary), any(HttpEntity.class), eq(String.class)))
+                .thenReturn(ResponseEntity.noContent().build());
+        discordProvider.send(canary, "{}");
+        verify(restTemplate).postForEntity(eq(canary), any(HttpEntity.class), eq(String.class));
+
+        discordProvider.send("https://canary.discord.com.evil.com/api/webhooks/1/t", "{}");
+        discordProvider.send("https://evil-discord.com/api/webhooks/1/t", "{}");
+        verify(restTemplate, org.mockito.Mockito.times(1)).postForEntity(anyString(), any(HttpEntity.class), eq(String.class));
+    }
+
+    @Test
+    void sendRefusesAStoredWebhookThatIsNotADiscordUrl() {
+        String metadata = "http://metadata.google.internal/computeMetadata/v1/instance/service-accounts/default/token";
+        discordProvider.send(metadata, "{}");
+        discordProvider.send("https://10.0.0.5/api/webhooks/1/t", "{}");
+        assertThat(discordProvider.postReturningId(metadata, "{}").outcome())
+                .isEqualTo(DiscordProvider.PostOutcome.DEFINITE_FAILURE);
+        assertThat(discordProvider.editMessage(metadata, "1", "{}")).isEqualTo(DiscordProvider.EditOutcome.FAILED);
+        verifyNoInteractions(restTemplate, rollupTemplate);
     }
 
     @Test

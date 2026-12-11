@@ -23,7 +23,6 @@ import org.springframework.web.client.RestTemplate;
 public class ProjectSettingsService {
 
     private static final Logger log = LoggerFactory.getLogger(ProjectSettingsService.class);
-    private static final String DISCORD_WEBHOOK_PREFIX = "https://discord.com/api/webhooks/";
 
     private final ProjectSettingsRepository projectSettingsRepository;
     private final ProjectSecurityService projectSecurityService;
@@ -67,7 +66,7 @@ public class ProjectSettingsService {
         }
 
         if (discordWebhookUrl != null && !discordWebhookUrl.isBlank()) {
-            if (!discordWebhookUrl.startsWith(DISCORD_WEBHOOK_PREFIX)) {
+            if (!com.conductor.notification.WebhookUrlPolicy.isDiscordWebhook(discordWebhookUrl)) {
                 throw new BusinessException("Invalid Discord webhook URL");
             }
         }

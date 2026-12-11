@@ -399,6 +399,10 @@ public class DiscordProvider implements NotificationProvider {
 
     @Override
     public void send(String webhookUrl, String formattedMessage) {
+        if (!WebhookUrlPolicy.isDiscordWebhook(webhookUrl)) {
+            log.warn("Refusing to send: the stored webhook URL is not a Discord webhook URL");
+            return;
+        }
         HttpHeaders headers = new HttpHeaders();
         headers.setContentType(MediaType.APPLICATION_JSON);
         HttpEntity<String> request = new HttpEntity<>(formattedMessage, headers);
@@ -424,6 +428,10 @@ public class DiscordProvider implements NotificationProvider {
      * payload is sent with mentions disabled.
      */
     public PostResult postReturningId(String webhookUrl, String formattedMessage) {
+        if (!WebhookUrlPolicy.isDiscordWebhook(webhookUrl)) {
+            log.warn("Refusing to post: the stored webhook URL is not a Discord webhook URL");
+            return PostResult.of(PostOutcome.DEFINITE_FAILURE); // nothing was sent
+        }
         HttpHeaders headers = new HttpHeaders();
         headers.setContentType(MediaType.APPLICATION_JSON);
         HttpEntity<String> request = new HttpEntity<>(withNoMentions(formattedMessage), headers);
@@ -484,6 +492,10 @@ public class DiscordProvider implements NotificationProvider {
      * to try again.
      */
     public EditOutcome editMessage(String webhookUrl, String messageId, String formattedMessage) {
+        if (!WebhookUrlPolicy.isDiscordWebhook(webhookUrl)) {
+            log.warn("Refusing to edit: the stored webhook URL is not a Discord webhook URL");
+            return EditOutcome.FAILED;
+        }
         HttpHeaders headers = new HttpHeaders();
         headers.setContentType(MediaType.APPLICATION_JSON);
         HttpEntity<String> request = new HttpEntity<>(withNoMentions(formattedMessage), headers);

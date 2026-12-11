@@ -1,5 +1,6 @@
 package com.conductor.integration.connector.discord;
 
+import com.conductor.notification.WebhookUrlPolicy;
 import com.conductor.integration.ActionConnector;
 import com.conductor.integration.ActionResult;
 import com.conductor.integration.ConnectionContext;
@@ -44,7 +45,6 @@ public class DiscordActionConnector implements ActionConnector {
 
     private static final Logger log = LoggerFactory.getLogger(DiscordActionConnector.class);
     /** Hosts a webhook URL may target — an exact match or a subdomain of one of these. */
-    private static final Set<String> ALLOWED_WEBHOOK_HOSTS = Set.of("discord.com", "discordapp.com");
 
     private final RestTemplate restTemplate;
     private final ObjectMapper objectMapper;
@@ -96,7 +96,7 @@ public class DiscordActionConnector implements ActionConnector {
         // it to actually be a Discord webhook before making any HTTP call.
         if (!isAllowedWebhookUrl(webhookUrl)) {
             return ActionResult.error(
-                    "Discord webhook_url must be an https:// URL on discord.com or discordapp.com");
+                    "Discord webhook_url must be an https://discord.com/api/webhooks/... URL");
         }
 
         Object contentObj = input != null ? input.get("content") : null;
@@ -158,19 +158,9 @@ public class DiscordActionConnector implements ActionConnector {
         }
     }
 
-    /** https scheme, and host exactly one of {@link #ALLOWED_WEBHOOK_HOSTS} or a subdomain of one. */
+    /** The shared Discord webhook rule: {@link WebhookUrlPolicy#isDiscordWebhook}. */
     private boolean isAllowedWebhookUrl(String url) {
-        try {
-            URI uri = URI.create(url);
-            if (!"https".equalsIgnoreCase(uri.getScheme()) || uri.getHost() == null) {
-                return false;
-            }
-            String host = uri.getHost().toLowerCase(Locale.ROOT);
-            return ALLOWED_WEBHOOK_HOSTS.stream()
-                    .anyMatch(allowed -> host.equals(allowed) || host.endsWith("." + allowed));
-        } catch (IllegalArgumentException e) {
-            return false;
-        }
+        return WebhookUrlPolicy.isDiscordWebhook(url);
     }
 
     private ActionResult parseSuccess(String responseBody) {

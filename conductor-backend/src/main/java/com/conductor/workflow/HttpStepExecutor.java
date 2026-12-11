@@ -1,15 +1,16 @@
 package com.conductor.workflow;
 
+import com.conductor.integration.GuardedHttp;
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.http.*;
-import org.springframework.http.client.SimpleClientHttpRequestFactory;
 import org.springframework.stereotype.Component;
-import org.springframework.web.client.ResourceAccessException;
-import org.springframework.web.client.RestTemplate;
 
+import java.io.IOException;
+import java.net.URI;
+import java.time.Duration;
 import java.util.*;
 
 @Component
@@ -19,13 +20,16 @@ public class HttpStepExecutor implements WorkflowExecutionBackend {
     private static final int DEFAULT_TIMEOUT_SECONDS = 30;
     private static final int MAX_TIMEOUT_SECONDS = 120;
     private static final int MAX_LOG_BYTES = 50_000;
+    private static final int MAX_RESPONSE_BYTES = 1_000_000;
 
     private final WorkflowInterpolator interpolator;
     private final ObjectMapper objectMapper;
+    private final GuardedHttp guardedHttp;
 
-    public HttpStepExecutor(WorkflowInterpolator interpolator, ObjectMapper objectMapper) {
+    public HttpStepExecutor(WorkflowInterpolator interpolator, ObjectMapper objectMapper, GuardedHttp guardedHttp) {
         this.interpolator = interpolator;
         this.objectMapper = objectMapper;
+        this.guardedHttp = guardedHttp;
     }
 
     @Override
@@ -55,21 +59,28 @@ public class HttpStepExecutor implements WorkflowExecutionBackend {
             }
         }
 
-        SimpleClientHttpRequestFactory factory = new SimpleClientHttpRequestFactory();
-        factory.setConnectTimeout(timeoutSeconds * 1000);
-        factory.setReadTimeout(timeoutSeconds * 1000);
-        RestTemplate restTemplate = new RestTemplate(factory);
+        // The url comes from workflow YAML, i.e. from a workspace member: it must be https, public, and is
+        // connected to without redirects (see GuardedHttp). Without this the step could read the cloud
+        // metadata server or any internal service and print the answer into the step log.
+        try {
+            guardedHttp.validate(url);
+        } catch (IllegalArgumentException e) {
+            String msg = "Step 'url' is not allowed: " + e.getMessage();
+            return StepResult.failed("→ " + method + " " + url + "\n✗ " + msg, msg);
+        }
 
-        HttpEntity<String> entity = new HttpEntity<>(body, headers);
         StringBuilder logBuilder = new StringBuilder();
         logBuilder.append("→ ").append(method).append(" ").append(url).append("\n");
 
-        try {
-            ResponseEntity<String> response = restTemplate.exchange(
-                    url, HttpMethod.valueOf(method.toUpperCase()), entity, String.class);
+        Map<String, String> headerMap = new LinkedHashMap<>();
+        headers.forEach((name, values) -> headerMap.put(name, String.join(", ", values)));
 
-            int statusCode = response.getStatusCode().value();
-            String responseBody = response.getBody();
+        try (GuardedHttp.Client client = guardedHttp.client(Duration.ofSeconds(timeoutSeconds))) {
+            GuardedHttp.Client.BoundedResponse response = client.send(
+                    method.toUpperCase(), URI.create(url.trim()), headerMap, body, MAX_RESPONSE_BYTES);
+
+            int statusCode = response.status();
+            String responseBody = response.body();
             logBuilder.append("← ").append(statusCode).append("\n");
             if (responseBody != null) {
                 String truncated = responseBody.length() > MAX_LOG_BYTES
@@ -77,7 +88,16 @@ public class HttpStepExecutor implements WorkflowExecutionBackend {
                         : responseBody;
                 logBuilder.append(truncated);
             }
+            if (response.truncated()) {
+                logBuilder.append("\n[truncated: the response was longer than ").append(MAX_RESPONSE_BYTES)
+                        .append(" bytes and was not read past that]");
+            }
 
+            if (statusCode >= 300 && statusCode < 400) {
+                return StepResult.failed(logBuilder.toString(),
+                        "The server answered with a redirect (HTTP " + statusCode
+                                + "), which http steps do not follow. Use the final URL.");
+            }
             if (statusCode >= 400) {
                 return StepResult.failed(logBuilder.toString(),
                         "HTTP request failed with status " + statusCode);
@@ -86,8 +106,8 @@ public class HttpStepExecutor implements WorkflowExecutionBackend {
             Map<String, String> outputs = extractOutputs(stepDef, responseBody);
             return StepResult.success(logBuilder.toString(), outputs);
 
-        } catch (ResourceAccessException e) {
-            String msg = e.getMessage() != null && e.getMessage().contains("Read timed out")
+        } catch (IOException e) {
+            String msg = e.getMessage() != null && e.getMessage().contains("timed out")
                     ? "Step timed out after " + timeoutSeconds + "s"
                     : "Network error: " + e.getMessage();
             logBuilder.append("✗ ").append(msg);

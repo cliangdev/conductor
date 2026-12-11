@@ -75,6 +75,24 @@ class ProjectSettingsServiceTest {
     }
 
     @Test
+    void updateSettingsAcceptsCanaryAndPtbWebhooksAndRefusesLookalikes() {
+        when(projectSecurityService.isProjectAdmin(PROJECT_ID, adminUser.getId())).thenReturn(true);
+        when(projectSettingsRepository.findByProjectId(PROJECT_ID)).thenReturn(Optional.empty());
+        when(projectSettingsRepository.save(any(ProjectSettings.class))).thenAnswer(inv -> inv.getArgument(0));
+        for (String host : new String[] {"canary.discord.com", "ptb.discord.com", "canary.discordapp.com",
+                "ptb.discordapp.com", "discordapp.com"}) {
+            projectSettingsService.updateSettings(PROJECT_ID, "https://" + host + "/api/webhooks/1/t",
+                    null, null, null, null, null, adminUser);
+        }
+        for (String bad : new String[] {"https://evil-discord.com/api/webhooks/1/t",
+                "https://discord.com.evil.com/api/webhooks/1/t", "https://canary.discord.com.evil.com/api/webhooks/1/t"}) {
+            assertThatThrownBy(() -> projectSettingsService.updateSettings(
+                    PROJECT_ID, bad, null, null, null, null, null, adminUser)).as(bad)
+                    .isInstanceOf(BusinessException.class);
+        }
+    }
+
+    @Test
     void updateSettingsStoresAnHttpsOriginAsThePublicMediaHost_andRefusesAnythingElse() {
         when(projectSecurityService.isProjectAdmin(PROJECT_ID, adminUser.getId())).thenReturn(true);
         when(projectSettingsRepository.findByProjectId(PROJECT_ID)).thenReturn(Optional.empty());

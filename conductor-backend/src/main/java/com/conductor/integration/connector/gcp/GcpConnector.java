@@ -1,5 +1,6 @@
 package com.conductor.integration.connector.gcp;
 
+import com.conductor.entity.Connection;
 import com.conductor.exception.BusinessException;
 import com.conductor.exception.ForbiddenException;
 import com.conductor.integration.*;
@@ -129,6 +130,7 @@ public class GcpConnector implements FetchConnector {
             return ConnectorData.setupRequired("No service-account key configured");
         }
         try {
+            GcpServiceAccountKey.requireSafe(key);
             Map<String, Object> parsed = JSON.readValue(key, new TypeReference<Map<String, Object>>() {});
             Object projectId = parsed.get("project_id");
             Object clientEmail = parsed.get("client_email");
@@ -144,6 +146,18 @@ public class GcpConnector implements FetchConnector {
         }
     }
 
+    /** Refuse a key that names a foreign token_uri (or is not a service-account key) before it is ever used. */
+    @Override
+    public void onConnectionCreated(Connection connection, ConnectionContext ctx) {
+        String key = ctx.accessToken();
+        if (key == null || key.isBlank()) return;
+        try {
+            GcpServiceAccountKey.requireSafe(key);
+        } catch (IllegalArgumentException e) {
+            throw new BusinessException(e.getMessage());
+        }
+    }
+
     @Override
     public ConnectorHealth checkHealth(ConnectionContext ctx) {
         String key = ctx.accessToken();
@@ -152,6 +166,7 @@ public class GcpConnector implements FetchConnector {
         }
         GoogleCredentials credentials;
         try {
+            GcpServiceAccountKey.requireSafe(key);
             credentials = GoogleCredentials
                     .fromStream(new ByteArrayInputStream(key.getBytes(StandardCharsets.UTF_8)))
                     .createScoped(CLOUD_PLATFORM_SCOPE);
@@ -506,8 +521,11 @@ public class GcpConnector implements FetchConnector {
             throw new BusinessException("GCP connection has no service-account key configured");
         }
         try {
+            GcpServiceAccountKey.requireSafe(key);
             return GoogleCredentials.fromStream(new ByteArrayInputStream(key.getBytes(StandardCharsets.UTF_8)))
                     .createScoped(CLOUD_PLATFORM_SCOPE);
+        } catch (IllegalArgumentException e) {
+            throw new BusinessException("Invalid GCP service-account key: " + e.getMessage());
         } catch (IOException e) {
             throw new BusinessException("Invalid GCP service-account key: " + e.getMessage());
         }

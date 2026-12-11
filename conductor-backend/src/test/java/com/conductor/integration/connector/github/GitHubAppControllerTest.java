@@ -176,6 +176,54 @@ class GitHubAppControllerTest {
         verify(connectionService).create(eq(PROJECT_ID), eq("github"), any(), eq("acme"), eq("admin-1"));
     }
 
+    // ---- installation hijack, check (a): an id bound to another project is never re-bound ----
+
+    private void stateRow(String state) {
+        IntegrationOAuthState row = new IntegrationOAuthState();
+        row.setState(state);
+        row.setProjectId(PROJECT_ID);
+        row.setExpiresAt(OffsetDateTime.now().plusMinutes(5));
+        row.setConfigJson(Map.of("connectedBy", "admin-1"));
+        when(stateRepository.findById(state)).thenReturn(Optional.of(row));
+    }
+
+    private static Connection connectionIn(String projectId) {
+        Connection c = new Connection();
+        c.setProjectId(projectId);
+        return c;
+    }
+
+    @Test
+    void callback_refusesAnInstallationAlreadyBoundToAnotherProject() {
+        stateRow("st-3");
+        when(connectionRepository.findByConnectorIdAndConfigValue("github", "installationId", "7"))
+                .thenReturn(List.of(connectionIn("someone-elses-project")));
+
+        ResponseEntity<Void> resp = controller.handleGithubSetupCallback("7", "install", "st-3");
+
+        assertThat(resp.getHeaders().getLocation().toString()).isEqualTo(
+                FRONTEND + "/app/projects/" + PROJECT_ID + "/integrations/github?error=github_installation_in_use");
+        verify(stateRepository).deleteById("st-3");
+        verify(gitHubAppService, never()).getInstallation(anyString());
+        verify(connectionService, never()).create(any(), any(), any(), any(), any());
+        verify(connectionService, never()).updateConfig(any(), any());
+    }
+
+    @Test
+    void callback_stillAllowsReconnectingAnInstallationBoundToTheSameProject() {
+        stateRow("st-4");
+        Connection mine = connectionIn(PROJECT_ID);
+        when(connectionRepository.findByConnectorIdAndConfigValue("github", "installationId", "7"))
+                .thenReturn(List.of(mine));
+        when(gitHubAppService.getInstallation("7"))
+                .thenReturn(new GitHubAppService.InstallationInfo("acme", "https://github.com/x", "all"));
+
+        ResponseEntity<Void> resp = controller.handleGithubSetupCallback("7", "update", "st-4");
+
+        assertThat(resp.getHeaders().getLocation().toString()).doesNotContain("error=");
+        verify(connectionService).updateConfig(eq(mine), any());
+    }
+
     // ---- #17: startInstallation requires ADMIN/CREATOR ----
 
     @Test

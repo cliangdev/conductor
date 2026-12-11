@@ -315,6 +315,15 @@ Sends an HTTP request and optionally extracts values from the response.
 
 A response with status code ≥ 400 fails the step.
 
+**Where an `http` step may call.** The request is made by the Conductor backend, so the URL must be
+`https://` and resolve to a public address. Anything that resolves to a private, loopback, link-local or
+cloud-metadata address (including `localhost`, `10.x`, `192.168.x`, `169.254.169.254`,
+`metadata.google.internal`, and decimal/octal/hex or IPv6-mapped spellings of them) fails the step, and the
+host's address is checked again at connect time so a DNS answer that changes cannot slip through. Redirects
+are **not followed**: a 3xx response fails the step ("use the final URL"). The same rule applies to a
+`kestra` step's `base_url` and to notification channel webhooks (Discord only:
+`https://discord.com/api/webhooks/...`).
+
 #### `docker` — Run a container
 
 Executes a command inside a Docker container. The container has access to a shared workspace volume and can write output files that become step outputs.
@@ -363,7 +372,7 @@ Triggers a flow in your Kestra instance and optionally waits for it to finish.
   type: kestra
   namespace: myorg.data
   flow_id: nightly-etl
-  base_url: ${{ secrets.KESTRA_BASE_URL }}
+  base_url: ${{ secrets.KESTRA_BASE_URL }}   # must be https and public, like an http step's url
   api_token: ${{ secrets.KESTRA_API_TOKEN }}
   inputs:
     date: ${{ event.date }}

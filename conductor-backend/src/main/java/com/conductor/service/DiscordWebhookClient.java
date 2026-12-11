@@ -34,6 +34,10 @@ public class DiscordWebhookClient {
     }
 
     public void send(String webhookUrl, String title, String description, String link) {
+        if (!com.conductor.notification.WebhookUrlPolicy.isDiscordWebhook(webhookUrl)) {
+            log.warn("Refusing to send: the stored webhook URL is not a Discord webhook URL");
+            return;
+        }
         String timestamp = OffsetDateTime.now().format(DateTimeFormatter.ISO_OFFSET_DATE_TIME);
         String payload = String.format(
             "{\"embeds\":[{\"title\":\"%s\",\"description\":\"%s\",\"url\":\"%s\",\"color\":%d,\"timestamp\":\"%s\"}]}",

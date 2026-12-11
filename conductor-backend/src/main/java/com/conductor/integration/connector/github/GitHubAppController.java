@@ -193,6 +193,18 @@ public class GitHubAppController implements GithubApi {
         // replayed — regardless of whether the GitHub call below succeeds or throws.
         stateRepository.deleteById(s.getState());
 
+        // An installation already connected to a different project is never re-bound here: installation ids
+        // are sequential, so otherwise any admin could claim another organization's installation.
+        boolean boundElsewhere = connectionRepository
+                .findByConnectorIdAndConfigValue(CONNECTOR_ID, "installationId", installationId).stream()
+                .anyMatch(c -> !c.getProjectId().equals(projectId));
+        if (boundElsewhere) {
+            log.warn("GitHub setup callback: installation {} is already connected to another project; refusing "
+                    + "(requested by project {})", installationId, projectId);
+            return redirect(frontendUrl + "/app/projects/" + projectId
+                    + "/integrations/github?error=github_installation_in_use");
+        }
+
         GitHubAppService.InstallationInfo info;
         try {
             info = gitHubAppService.getInstallation(installationId);

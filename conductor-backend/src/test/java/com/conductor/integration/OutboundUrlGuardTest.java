@@ -2,6 +2,8 @@ package com.conductor.integration;
 
 import org.junit.jupiter.api.Test;
 
+import java.net.InetAddress;
+
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 
@@ -50,5 +52,34 @@ class OutboundUrlGuardTest {
     @Test
     void permissiveModeAllowsHttpLocalhost() {
         assertThat(new OutboundUrlGuard(true).validate("http://127.0.0.1:8080/mcp")).isNotNull();
+    }
+
+    @Test
+    void rejectsMetadataAddressInEveryForm() {
+        for (String url : new String[] {
+                "https://metadata.google.internal/computeMetadata/v1/", "https://metadata/computeMetadata/v1/",
+                "https://METADATA.GOOGLE.INTERNAL./x", "https://169.254.169.254/latest/meta-data/",
+                "https://2852039166/", "https://0xa9fea9fe/", "https://0251.0376.0251.0376/",
+                "https://0xa9.0xfe.0xa9.0xfe/", "https://169.254.43518/",
+                "https://[::ffff:169.254.169.254]/", "https://[::ffff:a9fe:a9fe]/",
+                "https://[::169.254.169.254]/", "https://[64:ff9b::a9fe:a9fe]/", "https://[fd00:ec2::254]/",
+                "https://[::ffff:127.0.0.1]/", "https://2130706433/", "https://127.1/"}) {
+            assertThatThrownBy(() -> strict.validate(url)).as(url).isInstanceOf(IllegalArgumentException.class);
+        }
+    }
+
+    @Test
+    void rejectsHostnameThatResolvesToPrivateAddressAndAcceptsPublicOne() throws Exception {
+        OutboundUrlGuard stubbed = new OutboundUrlGuard(false, host -> switch (host) {
+            case "internal.example.com" -> new InetAddress[] {InetAddress.getByName("10.0.0.5")};
+            case "mixed.example.com" -> new InetAddress[] {
+                    InetAddress.getByName("93.184.216.34"), InetAddress.getByName("192.168.1.1")};
+            default -> new InetAddress[] {InetAddress.getByName("93.184.216.34")};
+        });
+        assertThatThrownBy(() -> stubbed.validate("https://internal.example.com/x"))
+                .isInstanceOf(IllegalArgumentException.class).hasMessageContaining("private or internal");
+        assertThatThrownBy(() -> stubbed.validate("https://mixed.example.com/x"))
+                .isInstanceOf(IllegalArgumentException.class).hasMessageContaining("private or internal");
+        assertThat(stubbed.validate("https://public.example.com/x").getHost()).isEqualTo("public.example.com");
     }
 }
