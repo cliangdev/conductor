@@ -31,6 +31,9 @@ class CliLoginServiceTest {
     @Mock
     private ProjectRepository projectRepository;
 
+    @Mock
+    private ProjectSecurityService projectSecurityService;
+
     @InjectMocks
     private CliLoginService cliLoginService;
 
@@ -54,6 +57,7 @@ class CliLoginServiceTest {
 
     @Test
     void generateCredentialsReturnsCorrectPayload() {
+        when(projectSecurityService.isProjectMember("proj-1", "admin-1")).thenReturn(true);
         when(projectRepository.findById("proj-1")).thenReturn(Optional.of(project));
         when(userApiKeyService.createUserApiKey(any(CreateUserApiKeyRequest.class), eq(adminUser)))
                 .thenReturn(apiKeyResponse);
@@ -65,5 +69,15 @@ class CliLoginServiceTest {
         assertThat(result.getProjectName()).isEqualTo("My Project");
         assertThat(result.getEmail()).isEqualTo("admin@example.com");
         verify(userApiKeyService).createUserApiKey(any(CreateUserApiKeyRequest.class), eq(adminUser));
+    }
+
+    @Test
+    void generateCredentialsRefusesANonMemberWithoutMintingAKey() {
+        when(projectSecurityService.isProjectMember("proj-1", "admin-1")).thenReturn(false);
+
+        org.assertj.core.api.Assertions.assertThatThrownBy(() -> cliLoginService.generateCredentials(1234, "proj-1", adminUser))
+                .isInstanceOf(jakarta.persistence.EntityNotFoundException.class);
+
+        org.mockito.Mockito.verifyNoInteractions(userApiKeyService);
     }
 }

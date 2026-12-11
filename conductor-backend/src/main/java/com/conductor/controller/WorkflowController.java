@@ -319,6 +319,8 @@ public class WorkflowController implements WorkflowsApi {
     public ResponseEntity<WorkflowRunDto> updateWorkflowRunStatus(String runId, UpdateWorkflowRunStatusRequest request) {
         WorkflowRun run = runRepository.findByIdWithWorkflow(runId)
                 .orElseThrow(() -> new EntityNotFoundException("WorkflowRun not found: " + runId));
+        // A daemon endpoint: the run id is global, so check the caller against the run's own project.
+        projectSecurityService.requireRunScope(run.getWorkflow().getProject().getId(), runId);
         WorkflowRunStatus newStatus = WorkflowRunStatus.valueOf(request.getStatus());
 
         boolean alreadyFinalizedByJobCompletion = false;

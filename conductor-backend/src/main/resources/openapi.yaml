@@ -4379,7 +4379,10 @@ paths:
       description: >-
         Public callback hit by GitHub's browser redirect after an install. The single-use, short-TTL,
         random state binds the install to (projectId, connectedBy) — it is the CSRF binding. installation_id
-        is trusted as delivered by GitHub's redirect.
+        is a claim, not proof: an installation already bound to another project is refused, and when the
+        GitHub App's OAuth client is configured the callback also exchanges `code` for the installing user's
+        token and accepts the installation only if it is in that user's GET /user/installations list.
+        Refusals redirect to the project's GitHub integrations page with an `error` query parameter.
       operationId: handleGithubSetupCallback
       parameters:
         - name: installation_id
@@ -4393,6 +4396,11 @@ paths:
         - name: state
           in: query
           required: false
+          schema: {type: string}
+        - name: code
+          in: query
+          required: false
+          description: GitHub user-authorization code, sent when "Request user authorization (OAuth) during installation" is enabled on the App.
           schema: {type: string}
       security: []
       responses:

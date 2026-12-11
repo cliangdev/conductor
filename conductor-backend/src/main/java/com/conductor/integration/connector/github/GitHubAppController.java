@@ -165,16 +165,19 @@ public class GitHubAppController implements GithubApi {
      *       The GitHub App setup-URL flow cannot know the GitHub account before the install completes, so the
      *       state row — created by an authenticated ADMIN/CREATOR in {@link #startGithubInstallation} — is the
      *       only thing that ties this anonymous browser redirect back to a project + actor.</li>
-     *   <li>{@code installation_id} is trusted as delivered by GitHub's redirect; it is not independently
-     *       verifiable here beyond the live {@code getInstallation} lookup (which only proves the id exists,
-     *       not that this browser owns it). The state binding is what prevents cross-project abuse.</li>
+     *   <li>{@code installation_id} is only a claim in the query string; {@code getInstallation} proves the id
+     *       exists, not that this browser owns it, and installation ids are sequential. Two checks stand
+     *       between the claim and a connection: (1) when the app's OAuth client is configured, GitHub's
+     *       {@code code} is exchanged for the installing user's token and the id must be in that user's
+     *       {@code /user/installations}; (2) an id already bound to a different project is refused.</li>
      * </ul>
      * Hardening: the state row is consumed (deleted) before the external GitHub call, so it can never be
      * replayed even if anything downstream fails; a failed {@code getInstallation} redirects the user
      * gracefully back to the app instead of surfacing a raw 500.
      */
     @Override
-    public ResponseEntity<Void> handleGithubSetupCallback(String installationId, String setupAction, String state) {
+    public ResponseEntity<Void> handleGithubSetupCallback(String installationId, String setupAction, String state,
+                                                          String code) {
         Optional<IntegrationOAuthState> stateRow = state != null
                 ? stateRepository.findById(state) : Optional.empty();
         if (stateRow.isEmpty() || stateRow.get().getExpiresAt().isBefore(OffsetDateTime.now())
@@ -193,6 +196,36 @@ public class GitHubAppController implements GithubApi {
         // replayed — regardless of whether the GitHub call below succeeds or throws.
         stateRepository.deleteById(s.getState());
 
+        String integrationsPage = frontendUrl + "/app/projects/" + projectId + "/integrations/github";
+
+        if (gitHubAppService.isUserAuthorizationConfigured()) {
+            if (code == null || code.isBlank()) {
+                log.warn("GitHub setup callback: no authorization code for installation {} (project {}); refusing",
+                        installationId, projectId);
+                return redirect(integrationsPage + "?error=github_authorization_required");
+            }
+            try {
+                if (!gitHubAppService.userInstallationIds(code).contains(installationId)) {
+                    log.warn("GitHub setup callback: installer does not own installation {} (project {}); refusing",
+                            installationId, projectId);
+                    return redirect(integrationsPage + "?error=github_installation_not_yours");
+                }
+            } catch (RuntimeException e) {
+                log.warn("GitHub setup callback: authorization check failed for installation {} (project {}) - {}",
+                        installationId, projectId, e.getMessage());
+                return redirect(integrationsPage + "?error=github_authorization_failed");
+            }
+        }
+
+        boolean boundElsewhere = connectionRepository
+                .findByConnectorIdAndConfigValue(CONNECTOR_ID, "installationId", installationId).stream()
+                .anyMatch(c -> !c.getProjectId().equals(projectId));
+        if (boundElsewhere) {
+            log.warn("GitHub setup callback: installation {} is already connected to another project; refusing "
+                    + "(requested by project {})", installationId, projectId);
+            return redirect(integrationsPage + "?error=github_installation_in_use");
+        }
+
         GitHubAppService.InstallationInfo info;
         try {
             info = gitHubAppService.getInstallation(installationId);
@@ -201,7 +234,7 @@ public class GitHubAppController implements GithubApi {
             // redirect back to the project's integrations page so they can retry the install.
             log.warn("GitHub setup callback: getInstallation({}) failed for project {} — {}",
                     installationId, projectId, e.getMessage());
-            return redirect(frontendUrl + "/app/projects/" + projectId + "/integrations/github");
+            return redirect(integrationsPage);
         }
 
         Map<String, Object> config = new HashMap<>();
@@ -225,7 +258,7 @@ public class GitHubAppController implements GithubApi {
             connectionService.updateConfig(conn, config);
         }
 
-        return redirect(frontendUrl + "/app/projects/" + projectId + "/integrations/github");
+        return redirect(integrationsPage);
     }
 
     /** Repos the installation can access (read-only sub-resource; granting is done on GitHub). */

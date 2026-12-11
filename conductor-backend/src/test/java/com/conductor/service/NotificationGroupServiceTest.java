@@ -88,7 +88,7 @@ class NotificationGroupServiceTest {
                 .thenReturn(Optional.empty());
         when(groupConfigRepository.save(any())).thenAnswer(inv -> inv.getArgument(0));
 
-        NotificationGroupRequest req = buildRequest("https://discord.com/test", List.of("WORK_ITEM_STATUS_CHANGED"));
+        NotificationGroupRequest req = buildRequest("https://discord.com/api/webhooks/1/test", List.of("WORK_ITEM_STATUS_CHANGED"));
         NotificationGroupService.UpsertResult result = service.upsertGroup("proj-1", "ISSUES", req, adminUser);
 
         assertThat(result.isNew()).isTrue();
@@ -96,7 +96,7 @@ class NotificationGroupServiceTest {
         verify(groupConfigRepository).save(captor.capture());
         NotificationGroupConfig saved = captor.getValue();
         assertThat(saved.getChannelGroup()).isEqualTo(ChannelGroup.ISSUES);
-        assertThat(saved.getWebhookUrl()).isEqualTo("https://discord.com/test");
+        assertThat(saved.getWebhookUrl()).isEqualTo("https://discord.com/api/webhooks/1/test");
         assertThat(saved.getEnabledEventTypes()).containsExactly("WORK_ITEM_STATUS_CHANGED");
         assertThat(saved.isEnabled()).isTrue();
     }
@@ -108,12 +108,12 @@ class NotificationGroupServiceTest {
                 .thenReturn(Optional.of(existing));
         when(groupConfigRepository.save(any())).thenAnswer(inv -> inv.getArgument(0));
 
-        NotificationGroupRequest req = buildRequest("https://discord.com/updated",
+        NotificationGroupRequest req = buildRequest("https://discord.com/api/webhooks/1/updated",
                 List.of("WORK_ITEM_STATUS_CHANGED", "REVIEW_SUBMITTED"));
         NotificationGroupService.UpsertResult result = service.upsertGroup("proj-1", "ISSUES", req, adminUser);
 
         assertThat(result.isNew()).isFalse();
-        assertThat(result.config().getWebhookUrl()).isEqualTo("https://discord.com/updated");
+        assertThat(result.config().getWebhookUrl()).isEqualTo("https://discord.com/api/webhooks/1/updated");
         assertThat(result.config().getEnabledEventTypes()).containsExactlyInAnyOrder("WORK_ITEM_STATUS_CHANGED", "REVIEW_SUBMITTED");
     }
 
@@ -124,7 +124,7 @@ class NotificationGroupServiceTest {
         when(groupConfigRepository.save(any())).thenAnswer(inv -> inv.getArgument(0));
 
         NotificationGroupConfig saved = service.upsertGroup("proj-1", "ISSUES",
-                buildRequest("https://discord.com/test", List.of()), adminUser).config();
+                buildRequest("https://discord.com/api/webhooks/1/test", List.of()), adminUser).config();
 
         assertThat(saved.getDeliveryMode()).isEqualTo(DeliveryMode.GROUPED);
         assertThat(saved.getGroupWindowMinutes()).isEqualTo(15);
@@ -138,7 +138,7 @@ class NotificationGroupServiceTest {
                 .thenReturn(Optional.of(existing));
         when(groupConfigRepository.save(any())).thenAnswer(inv -> inv.getArgument(0));
 
-        NotificationGroupRequest req = buildRequest("https://discord.com/test", List.of());
+        NotificationGroupRequest req = buildRequest("https://discord.com/api/webhooks/1/test", List.of());
         req.setDeliveryMode(NotificationGroupRequest.DeliveryModeEnum.EACH);
         req.setGroupWindowMinutes(60);
         NotificationGroupConfig saved = service.upsertGroup("proj-1", "ISSUES", req, adminUser).config();
@@ -199,13 +199,23 @@ class NotificationGroupServiceTest {
     @Test
     void upsertGroupRejectsAWindowOutOfBounds() {
         for (int bad : new int[] {0, 1441}) {
-            NotificationGroupRequest req = buildRequest("https://discord.com/test", List.of());
+            NotificationGroupRequest req = buildRequest("https://discord.com/api/webhooks/1/test", List.of());
             req.setGroupWindowMinutes(bad);
             assertThatThrownBy(() -> service.upsertGroup("proj-1", "ISSUES", req, adminUser))
                     .isInstanceOf(BusinessException.class)
                     .hasMessageContaining("groupWindowMinutes");
         }
         verify(groupConfigRepository, never()).save(any());
+    }
+
+    @Test
+    void upsertGroupRejectsWebhookUrlsThatAreNotDiscordWebhooks() {
+        for (String url : new String[] {"http://metadata.google.internal/x", "https://10.0.0.1/api/webhooks/1/t",
+                "https://discord.com.evil.example/api/webhooks/1/t", "https://example.com/hook"}) {
+            assertThatThrownBy(() -> service.upsertGroup("proj-1", "ISSUES", buildRequest(url, List.of()), adminUser))
+                    .as(url).isInstanceOf(BusinessException.class);
+        }
+        verify(groupConfigRepository, org.mockito.Mockito.never()).save(any());
     }
 
     @Test
@@ -219,7 +229,7 @@ class NotificationGroupServiceTest {
 
     @Test
     void upsertGroupThrowsForEventTypeNotInGroup() {
-        NotificationGroupRequest req = buildRequest("https://discord.com/test",
+        NotificationGroupRequest req = buildRequest("https://discord.com/api/webhooks/1/test",
                 List.of("WORK_ITEM_STATUS_CHANGED"));
 
         assertThatThrownBy(() -> service.upsertGroup("proj-1", "MEMBERS", req, adminUser))
@@ -230,7 +240,7 @@ class NotificationGroupServiceTest {
     @Test
     void upsertGroupThrowsForInvalidGroupName() {
         assertThatThrownBy(() -> service.upsertGroup("proj-1", "INVALID_GROUP",
-                buildRequest("https://discord.com/test", List.of()), adminUser))
+                buildRequest("https://discord.com/api/webhooks/1/test", List.of()), adminUser))
                 .isInstanceOf(BusinessException.class)
                 .hasMessageContaining("Invalid channel group");
     }

@@ -80,7 +80,7 @@ class NotificationChannelServiceTest {
                 .thenReturn(Optional.empty());
         when(channelConfigRepository.save(any())).thenAnswer(inv -> inv.getArgument(0));
 
-        NotificationChannelRequest req = buildRequest("https://discord.com/test");
+        NotificationChannelRequest req = buildRequest("https://discord.com/api/webhooks/1/test");
         NotificationChannelService.UpsertResult result =
                 service.upsertChannel("proj-1", "WORK_ITEM_STATUS_CHANGED", req, adminUser);
 
@@ -88,7 +88,7 @@ class NotificationChannelServiceTest {
         ArgumentCaptor<NotificationChannelConfig> captor = ArgumentCaptor.forClass(NotificationChannelConfig.class);
         verify(channelConfigRepository).save(captor.capture());
         assertThat(captor.getValue().getEventType()).isEqualTo(EventType.WORK_ITEM_STATUS_CHANGED);
-        assertThat(captor.getValue().getWebhookUrl()).isEqualTo("https://discord.com/test");
+        assertThat(captor.getValue().getWebhookUrl()).isEqualTo("https://discord.com/api/webhooks/1/test");
     }
 
     @Test
@@ -101,9 +101,33 @@ class NotificationChannelServiceTest {
     }
 
     @Test
+    void upsertChannelRejectsWebhookUrlsThatAreNotDiscordWebhooks() {
+        for (String url : new String[] {
+                "http://metadata.google.internal/computeMetadata/v1/", "https://169.254.169.254/latest",
+                "https://localhost/api/webhooks/1/t", "https://discord.com.evil.example/api/webhooks/1/t",
+                "https://discord.com@evil.example/api/webhooks/1/t", "http://discord.com/api/webhooks/1/t",
+                "https://discord.com/other/path", "https://evil.example/https://discord.com/api/webhooks/1/t"}) {
+            assertThatThrownBy(() -> service.upsertChannel("proj-1", "WORK_ITEM_STATUS_CHANGED",
+                    buildRequest(url), adminUser)).as(url).isInstanceOf(BusinessException.class);
+        }
+        verify(channelConfigRepository, org.mockito.Mockito.never()).save(any());
+    }
+
+    @Test
+    void upsertChannelAcceptsDiscordAndDiscordappWebhooks() {
+        when(channelConfigRepository.findByProjectIdAndEventType(any(), any())).thenReturn(Optional.empty());
+        when(channelConfigRepository.save(any())).thenAnswer(inv -> inv.getArgument(0));
+        service.upsertChannel("proj-1", "WORK_ITEM_STATUS_CHANGED",
+                buildRequest("https://discordapp.com/api/webhooks/1/t"), adminUser);
+        service.upsertChannel("proj-1", "WORK_ITEM_STATUS_CHANGED",
+                buildRequest("https://discord.com/api/webhooks/1/t?thread_id=5"), adminUser);
+        verify(channelConfigRepository, org.mockito.Mockito.times(2)).save(any());
+    }
+
+    @Test
     void upsertChannelThrowsForInvalidEventType() {
         assertThatThrownBy(() -> service.upsertChannel("proj-1", "NOT_A_REAL_TYPE",
-                buildRequest("https://discord.com/test"), adminUser))
+                buildRequest("https://discord.com/api/webhooks/1/test"), adminUser))
                 .isInstanceOf(BusinessException.class)
                 .hasMessageContaining("Invalid event type");
     }

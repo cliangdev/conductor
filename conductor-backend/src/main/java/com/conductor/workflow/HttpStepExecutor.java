@@ -1,15 +1,16 @@
 package com.conductor.workflow;
 
+import com.conductor.integration.GuardedHttp;
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.http.*;
-import org.springframework.http.client.SimpleClientHttpRequestFactory;
 import org.springframework.stereotype.Component;
 import org.springframework.web.client.ResourceAccessException;
 import org.springframework.web.client.RestTemplate;
 
+import java.time.Duration;
 import java.util.*;
 
 @Component
@@ -22,10 +23,12 @@ public class HttpStepExecutor implements WorkflowExecutionBackend {
 
     private final WorkflowInterpolator interpolator;
     private final ObjectMapper objectMapper;
+    private final GuardedHttp guardedHttp;
 
-    public HttpStepExecutor(WorkflowInterpolator interpolator, ObjectMapper objectMapper) {
+    public HttpStepExecutor(WorkflowInterpolator interpolator, ObjectMapper objectMapper, GuardedHttp guardedHttp) {
         this.interpolator = interpolator;
         this.objectMapper = objectMapper;
+        this.guardedHttp = guardedHttp;
     }
 
     @Override
@@ -55,17 +58,22 @@ public class HttpStepExecutor implements WorkflowExecutionBackend {
             }
         }
 
-        SimpleClientHttpRequestFactory factory = new SimpleClientHttpRequestFactory();
-        factory.setConnectTimeout(timeoutSeconds * 1000);
-        factory.setReadTimeout(timeoutSeconds * 1000);
-        RestTemplate restTemplate = new RestTemplate(factory);
+        // The url comes from workflow YAML, i.e. from a workspace member: it must be https, public, and is
+        // connected to without redirects (see GuardedHttp). Without this the step could read the cloud
+        // metadata server or any internal service and print the answer into the step log.
+        try {
+            guardedHttp.validate(url);
+        } catch (IllegalArgumentException e) {
+            String msg = "Step 'url' is not allowed: " + e.getMessage();
+            return StepResult.failed("→ " + method + " " + url + "\n✗ " + msg, msg);
+        }
 
         HttpEntity<String> entity = new HttpEntity<>(body, headers);
         StringBuilder logBuilder = new StringBuilder();
         logBuilder.append("→ ").append(method).append(" ").append(url).append("\n");
 
-        try {
-            ResponseEntity<String> response = restTemplate.exchange(
+        try (GuardedHttp.Client client = guardedHttp.client(Duration.ofSeconds(timeoutSeconds))) {
+            ResponseEntity<String> response = client.restTemplate().exchange(
                     url, HttpMethod.valueOf(method.toUpperCase()), entity, String.class);
 
             int statusCode = response.getStatusCode().value();
@@ -78,6 +86,11 @@ public class HttpStepExecutor implements WorkflowExecutionBackend {
                 logBuilder.append(truncated);
             }
 
+            if (statusCode >= 300 && statusCode < 400) {
+                return StepResult.failed(logBuilder.toString(),
+                        "The server answered with a redirect (HTTP " + statusCode
+                                + "), which http steps do not follow. Use the final URL.");
+            }
             if (statusCode >= 400) {
                 return StepResult.failed(logBuilder.toString(),
                         "HTTP request failed with status " + statusCode);

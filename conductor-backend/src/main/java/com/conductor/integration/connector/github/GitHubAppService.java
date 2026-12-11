@@ -4,8 +4,10 @@ import com.conductor.exception.BusinessException;
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import io.jsonwebtoken.Jwts;
+import jakarta.annotation.PostConstruct;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
+import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.http.HttpEntity;
 import org.springframework.http.HttpHeaders;
@@ -27,6 +29,8 @@ import java.util.ArrayList;
 import java.util.Base64;
 import java.util.Collections;
 import java.util.Date;
+import java.util.HashSet;
+import java.util.Set;
 import java.util.List;
 import java.util.Locale;
 import java.util.Map;
@@ -44,6 +48,7 @@ public class GitHubAppService {
     private static final Logger log = LoggerFactory.getLogger(GitHubAppService.class);
     private static final String API_BASE = "https://api.github.com";
     private static final String API_VERSION = "2022-11-28";
+    private static final int MAX_USER_INSTALLATION_PAGES = 10;
     /** GitHub's documented format for the {@code github-authentication-token-expiration} response
      *  header, e.g. {@code "2023-04-27 00:38:52 UTC"}. */
     private static final DateTimeFormatter TOKEN_EXPIRATION_FORMAT =
@@ -54,19 +59,82 @@ public class GitHubAppService {
     private final String appId;
     private final String appSlug;
     private final String privateKeyPem;
+    private final String clientId;
+    private final String clientSecret;
 
     private final Map<String, CachedToken> tokenCache = new ConcurrentHashMap<>();
 
+    /** Without the app's OAuth client credentials: installation ownership cannot be proven (see {@link #isUserAuthorizationConfigured}). */
+    public GitHubAppService(RestTemplate restTemplate, ObjectMapper objectMapper,
+                            String appId, String appSlug, String privateKeyPem) {
+        this(restTemplate, objectMapper, appId, appSlug, privateKeyPem, "", "");
+    }
+
+    @Autowired
     public GitHubAppService(RestTemplate restTemplate,
                             ObjectMapper objectMapper,
                             @Value("${GITHUB_APP_ID:}") String appId,
                             @Value("${GITHUB_APP_SLUG:}") String appSlug,
-                            @Value("${GITHUB_APP_PRIVATE_KEY:}") String privateKeyPem) {
+                            @Value("${GITHUB_APP_PRIVATE_KEY:}") String privateKeyPem,
+                            @Value("${GITHUB_APP_CLIENT_ID:}") String clientId,
+                            @Value("${GITHUB_APP_CLIENT_SECRET:}") String clientSecret) {
         this.restTemplate = restTemplate;
         this.objectMapper = objectMapper;
         this.appId = appId;
         this.appSlug = appSlug;
         this.privateKeyPem = privateKeyPem;
+        this.clientId = clientId;
+        this.clientSecret = clientSecret;
+    }
+
+    @PostConstruct
+    void warnWhenInstallationOwnershipIsNotVerified() {
+        if (isConfigured() && !isUserAuthorizationConfigured()) {
+            log.warn("GITHUB_APP_CLIENT_ID / GITHUB_APP_CLIENT_SECRET are not set: the GitHub setup callback cannot "
+                    + "prove the installer owns the installation_id, so it only refuses ids already bound to another "
+                    + "project. Set both and enable \"Request user authorization (OAuth) during installation\" on "
+                    + "the GitHub App to close the installation-hijack hole.");
+        }
+    }
+
+    /**
+     * True when the app's OAuth client id and secret are set, which lets the setup callback exchange GitHub's
+     * {@code code} for a user token and check the installer's own installation list.
+     */
+    public boolean isUserAuthorizationConfigured() {
+        return clientId != null && !clientId.isBlank() && clientSecret != null && !clientSecret.isBlank();
+    }
+
+    /**
+     * Exchange the {@code code} GitHub appends to the setup redirect for the installing user's token and
+     * return the ids of every installation that user can access ({@code GET /user/installations}). The
+     * callback accepts an {@code installation_id} only if it is in this set, which is what proves the person
+     * completing the flow really has access to that installation.
+     *
+     * @throws RuntimeException when GitHub rejects the code (expired, reused, wrong client) or the call fails
+     */
+    public Set<String> userInstallationIds(String code) {
+        String body = writeJson(Map.of("client_id", clientId, "client_secret", clientSecret, "code", code));
+        HttpHeaders tokenHeaders = new HttpHeaders();
+        tokenHeaders.setContentType(MediaType.APPLICATION_JSON);
+        tokenHeaders.setAccept(List.of(MediaType.APPLICATION_JSON));
+        JsonNode tokenResponse = exchangeJson(HttpMethod.POST, "https://github.com/login/oauth/access_token",
+                tokenHeaders, body);
+        String userToken = tokenResponse.path("access_token").asText(null);
+        if (userToken == null || userToken.isBlank()) {
+            throw new IllegalStateException("GitHub did not accept the authorization code: "
+                    + tokenResponse.path("error").asText("no access_token returned"));
+        }
+        Set<String> ids = new HashSet<>();
+        for (int page = 1; page <= MAX_USER_INSTALLATION_PAGES; page++) {
+            JsonNode root = exchangeJson(HttpMethod.GET,
+                    API_BASE + "/user/installations?per_page=100&page=" + page, bearer(userToken), null);
+            JsonNode items = root.path("installations");
+            if (!items.isArray() || items.isEmpty()) break;
+            for (JsonNode i : items) ids.add(i.path("id").asText());
+            if (items.size() < 100) break;
+        }
+        return ids;
     }
 
     public boolean isConfigured() {

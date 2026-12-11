@@ -63,6 +63,12 @@
     </dependencyManagement>
 
     <dependencies>
+        <!-- Already on the classpath via firebase-admin; declared because GuardedHttp depends on it directly
+             (a pluggable DNS resolver, so a request connects to the address the SSRF guard validated). -->
+        <dependency>
+            <groupId>org.apache.httpcomponents.client5</groupId>
+            <artifactId>httpclient5</artifactId>
+        </dependency>
         <dependency>
             <groupId>org.jsoup</groupId>
             <artifactId>jsoup</artifactId>

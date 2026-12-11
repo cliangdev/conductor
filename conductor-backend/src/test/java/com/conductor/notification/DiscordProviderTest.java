@@ -23,6 +23,7 @@ import static org.assertj.core.api.Assertions.assertThatNoException;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.Mockito.verify;
+import static org.mockito.Mockito.verifyNoInteractions;
 import static org.mockito.Mockito.when;
 
 @ExtendWith(MockitoExtension.class)
@@ -450,6 +451,17 @@ class DiscordProviderTest {
 
         assertThat(result).contains("\\\"quotes\\\"");
         assertThat(result).contains("\\n");
+    }
+
+    @Test
+    void sendRefusesAStoredWebhookThatIsNotADiscordUrl() {
+        String metadata = "http://metadata.google.internal/computeMetadata/v1/instance/service-accounts/default/token";
+        discordProvider.send(metadata, "{}");
+        discordProvider.send("https://10.0.0.5/api/webhooks/1/t", "{}");
+        assertThat(discordProvider.postReturningId(metadata, "{}").outcome())
+                .isEqualTo(DiscordProvider.PostOutcome.DEFINITE_FAILURE);
+        assertThat(discordProvider.editMessage(metadata, "1", "{}")).isEqualTo(DiscordProvider.EditOutcome.FAILED);
+        verifyNoInteractions(restTemplate, rollupTemplate);
     }
 
     @Test

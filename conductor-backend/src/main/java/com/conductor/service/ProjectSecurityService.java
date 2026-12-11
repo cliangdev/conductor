@@ -60,6 +60,27 @@ public class ProjectSecurityService {
     }
 
     /**
+     * Who may act on one workflow run from a daemon-style endpoint, where the path carries a run id rather
+     * than a project id. {@code projectId} is the run's own project, read from the run, never from the request.
+     * Accepted: a project API key or run token of that project (a run token only for its own run), or a user
+     * API key (a daemon signed in with {@code conductor login}) of an editor of that project. A browser
+     * session, a non-member, a reviewer and another project's key are refused with 403.
+     */
+    public void requireRunScope(String projectId, String runId) {
+        Authentication auth = SecurityContextHolder.getContext().getAuthentication();
+        if (auth instanceof UserApiKeyAuthenticationToken && auth.getPrincipal() instanceof User) {
+            requireProjectEditor(projectId);
+            return;
+        }
+        if (!(auth instanceof ProjectScopedPrincipal scoped) || !projectId.equals(scoped.getProjectId())) {
+            throw new ForbiddenException("API key does not belong to project " + projectId);
+        }
+        if (auth instanceof WorkflowRunAuthenticationToken runToken && !runId.equals(runToken.getRunId())) {
+            throw new ForbiddenException("Run token does not belong to run " + runId);
+        }
+    }
+
+    /**
      * Like {@link #requireProjectAccess}, but a human caller must additionally be an editor (CREATOR or ADMIN).
      * Machine credentials pass: they are issued per project and act on its behalf.
      */

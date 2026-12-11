@@ -25,6 +25,8 @@ import static org.mockito.Mockito.*;
 class KestraStepExecutorTest {
 
     private static final String RUN_ID = "run-1";
+    private static final com.conductor.integration.GuardedHttp GUARDED =
+            new com.conductor.integration.GuardedHttp(new com.conductor.integration.OutboundUrlGuard(false));
 
     @Mock
     private RestTemplate restTemplate;
@@ -38,7 +40,7 @@ class KestraStepExecutorTest {
     void setUp() {
         objectMapper = new ObjectMapper();
         WorkflowInterpolator interpolator = new WorkflowInterpolator();
-        executor = new KestraStepExecutor(interpolator, objectMapper, restTemplate, runRepository);
+        executor = new KestraStepExecutor(interpolator, objectMapper, restTemplate, runRepository, GUARDED);
     }
 
     private StepExecutionContext context(Map<String, Object> stepDef) {
@@ -46,6 +48,18 @@ class KestraStepExecutorTest {
         WorkflowRun run = new WorkflowRun();
         run.setId(RUN_ID);
         return new StepExecutionContext(run, new WorkflowJobRun(), stepDef, runtimeContext, "proj-1");
+    }
+
+    @Test
+    void stepSuppliedBaseUrlPointingAtInternalAddressIsRefusedWithoutAnyCall() {
+        for (String baseUrl : new String[] {"http://metadata.google.internal", "https://169.254.169.254",
+                "https://localhost:8080", "https://10.0.0.4", "http://kestra.example.com"}) {
+            StepResult result = executor.execute(context(Map.of(
+                    "namespace", "ns", "flow_id", "f", "base_url", baseUrl)));
+            assertThat(result.getStatus().name()).as(baseUrl).isEqualTo("FAILED");
+            assertThat(result.getErrorReason()).as(baseUrl).contains("base_url");
+        }
+        verifyNoInteractions(restTemplate);
     }
 
     @Test
@@ -107,7 +121,7 @@ class KestraStepExecutorTest {
         );
 
         // Use a test subclass that skips Thread.sleep
-        KestraStepExecutor fastExecutor = new KestraStepExecutor(new WorkflowInterpolator(), objectMapper, restTemplate, runRepository) {
+        KestraStepExecutor fastExecutor = new KestraStepExecutor(new WorkflowInterpolator(), objectMapper, restTemplate, runRepository, GUARDED) {
             @Override
             protected void sleepMs(long ms) { }
         };
@@ -133,7 +147,7 @@ class KestraStepExecutorTest {
                 "timeout_minutes", 1
         );
 
-        KestraStepExecutor fastExecutor = new KestraStepExecutor(new WorkflowInterpolator(), objectMapper, restTemplate, runRepository) {
+        KestraStepExecutor fastExecutor = new KestraStepExecutor(new WorkflowInterpolator(), objectMapper, restTemplate, runRepository, GUARDED) {
             @Override
             protected void sleepMs(long ms) { }
         };
@@ -161,7 +175,7 @@ class KestraStepExecutorTest {
                 "timeout_minutes", 1
         );
 
-        KestraStepExecutor fastExecutor = new KestraStepExecutor(new WorkflowInterpolator(), objectMapper, restTemplate, runRepository) {
+        KestraStepExecutor fastExecutor = new KestraStepExecutor(new WorkflowInterpolator(), objectMapper, restTemplate, runRepository, GUARDED) {
             @Override
             protected void sleepMs(long ms) { }
         };
@@ -188,7 +202,7 @@ class KestraStepExecutorTest {
                 "timeout_minutes", 1
         );
 
-        KestraStepExecutor fastExecutor = new KestraStepExecutor(new WorkflowInterpolator(), objectMapper, restTemplate, runRepository) {
+        KestraStepExecutor fastExecutor = new KestraStepExecutor(new WorkflowInterpolator(), objectMapper, restTemplate, runRepository, GUARDED) {
             @Override
             protected void sleepMs(long ms) { }
         };
@@ -212,7 +226,7 @@ class KestraStepExecutorTest {
                 "timeout_minutes", 1
         );
 
-        KestraStepExecutor fastExecutor = new KestraStepExecutor(new WorkflowInterpolator(), objectMapper, restTemplate, runRepository) {
+        KestraStepExecutor fastExecutor = new KestraStepExecutor(new WorkflowInterpolator(), objectMapper, restTemplate, runRepository, GUARDED) {
             @Override
             protected void sleepMs(long ms) { }
         };

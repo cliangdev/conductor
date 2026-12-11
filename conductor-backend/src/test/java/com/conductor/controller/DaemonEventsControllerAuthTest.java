@@ -36,6 +36,7 @@ import static org.mockito.Mockito.when;
  */
 class DaemonEventsControllerAuthTest {
 
+    private final DaemonEventService events = Mockito.mock(DaemonEventService.class);
     private final JobDispatchPayloadService payloads = Mockito.mock(JobDispatchPayloadService.class);
     private final WorkflowRunRepository runRepository = Mockito.mock(WorkflowRunRepository.class);
     private final ProjectMemberRepository memberRepository = Mockito.mock(ProjectMemberRepository.class);
@@ -51,7 +52,7 @@ class DaemonEventsControllerAuthTest {
         run.setId("run-1");
         run.setWorkflow(workflow);
         when(runRepository.findByIdWithWorkflow("run-1")).thenReturn(Optional.of(run));
-        controller = new DaemonEventsController(Mockito.mock(DaemonEventService.class), payloads,
+        controller = new DaemonEventsController(events, payloads,
                 Mockito.mock(WorkflowJobOrchestrator.class), runRepository,
                 new ProjectSecurityService(memberRepository));
     }
@@ -146,5 +147,45 @@ class DaemonEventsControllerAuthTest {
 
         assertThatThrownBy(() -> controller.getJobDispatchPayload("run-1", "render"))
                 .isInstanceOf(ForbiddenException.class);
+    }
+
+    // ---- events/ack: the projectId is a path segment, so it must be checked ----
+
+    @Test
+    void eventsAndAckAreRefusedForAUserWhoIsNotAMemberOfThatProject() {
+        when(memberRepository.findByProjectIdAndUserId("proj-1", "u-stranger")).thenReturn(Optional.empty());
+        authenticate(new UserApiKeyAuthenticationToken(user("u-stranger")));
+
+        assertThatThrownBy(() -> controller.getDaemonEvents("proj-1")).isInstanceOf(ForbiddenException.class);
+        assertThatThrownBy(() -> controller.ackDaemonEvents("proj-1",
+                new com.conductor.generated.model.AckDaemonEventsRequest().eventIds(java.util.List.of("e1"))))
+                .isInstanceOf(ForbiddenException.class);
+        Mockito.verifyNoInteractions(events);
+    }
+
+    @Test
+    void eventsAndAckAreRefusedForAnotherProjectsKey() {
+        authenticate(new ApiKeyAuthenticationToken("proj-2"));
+
+        assertThatThrownBy(() -> controller.getDaemonEvents("proj-1")).isInstanceOf(ForbiddenException.class);
+        assertThatThrownBy(() -> controller.ackDaemonEvents("proj-1",
+                new com.conductor.generated.model.AckDaemonEventsRequest().eventIds(java.util.List.of("e1"))))
+                .isInstanceOf(ForbiddenException.class);
+        Mockito.verifyNoInteractions(events);
+    }
+
+    @Test
+    void eventsAndAckStillWorkForTheProjectKeyAndForAMember() {
+        authenticate(new ApiKeyAuthenticationToken("proj-1"));
+        controller.getDaemonEvents("proj-1");
+        controller.ackDaemonEvents("proj-1",
+                new com.conductor.generated.model.AckDaemonEventsRequest().eventIds(java.util.List.of("e1")));
+        verify(events).getDaemonEvents("proj-1");
+        verify(events).acknowledgeEvents("proj-1", java.util.List.of("e1"));
+
+        when(memberRepository.existsByProjectIdAndUserId("proj-1", "u-reviewer")).thenReturn(true);
+        authenticate(new UserApiKeyAuthenticationToken(user("u-reviewer")));
+        controller.getDaemonEvents("proj-1");
+        verify(events, Mockito.times(2)).getDaemonEvents("proj-1");
     }
 }
