@@ -90,6 +90,7 @@ export function startPoller(
     const existingState = readDaemonState()
     writeDaemonState({
       pid: existingState?.pid ?? process.pid,
+      version: existingState?.version,
       startedAt: existingState?.startedAt ?? new Date().toISOString(),
       pollMode: mode,
       lastPollAt: new Date().toISOString(),

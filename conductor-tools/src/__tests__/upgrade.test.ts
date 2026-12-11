@@ -1,7 +1,7 @@
 import { describe, it, expect, vi } from 'vitest'
 import { runUpgrade } from '../commands/upgrade.js'
 
-interface Daemon { running: boolean; jobs: number; exitsAfterPolls?: number }
+interface Daemon { running: boolean; jobs: number; exitsAfterPolls?: number; identity?: 'daemon' | 'not-running' | 'not-daemon' | 'unknown' }
 
 async function run(spawnResult: { status: number | null; error?: Error }, installed: boolean, daemon: Daemon = { running: false, jobs: 0 }) {
   const events: string[] = []
@@ -17,6 +17,7 @@ async function run(spawnResult: { status: number | null; error?: Error }, instal
     clearCache: clear,
     pluginInstalled: () => installed,
     daemonPid: () => (daemon.running ? 4242 : null),
+    identify: () => daemon.identity ?? 'daemon',
     terminate: () => { events.push('terminate') },
     isAlive: () => {
       const alive = daemon.exitsAfterPolls === undefined ? true : polls < daemon.exitsAfterPolls
@@ -97,5 +98,26 @@ describe('conductor upgrade', () => {
   it('does nothing about the daemon when none is running', async () => {
     const r = await run({ status: 0 }, true, { running: false, jobs: 0 })
     expect(r.spawn).toHaveBeenCalledTimes(1)
+  })
+
+  it('never terminates a pid that is not a Conductor daemon: the stale pid file is removed and nothing is restarted', async () => {
+    const r = await run({ status: 0 }, true, { running: true, jobs: 0, identity: 'not-daemon' })
+    expect(r.events).not.toContain('terminate')
+    expect(r.events).toContain('rmpid')
+    expect(r.events).not.toContain('spawn:start')
+  })
+
+  it('treats a pid that is gone as a stale pid file and signals nothing', async () => {
+    const r = await run({ status: 0 }, true, { running: true, jobs: 0, identity: 'not-running' })
+    expect(r.events).not.toContain('terminate')
+    expect(r.events).not.toContain('spawn:start')
+  })
+
+  it('does not signal and says what to do when the pid cannot be identified', async () => {
+    const r = await run({ status: 0 }, true, { running: true, jobs: 0, identity: 'unknown' })
+    expect(r.events).not.toContain('terminate')
+    expect(r.events).not.toContain('rmpid')
+    expect(r.err).toContain('Could not verify')
+    expect(r.err).toContain('conductor start')
   })
 })
