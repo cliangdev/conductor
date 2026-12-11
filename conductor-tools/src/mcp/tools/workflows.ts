@@ -82,11 +82,12 @@ export async function transitionWorkItem(
     if (isClientError(err)) {
       return { error: `Transition refused: ${err instanceof Error ? err.message : String(err)}` }
     }
-    const size = queueChange({ method: 'PATCH', path, body, timestamp: new Date().toISOString() })
+    const notes: string[] = []
+    const size = queueChange({ method: 'PATCH', path, body, timestamp: new Date().toISOString() }, notes)
     return {
       issueId: params.issueId,
       toStatus: params.toStatus,
-      warning: `Sync failed — change queued: ${err instanceof Error ? err.message : String(err)}`,
+      warning: [`Sync failed — change queued: ${err instanceof Error ? err.message : String(err)}`, ...notes].join(' '),
       queueSize: size,
     }
   }
@@ -112,9 +113,10 @@ export async function recordAsset(
     if (isClientError(err)) {
       return { error: `Asset not recorded: ${err instanceof Error ? err.message : String(err)}` }
     }
-    const size = queueChange({ method: 'POST', path, body, timestamp: new Date().toISOString() })
+    const notes: string[] = []
+    const size = queueChange({ method: 'POST', path, body, timestamp: new Date().toISOString() }, notes)
     return {
-      warning: `Sync failed — change queued: ${err instanceof Error ? err.message : String(err)}`,
+      warning: [`Sync failed — change queued: ${err instanceof Error ? err.message : String(err)}`, ...notes].join(' '),
       queueSize: size,
     }
   }
@@ -309,9 +311,10 @@ export async function reportStepRun(
     if (isClientError(err)) {
       return { error: `Step run not reported: ${err instanceof Error ? err.message : String(err)}` }
     }
-    const size = queueChange({ method: 'POST', path, body: rest, timestamp: new Date().toISOString() })
+    const notes: string[] = []
+    const size = queueChange({ method: 'POST', path, body: rest, timestamp: new Date().toISOString() }, notes)
     return {
-      warning: `Sync failed — change queued: ${err instanceof Error ? err.message : String(err)}`,
+      warning: [`Sync failed — change queued: ${err instanceof Error ? err.message : String(err)}`, ...notes].join(' '),
       queueSize: size,
     }
   }

@@ -139,6 +139,29 @@ describe('conductor start', () => {
     consoleSpy.mockRestore()
   })
 
+  it('when the pid cannot be identified, says so instead of "Daemon already running", and starts nothing', async () => {
+    mockFs.existsSync.mockReturnValue(true)
+    mockFs.readFileSync.mockReturnValue('99999' as never)
+    psSays(new Error('ps: command not found'))
+    const killSpy = vi.spyOn(process, 'kill').mockImplementation(() => true)
+    const logs: string[] = []
+    vi.spyOn(console, 'log').mockImplementation((...a: unknown[]) => void logs.push(a.join(' ')))
+
+    const { registerStart } = await import('../commands/start.js')
+    const program = makeProgram()
+    registerStart(program)
+    await program.parseAsync(['node', 'conductor', 'start'])
+
+    const text = logs.join('\n')
+    expect(text).not.toContain('Daemon already running')
+    expect(text).toContain('A process with PID 99999 is running')
+    expect(text).toContain('could not be verified as the Conductor runner')
+    expect(text).toContain('daemon.pid')
+    expect(mockChildProcess.spawn).not.toHaveBeenCalled()
+    expect(killSpy).not.toHaveBeenCalledWith(99999, 'SIGTERM')
+    killSpy.mockRestore()
+  })
+
   it('removes stale pid file and starts daemon when previous process is gone', async () => {
     mockFs.existsSync.mockReturnValue(true)
     mockFs.readFileSync.mockReturnValue('88888')
@@ -296,7 +319,8 @@ describe('conductor start with a daemon from an older install still running', ()
     expect(kill.mock.calls.filter((c) => c[1] === 'SIGTERM')).toEqual([])
     expect(mockChildProcess.spawn).not.toHaveBeenCalled()
     expect(mockFs.unlinkSync).not.toHaveBeenCalled()
-    expect(output).toContain('Could not verify')
+    expect(output).toContain('could not be verified as the Conductor runner')
+    expect(output).not.toContain('already running')
     expect(output).toContain('daemon.pid')
   })
 

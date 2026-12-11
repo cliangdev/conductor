@@ -31,7 +31,7 @@
     {
       "name": "init",
       "syntax": "conductor init",
-      "description": "Initialize Conductor in the current project. Links the project, installs the Claude Code plugin, and starts the sync daemon.",
+      "description": "Set up this repo: log in if needed, pick or create the project, write .mcp.json, and install the /conductor:* commands, skills and agents",
       "category": "project",
       "options": [
         {
@@ -47,19 +47,19 @@
     {
       "name": "start",
       "syntax": "conductor start",
-      "description": "Start the Conductor file watcher daemon. Watches local issue files and syncs changes to the backend.",
+      "description": "Run the workflow runner in the background, for self-hosted workflow jobs and web renders on this machine",
       "category": "daemon"
     },
     {
       "name": "stop",
       "syntax": "conductor stop",
-      "description": "Stop the file watcher daemon.",
+      "description": "Stop the workflow runner after its current job, so this machine stops taking jobs",
       "category": "daemon"
     },
     {
       "name": "status",
       "syntax": "conductor status",
-      "description": "Show daemon running state and sync queue depth.",
+      "description": "Show runner state, queued MCP calls, and unsent local edits from before the upgrade",
       "category": "daemon",
       "options": [
         {

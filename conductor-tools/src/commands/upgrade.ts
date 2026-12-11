@@ -7,7 +7,7 @@ import chalk from 'chalk'
 import { clearCache, PACKAGE_NAME } from '../lib/update-check.js'
 import { PID_FILE } from './stop.js'
 import { readDaemonState } from '../daemon/state.js'
-import { identifyDaemon, unverifiedMessage, type DaemonIdentity } from '../lib/daemon-process.js'
+import { identifyDaemon, readPidFile, unverifiedMessage, type DaemonIdentity } from '../lib/daemon-process.js'
 import { getAssetSrcDir, getPluginInstallStatus } from '../lib/plugin-assets.js'
 
 export interface UpgradeDeps {
@@ -30,13 +30,9 @@ export interface UpgradeDeps {
   jobsInFlight: () => number
 }
 
-function runningDaemonPid(): number | null {
-  try {
-    const pid = parseInt(fs.readFileSync(PID_FILE, 'utf8').trim(), 10)
-    return Number.isFinite(pid) && isAlive(pid) ? pid : null
-  } catch {
-    return null
-  }
+export function runningDaemonPid(pidFile: string = PID_FILE): number | null {
+  const pid = readPidFile(pidFile)
+  return pid !== null && isAlive(pid) ? pid : null
 }
 
 function isAlive(pid: number): boolean {

@@ -4,6 +4,8 @@ import { randomUUID } from 'crypto'
 
 /** One call parked in `~/.conductor/sync-queue.json` while the backend was unreachable. */
 export interface QueueEntry {
+  /** Unique per queued call (queueChange sets it). Entries queued by an older CLI have none. */
+  id?: string
   method: string
   path: string
   body?: unknown
@@ -34,6 +36,14 @@ export const SHARED_REPLAY_POLICY = {
   stopOnStatuses: [401, 403],
 } as const
 
+/** The queue file is there but is not a JSON array (damage, or a half-written save by an old writer). */
+export class QueueFormatError extends Error {
+  constructor(message: string) {
+    super(message)
+    this.name = 'QueueFormatError'
+  }
+}
+
 /**
  * The queue file as entries. Missing or empty file: no entries. Anything that is not a JSON array (a file a
  * writer has half-written, for one) throws, so the caller leaves the file exactly as it is instead of
@@ -48,8 +58,14 @@ export function readQueueFileStrict(file: string): QueueEntry[] {
     throw err
   }
   if (raw.trim() === '') return []
-  const parsed: unknown = JSON.parse(raw)
-  if (!Array.isArray(parsed)) throw new Error('not a JSON array')
+  let parsed: unknown
+  try {
+    parsed = JSON.parse(raw)
+  } catch {
+    // The parser's own message can quote a fragment of the file (queued request bodies); say only what is wrong.
+    throw new QueueFormatError('not valid JSON')
+  }
+  if (!Array.isArray(parsed)) throw new QueueFormatError('not a JSON array')
   return parsed as QueueEntry[]
 }
 
@@ -113,8 +129,10 @@ export interface ReplayOptions {
   error: (message: string) => void
 }
 
-function entryKey(e: QueueEntry): string {
-  return `${e.method} ${e.path} ${e.timestamp}`
+/** Entries with an id are told apart by it; one queued by an older CLI has none and falls back to method + path + timestamp. */
+function sameEntry(a: QueueEntry, b: QueueEntry): boolean {
+  if (typeof a.id === 'string' || typeof b.id === 'string') return a.id === b.id
+  return a.method === b.method && a.path === b.path && a.timestamp === b.timestamp
 }
 
 /**
@@ -233,10 +251,9 @@ export async function replayQueueEntries(opts: ReplayOptions): Promise<void> {
         opts.error(`Sync queue unreadable after a send, left as it is: ${(err as Error).message}`)
         return false
       }
-      const key = entryKey(entry)
       const next: QueueEntry[] = []
       for (const e of current) {
-        if (!isWellFormedEntry(e) || entryKey(e) !== key) next.push(e)
+        if (!isWellFormedEntry(e) || !sameEntry(e, entry)) next.push(e)
         else if (decision !== 'drop') next.push(decision)
       }
       opts.write(next)

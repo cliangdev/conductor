@@ -294,23 +294,72 @@ describe('the daemon shuts down in order on SIGTERM', () => {
   })
 })
 
-describe('queueChange (the MCP offline queue) reads strictly', () => {
-  it('does not overwrite an unparsable file: bytes untouched, and the caller is told the change was not queued', async () => {
+describe('queueChange (the MCP offline queue) on an unparsable file', () => {
+  const asides = () => fs.readdirSync(path.join(home, '.conductor')).filter((f) => f.startsWith('sync-queue.json.unreadable-'))
+
+  it('moves the file aside byte for byte, queues the change in a fresh file, and says where the old one went', async () => {
     const damaged = '[{"method":"PATCH","path":"/api/v2/x","timestamp":"t","source":"mcp"},'
     fs.mkdirSync(path.dirname(queueFile()), { recursive: true })
     fs.writeFileSync(queueFile(), damaged)
     const { queueChange } = await import('../mcp/queue.js')
-    expect(() => queueChange({ method: 'POST', path: '/api/v2/y', timestamp: 't2' })).toThrow(/NOT queued/)
-    expect(fs.readFileSync(queueFile(), 'utf8')).toBe(damaged)
+    const notes: string[] = []
+    expect(queueChange({ method: 'POST', path: '/api/v2/y', timestamp: 't2' }, notes)).toBe(1)
+    expect(asides()).toHaveLength(1)
+    expect(asides()[0]).toMatch(/^sync-queue\.json\.unreadable-\d{8}T\d{6}Z$/)
+    expect(fs.readFileSync(path.join(home, '.conductor', asides()[0]), 'utf8')).toBe(damaged)
+    expect(queued()?.map((e) => e.path)).toEqual(['/api/v2/y'])
+    expect(notes.join(' ')).toContain(path.join(home, '.conductor', asides()[0]))
     expect(fs.readdirSync(path.join(home, '.conductor')).filter((f) => f.endsWith('.tmp'))).toEqual([])
   })
 
-  it('does not overwrite JSON that is not an array', async () => {
+  it('does the same for JSON that is not an array, and never reuses an aside name', async () => {
     fs.mkdirSync(path.dirname(queueFile()), { recursive: true })
-    fs.writeFileSync(queueFile(), '{"a":1}')
     const { queueChange } = await import('../mcp/queue.js')
-    expect(() => queueChange({ method: 'POST', path: '/api/v2/y', timestamp: 't2' })).toThrow(/NOT queued/)
-    expect(fs.readFileSync(queueFile(), 'utf8')).toBe('{"a":1}')
+    fs.writeFileSync(queueFile(), '{"a":1}')
+    queueChange({ method: 'POST', path: '/api/v2/y', timestamp: 't2' }, [])
+    fs.writeFileSync(queueFile(), '{"b":2}')
+    queueChange({ method: 'POST', path: '/api/v2/z', timestamp: 't3' }, [])
+    const contents = asides().map((f) => fs.readFileSync(path.join(home, '.conductor', f), 'utf8')).sort()
+    expect(contents).toEqual(['{"a":1}', '{"b":2}'])
+  })
+
+  it('a failure to read for another reason throws, without quoting any file content, and moves nothing', async () => {
+    fs.mkdirSync(queueFile(), { recursive: true }) // a directory where the file should be: EISDIR
+    const { queueChange } = await import('../mcp/queue.js')
+    let message = ''
+    try {
+      queueChange({ method: 'POST', path: '/api/v2/y', timestamp: 't2' })
+    } catch (err) {
+      message = (err as Error).message
+    }
+    expect(message).toMatch(/NOT queued/)
+    expect(message).toContain('EISDIR')
+    expect(asides()).toEqual([])
+  })
+
+  it('the replayers log a fixed phrase, not the JSON parser message with a fragment of the file', async () => {
+    const errors: string[] = []
+    vi.spyOn(process.stderr, 'write').mockImplementation(((s: string) => { errors.push(String(s)); return true }) as never)
+    fs.mkdirSync(path.dirname(queueFile()), { recursive: true })
+    fs.writeFileSync(queueFile(), '[{"method":"POST","body":{"token":"HUNTER2')
+    const { replayQueuedMcpCalls } = await import('../mcp/queue.js')
+    await replayQueuedMcpCalls(() => config as never)
+    const { readQueueFileStrict } = await import('../lib/queue-replay.js')
+    expect(() => readQueueFileStrict(queueFile())).toThrow('not valid JSON')
+    expect(errors.join('')).not.toContain('HUNTER2')
+    expect(fs.readFileSync(queueFile(), 'utf8')).toContain('HUNTER2')
+    expect(asides()).toEqual([])
+  })
+
+  it('a tool that queues offline puts the moved-aside path in its warning', async () => {
+    fs.mkdirSync(path.dirname(queueFile()), { recursive: true })
+    fs.writeFileSync(queueFile(), 'oops{')
+    vi.stubGlobal('fetch', vi.fn(async () => { throw new TypeError('fetch failed') }))
+    const { setWorkItemStatus } = await import('../mcp/tools/issues.js')
+    const result = await setWorkItemStatus({ issueId: 'iss_1', status: 'DONE' } as never, config as never)
+    expect(result['warning']).toContain('change queued')
+    expect(result['warning']).toContain(path.join(home, '.conductor', asides()[0]))
+    expect(result['queueSize']).toBe(1)
   })
 
   it('still appends to a valid queue, and creates the file when there is none', async () => {
