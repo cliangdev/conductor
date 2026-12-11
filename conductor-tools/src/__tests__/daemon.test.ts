@@ -10,6 +10,7 @@ vi.mock('fs')
 vi.mock('child_process')
 
 const mockFs = vi.mocked(fs)
+const realFs = await vi.importActual<typeof import('fs')>('fs')
 const mockChildProcess = vi.mocked(await import('child_process'))
 
 const mockReadConfig = vi.fn()
@@ -25,6 +26,12 @@ const mockConfig = {
 }
 
 const CONDUCTOR_DIR = path.join(os.homedir(), '.conductor')
+const STATE_FILE = path.join(CONDUCTOR_DIR, 'daemon-state.json')
+const { version: CLI_VERSION } = JSON.parse(realFs.readFileSync(path.resolve(process.cwd(), 'package.json'), 'utf8')) as { version: string }
+const runningState = {
+  pid: 99999, startedAt: '2026-01-01T00:00:00Z', pollMode: 'idle', lastPollAt: null,
+  consecutiveErrors: 0, eventsThisSession: 0, activeRuns: [], syncQueueSize: 0,
+}
 const PID_FILE = path.join(CONDUCTOR_DIR, 'daemon.pid')
 
 function makeProgram() {
@@ -101,7 +108,8 @@ describe('conductor start', () => {
 
   it('skips spawn when daemon is already running', async () => {
     mockFs.existsSync.mockReturnValue(true)
-    mockFs.readFileSync.mockReturnValue('99999')
+    mockFs.readFileSync.mockImplementation(((p: unknown) =>
+      String(p).endsWith('daemon-state.json') ? JSON.stringify({ ...runningState, version: CLI_VERSION }) : '99999') as never)
 
     const killSpy = vi.spyOn(process, 'kill').mockImplementation(() => true)
     const consoleSpy = vi.spyOn(console, 'log').mockImplementation(() => undefined)
@@ -150,6 +158,105 @@ describe('conductor start', () => {
   })
 })
 
+// ─── COND-131: a daemon left running across a manual `npm i -g` ───────────────
+
+describe('conductor start with a daemon from an older install still running', () => {
+  const OLD_PID = 41414
+  const NEW_PID = 52525
+
+  /** daemon.pid holds OLD_PID; the old daemon exits as soon as it is sent SIGTERM. */
+  function oldDaemon(state: object | null) {
+    let alive = true
+    mockFs.existsSync.mockReturnValue(true)
+    mockFs.readFileSync.mockImplementation(((p: unknown) => {
+      if (String(p).endsWith('daemon.pid')) return String(OLD_PID)
+      if (String(p).endsWith('daemon-state.json') && state) return JSON.stringify(state)
+      throw Object.assign(new Error('ENOENT'), { code: 'ENOENT' })
+    }) as never)
+    mockFs.unlinkSync.mockReturnValue(undefined)
+    mockFs.mkdirSync.mockReturnValue(undefined)
+    mockFs.openSync.mockReturnValue(3 as unknown as number)
+    mockFs.writeFileSync.mockReturnValue(undefined)
+    const kill = vi.spyOn(process, 'kill').mockImplementation(((pid: number, signal?: string | number) => {
+      if (signal === 'SIGTERM' && pid === OLD_PID) alive = false
+      if (!alive && pid === OLD_PID) throw Object.assign(new Error('ESRCH'), { code: 'ESRCH' })
+      return true
+    }) as never)
+    mockChildProcess.spawn.mockReturnValue({ pid: NEW_PID, unref: vi.fn() } as unknown as ReturnType<typeof import('child_process').spawn>)
+    return kill
+  }
+
+  async function runStart(): Promise<string> {
+    const log = vi.spyOn(console, 'log').mockImplementation(() => undefined)
+    vi.spyOn(console, 'error').mockImplementation(() => undefined)
+    const { registerStart } = await import('../commands/start.js')
+    const program = makeProgram()
+    registerStart(program)
+    const done = program.parseAsync(['node', 'conductor', 'start'])
+    await vi.runAllTimersAsync()
+    await done
+    return log.mock.calls.flat().join('\n')
+  }
+
+  beforeEach(() => {
+    vi.resetModules()
+    vi.resetAllMocks()
+    vi.useFakeTimers()
+    mockReadConfig.mockReturnValue(mockConfig)
+  })
+  afterEach(() => {
+    vi.useRealTimers()
+    vi.restoreAllMocks()
+  })
+
+  it('stops a daemon whose state file has no version (the old file watcher) and starts the new one from daemon/main.js', async () => {
+    const kill = oldDaemon({ ...runningState, pid: OLD_PID })
+    const output = await runStart()
+
+    expect(kill).toHaveBeenCalledWith(OLD_PID, 'SIGTERM')
+    expect(mockChildProcess.spawn).toHaveBeenCalledTimes(1)
+    const [, args] = mockChildProcess.spawn.mock.calls[0] as unknown as [string, string[]]
+    expect(path.basename(args[0])).toBe('main.js')
+    expect(path.basename(path.dirname(args[0]))).toBe('daemon')
+    expect(mockFs.writeFileSync).toHaveBeenCalledWith(PID_FILE, String(NEW_PID), 'utf8')
+    expect(output).not.toContain('already running')
+  })
+
+  it('stops a daemon that reports another version', async () => {
+    const kill = oldDaemon({ ...runningState, pid: OLD_PID, version: '0.0.1' })
+    await runStart()
+    expect(kill).toHaveBeenCalledWith(OLD_PID, 'SIGTERM')
+    expect(mockChildProcess.spawn).toHaveBeenCalledTimes(1)
+  })
+
+  it('leaves a daemon of this version alone and reports it as running', async () => {
+    const kill = oldDaemon({ ...runningState, pid: OLD_PID, version: CLI_VERSION })
+    const output = await runStart()
+    expect(kill).not.toHaveBeenCalledWith(OLD_PID, 'SIGTERM')
+    expect(mockChildProcess.spawn).not.toHaveBeenCalled()
+    expect(output).toContain(`already running (PID ${OLD_PID})`)
+  })
+
+  it('leaves an old daemon running, and says so, while a job is in flight', async () => {
+    const kill = oldDaemon({
+      ...runningState, pid: OLD_PID,
+      activeRuns: [{ runId: 'r1', issueTitle: 't', jobName: 'j', status: 'running', startedAt: '2026-01-01T00:00:00Z' }],
+    })
+    const output = await runStart()
+    expect(kill).not.toHaveBeenCalledWith(OLD_PID, 'SIGTERM')
+    expect(mockChildProcess.spawn).not.toHaveBeenCalled()
+    expect(output).toMatch(/old version/)
+    expect(output).toContain('conductor stop && conductor start')
+  })
+
+  it('leaves a daemon with no state file alone: it is still starting', async () => {
+    const kill = oldDaemon(null)
+    await runStart()
+    expect(kill).not.toHaveBeenCalledWith(OLD_PID, 'SIGTERM')
+    expect(mockChildProcess.spawn).not.toHaveBeenCalled()
+  })
+})
+
 // ─── T35: stop command ────────────────────────────────────────────────────────
 
 describe('conductor stop', () => {
@@ -182,6 +289,25 @@ describe('conductor stop', () => {
 
     killSpy.mockRestore()
     consoleSpy.mockRestore()
+  })
+
+  it('stops an old daemon by the pid in daemon.pid alone, whatever script it was started from', async () => {
+    mockFs.existsSync.mockReturnValue(true)
+    mockFs.readFileSync.mockImplementation(((p: unknown) => {
+      if (String(p).endsWith('daemon.pid')) return '54321'
+      throw new Error('stop must not read anything else')
+    }) as never)
+    mockFs.unlinkSync.mockReturnValue(undefined)
+    const killSpy = vi.spyOn(process, 'kill').mockImplementation(() => true)
+    vi.spyOn(console, 'log').mockImplementation(() => undefined)
+
+    const { registerStop } = await import('../commands/stop.js')
+    const program = makeProgram()
+    registerStop(program)
+    await program.parseAsync(['node', 'conductor', 'stop'])
+
+    expect(killSpy).toHaveBeenCalledWith(54321, 'SIGTERM')
+    expect(mockFs.unlinkSync).toHaveBeenCalledWith(PID_FILE)
   })
 
   it('removes stale pid file when process no longer exists', async () => {
@@ -224,465 +350,6 @@ describe('conductor stop', () => {
   })
 })
 
-// ─── T89: parseFilePath new pattern ──────────────────────────────────────────
-
-describe('parseFilePath', () => {
-  beforeEach(() => {
-    vi.resetModules()
-  })
-
-  it('parses localPath-based path correctly', async () => {
-    const { parseFilePath } = await import('../daemon/watcher.js')
-    const result = parseFilePath('/home/user/myproject/.conductor/issues/iss_abc/spec.md')
-    expect(result).toEqual({ issueId: 'iss_abc', filename: 'spec.md' })
-  })
-
-  it('parses issue.md filename', async () => {
-    const { parseFilePath } = await import('../daemon/watcher.js')
-    const result = parseFilePath('/home/user/myproject/.conductor/issues/iss_xyz/issue.md')
-    expect(result).toEqual({ issueId: 'iss_xyz', filename: 'issue.md' })
-  })
-
-  it('returns null for path not matching the pattern', async () => {
-    const { parseFilePath } = await import('../daemon/watcher.js')
-    const result = parseFilePath('/home/user/myproject/src/some-file.ts')
-    expect(result).toBeNull()
-  })
-
-  it('returns null for empty string', async () => {
-    const { parseFilePath } = await import('../daemon/watcher.js')
-    const result = parseFilePath('')
-    expect(result).toBeNull()
-  })
-
-  it('handles Windows-style backslash paths', async () => {
-    const { parseFilePath } = await import('../daemon/watcher.js')
-    const result = parseFilePath('C:\\Users\\user\\myproject\\.conductor\\issues\\iss_abc\\spec.md')
-    expect(result).toEqual({ issueId: 'iss_abc', filename: 'spec.md' })
-  })
-})
-
-// ─── T38: debounce behavior ───────────────────────────────────────────────────
-
-describe('debounce', () => {
-  beforeEach(() => {
-    vi.resetModules()
-    vi.useFakeTimers()
-  })
-
-  afterEach(() => {
-    vi.useRealTimers()
-  })
-
-  it('calls function once after delay even with rapid successive calls', async () => {
-    const { debounce, debounceTimers } = await import('../daemon/watcher.js')
-    debounceTimers.clear()
-
-    const fn = vi.fn()
-
-    debounce('file.txt', fn, 500)
-    debounce('file.txt', fn, 500)
-    debounce('file.txt', fn, 500)
-
-    expect(fn).not.toHaveBeenCalled()
-
-    vi.advanceTimersByTime(500)
-
-    expect(fn).toHaveBeenCalledTimes(1)
-  })
-
-  it('calls function separately for different keys', async () => {
-    const { debounce, debounceTimers } = await import('../daemon/watcher.js')
-    debounceTimers.clear()
-
-    const fn1 = vi.fn()
-    const fn2 = vi.fn()
-
-    debounce('file1.txt', fn1, 500)
-    debounce('file2.txt', fn2, 500)
-
-    vi.advanceTimersByTime(500)
-
-    expect(fn1).toHaveBeenCalledTimes(1)
-    expect(fn2).toHaveBeenCalledTimes(1)
-  })
-})
-
-// ─── T38 / T90: file sync calls API ──────────────────────────────────────────
-
-describe('syncFile', () => {
-  beforeEach(() => {
-    vi.resetModules()
-    vi.resetAllMocks()
-  })
-
-  it('skips issue.md files and does not call API', async () => {
-    const mockFetch = vi.fn()
-    vi.stubGlobal('fetch', mockFetch)
-
-    const { syncFile } = await import('../daemon/watcher.js')
-    const filePath = path.join('/home/user/myproject', '.conductor', 'issues', 'iss_abc', 'issue.md')
-    await syncFile(filePath, () => mockConfig)
-
-    expect(mockFetch).not.toHaveBeenCalled()
-    vi.unstubAllGlobals()
-  })
-
-  it('calls PUT with contentType for non-issue.md files', async () => {
-    const fileContent = '# PRD content'
-    mockFs.readFileSync.mockReturnValue(fileContent)
-
-    const mockFetch = vi.fn().mockResolvedValue({ ok: true })
-    vi.stubGlobal('fetch', mockFetch)
-
-    const { syncFile } = await import('../daemon/watcher.js')
-    const filePath = path.join('/home/user/myproject', '.conductor', 'issues', 'iss_abc', 'prd.md')
-    await syncFile(filePath, () => mockConfig)
-
-    expect(mockFetch).toHaveBeenCalledWith(
-      'http://localhost:8080/api/v2/projects/proj_123/work-items/iss_abc/documents/prd.md',
-      expect.objectContaining({
-        method: 'PUT',
-        body: expect.stringContaining('contentType'),
-      })
-    )
-    vi.unstubAllGlobals()
-  })
-
-  it.each([
-    ['mockup.html', 'text/html'],
-    ['prd.md', 'text/markdown'],
-    ['notes.txt', 'text/markdown'],
-  ])('labels %s as %s on PUT', async (filename, contentType) => {
-    mockFs.readFileSync.mockReturnValue('content')
-    const mockFetch = vi.fn().mockResolvedValue({ ok: true })
-    vi.stubGlobal('fetch', mockFetch)
-
-    const { syncFile } = await import('../daemon/watcher.js')
-    const filePath = path.join('/home/user/myproject', '.conductor', 'issues', 'iss_abc', filename)
-    await syncFile(filePath, () => mockConfig)
-
-    const init = mockFetch.mock.calls[0][1] as { body: string }
-    expect(JSON.parse(init.body)).toEqual({ content: 'content', contentType })
-    vi.unstubAllGlobals()
-  })
-
-  it('reads file and calls PUT API within expected flow', async () => {
-    const fileContent = '# Issue content'
-    mockFs.readFileSync.mockReturnValue(fileContent)
-
-    const mockFetch = vi.fn().mockResolvedValue({
-      ok: true,
-      json: async () => ({}),
-    })
-    vi.stubGlobal('fetch', mockFetch)
-
-    // Suppress queue writes on success
-    mockFs.writeFileSync.mockReturnValue(undefined)
-
-    const { syncFile } = await import('../daemon/watcher.js')
-
-    const filePath = path.join('/home/user/myproject', '.conductor', 'issues', 'iss_abc', 'spec.md')
-    await syncFile(filePath, () => mockConfig)
-
-    expect(mockFetch).toHaveBeenCalledWith(
-      'http://localhost:8080/api/v2/projects/proj_123/work-items/iss_abc/documents/spec.md',
-      expect.objectContaining({
-        method: 'PUT',
-        headers: expect.objectContaining({ Authorization: 'Bearer test-key' }),
-      })
-    )
-
-    vi.unstubAllGlobals()
-  })
-})
-
-// ─── T91: syncIssueMd and parseFrontmatter ───────────────────────────────────
-
-describe('syncIssueMd', () => {
-  beforeEach(() => {
-    vi.resetModules()
-    vi.resetAllMocks()
-  })
-
-  it('sends PATCH with title and description, and status only once it changes on disk', async () => {
-    const draft = `---\nid: iss_abc\ntype: PRD\ntitle: My PRD\nstatus: DRAFT\n---\n\nDescription body`
-    const inReview = draft.replace('status: DRAFT', 'status: IN_REVIEW')
-    // The queue file is read through the same mock after every successful sync, so answer by path.
-    let onDisk = draft
-    mockFs.readFileSync.mockImplementation((p) => (String(p).endsWith('sync-queue.json') ? '[]' : onDisk))
-
-    const mockFetch = vi.fn().mockResolvedValue({ ok: true })
-    vi.stubGlobal('fetch', mockFetch)
-
-    const { syncIssueMd } = await import('../daemon/watcher.js')
-    const filePath = path.join('/home/user/myproject', '.conductor', 'issues', 'iss_abc', 'issue.md')
-    await syncIssueMd(filePath, () => mockConfig)
-
-    expect(mockFetch).toHaveBeenCalledWith(
-      'http://localhost:8080/api/v2/projects/proj_123/work-items/iss_abc',
-      expect.objectContaining({ method: 'PATCH', body: expect.stringContaining('My PRD') })
-    )
-    // First sight: whoever wrote the file already put its status on the server, and the file may
-    // already lag it — so the status stays home.
-    const first = JSON.parse(mockFetch.mock.calls[0][1].body as string)
-    expect(first).toEqual({ title: 'My PRD', description: 'Description body' })
-
-    // Same content again: still no status.
-    await syncIssueMd(filePath, () => mockConfig)
-    expect(JSON.parse(mockFetch.mock.calls[1][1].body as string)).not.toHaveProperty('status')
-
-    // The status on disk changed: that is an edit, and it travels.
-    onDisk = inReview
-    await syncIssueMd(filePath, () => mockConfig)
-    expect(JSON.parse(mockFetch.mock.calls[2][1].body as string)).toMatchObject({ status: 'IN_REVIEW' })
-
-    vi.unstubAllGlobals()
-  })
-
-  it('seeds the known status from disk so an edit to a pre-existing file counts as a change', async () => {
-    const draft = `---\nid: iss_abc\ntitle: My PRD\nstatus: DRAFT\n---\n\nBody`
-    const done = draft.replace('status: DRAFT', 'status: DONE')
-    mockFs.readdirSync.mockReturnValue(['iss_abc'] as never)
-    let onDisk = draft
-    mockFs.readFileSync.mockImplementation((p) => (String(p).endsWith('sync-queue.json') ? '[]' : onDisk))
-
-    const mockFetch = vi.fn().mockResolvedValue({ ok: true })
-    vi.stubGlobal('fetch', mockFetch)
-
-    const { seedKnownStatuses, syncIssueMd } = await import('../daemon/watcher.js')
-    const issuesDir = path.join('/home/user/myproject', '.conductor', 'issues')
-    seedKnownStatuses([issuesDir])
-    onDisk = done
-    await syncIssueMd(path.join(issuesDir, 'iss_abc', 'issue.md'), () => mockConfig)
-
-    expect(JSON.parse(mockFetch.mock.calls[0][1].body as string)).toMatchObject({ status: 'DONE' })
-    vi.unstubAllGlobals()
-  })
-
-  it('does not queue a change the server rejected', async () => {
-    const content = `---\nid: iss_abc\ntitle: My PRD\nstatus: DRAFT\n---\n\nBody`
-    mockFs.readFileSync.mockReturnValueOnce(content)
-
-    const mockFetch = vi.fn().mockResolvedValue({
-      ok: false,
-      status: 400,
-      text: async () => 'Invalid status transition',
-      statusText: 'Bad Request',
-    })
-    vi.stubGlobal('fetch', mockFetch)
-
-    const consoleSpy = vi.spyOn(console, 'error').mockImplementation(() => undefined)
-    const { syncIssueMd } = await import('../daemon/watcher.js')
-    const filePath = path.join('/home/user/myproject', '.conductor', 'issues', 'iss_abc', 'issue.md')
-    await syncIssueMd(filePath, () => mockConfig)
-
-    // A rejection replayed later is the same rejection; worse, replayed against a moved item it can be
-    // accepted as a real transition. It is logged and dropped.
-    expect(mockFs.writeFileSync).not.toHaveBeenCalled()
-    expect(consoleSpy).toHaveBeenCalledWith(expect.stringContaining('rejected, not queued'))
-
-    consoleSpy.mockRestore()
-    vi.unstubAllGlobals()
-  })
-
-  it('queues change when PATCH fails', async () => {
-    const content = `---\nid: iss_abc\ntitle: My PRD\nstatus: DRAFT\n---\n\nBody`
-    mockFs.readFileSync
-      .mockReturnValueOnce(content)
-      .mockReturnValueOnce('[]')
-    mockFs.mkdirSync.mockReturnValue(undefined)
-    mockFs.writeFileSync.mockReturnValue(undefined)
-
-    const mockFetch = vi.fn().mockResolvedValue({
-      ok: false,
-      status: 503,
-      text: async () => 'Error',
-      statusText: 'Error',
-    })
-    vi.stubGlobal('fetch', mockFetch)
-
-    const consoleSpy = vi.spyOn(console, 'error').mockImplementation(() => undefined)
-    const { syncIssueMd } = await import('../daemon/watcher.js')
-    const filePath = path.join('/home/user/myproject', '.conductor', 'issues', 'iss_abc', 'issue.md')
-    await syncIssueMd(filePath, () => mockConfig)
-
-    expect(mockFs.writeFileSync).toHaveBeenCalledWith(
-      path.join(os.homedir(), '.conductor', 'sync-queue.json'),
-      expect.stringContaining('iss_abc'),
-      'utf8'
-    )
-    // What is queued replays minutes later, against an item that may have moved: no status rides along.
-    const queued = mockFs.writeFileSync.mock.calls.find((c) => String(c[0]).endsWith('sync-queue.json'))
-    expect(String(queued?.[1])).not.toContain('"status"')
-
-    consoleSpy.mockRestore()
-    vi.unstubAllGlobals()
-  })
-
-  it('does nothing when file has no frontmatter', async () => {
-    mockFs.readFileSync.mockReturnValue('Just plain content with no frontmatter')
-
-    const mockFetch = vi.fn()
-    vi.stubGlobal('fetch', mockFetch)
-
-    const { syncIssueMd } = await import('../daemon/watcher.js')
-    const filePath = path.join('/home/user/myproject', '.conductor', 'issues', 'iss_abc', 'issue.md')
-    await syncIssueMd(filePath, () => mockConfig)
-
-    expect(mockFetch).not.toHaveBeenCalled()
-    vi.unstubAllGlobals()
-  })
-})
-
-// ─── T3.1: syncTasksJson ─────────────────────────────────────────────────────
-
-describe('syncTasksJson', () => {
-  beforeEach(() => {
-    vi.resetModules()
-    vi.resetAllMocks()
-  })
-
-  it('calls PUT with parsed JSON to the correct tasks API path', async () => {
-    const tasks = { tasks: [{ id: 'T1.1', title: 'Write tests', status: 'PENDING' }] }
-    // First read is tasks.json; the post-PUT dequeue then reads the (empty) sync queue.
-    mockFs.readFileSync
-      .mockReturnValueOnce(JSON.stringify(tasks))
-      .mockReturnValueOnce('[]')
-
-    const mockFetch = vi.fn().mockResolvedValue({ ok: true })
-    vi.stubGlobal('fetch', mockFetch)
-
-    const { syncTasksJson } = await import('../daemon/watcher.js')
-    const filePath = path.join('/home/user/myproject', '.conductor', 'issues', 'iss_abc', 'tasks.json')
-    await syncTasksJson(filePath, () => mockConfig)
-
-    expect(mockFetch).toHaveBeenCalledWith(
-      'http://localhost:8080/api/v2/projects/proj_123/work-items/iss_abc/tasks',
-      expect.objectContaining({
-        method: 'PUT',
-        headers: expect.objectContaining({ Authorization: 'Bearer test-key' }),
-        body: JSON.stringify(tasks),
-      })
-    )
-
-    vi.unstubAllGlobals()
-  })
-
-  it('queues change when PUT fails', async () => {
-    const tasks = { tasks: [{ id: 'T1.1', title: 'Write tests', status: 'PENDING' }] }
-    mockFs.readFileSync
-      .mockReturnValueOnce(JSON.stringify(tasks))
-      .mockReturnValueOnce('[]')
-    mockFs.mkdirSync.mockReturnValue(undefined)
-    mockFs.writeFileSync.mockReturnValue(undefined)
-
-    const mockFetch = vi.fn().mockResolvedValue({
-      ok: false,
-      status: 503,
-      text: async () => 'Service Unavailable',
-      statusText: 'Service Unavailable',
-    })
-    vi.stubGlobal('fetch', mockFetch)
-
-    const consoleSpy = vi.spyOn(console, 'error').mockImplementation(() => undefined)
-    const { syncTasksJson } = await import('../daemon/watcher.js')
-    const filePath = path.join('/home/user/myproject', '.conductor', 'issues', 'iss_abc', 'tasks.json')
-    await syncTasksJson(filePath, () => mockConfig)
-
-    expect(mockFs.writeFileSync).toHaveBeenCalledWith(
-      path.join(os.homedir(), '.conductor', 'sync-queue.json'),
-      expect.stringContaining('iss_abc'),
-      'utf8'
-    )
-    const written = JSON.parse(mockFs.writeFileSync.mock.calls[0][1] as string)
-    expect(written[0].method).toBe('PUT')
-    expect(written[0].path).toContain('/tasks')
-
-    consoleSpy.mockRestore()
-    vi.unstubAllGlobals()
-  })
-
-  it('returns early for paths not matching the expected pattern', async () => {
-    const mockFetch = vi.fn()
-    vi.stubGlobal('fetch', mockFetch)
-
-    const { syncTasksJson } = await import('../daemon/watcher.js')
-    await syncTasksJson('/some/random/path/tasks.json', () => mockConfig)
-
-    expect(mockFetch).not.toHaveBeenCalled()
-    vi.unstubAllGlobals()
-  })
-})
-
-// ─── T3.2: tasks.json delete is skipped ──────────────────────────────────────
-// The watcher unlink handler guards against calling deleteFile for tasks.json.
-// We verify this at the deleteFile level: since tasks.json is NOT issue.md,
-// deleteFile would call DELETE — but the watcher skips it before reaching deleteFile.
-// To keep tests fast and mock-friendly, we verify the guard logic directly:
-// the unlink handler skips tasks.json (basename check), so no API call is made.
-
-describe('watcher unlink skips tasks.json (guard verified via deleteFile behavior)', () => {
-  beforeEach(() => {
-    vi.resetModules()
-    vi.resetAllMocks()
-  })
-
-  it('deleteFile does call DELETE for tasks.json — confirming guard is in the watcher, not deleteFile', async () => {
-    const mockFetch = vi.fn().mockResolvedValue({ ok: true })
-    vi.stubGlobal('fetch', mockFetch)
-
-    const { deleteFile } = await import('../daemon/watcher.js')
-    const filePath = path.join('/home/user/myproject', '.conductor', 'issues', 'iss_abc', 'tasks.json')
-    await deleteFile(filePath, () => mockConfig)
-
-    // deleteFile itself does NOT skip tasks.json — the watcher unlink handler does.
-    // This confirms the architecture: watcher guards tasks.json before calling deleteFile.
-    expect(mockFetch).toHaveBeenCalledWith(
-      expect.stringContaining('/documents/tasks.json'),
-      expect.objectContaining({ method: 'DELETE' })
-    )
-
-    vi.unstubAllGlobals()
-  })
-})
-
-// ─── T90: deleteFile ─────────────────────────────────────────────────────────
-
-describe('deleteFile', () => {
-  beforeEach(() => {
-    vi.resetModules()
-    vi.resetAllMocks()
-  })
-
-  it('calls DELETE for non-issue.md file', async () => {
-    const mockFetch = vi.fn().mockResolvedValue({ ok: true })
-    vi.stubGlobal('fetch', mockFetch)
-
-    const { deleteFile } = await import('../daemon/watcher.js')
-    const filePath = path.join('/home/user/myproject', '.conductor', 'issues', 'iss_abc', 'spec.md')
-    await deleteFile(filePath, () => mockConfig)
-
-    expect(mockFetch).toHaveBeenCalledWith(
-      'http://localhost:8080/api/v2/projects/proj_123/work-items/iss_abc/documents/spec.md',
-      expect.objectContaining({ method: 'DELETE' })
-    )
-    vi.unstubAllGlobals()
-  })
-
-  it('skips issue.md and does not call DELETE', async () => {
-    const mockFetch = vi.fn()
-    vi.stubGlobal('fetch', mockFetch)
-
-    const { deleteFile } = await import('../daemon/watcher.js')
-    const filePath = path.join('/home/user/myproject', '.conductor', 'issues', 'iss_abc', 'issue.md')
-    await deleteFile(filePath, () => mockConfig)
-
-    expect(mockFetch).not.toHaveBeenCalled()
-    vi.unstubAllGlobals()
-  })
-})
-
 // ─── T40: offline queue ───────────────────────────────────────────────────────
 
 // The replay takes a lock file holding a token and re-reads it to confirm ownership, so these tests give the
@@ -708,39 +375,6 @@ describe('queueChange and replayQueue', () => {
     vi.restoreAllMocks()
   })
 
-  it('writes failed sync to sync-queue.json', async () => {
-    mockFs.readFileSync.mockReturnValue('[]')
-    mockFs.mkdirSync.mockReturnValue(undefined)
-    mockFs.writeFileSync.mockReturnValue(undefined)
-
-    const mockFetch = vi.fn().mockResolvedValue({
-      ok: false,
-      status: 503,
-      text: async () => 'Service Unavailable',
-      statusText: 'Service Unavailable',
-    })
-    vi.stubGlobal('fetch', mockFetch)
-
-    const { syncFile } = await import('../daemon/watcher.js')
-
-    const filePath = path.join('/home/user/myproject', '.conductor', 'issues', 'iss_abc', 'spec.md')
-
-    // readFileSync for the file content + readFileSync for the queue
-    mockFs.readFileSync
-      .mockReturnValueOnce('# content')
-      .mockReturnValueOnce('[]')
-
-    await syncFile(filePath, () => mockConfig)
-
-    expect(mockFs.writeFileSync).toHaveBeenCalledWith(
-      path.join(os.homedir(), '.conductor', 'sync-queue.json'),
-      expect.stringContaining('PUT'),
-      'utf8'
-    )
-
-    vi.unstubAllGlobals()
-  })
-
   it('replayQueue replays items and removes successful ones', async () => {
     const pendingEntry = {
       method: 'POST',
@@ -759,13 +393,11 @@ describe('queueChange and replayQueue', () => {
     })
     vi.stubGlobal('fetch', mockFetch)
 
-    const { replayQueue } = await import('../daemon/watcher.js')
+    const { replayQueue } = await import('../daemon/main.js')
     await replayQueue(() => mockConfig)
 
-    // Successful replay → queue file deleted (unlinkSync called)
-    expect(mockFs.unlinkSync).toHaveBeenCalledWith(
-      path.join(os.homedir(), '.conductor', 'sync-queue.json')
-    )
+    // Successful replay → queue file deleted
+    expect(mockFs.rmSync).toHaveBeenCalledWith(path.join(os.homedir(), '.conductor', 'sync-queue.json'), { force: true })
     expect(mockFetch).toHaveBeenCalledWith(
       'http://localhost:8080/api/v2/projects/proj_123/work-items/iss_abc/comments/spec.md',
       expect.objectContaining({ method: 'POST' })
@@ -795,13 +427,15 @@ describe('queueChange and replayQueue', () => {
 
     const consoleSpy = vi.spyOn(console, 'error').mockImplementation(() => undefined)
 
-    const { replayQueue } = await import('../daemon/watcher.js')
+    const { replayQueue } = await import('../daemon/main.js')
     await replayQueue(() => mockConfig)
 
     // Failed replay → queue file rewritten with remaining entries
+    // Written to a temp file and renamed over the queue, so a reader never sees it half-written
     expect(queueWrites()).toEqual([
-      [path.join(os.homedir(), '.conductor', 'sync-queue.json'), expect.stringContaining('spec.md'), 'utf8'],
+      [expect.stringMatching(/sync-queue\.json\.\d+\.tmp$/), expect.stringContaining('spec.md'), 'utf8'],
     ])
+    expect(mockFs.renameSync).toHaveBeenCalledWith(expect.stringMatching(/sync-queue\.json\.\d+\.tmp$/), path.join(os.homedir(), '.conductor', 'sync-queue.json'))
 
     consoleSpy.mockRestore()
     vi.unstubAllGlobals()
@@ -819,94 +453,29 @@ describe('queueChange and replayQueue', () => {
     const mockFetch = vi.fn().mockResolvedValue({ ok: true, json: async () => ({}) })
     vi.stubGlobal('fetch', mockFetch)
 
-    const { replayQueue } = await import('../daemon/watcher.js')
+    const { replayQueue } = await import('../daemon/main.js')
     await replayQueue(() => mockConfig)
 
     expect(mockFetch).not.toHaveBeenCalled()
     expect(queueWrites()).toEqual([])
-    expect(mockFs.unlinkSync).not.toHaveBeenCalled()
+    expect(mockFs.rmSync).not.toHaveBeenCalled()
 
     vi.unstubAllGlobals()
   })
 
   it('replayQueue does nothing when queue is empty', async () => {
     mockFs.readFileSync.mockImplementation(() => {
-      throw new Error('ENOENT')
+      throw Object.assign(new Error('ENOENT'), { code: 'ENOENT' })
     })
 
     const mockFetch = vi.fn()
     vi.stubGlobal('fetch', mockFetch)
 
-    const { replayQueue } = await import('../daemon/watcher.js')
+    const { replayQueue } = await import('../daemon/main.js')
     await replayQueue(() => mockConfig)
 
     expect(mockFetch).not.toHaveBeenCalled()
 
-    vi.unstubAllGlobals()
-  })
-
-  it('queueChange collapses duplicate entries for the same path', async () => {
-    const existing = [{
-      method: 'PUT',
-      path: '/api/v2/projects/proj_123/work-items/iss_abc/documents/prd.md',
-      body: { content: 'old' },
-      timestamp: '2026-01-01T00:00:00Z',
-      attempts: 0,
-    }]
-    mockFs.readFileSync.mockReturnValue(JSON.stringify(existing))
-    mockFs.mkdirSync.mockReturnValue(undefined)
-    mockFs.writeFileSync.mockReturnValue(undefined)
-
-    const { queueChange } = await import('../daemon/watcher.js')
-    queueChange({
-      method: 'PUT',
-      path: '/api/v2/projects/proj_123/work-items/iss_abc/documents/prd.md',
-      body: { content: 'new' },
-    })
-
-    const written = JSON.parse(queueWrites()[0][1] as string)
-    // Same path → exactly one entry, carrying the newest body
-    expect(written).toHaveLength(1)
-    expect(written[0].body.content).toBe('new')
-  })
-
-  it('dequeueChange removes pending entries for a synced path', async () => {
-    const queue = [
-      { method: 'PUT', path: '/api/v2/projects/proj_123/work-items/iss_abc/documents/prd.md', body: {}, timestamp: 't' },
-      { method: 'PUT', path: '/api/v2/projects/proj_123/work-items/iss_xyz/documents/prd.md', body: {}, timestamp: 't' },
-    ]
-    mockFs.readFileSync.mockReturnValue(JSON.stringify(queue))
-    mockFs.mkdirSync.mockReturnValue(undefined)
-    mockFs.writeFileSync.mockReturnValue(undefined)
-
-    const { dequeueChange } = await import('../daemon/watcher.js')
-    dequeueChange('/api/v2/projects/proj_123/work-items/iss_abc/documents/prd.md')
-
-    const written = JSON.parse(queueWrites()[0][1] as string)
-    expect(written).toHaveLength(1)
-    expect(written[0].path).toContain('iss_xyz')
-  })
-
-  it('successful syncFile dequeues a previously-queued entry for that path', async () => {
-    const apiPath = '/api/v2/projects/proj_123/work-items/iss_abc/documents/spec.md'
-    // file read, then queue read inside dequeueChange
-    mockFs.readFileSync
-      .mockReturnValueOnce('# content')
-      .mockReturnValueOnce(JSON.stringify([{ method: 'PUT', path: apiPath, body: {}, timestamp: 't' }]))
-    mockFs.mkdirSync.mockReturnValue(undefined)
-    mockFs.writeFileSync.mockReturnValue(undefined)
-    mockFs.unlinkSync.mockReturnValue(undefined)
-
-    const mockFetch = vi.fn().mockResolvedValue({ ok: true, json: async () => ({}) })
-    vi.stubGlobal('fetch', mockFetch)
-
-    const { syncFile } = await import('../daemon/watcher.js')
-    await syncFile(path.join('/home/user/myproject', '.conductor', 'issues', 'iss_abc', 'spec.md'), () => mockConfig)
-
-    // Queue became empty → file removed
-    expect(mockFs.unlinkSync).toHaveBeenCalledWith(
-      path.join(os.homedir(), '.conductor', 'sync-queue.json')
-    )
     vi.unstubAllGlobals()
   })
 
@@ -923,16 +492,16 @@ describe('queueChange and replayQueue', () => {
     mockFs.mkdirSync.mockReturnValue(undefined)
 
     const mockFetch = vi.fn().mockResolvedValue({
-      ok: false, status: 404, text: async () => 'Not Found', statusText: 'Not Found',
+      ok: false, status: 503, text: async () => 'Unavailable', statusText: 'Unavailable',
     })
     vi.stubGlobal('fetch', mockFetch)
     const consoleSpy = vi.spyOn(console, 'error').mockImplementation(() => undefined)
 
-    const { replayQueue } = await import('../daemon/watcher.js')
+    const { replayQueue } = await import('../daemon/main.js')
     await replayQueue(() => mockConfig)
 
-    // attempts hit 5 → dropped → queue empty → unlinked, not rewritten
-    expect(mockFs.unlinkSync).toHaveBeenCalled()
+    // attempts hit 5 → dropped → queue empty → removed, not rewritten
+    expect(mockFs.rmSync).toHaveBeenCalledWith(path.join(os.homedir(), '.conductor', 'sync-queue.json'), { force: true })
     expect(consoleSpy).toHaveBeenCalledWith(expect.stringContaining('Abandoning'))
 
     consoleSpy.mockRestore()
@@ -956,7 +525,7 @@ describe('queueChange and replayQueue', () => {
     vi.stubGlobal('fetch', mockFetch)
     const consoleSpy = vi.spyOn(console, 'error').mockImplementation(() => undefined)
 
-    const { replayQueue } = await import('../daemon/watcher.js')
+    const { replayQueue } = await import('../daemon/main.js')
     await replayQueue(() => mockConfig)
 
     const written = JSON.parse(queueWrites()[0][1] as string)
@@ -983,7 +552,7 @@ describe('queueChange and replayQueue', () => {
       attempts: 0,
     }
     // First read (drain snapshot) sees only the original; the post-drain merge
-    // read sees a second entry the watcher appended meanwhile.
+    // read sees a second entry an MCP server appended meanwhile.
     // (The first two reads — before and under the replay lock — see only the original.)
     queueFs(JSON.stringify([original]), JSON.stringify([original]), JSON.stringify([original, appendedDuringDrain]))
     mockFs.unlinkSync.mockReturnValue(undefined)
@@ -992,7 +561,7 @@ describe('queueChange and replayQueue', () => {
     const mockFetch = vi.fn().mockResolvedValue({ ok: true, json: async () => ({}) })
     vi.stubGlobal('fetch', mockFetch)
 
-    const { replayQueue } = await import('../daemon/watcher.js')
+    const { replayQueue } = await import('../daemon/main.js')
     await replayQueue(() => mockConfig)
 
     // original drained successfully, but the concurrently-appended entry survives
@@ -1000,167 +569,6 @@ describe('queueChange and replayQueue', () => {
     expect(written).toHaveLength(1)
     expect(written[0].path).toContain('iss_new')
 
-    vi.unstubAllGlobals()
-  })
-})
-
-// ─── Multi-project: getAllWatchPaths ──────────────────────────────────────────
-
-describe('getAllWatchPaths', () => {
-  beforeEach(() => {
-    vi.resetModules()
-  })
-
-  it('returns issues dirs for all entries in the projects map', async () => {
-    const { getAllWatchPaths } = await import('../daemon/watcher.js')
-    const config = {
-      ...mockConfig,
-      projects: {
-        proj_a: { localPath: '/home/user/project-a', projectName: 'Project A' },
-        proj_b: { localPath: '/home/user/project-b', projectName: 'Project B' },
-      },
-    }
-    const result = getAllWatchPaths(config)
-    expect(result).toContain('/home/user/project-a/.conductor/issues')
-    expect(result).toContain('/home/user/project-b/.conductor/issues')
-  })
-
-  it('deduplicates when localPath matches a projects entry', async () => {
-    const { getAllWatchPaths } = await import('../daemon/watcher.js')
-    const config = {
-      ...mockConfig,
-      localPath: '/home/user/myproject',
-      projects: {
-        proj_123: { localPath: '/home/user/myproject', projectName: 'Test Project' },
-      },
-    }
-    const result = getAllWatchPaths(config)
-    const issuesPath = '/home/user/myproject/.conductor/issues'
-    expect(result.filter(p => p === issuesPath)).toHaveLength(1)
-  })
-
-  it('falls back to legacy localPath when projects map is absent', async () => {
-    const { getAllWatchPaths } = await import('../daemon/watcher.js')
-    const result = getAllWatchPaths(mockConfig)
-    expect(result).toEqual(['/home/user/myproject/.conductor/issues'])
-  })
-
-  it('returns empty array when neither projects nor localPath is set', async () => {
-    const { getAllWatchPaths } = await import('../daemon/watcher.js')
-    const config = { ...mockConfig, localPath: undefined, projects: undefined }
-    const result = getAllWatchPaths(config)
-    expect(result).toHaveLength(0)
-  })
-})
-
-// ─── Multi-project: resolveProjectIdForFile ───────────────────────────────────
-
-describe('resolveProjectIdForFile', () => {
-  beforeEach(() => {
-    vi.resetModules()
-  })
-
-  it('returns matching projectId when file is under a known project path', async () => {
-    const { resolveProjectIdForFile } = await import('../daemon/watcher.js')
-    const config = {
-      ...mockConfig,
-      projects: {
-        proj_a: { localPath: '/home/user/project-a', projectName: 'Project A' },
-        proj_b: { localPath: '/home/user/project-b', projectName: 'Project B' },
-      },
-    }
-    const filePath = '/home/user/project-b/.conductor/issues/iss_xyz/prd.md'
-    expect(resolveProjectIdForFile(filePath, config)).toBe('proj_b')
-  })
-
-  it('returns null when file matches no project and is outside config.localPath', async () => {
-    // Previously this fell back to config.projectId, which mis-stamped writes to
-    // the active project. It must now refuse to guess.
-    const { resolveProjectIdForFile } = await import('../daemon/watcher.js')
-    const config = {
-      ...mockConfig,
-      projects: {
-        proj_a: { localPath: '/home/user/project-a', projectName: 'Project A' },
-      },
-    }
-    const filePath = '/home/user/unknown-project/.conductor/issues/iss_xyz/prd.md'
-    expect(resolveProjectIdForFile(filePath, config)).toBeNull()
-  })
-
-  it('returns config.projectId for legacy layout when file is under config.localPath', async () => {
-    const { resolveProjectIdForFile } = await import('../daemon/watcher.js')
-    const filePath = '/home/user/myproject/.conductor/issues/iss_abc/prd.md'
-    expect(resolveProjectIdForFile(filePath, mockConfig)).toBe('proj_123')
-  })
-
-  it('returns null when neither projects map nor localPath matches the file', async () => {
-    const { resolveProjectIdForFile } = await import('../daemon/watcher.js')
-    const config = { ...mockConfig, localPath: undefined }
-    const filePath = '/home/user/elsewhere/.conductor/issues/iss_abc/prd.md'
-    expect(resolveProjectIdForFile(filePath, config)).toBeNull()
-  })
-})
-
-// ─── Multi-project: syncFile routes to correct project ───────────────────────
-
-describe('syncFile multi-project routing', () => {
-  beforeEach(() => {
-    vi.resetModules()
-    vi.resetAllMocks()
-  })
-
-  it('uses the project matching the file path, not config.projectId', async () => {
-    mockFs.readFileSync.mockReturnValue('# PRD content')
-
-    const mockFetch = vi.fn().mockResolvedValue({ ok: true })
-    vi.stubGlobal('fetch', mockFetch)
-
-    const { syncFile } = await import('../daemon/watcher.js')
-
-    const multiProjectConfig = {
-      ...mockConfig,
-      projectId: 'proj_a',
-      localPath: '/home/user/project-a',
-      projects: {
-        proj_a: { localPath: '/home/user/project-a', projectName: 'Project A' },
-        proj_b: { localPath: '/home/user/project-b', projectName: 'Project B' },
-      },
-    }
-
-    // File belongs to project-b, not the active project-a
-    const filePath = '/home/user/project-b/.conductor/issues/iss_xyz/prd.md'
-    await syncFile(filePath, () => multiProjectConfig)
-
-    expect(mockFetch).toHaveBeenCalledWith(
-      expect.stringContaining('/projects/proj_b/work-items/iss_xyz/documents/prd.md'),
-      expect.objectContaining({ method: 'PUT' })
-    )
-
-    vi.unstubAllGlobals()
-  })
-
-  it('skips (no request, no queue) when the file is under no known project', async () => {
-    mockFs.readFileSync.mockReturnValue('# PRD content')
-    const mockFetch = vi.fn().mockResolvedValue({ ok: true })
-    vi.stubGlobal('fetch', mockFetch)
-    const warnSpy = vi.spyOn(console, 'warn').mockImplementation(() => undefined)
-
-    const { syncFile } = await import('../daemon/watcher.js')
-
-    const config = {
-      ...mockConfig,
-      localPath: '/home/user/project-a',
-      projects: {
-        proj_a: { localPath: '/home/user/project-a', projectName: 'Project A' },
-      },
-    }
-    const filePath = '/home/user/stray-project/.conductor/issues/iss_xyz/prd.md'
-    await syncFile(filePath, () => config)
-
-    expect(mockFetch).not.toHaveBeenCalled()
-    expect(warnSpy).toHaveBeenCalledWith(expect.stringContaining('not under any known project'))
-
-    warnSpy.mockRestore()
     vi.unstubAllGlobals()
   })
 })
@@ -1181,7 +589,7 @@ describe('rotateDaemonLogIfNeeded', () => {
     mockFs.statSync.mockReturnValue({ size: 5 * 1024 * 1024 } as fs.Stats)
     mockFs.renameSync.mockReturnValue(undefined)
 
-    const { rotateDaemonLogIfNeeded } = await import('../daemon/watcher.js')
+    const { rotateDaemonLogIfNeeded } = await import('../daemon/main.js')
     rotateDaemonLogIfNeeded()
 
     expect(mockFs.renameSync).toHaveBeenCalledWith(LOG_FILE, LOG_FILE_ROTATED)
@@ -1191,7 +599,7 @@ describe('rotateDaemonLogIfNeeded', () => {
     mockFs.statSync.mockReturnValue({ size: 4 * 1024 * 1024 } as fs.Stats)
     mockFs.renameSync.mockReturnValue(undefined)
 
-    const { rotateDaemonLogIfNeeded } = await import('../daemon/watcher.js')
+    const { rotateDaemonLogIfNeeded } = await import('../daemon/main.js')
     rotateDaemonLogIfNeeded()
 
     expect(mockFs.renameSync).not.toHaveBeenCalled()
@@ -1200,7 +608,7 @@ describe('rotateDaemonLogIfNeeded', () => {
   it('does not throw when log file does not exist', async () => {
     mockFs.statSync.mockImplementation(() => { throw Object.assign(new Error('ENOENT'), { code: 'ENOENT' }) })
 
-    const { rotateDaemonLogIfNeeded } = await import('../daemon/watcher.js')
+    const { rotateDaemonLogIfNeeded } = await import('../daemon/main.js')
     expect(() => rotateDaemonLogIfNeeded()).not.toThrow()
   })
 
@@ -1208,10 +616,105 @@ describe('rotateDaemonLogIfNeeded', () => {
     mockFs.statSync.mockReturnValue({ size: 5 * 1024 * 1024 } as fs.Stats)
     mockFs.renameSync.mockReturnValue(undefined)
 
-    const { rotateDaemonLogIfNeeded } = await import('../daemon/watcher.js')
+    const { rotateDaemonLogIfNeeded } = await import('../daemon/main.js')
     rotateDaemonLogIfNeeded()
 
     expect(mockFs.renameSync).toHaveBeenCalledTimes(1)
     expect(mockFs.renameSync).toHaveBeenCalledWith(LOG_FILE, LOG_FILE_ROTATED)
+  })
+})
+
+// ─── TP-47 (COND-131, AC-P0-5.3): the daemon watches no files ─────────────────
+// These run against the real filesystem (temp HOME and repo): the file's top-level fs mock is switched off.
+
+describe('TP-47: files under .conductor/issues send nothing and queue nothing', () => {
+  const ISSUE = '3f2b1c0e-6a4d-4e55-9b0a-7c1d2e3f4a5b'
+  let home: string
+  let repo: string
+  let requests: string[]
+
+  beforeEach(() => {
+    vi.doUnmock('fs')
+    vi.doUnmock('child_process')
+    vi.resetModules()
+    vi.resetAllMocks()
+    home = realFs.mkdtempSync(path.join(os.tmpdir(), 'conductor-tp47-home-'))
+    repo = realFs.mkdtempSync(path.join(os.tmpdir(), 'conductor-tp47-repo-'))
+    vi.stubEnv('HOME', home)
+    vi.stubEnv('USERPROFILE', home)
+    requests = []
+    vi.stubGlobal('fetch', vi.fn(async (url: string, init?: RequestInit) => {
+      requests.push(`${init?.method ?? 'GET'} ${url}`)
+      return new Response('{}', { status: 200 })
+    }))
+    vi.doMock('../daemon/poller.js', () => ({ startPoller: vi.fn() }))
+    vi.spyOn(console, 'log').mockImplementation(() => undefined)
+    vi.spyOn(console, 'error').mockImplementation(() => undefined)
+    vi.spyOn(process, 'on').mockImplementation((() => process) as never)
+  })
+
+  afterEach(() => {
+    vi.doUnmock('../daemon/poller.js')
+    vi.doMock('fs')
+    vi.doMock('child_process')
+    vi.unstubAllEnvs()
+    vi.unstubAllGlobals()
+    vi.restoreAllMocks()
+    realFs.rmSync(home, { recursive: true, force: true })
+    realFs.rmSync(repo, { recursive: true, force: true })
+  })
+
+  const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms))
+
+  it('sends 0 requests and writes no queue when files are saved, changed and removed, in the repo and in the legacy home folder', async () => {
+    const repoDir = path.join(repo, '.conductor', 'issues', ISSUE)
+    const legacyDir = path.join(home, '.conductor', 'proj_123', 'issues', ISSUE)
+    for (const dir of [repoDir, legacyDir]) realFs.mkdirSync(dir, { recursive: true })
+    // Present before the daemon starts: the old start-up sync uploaded tasks.json and seeded issue.md statuses.
+    realFs.writeFileSync(path.join(repoDir, 'tasks.json'), '{"tasks":[{"title":"t"}]}')
+    realFs.writeFileSync(path.join(repoDir, 'issue.md'), '---\ntitle: T\nstatus: Draft\n---\nbody')
+
+    const { startDaemonLoops } = await import('../daemon/main.js')
+    startDaemonLoops(() => ({ ...mockConfig, localPath: repo, projects: { proj_123: { localPath: repo } } }) as never)
+    await sleep(300)
+    expect(requests).toEqual([])
+
+    for (const dir of [repoDir, legacyDir]) {
+      realFs.writeFileSync(path.join(dir, 'prd.html'), '<h1>new</h1>')
+      realFs.writeFileSync(path.join(dir, 'issue.md'), '---\ntitle: T2\nstatus: Done\n---\nchanged')
+      realFs.writeFileSync(path.join(dir, 'tasks.json'), '{"tasks":[]}')
+    }
+    await sleep(1200)
+    for (const dir of [repoDir, legacyDir]) {
+      realFs.writeFileSync(path.join(dir, 'prd.html'), '<h1>changed</h1>')
+      realFs.rmSync(path.join(dir, 'prd.html'))
+      realFs.rmSync(path.join(dir, 'tasks.json'))
+    }
+    await sleep(1200)
+
+    expect(requests).toEqual([])
+    expect(realFs.existsSync(path.join(home, '.conductor', 'sync-queue.json'))).toBe(false)
+    // and nothing was deleted or rewritten by the daemon either
+    expect(realFs.readFileSync(path.join(repoDir, 'issue.md'), 'utf8')).toContain('changed')
+  })
+
+  it('never imports a file watcher: no module the daemon loads refers to chokidar or fs.watch', () => {
+    const srcRoot = path.resolve(process.cwd(), 'src')
+    const seen = new Set<string>()
+    const offenders: string[] = []
+    const visit = (file: string) => {
+      if (seen.has(file)) return
+      seen.add(file)
+      const text = realFs.readFileSync(file, 'utf8')
+      if (/chokidar|fs\.watch|watchFile|\bwatch\(/.test(text.replace(/\/\/.*$/gm, '').replace(/\/\*[\s\S]*?\*\//g, ''))) offenders.push(path.relative(srcRoot, file))
+      for (const m of text.matchAll(/from '(\.[^']+)\.js'/g)) visit(path.resolve(path.dirname(file), `${m[1]}.ts`))
+    }
+    visit(path.join(srcRoot, 'daemon', 'main.ts'))
+    expect(seen.size).toBeGreaterThan(5)
+    expect(offenders).toEqual([])
+    const pkg = JSON.parse(realFs.readFileSync(path.resolve(process.cwd(), 'package.json'), 'utf8'))
+    expect(Object.keys(pkg.dependencies)).not.toContain('chokidar')
+    expect(realFs.existsSync(path.join(srcRoot, 'daemon', 'watcher.ts'))).toBe(false)
+    expect(realFs.existsSync(path.join(srcRoot, 'daemon', 'watch-registry.ts'))).toBe(false)
   })
 })

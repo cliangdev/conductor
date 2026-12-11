@@ -5,8 +5,8 @@ import * as os from 'os'
 import { fileURLToPath } from 'url'
 import { Command } from 'commander'
 import { readConfig } from '../lib/config.js'
+import { CLI_VERSION } from '../lib/version.js'
 import { refreshInstalledPluginAssets } from '../lib/plugin-assets.js'
-import { readWatchRegistry } from '../daemon/watch-registry.js'
 import { readDaemonState } from '../daemon/state.js'
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url))
@@ -47,18 +47,21 @@ export async function startDaemon(): Promise<boolean> {
   if (fs.existsSync(PID_FILE)) {
     const pid = parseInt(fs.readFileSync(PID_FILE, 'utf8').trim(), 10)
     if (isProcessAlive(pid)) {
-      console.log(`Daemon already running (PID ${pid})`)
-      return true
+      if (!(await replaceStaleDaemon(pid))) {
+        console.log(`Daemon already running (PID ${pid})`)
+        return true
+      }
+    } else {
+      fs.unlinkSync(PID_FILE)
     }
-    fs.unlinkSync(PID_FILE)
   }
 
   fs.mkdirSync(CONDUCTOR_DIR, { recursive: true })
   const logStream = fs.openSync(LOG_FILE, 'a')
 
-  const watcherPath = path.join(__dirname, '..', 'daemon', 'watcher.js')
+  const daemonPath = path.join(__dirname, '..', 'daemon', 'main.js')
 
-  const daemon = spawn(process.execPath, [watcherPath], {
+  const daemon = spawn(process.execPath, [daemonPath], {
     detached: true,
     stdio: ['ignore', logStream, logStream],
   })
@@ -80,64 +83,48 @@ export async function startDaemon(): Promise<boolean> {
   return true
 }
 
-export type EnsureWatchingResult =
-  /** No daemon was running; one was started and reads the current config. */
-  | 'started'
-  /** The running daemon already watches the folder (it reloads config.json on its own). */
-  | 'watching'
-  /** The running daemon didn't pick the folder up (it predates config reloading) and was restarted. */
-  | 'restarted'
-  /** Same as 'restarted' was needed, but a workflow run is in flight — restarting would kill it. */
-  | 'busy'
-  | 'failed'
-
 const sleep = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms))
-
-function runningDaemonPid(): number | null {
-  if (!fs.existsSync(PID_FILE)) return null
-  const pid = parseInt(fs.readFileSync(PID_FILE, 'utf8').trim(), 10)
-  return Number.isFinite(pid) && isProcessAlive(pid) ? pid : null
-}
+const STOP_WAIT_MS = 5000
+const STOP_POLL_MS = 250
 
 /**
- * Make sure the sync daemon watches `watchPath` after `conductor init` linked a repo. A daemon started by
- * this version reloads config.json and lists its folders in daemon-watch.json; one started by an older
- * version never does, so it is restarted — unless a workflow run is in flight, which a restart would kill.
+ * A daemon left running across a manual `npm i -g` keeps the old code in memory, and a daemon from before
+ * daemon-state.json carried a version is the one that still watches files and uploads them. Its state file
+ * has no version (or another one), so `conductor start` stops it and starts this version's daemon, unless a
+ * job is in flight. A daemon with no state file yet is still starting and is left alone.
+ * Returns true when the old daemon is gone and a new one should be started.
  */
-export async function ensureDaemonWatching(
-  watchPath: string,
-  opts: { waitMs?: number; pollMs?: number } = {},
-): Promise<EnsureWatchingResult> {
-  const waitMs = opts.waitMs ?? 3000
-  const pollMs = opts.pollMs ?? 250
+async function replaceStaleDaemon(pid: number): Promise<boolean> {
+  const state = readDaemonState()
+  if (!state || typeof state !== 'object' || state.version === CLI_VERSION) return false
 
-  const pid = runningDaemonPid()
-  if (pid === null) return (await startDaemon()) ? 'started' : 'failed'
-
-  for (let waited = 0; ; waited += pollMs) {
-    const registry = readWatchRegistry()
-    if (registry?.pid === pid && registry.paths.includes(watchPath)) return 'watching'
-    if (waited >= waitMs) break
-    await sleep(pollMs)
+  const inFlight = state.activeRuns?.filter((r) => r.status === 'running').length ?? 0
+  if (inFlight > 0) {
+    console.log(
+      `Daemon (PID ${pid}) is still running the old version because ${inFlight} job${inFlight === 1 ? ' is' : 's are'} in flight. When they finish, run: conductor stop && conductor start`
+    )
+    return false
   }
-
-  const inFlight = readDaemonState()?.activeRuns?.some((r) => r.status === 'running') ?? false
-  if (inFlight) return 'busy'
 
   try {
     process.kill(pid, 'SIGTERM')
   } catch {
     // Exited on its own in the meantime.
   }
-  for (let waited = 0; waited < 5000 && isProcessAlive(pid); waited += pollMs) {
-    await sleep(pollMs)
+  for (let waited = 0; waited < STOP_WAIT_MS && isProcessAlive(pid); waited += STOP_POLL_MS) {
+    await sleep(STOP_POLL_MS)
+  }
+  if (isProcessAlive(pid)) {
+    console.error(`The old daemon (PID ${pid}) did not exit in time, so it was not restarted. Run: conductor stop && conductor start`)
+    return false
   }
   try {
     fs.unlinkSync(PID_FILE)
   } catch {
-    // stop already removed it
+    // Already removed.
   }
-  return (await startDaemon()) ? 'restarted' : 'failed'
+  console.log(`Stopped the daemon (PID ${pid}), which was running an older version; starting version ${CLI_VERSION}`)
+  return true
 }
 
 export function registerStart(program: Command): void {

@@ -16,6 +16,8 @@ export interface ActiveRun {
 
 export interface DaemonState {
   pid: number
+  /** The CLI version that started the daemon. Absent on a daemon from before this field existed. */
+  version?: string
   startedAt: string
   pollMode: 'idle' | 'active'
   lastPollAt: string | null

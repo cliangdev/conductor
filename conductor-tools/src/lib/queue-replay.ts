@@ -1,4 +1,5 @@
 import * as fs from 'fs'
+import * as path from 'path'
 import { randomUUID } from 'crypto'
 
 /** One call parked in `~/.conductor/sync-queue.json` while the backend was unreachable. */
@@ -19,6 +20,55 @@ export interface QueueEntry {
  * forever and the queue would never reach zero.
  */
 export const MAX_REPLAY_ATTEMPTS = 5
+
+/**
+ * How every replayer treats a failed call, the daemon and the MCP server alike: a 4xx rejection drops the
+ * entry at once (the server will never accept it) except 401/403/408/429, which say "not now" and count an
+ * attempt like a 5xx or a network failure; 401/403 also stop the replay, since every later entry would fail
+ * the same way. Past {@link MAX_REPLAY_ATTEMPTS} an entry is abandoned. Each replayer adds its own
+ * `stopMessage`.
+ */
+export const SHARED_REPLAY_POLICY = {
+  dropOnClientError: true,
+  keepClientStatuses: [401, 403, 408, 429],
+  stopOnStatuses: [401, 403],
+} as const
+
+/**
+ * The queue file as entries. Missing or empty file: no entries. Anything that is not a JSON array (a file a
+ * writer has half-written, for one) throws, so the caller leaves the file exactly as it is instead of
+ * treating it as empty and writing `[]` back over queued changes.
+ */
+export function readQueueFileStrict(file: string): QueueEntry[] {
+  let raw: string
+  try {
+    raw = fs.readFileSync(file, 'utf8')
+  } catch (err) {
+    if ((err as NodeJS.ErrnoException).code === 'ENOENT') return []
+    throw err
+  }
+  if (raw.trim() === '') return []
+  const parsed: unknown = JSON.parse(raw)
+  if (!Array.isArray(parsed)) throw new Error('not a JSON array')
+  return parsed as QueueEntry[]
+}
+
+/** Temp file + rename, so a replayer reading the queue never sees it half-written. */
+export function writeFileAtomically(file: string, content: string): void {
+  const tmp = `${file}.${process.pid}.tmp`
+  fs.writeFileSync(tmp, content, 'utf8')
+  fs.renameSync(tmp, file)
+}
+
+/** An empty queue removes the file; otherwise it is replaced atomically. */
+export function writeQueueFile(file: string, entries: QueueEntry[]): void {
+  if (entries.length === 0) {
+    fs.rmSync(file, { force: true })
+    return
+  }
+  fs.mkdirSync(path.dirname(file), { recursive: true })
+  writeFileAtomically(file, JSON.stringify(entries, null, 2))
+}
 
 /** A lock older than this is a replayer that died (or hung) — the next replayer takes it over. */
 export const LOCK_STALE_MS = 2 * 60_000

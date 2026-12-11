@@ -86,7 +86,7 @@ afterEach(() => {
 })
 
 async function startDaemon() {
-  const { startDaemonLoops } = await import('../daemon/watcher.js')
+  const { startDaemonLoops } = await import('../daemon/main.js')
   startDaemonLoops(() => config)
   await vi.advanceTimersByTimeAsync(0)
 }

@@ -2,7 +2,10 @@ import * as fs from 'fs'
 import * as path from 'path'
 import * as os from 'os'
 import type { Config } from './config.js'
-import { replayQueueEntries, ReplayHttpError, isFileSyncEntry, type QueueEntry } from '../lib/queue-replay.js'
+import {
+  replayQueueEntries, ReplayHttpError, isFileSyncEntry, readQueueFileStrict, writeQueueFile, writeFileAtomically,
+  SHARED_REPLAY_POLICY, type QueueEntry,
+} from '../lib/queue-replay.js'
 
 export interface QueuedChange {
   method: string
@@ -31,40 +34,13 @@ export function queueChange(change: QueuedChange): number {
   queue.push({ ...change, source: 'mcp' })
 
   fs.mkdirSync(path.dirname(queuePath()), { recursive: true })
-  writeAtomically(queuePath(), JSON.stringify(queue, null, 2))
+  writeFileAtomically(queuePath(), JSON.stringify(queue, null, 2))
 
   return queue.length
 }
 
-/** Temp file + rename, so a replayer reading the queue never sees it half-written. */
-function writeAtomically(file: string, content: string): void {
-  const tmp = `${file}.${process.pid}.tmp`
-  fs.writeFileSync(tmp, content, 'utf8')
-  fs.renameSync(tmp, file)
-}
-
-/** Missing or empty file: no entries. Anything that is not a JSON array throws, so the file is left alone. */
-function readQueueStrict(): QueueEntry[] {
-  let raw: string
-  try {
-    raw = fs.readFileSync(queuePath(), 'utf8')
-  } catch (err) {
-    if ((err as NodeJS.ErrnoException).code === 'ENOENT') return []
-    throw err
-  }
-  if (raw.trim() === '') return []
-  const parsed: unknown = JSON.parse(raw)
-  if (!Array.isArray(parsed)) throw new Error('not a JSON array')
-  return parsed as QueueEntry[]
-}
-
-function writeQueue(entries: QueueEntry[]): void {
-  if (entries.length === 0) {
-    fs.rmSync(queuePath(), { force: true })
-    return
-  }
-  writeAtomically(queuePath(), JSON.stringify(entries, null, 2))
-}
+const readQueueStrict = (): QueueEntry[] => readQueueFileStrict(queuePath())
+const writeQueue = (entries: QueueEntry[]): void => writeQueueFile(queuePath(), entries)
 
 export { isFileSyncEntry }
 
@@ -99,9 +75,7 @@ export async function replayQueuedMcpCalls(getConfig: () => Config): Promise<voi
       write: writeQueue,
       send: (entry) => sendEntry(entry, config),
       skip: isFileSyncEntry,
-      dropOnClientError: true,
-      keepClientStatuses: [401, 403, 408, 429],
-      stopOnStatuses: [401, 403],
+      ...SHARED_REPLAY_POLICY,
       stopMessage: 'Queued calls are waiting on a valid login: the server refused the API key. Run conductor login, then restart the MCP server.',
       lockPath: `${file}.lock`,
       info: log,

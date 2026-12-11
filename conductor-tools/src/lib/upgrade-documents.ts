@@ -10,6 +10,7 @@ import {
   isFileSyncEntry,
   isOldIssueMdPush,
   isWellFormedEntry,
+  readQueueFileStrict,
   type QueueEntry,
 } from './queue-replay.js'
 
@@ -271,20 +272,7 @@ async function acquireWithWait(lockPath: string): Promise<string | null> {
   }
 }
 
-/** The queue as parsed JSON entries. Missing or empty file: no entries. Anything else unparsable throws. */
-function readQueueStrict(): unknown[] {
-  let raw: string
-  try {
-    raw = fs.readFileSync(queueFile(), 'utf8')
-  } catch (err) {
-    if ((err as NodeJS.ErrnoException).code === 'ENOENT') return []
-    throw err
-  }
-  if (raw.trim() === '') return []
-  const parsed: unknown = JSON.parse(raw)
-  if (!Array.isArray(parsed)) throw new Error('not a JSON array')
-  return parsed
-}
+const readQueueStrict = (): unknown[] => readQueueFileStrict(queueFile())
 
 /**
  * Step 1, run on EVERY start (MCP server, daemon) before any replay: an old daemon that is still running

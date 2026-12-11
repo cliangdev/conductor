@@ -1,6 +1,5 @@
 import * as fs from 'fs'
 import * as path from 'path'
-import * as os from 'os'
 import * as readline from 'readline'
 import { execSync } from 'child_process'
 import { Command } from 'commander'
@@ -10,7 +9,6 @@ import { readConfig, writeConfig } from '../lib/config.js'
 import { apiGet, apiPost } from '../lib/api.js'
 import { findAvailablePort, waitForOAuthCallback } from '../lib/oauth-server.js'
 import { newLoginState, buildLoginUrl } from '../lib/login-state.js'
-import { ensureDaemonWatching } from './start.js'
 import { installPluginAssets, getAssetSrcDir, writePluginVersionMarker, getPackageVersion, computeInstalledFileHashes } from '../lib/plugin-assets.js'
 import { printNextSteps } from '../lib/next-steps.js'
 
@@ -28,10 +26,6 @@ interface McpJson {
 const CONDUCTOR_MCP_ENTRY: McpServerEntry = {
   command: 'conductor',
   args: ['mcp'],
-}
-
-export function getIssuesDir(projectId: string): string {
-  return path.join(os.homedir(), '.conductor', projectId, 'issues')
 }
 
 export function getProjectRoot(workingDir: string): string {
@@ -277,12 +271,8 @@ Examples:
       const projectRoot = getProjectRoot(workingDir)
       console.log(chalk.green(`✓ Detected project root: ${projectRoot}`))
 
-      const issuesDir = getIssuesDir(config.projectId)
-      fs.mkdirSync(issuesDir, { recursive: true })
-
-      fs.mkdirSync(path.join(projectRoot, '.conductor', 'issues'), { recursive: true })
-      console.log(chalk.green('✓ Created .conductor/issues/'))
-
+      // .conductor/ stays ignored: the marketing folders live there. Documents live only in Conductor, so
+      // no .conductor/issues is created, and an existing one is left exactly as it is.
       ensureGitignore(projectRoot)
       console.log(chalk.green('✓ Updated .gitignore'))
 
@@ -312,20 +302,6 @@ Examples:
       }
       writeConfig({ ...config, localPath: projectRoot, projects: updatedProjects })
 
-      console.log()
-      const daemon = await ensureDaemonWatching(path.join(projectRoot, '.conductor', 'issues'))
-      if (daemon === 'started') {
-        console.log(chalk.green('✓ Sync daemon started'))
-      } else if (daemon === 'watching') {
-        console.log(chalk.green('✓ Sync daemon is watching this repo'))
-      } else if (daemon === 'restarted') {
-        console.log(chalk.green('✓ Sync daemon restarted to watch this repo'))
-      } else if (daemon === 'busy') {
-        console.log(chalk.yellow('! The sync daemon is running a workflow job and is not watching this repo yet.'))
-        console.log(chalk.yellow('  When it finishes, run `conductor stop && conductor start` so files here sync.'))
-      } else {
-        console.log(chalk.red('✗ Daemon failed to start — run `conductor start` to retry'))
-      }
       printNextSteps()
     })
 }

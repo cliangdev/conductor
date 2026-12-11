@@ -130,6 +130,24 @@ describe('startPoller', () => {
     handle.stop()
   })
 
+  it('keeps the version the daemon recorded when it rewrites daemon-state.json after a poll', async () => {
+    const { readDaemonState } = await import('../daemon/state.js')
+    vi.mocked(readDaemonState).mockReturnValue({
+      pid: 4242, version: '9.9.9', startedAt: '2026-01-01T00:00:00Z', pollMode: 'idle', lastPollAt: null,
+      consecutiveErrors: 0, eventsThisSession: 0, activeRuns: [], syncQueueSize: 0,
+    })
+    vi.stubGlobal('fetch', vi.fn().mockResolvedValue({ ok: true, json: async () => ({ events: [] }) }))
+
+    const { startPoller } = await import('../daemon/poller.js')
+    const handle = startPoller(() => mockConfig, vi.fn().mockResolvedValue(undefined), {
+      idleIntervalMs: 1000, activeIntervalMs: 200, activeWindowMs: 5000,
+    })
+    await vi.advanceTimersByTimeAsync(1001)
+
+    expect(mockWriteDaemonState).toHaveBeenCalledWith(expect.objectContaining({ pid: 4242, version: '9.9.9' }))
+    handle.stop()
+  })
+
   it('stays in idle mode when no events returned', async () => {
     const mockFetch = vi.fn().mockResolvedValue({
       ok: true,

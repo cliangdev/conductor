@@ -126,8 +126,8 @@ const MANUAL_RESTART = 'conductor stop && conductor start'
 
 /**
  * Restarts a running daemon on the new version, but never while a job is in flight. The old process is
- * signalled and waited on before the new one starts: its shutdown deletes daemon-state.json and
- * daemon-watch.json, which would otherwise erase the new daemon's files.
+ * signalled and waited on before the new one starts: its shutdown deletes daemon-state.json (and, for
+ * an old daemon, daemon-watch.json), which would otherwise erase the new daemon's files.
  */
 async function restartDaemon(deps: UpgradeDeps): Promise<void> {
   const pid = deps.daemonPid()

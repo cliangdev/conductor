@@ -5,8 +5,6 @@ import * as path from 'path'
 import { createHash } from 'crypto'
 import { createRequire, syncBuiltinESMExports } from 'module'
 
-vi.mock('chokidar', () => ({ default: { watch: vi.fn() } }))
-
 /**
  * COND-121: the first run of the document-sync redesign keeps unsent and differing local edits.
  * Every test uses a temp HOME and temp repos with fetch stubbed; nothing touches the real ~/.conductor.
@@ -639,7 +637,7 @@ describe('the daemon path (conductor start before any MCP server)', () => {
       entry('POST', P, { type: 'TASK', title: 'MCP create' }, 3),
     ])
     vi.spyOn(console, 'log').mockImplementation(() => undefined)
-    const { replayAfterUpgrade } = await import('../daemon/watcher.js')
+    const { replayAfterUpgrade } = await import('../daemon/main.js')
     await replayAfterUpgrade(() => config as never)
 
     expect(fs.readFileSync(unsent('iss_1', 'prd.html'), 'utf8')).toBe('queued')
