@@ -172,10 +172,37 @@ class DocumentCloudStorageTest extends AbstractE2ETest {
         assertThat(storage.objectSize(path)).as("object gone after the commit").isEmpty();
     }
 
+    /** Saves keep earlier versions, so a delete must remove every one of them (a pasted secret edited out). */
+    private List<String> threeVersions(String filename) {
+        String id = put(filename, "secret-v1", null);
+        List<String> paths = new java.util.ArrayList<>(List.of(pathOf(id)));
+        putResponse(filename, "v2", DocumentContent.sha256Hex("secret-v1"));
+        paths.add(pathOf(id));
+        putResponse(filename, "v3", DocumentContent.sha256Hex("v2"));
+        paths.add(pathOf(id));
+        assertThat(paths).doesNotHaveDuplicates();
+        paths.forEach(p -> assertThat(storage.objectSize(p)).as(p).isPresent());
+        return paths;
+    }
+
     @Test
-    void aRolledBackDeleteLeavesTheObject() {
-        String id = put("spec.md", "keep", null);
-        String path = pathOf(id);
+    void deletingADocumentRemovesEveryVersionButNotASiblingsObjects() {
+        List<String> versions = threeVersions("spec.md");
+        String sibling = put("other.md", "stay", null);
+        String id = jdbc.queryForObject("SELECT id FROM documents WHERE work_item_id = ? AND filename = 'spec.md'",
+                String.class, workItemId);
+
+        rest.exchange(url(docsUrl() + "/" + id), HttpMethod.DELETE, new HttpEntity<>(admin), Void.class);
+
+        versions.forEach(p -> assertThat(storage.objectSize(p)).as(p).isEmpty());
+        assertThat(storage.objectSize(pathOf(sibling))).isPresent();
+    }
+
+    @Test
+    void aRolledBackDeleteLeavesEveryVersion() {
+        List<String> versions = threeVersions("spec.md");
+        String id = jdbc.queryForObject("SELECT id FROM documents WHERE work_item_id = ? AND filename = 'spec.md'",
+                String.class, workItemId);
         asMachine(() -> {
             new TransactionTemplate(transactionManager).executeWithoutResult(s -> {
                 documentService.deleteDocument(projectId, workItemId, id);
@@ -183,21 +210,19 @@ class DocumentCloudStorageTest extends AbstractE2ETest {
             });
             return null;
         });
-        assertThat(storage.objectSize(path)).isPresent();
-        assertThat(get(byNameUrl("spec.md")).getBody().get("content")).isEqualTo("keep");
+        versions.forEach(p -> assertThat(storage.objectSize(p)).as(p).isPresent());
+        assertThat(get(byNameUrl("spec.md")).getBody().get("content")).isEqualTo("v3");
     }
 
     @Test
-    void deletingAWorkItemRemovesItsDocumentsObjects() {
-        String a = put("a.md", "alpha", null);
-        String b = put("b.md", "beta", null);
-        String pa = pathOf(a);
-        String pb = pathOf(b);
+    void deletingAWorkItemRemovesEveryVersionOfEveryDocument() {
+        List<String> first = threeVersions("a.md");
+        List<String> second = threeVersions("b.md");
         ResponseEntity<Void> deleted = rest.exchange(url("/api/v2/projects/" + projectId + "/work-items/"
                 + workItemId), HttpMethod.DELETE, new HttpEntity<>(admin), Void.class);
         assertThat(deleted.getStatusCode().is2xxSuccessful()).isTrue();
-        assertThat(storage.objectSize(pa)).isEmpty();
-        assertThat(storage.objectSize(pb)).isEmpty();
+        first.forEach(p -> assertThat(storage.objectSize(p)).as(p).isEmpty());
+        second.forEach(p -> assertThat(storage.objectSize(p)).as(p).isEmpty());
     }
 
     // ---- a revert races the save that replaced the version it returns to ----

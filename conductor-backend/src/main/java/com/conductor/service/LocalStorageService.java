@@ -118,6 +118,22 @@ public class LocalStorageService implements StorageService {
     }
 
     @Override
+    public void deleteByPrefix(String prefix) {
+        StorageService.requireFolderPrefix(prefix);
+        Path folder = resolveWithinStorageRoot(prefix);
+        if (folder.equals(storagePath) || !Files.isDirectory(folder)) {
+            return;
+        }
+        try (java.util.stream.Stream<Path> tree = Files.walk(folder)) {
+            for (Path path : tree.sorted(java.util.Comparator.reverseOrder()).toList()) {
+                Files.deleteIfExists(path);
+            }
+        } catch (IOException e) {
+            throw new java.io.UncheckedIOException("Failed to delete local folder '" + prefix + "'", e);
+        }
+    }
+
+    @Override
     public java.util.OptionalLong objectSize(String gcsPath) {
         Path target = resolveWithinStorageRoot(gcsPath);
         try {

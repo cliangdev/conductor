@@ -241,13 +241,13 @@ class DocumentServiceTest {
     }
 
     @Test
-    void deleteDocumentCallsGcsDeleteWithStoragePath() {
+    void deleteDocumentRemovesEveryObjectUnderTheDocumentsFolder() {
         when(workItemRepository.findById("issue-1")).thenReturn(Optional.of(testIssue));
         when(documentRepository.findByIdAndWorkItemId("doc-1", "issue-1")).thenReturn(Optional.of(testDocument));
 
         documentService.deleteDocument("proj-1", "issue-1", "doc-1");
 
-        verify(gcpStorageService).delete("proj-1/issues/issue-1/doc-1/spec.md");
+        verify(gcpStorageService).deleteByPrefix("proj-1/issues/issue-1/doc-1/");
     }
 
     @Test
@@ -260,7 +260,7 @@ class DocumentServiceTest {
         documentService.deleteDocument("proj-1", "issue-1", "doc-1");
 
         verify(documentRepository).delete(testDocument);
-        verify(gcpStorageService).delete("proj-1/issues/issue-1/doc-1/spec.md");
+        verify(gcpStorageService).deleteByPrefix("proj-1/issues/issue-1/doc-1/");
     }
 
     @Test
@@ -767,7 +767,7 @@ class DocumentServiceTest {
         documentService.deleteDocument("proj-1", "issue-1", "spec.md");
 
         verify(documentRepository).delete(testDocument);
-        verify(gcpStorageService).delete("proj-1/issues/issue-1/doc-1/spec.md");
+        verify(gcpStorageService).deleteByPrefix("proj-1/issues/issue-1/doc-1/");
     }
 
     @Test

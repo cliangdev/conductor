@@ -479,6 +479,8 @@ public class CommentService {
 
     /** Re-reads the comment in the current transaction, re-checks it is still pending, and records the decision. */
     private Comment markDecided(String projectId, String commentId, boolean accept, ProjectActor actor) {
+        // Locked first, so the status read below is the latest committed one: a concurrent accept and reject queue here.
+        commentRepository.findForUpdateById(commentId);
         Comment comment = findComment(projectId, commentId, actor);
         requireDecidable(projectId, comment, accept, actor);
         // Resolved first: the save below re-anchors only unresolved comments, and this one's quote is about to go.

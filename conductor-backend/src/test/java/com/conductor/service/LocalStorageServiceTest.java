@@ -75,6 +75,40 @@ class LocalStorageServiceTest {
     }
 
     @Test
+    void deleteByPrefixRemovesEveryObjectUnderItAndNothingElse() throws IOException {
+        for (String key : new String[] {"p/issues/w/doc-1/a", "p/issues/w/doc-1/b", "p/issues/w/doc-1/nested/c",
+                "p/issues/w/doc-10/a", "p/issues/w/doc-2/a", "p/issues/other/doc-1/a"}) {
+            localStorageService.upload(key, key.getBytes(), "text/plain");
+        }
+
+        localStorageService.deleteByPrefix("p/issues/w/doc-1/");
+
+        assertThat(tempDir.resolve("p/issues/w/doc-1/a")).doesNotExist();
+        assertThat(tempDir.resolve("p/issues/w/doc-1/b")).doesNotExist();
+        assertThat(tempDir.resolve("p/issues/w/doc-1/nested/c")).doesNotExist();
+        assertThat(tempDir.resolve("p/issues/w/doc-10/a")).as("doc-1/ never matches doc-10/").exists();
+        assertThat(tempDir.resolve("p/issues/w/doc-2/a")).exists();
+        assertThat(tempDir.resolve("p/issues/other/doc-1/a")).exists();
+    }
+
+    @Test
+    void deleteByPrefixOfNothingIsSuccess() {
+        localStorageService.deleteByPrefix("p/issues/none/");
+    }
+
+    @Test
+    void deleteByPrefixRefusesAPrefixThatCouldMatchMoreThanAFolder() {
+        assertThatThrownBy(() -> localStorageService.deleteByPrefix("p/issues/w/doc-1"))
+                .isInstanceOf(IllegalArgumentException.class);
+        assertThatThrownBy(() -> localStorageService.deleteByPrefix("/"))
+                .isInstanceOf(IllegalArgumentException.class);
+        assertThatThrownBy(() -> localStorageService.deleteByPrefix(""))
+                .isInstanceOf(IllegalArgumentException.class);
+        assertThatThrownBy(() -> localStorageService.deleteByPrefix("../"))
+                .isInstanceOf(SecurityException.class);
+    }
+
+    @Test
     void uploadRejectsPathEscapingStorageRoot() {
         assertThatThrownBy(() -> localStorageService.upload("../evil.txt", "pwned".getBytes(), "text/plain"))
                 .isInstanceOf(SecurityException.class);

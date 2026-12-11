@@ -2,6 +2,8 @@ package com.conductor.repository;
 
 import com.conductor.entity.Comment;
 import org.springframework.data.jpa.repository.JpaRepository;
+import jakarta.persistence.LockModeType;
+import org.springframework.data.jpa.repository.Lock;
 import org.springframework.data.jpa.repository.Query;
 import org.springframework.data.repository.query.Param;
 import org.springframework.stereotype.Repository;
@@ -52,6 +54,16 @@ public interface CommentRepository extends JpaRepository<Comment, String> {
     List<Comment> findAllByDocumentIdAndResolvedAtIsNull(String documentId);
 
     List<Comment> findAllByProjectDocIdAndResolvedAtIsNull(String projectDocId);
+
+    /**
+     * The comment row, locked (SELECT ... FOR UPDATE) until the transaction ends. Deciding a suggestion takes this
+     * before it reads the status, so an accept and a reject that overlap run one after the other and the second
+     * sees the first's decision. Take it before anything else loads the comment: a row already held by the
+     * persistence context is returned as it was read, not reloaded.
+     */
+    @Lock(LockModeType.PESSIMISTIC_WRITE)
+    @Query("SELECT c FROM Comment c WHERE c.id = :id")
+    java.util.Optional<Comment> findForUpdateById(@Param("id") String id);
 
     /** A comment with its authors fetch-joined, for mapping after the transaction closes. */
     @Query("SELECT c FROM Comment c LEFT JOIN FETCH c.author LEFT JOIN FETCH c.resolvedBy LEFT JOIN FETCH c.suggestionDecidedBy WHERE c.id = :id")

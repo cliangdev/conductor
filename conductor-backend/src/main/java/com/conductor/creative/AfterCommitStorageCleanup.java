@@ -36,6 +36,35 @@ public final class AfterCommitStorageCleanup {
         }
     }
 
+    /**
+     * As {@link #deleteAfterCommit}, for folders: every object under each prefix goes once the transaction has
+     * committed, best effort. A rollback leaves them all.
+     */
+    public static void deletePrefixesAfterCommit(StorageService storageService, List<String> prefixes, Logger log) {
+        if (prefixes.isEmpty()) {
+            return;
+        }
+        Runnable delete = () -> {
+            for (String prefix : prefixes) {
+                try {
+                    storageService.deleteByPrefix(prefix);
+                } catch (RuntimeException e) {
+                    log.warn("Could not delete storage objects under {}: {}", prefix, e.toString());
+                }
+            }
+        };
+        if (TransactionSynchronizationManager.isSynchronizationActive()) {
+            TransactionSynchronizationManager.registerSynchronization(new TransactionSynchronization() {
+                @Override
+                public void afterCommit() {
+                    delete.run();
+                }
+            });
+        } else {
+            delete.run();
+        }
+    }
+
     private static void deleteSafely(StorageService storageService, List<String> gcsPaths, Logger log) {
         for (String gcsPath : gcsPaths) {
             try {

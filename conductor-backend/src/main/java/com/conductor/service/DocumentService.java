@@ -376,17 +376,19 @@ public class DocumentService {
     }
 
     /**
-     * An earlier hash-named version is deliberately kept. Its name is its content, so a concurrent writer that
+     * An earlier hash-named version is deliberately kept (and removed with the document, see deleteDocument). Its name is its content, so a concurrent writer that
      * reverts to that content finds the object already there, skips the upload, and commits a row pointing at it;
      * deleting it after this save's commit could remove it from under that row, and there is no way to order the
      * delete against the other writer's commit without holding a lock across storage I/O. Immutable versions are
      * left for the deferred sweep. Only a legacy mutable path (referenced by this row alone) is deleted after commit.
      *
      * shortcut: cleanup is best effort, so an object can be orphaned (a crash between upload and commit, a failed
-     * delete after commit, a delete that lost to a failing bucket) and every replaced version stays until swept;
-     * nothing sweeps them yet. Upgrade to a Cloud
-     * Scheduler sweep of objects no row points at when orphaned objects are found in the bucket or storage cost
-     * grows. Recovery of an overwritten version relies on the bucket's soft-delete retention.
+     * delete after commit) and every replaced version stays until the document is deleted. Nothing sweeps them yet.
+     * Upgrade to a Cloud Scheduler sweep when the bucket's object count or storage cost for documents grows past N,
+     * or when a user asks to purge history. That sweep must treat only the rows' current {@code storage_path} as
+     * live, and leave a grace window for uploads that have not committed yet.
+     * Never use an age-based or noncurrent-version bucket lifecycle rule for these objects: current objects are
+     * never rewritten, so such a rule would delete them.
      *
      * Where the current database step ran: after a real commit the old object goes, after a rollback the new one. */
     private final class VersionCleanup {
@@ -560,11 +562,11 @@ public class DocumentService {
         Document document = documentRepository.findByIdAndWorkItemId(docIdOrFilename, workItemId)
                 .or(() -> documentRepository.findByWorkItemIdAndFilename(workItemId, docIdOrFilename))
                 .orElseThrow(() -> new EntityNotFoundException("Document not found"));
-        String storagePath = document.getStoragePath();
+        String documentId = document.getId();
         documentRepository.delete(document);
-        if (storagePath != null) {
-            AfterCommitStorageCleanup.deleteAfterCommit(gcpStorageService, List.of(storagePath), LOG);
-        }
+        // Saves keep earlier versions, so every object under the document's folder goes, not just the current one.
+        AfterCommitStorageCleanup.deletePrefixesAfterCommit(gcpStorageService,
+                List.of(documentFolder(projectId, workItemId, documentId)), LOG);
     }
 
     /**
@@ -584,8 +586,13 @@ public class DocumentService {
         }
     }
 
+    /** Every version of a document lives under this folder; built from server ids only, ending in '/'. */
+    private static String documentFolder(String projectId, String workItemId, String documentId) {
+        return projectId + "/issues/" + workItemId + "/" + documentId + "/";
+    }
+
     private static String objectPath(String projectId, String workItemId, String documentId, String contentHash) {
-        return projectId + "/issues/" + workItemId + "/" + documentId + "/" + contentHash;
+        return documentFolder(projectId, workItemId, documentId) + contentHash;
     }
 
     /**

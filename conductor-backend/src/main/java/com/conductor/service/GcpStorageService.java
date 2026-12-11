@@ -162,6 +162,19 @@ public class GcpStorageService implements StorageService {
         }
     }
 
+    @Override
+    public void deleteByPrefix(String prefix) {
+        StorageService.requireFolderPrefix(prefix);
+        long startNanos = System.nanoTime();
+        try {
+            for (com.google.cloud.storage.Blob blob : storage.list(bucketName, Storage.BlobListOption.prefix(prefix)).iterateAll()) {
+                delete(blob.getName());
+            }
+        } finally {
+            RequestStats.recordGcsCall(System.nanoTime() - startNanos);
+        }
+    }
+
     public void delete(String gcsPath) {
         // Returns false when the object doesn't exist — that's success for an idempotent delete.
         // Real failures (auth, network) throw StorageException and propagate per the interface

@@ -32,6 +32,20 @@ public interface StorageService {
      * keep the reference and retry later instead of orphaning the object.
      */
     void delete(String gcsPath);
+    /**
+     * Deletes every object whose name starts with {@code prefix}. The prefix must be a folder: it ends in
+     * {@code /}, so {@code doc-1/} never matches {@code doc-10/}, and callers build it from server ids only.
+     * Nothing under it is success. Like {@link #delete}, a real backend failure propagates.
+     */
+    void deleteByPrefix(String prefix);
+
+    /** The shared guard: a prefix names a folder, never the whole bucket or a name stem. */
+    static void requireFolderPrefix(String prefix) {
+        if (prefix == null || prefix.isBlank() || prefix.equals("/") || !prefix.endsWith("/")) {
+            throw new IllegalArgumentException("A storage prefix must be a folder ending in '/': " + prefix);
+        }
+    }
+
     boolean isHealthy();
 
     /**
