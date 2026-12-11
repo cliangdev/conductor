@@ -917,17 +917,20 @@ public class CommentService {
     }
 
     private void publishWorkItemSignal(String type, WorkItem workItem, String content, ProjectActor actor) {
+        Map<String, Object> payload = new HashMap<>();
+        payload.put("workItemId", workItem.getId());
+        payload.put("workItemTitle", workItem.getTitle());
+        payload.put("commentAuthor", actor.displayName());
+        payload.put("excerpt", buildExcerpt(content));
+        // Where the item stands, its noun and display id: a Grouped channel folds the comment into the item's
+        // line, which shows its status, and the link needs the workflow-scoped route.
+        commentSignals.stampItemContext(payload, workItem);
         signalBus.publish(Signal.of(
                 type,
                 workItem.getProject().getId(),
                 workItem.getId(),
                 Instant.now(),
-                Map.of(
-                        "workItemId", workItem.getId(),
-                        "workItemTitle", workItem.getTitle(),
-                        "commentAuthor", actor.displayName(),
-                        "excerpt", buildExcerpt(content)
-                ),
+                payload,
                 new SignalOrigin("comment", workItem.getId())));
     }
 

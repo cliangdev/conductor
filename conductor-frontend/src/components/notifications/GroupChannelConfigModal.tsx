@@ -291,8 +291,8 @@ export function GroupChannelConfigModal({
                     )}
                   </select>
                   <p className="mt-1 text-xs text-muted-foreground">
-                    Status and review changes edit one message while the channel stays active. Comments
-                    and alerts are always sent on their own.
+                    Status changes, reviews and comments edit one message while the channel stays
+                    active. Mentions and alerts are always sent on their own.
                   </p>
                 </div>
               )}

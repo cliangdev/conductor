@@ -323,12 +323,12 @@ class NotificationDeliveryServiceTest {
     @Test
     void eventsThatNeverRollUpDoNotEvenAskTheRollupService() {
         NotificationGroupConfig config = groupConfig(ChannelGroup.ISSUES, WEBHOOK_URL, true,
-                Set.of(EventType.COMMENT_ADDED.name()));
+                Set.of(EventType.COMMENT_MENTIONED.name()));
         when(groupConfigRepository.findByProjectIdAndChannelGroup(PROJECT_ID, ChannelGroup.ISSUES))
                 .thenReturn(Optional.of(config));
         when(discordProvider.format(any())).thenReturn("{}");
 
-        deliveryService.deliver(eventOf(EventType.COMMENT_ADDED));
+        deliveryService.deliver(eventOf(EventType.COMMENT_MENTIONED));
 
         verify(rollupService, never()).rollup(any(), anyList());
         verify(discordProvider).send(WEBHOOK_URL, "{}");

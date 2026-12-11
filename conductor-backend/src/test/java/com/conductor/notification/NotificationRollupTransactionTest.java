@@ -93,7 +93,7 @@ class NotificationRollupTransactionTest extends AbstractNoneWebIntegrationTest {
             c.setChannelGroup(ChannelGroup.ISSUES);
             c.setProvider(ProviderType.DISCORD);
             c.setWebhookUrl("https://discord.com/api/webhooks/1/t");
-            c.setEnabledEventTypes(new HashSet<>(Set.of(EventType.WORK_ITEM_STATUS_CHANGED.name(), EventType.COMMENT_ADDED.name())));
+            c.setEnabledEventTypes(new HashSet<>(Set.of(EventType.WORK_ITEM_STATUS_CHANGED.name(), EventType.COMMENT_MENTIONED.name())));
             return configRepository.save(c);
         });
     }
@@ -192,8 +192,9 @@ class NotificationRollupTransactionTest extends AbstractNoneWebIntegrationTest {
         assertThat(rollupRepository.findById(config.getId())).isEmpty();
     }
 
+    /** A mention: never grouped, so it always goes out as its own message. */
     private NotificationMessage comment() {
-        return NotificationMessage.of(EventType.COMMENT_ADDED, project.getId(), Map.of(
+        return NotificationMessage.of(EventType.COMMENT_MENTIONED, project.getId(), Map.of(
                 "workItemId", "w-" + UUID.randomUUID(), "workItemTitle", "T"));
     }
 

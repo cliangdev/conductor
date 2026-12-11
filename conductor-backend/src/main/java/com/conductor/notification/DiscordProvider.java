@@ -173,6 +173,11 @@ public class DiscordProvider implements NotificationProvider {
                 + "/" + displayId;
     }
 
+    /** A project doc's page, for its line in a rolling message (no comment anchor: the line spans several). */
+    String projectDocLink(String projectId, String docId) {
+        return frontendUrl + "/app/projects/" + projectId + "/docs/" + docId;
+    }
+
     /**
      * The same naive plural the frontend's route builder uses, so the two agree on the URL. Deliberately
      * not a general pluralizer: it only has to match {@code pluralizeNoun} in {@code lib/workflows.ts}.
@@ -543,7 +548,10 @@ public class DiscordProvider implements NotificationProvider {
         long distinctNouns = ordered.stream().map(l -> l.noun() == null ? "" : l.noun()).distinct().count();
         String noun = distinctNouns == 1 && ordered.get(0).noun() != null && !ordered.get(0).noun().isBlank()
                 ? pluralize(ordered.get(0).noun()) : "Work Items";
-        String title = ordered.size() + " " + noun + " updated";
+        String title = ordered.size() == 1
+                ? (ordered.get(0).noun() == null || ordered.get(0).noun().isBlank() ? "Work Item" : ordered.get(0).noun())
+                        + " updated"
+                : ordered.size() + " " + noun + " updated";
         String timestamp = OffsetDateTime.now().format(DateTimeFormatter.ISO_OFFSET_DATE_TIME);
         return String.format("{\"embeds\":[{\"title\":\"%s\",\"description\":\"%s\",\"color\":%d,\"timestamp\":\"%s\"}]}",
                 escapeJson(title), escapeJson(body), COLOR_DEFAULT, timestamp);
@@ -562,17 +570,28 @@ public class DiscordProvider implements NotificationProvider {
         }
         List<Map.Entry<String, List<RollupLine>>> entries = new ArrayList<>(groups.entrySet());
         // stable sort: equal ranks keep first-seen order
-        entries.sort(Comparator.comparingInt(e -> categoryRank(e.getValue().get(0).category())));
+        entries.sort(Comparator.comparingInt(e -> isDocLine(e.getValue().get(0))
+                ? 3 : categoryRank(e.getValue().get(0).category())));
 
         StringBuilder body = new StringBuilder();
         for (var entry : entries) {
             if (body.length() > 0) body.append("\n");
-            body.append("**").append(labelOrDefault(entry.getValue().get(0).statusLabel())).append("**\n");
+            body.append("**").append(headingFor(entry.getValue().get(0))).append("**\n");
             for (RollupLine l : entry.getValue()) {
                 body.append(lineText(l, false)).append("\n");
             }
         }
         return body.toString().stripTrailing();
+    }
+
+    /** A status heading, or {@code Docs} for comments on project docs (which have no status). */
+    private static String headingFor(RollupLine l) {
+        return isDocLine(l) ? "Docs" : labelOrDefault(l.statusLabel());
+    }
+
+    private static boolean isDocLine(RollupLine l) {
+        return (l.status() == null || l.status().isBlank()) && l.workItemId() != null
+                && l.workItemId().startsWith(NotificationRollupService.DOC_KEY_PREFIX);
     }
 
     /** The single place a blank status label falls back to a generic word. */
@@ -628,6 +647,14 @@ public class DiscordProvider implements NotificationProvider {
         if (l.prUrl() != null && !l.prUrl().isBlank()) {
             sb.append(" \u00b7 [PR](").append(l.prUrl().trim().replace(" ", "%20").replace(")", "%29")).append(")");
         }
+        if (l.comments() > 0) {
+            sb.append(" \u00b7 ").append(l.comments()).append(l.comments() == 1 ? " comment" : " comments");
+            if (l.lastComment() != null && !l.lastComment().isBlank()) {
+                // A person's text: brackets would start a markdown link, so they become parentheses.
+                sb.append(" \u00b7 ").append(l.lastComment().replace('\n', ' ').replace('\r', ' ')
+                        .replace("[", "(").replace("]", ")"));
+            }
+        }
         return sb.toString();
     }
 
@@ -644,6 +671,9 @@ public class DiscordProvider implements NotificationProvider {
     }
 
     private static String groupKey(RollupLine l) {
+        if (isDocLine(l)) {
+            return "\u0000docs"; // never a status id
+        }
         return l.status() != null && !l.status().isBlank() ? l.status() : "";
     }
 

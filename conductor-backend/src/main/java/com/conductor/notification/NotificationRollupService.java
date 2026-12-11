@@ -43,9 +43,13 @@ import java.util.Set;
  * lock is taken, so a change made while an event was waiting is honoured by that event.
  *
  * <h2>What rolls up</h2>
- * {@code WORK_ITEM_STATUS_CHANGED}, {@code REVIEW_SUBMITTED} and {@code REVIEWER_ASSIGNED}. Comments carry
- * their text as the content, and {@code AUTO_TRANSITION_BLOCKED}/{@code POST_AWAITING_MANUAL} ask someone
- * to act -- folding any of those into a line would hide what they are for -- so they stay separate.
+ * {@code WORK_ITEM_CREATED}, {@code WORK_ITEM_STATUS_CHANGED}, {@code REVIEW_SUBMITTED},
+ * {@code REVIEWER_ASSIGNED}, and comments and replies on a Work Item or a project doc. A comment adds to the
+ * item's line ({@code · 3 comments · Bryan: latest text}) rather than posting its own message: a reviewer
+ * leaving ten comments is one message, not ten. A doc has no Work Item, so its line is keyed
+ * {@code doc:<docId>} (see {@link #lineKey}). {@code COMMENT_MENTIONED}, {@code AUTO_TRANSITION_BLOCKED} and
+ * {@code POST_AWAITING_MANUAL} ask a particular person to act -- folding them into a line would hide what
+ * they are for -- so they stay separate.
  *
  * <h2>Transactions</h2>
  * The caller invokes this <em>after its own transaction has committed</em>, so a change that rolled back
@@ -86,7 +90,18 @@ public class NotificationRollupService {
     private static final Logger log = LoggerFactory.getLogger(NotificationRollupService.class);
 
     static final Set<EventType> ROLLED_UP = EnumSet.of(
-            EventType.WORK_ITEM_CREATED, EventType.WORK_ITEM_STATUS_CHANGED, EventType.REVIEW_SUBMITTED, EventType.REVIEWER_ASSIGNED);
+            EventType.WORK_ITEM_CREATED, EventType.WORK_ITEM_STATUS_CHANGED, EventType.REVIEW_SUBMITTED,
+            EventType.REVIEWER_ASSIGNED, EventType.COMMENT_ADDED, EventType.COMMENT_REPLY,
+            EventType.DOC_COMMENT_ADDED, EventType.DOC_COMMENT_REPLY);
+
+    private static final Set<EventType> COMMENTS = EnumSet.of(
+            EventType.COMMENT_ADDED, EventType.COMMENT_REPLY, EventType.DOC_COMMENT_ADDED, EventType.DOC_COMMENT_REPLY);
+
+    private static final Set<EventType> DOC_COMMENTS = EnumSet.of(
+            EventType.DOC_COMMENT_ADDED, EventType.DOC_COMMENT_REPLY);
+
+    /** Prefix of a doc's line key, so a doc id can never collide with a Work Item id. */
+    static final String DOC_KEY_PREFIX = "doc:";
 
     /** Past either bound the next new item starts a fresh message (Discord caps an embed at 4096 chars). */
     static final int MAX_LINES = 25;
@@ -106,6 +121,27 @@ public class NotificationRollupService {
         this.rollupRepository = rollupRepository;
         this.configRepository = configRepository;
         this.discordProvider = discordProvider;
+    }
+
+    /**
+     * The line an event belongs to: its Work Item, or for a comment on a project doc, {@code doc:<docId>}.
+     * Null when the event carries neither, and then it cannot roll up.
+     */
+    static String lineKey(NotificationMessage event) {
+        Map<String, String> meta = event.getMetadata();
+        String id = meta.get("workItemId");
+        if (id != null && !id.isBlank()) {
+            return id;
+        }
+        String docId = meta.get("docId");
+        if (DOC_COMMENTS.contains(event.getEventType()) && docId != null && !docId.isBlank()) {
+            return DOC_KEY_PREFIX + docId;
+        }
+        return null;
+    }
+
+    static boolean isComment(NotificationMessage event) {
+        return event != null && COMMENTS.contains(event.getEventType());
     }
 
     /** Cheap pre-check so events that never roll up do not open a transaction (the pool is small). */
@@ -146,8 +182,7 @@ public class NotificationRollupService {
             return RollupResult.handled();
         }
         for (NotificationMessage event : events) {
-            String id = event.getMetadata().get("workItemId");
-            if (!ROLLED_UP.contains(event.getEventType()) || id == null || id.isBlank()) {
+            if (!ROLLED_UP.contains(event.getEventType()) || lineKey(event) == null) {
                 return RollupResult.fallback(events); // never mixed in practice; if so, all go out plainly
             }
         }
@@ -318,7 +353,7 @@ public class NotificationRollupService {
         Set<String> noteThisBatch = new HashSet<>();
 
         for (NotificationMessage event : wanted) {
-            String workItemId = event.getMetadata().get("workItemId");
+            String workItemId = lineKey(event);
             boolean isNewHere = !cur.lines.containsKey(workItemId);
             RollupLine before = cur.lines.get(workItemId);
             if (before == null) {
@@ -371,6 +406,12 @@ public class NotificationRollupService {
         NotificationMessage latest = chunk.latest;
         if (lines.size() == 1) {
             RollupLine only = lines.values().iterator().next();
+            if (only.comments() > 0 && !(only.comments() == 1 && isComment(latest) && !only.moved()
+                    && (only.verdictNote() == null || only.verdictNote().isBlank()))) {
+                // More than one comment, or a comment plus something else: the latest event alone would hide
+                // the rest, so show the item's whole line.
+                return discordProvider.buildRollupPayload(lines.values());
+            }
             boolean combined = only.moved() && only.verdictNote() != null && !only.verdictNote().isBlank();
             if (combined || latest == null) {
                 return discordProvider.buildSinglePayload(only);
@@ -402,7 +443,12 @@ public class NotificationRollupService {
         String title = meta.getOrDefault("workItemTitle", workItemId);
 
         RollupLine line = existing;
-        if (line == null) {
+        if (line == null && DOC_COMMENTS.contains(type)) {
+            String docId = meta.get("docId");
+            String docTitle = meta.getOrDefault("docTitle", "a doc");
+            line = new RollupLine(workItemId, null, docTitle, "Doc", null, null, null,
+                    discordProvider.projectDocLink(event.getProjectId(), docId), null, seq, false);
+        } else if (line == null) {
             String noun = meta.getOrDefault("noun", "Work Item");
             boolean isStatusChange = type == EventType.WORK_ITEM_STATUS_CHANGED;
             // A creation carries the same toStatus* keys as a status change, but the item did not move: it
@@ -417,6 +463,8 @@ public class NotificationRollupService {
             line = new RollupLine(workItemId, meta.get("displayId"), title, noun, status, label, category,
                     discordProvider.workItemLink(event.getProjectId(), meta, workItemId), null, seq,
                     isStatusChange);
+        } else if (DOC_COMMENTS.contains(type)) {
+            line = line.withTitle(meta.getOrDefault("docTitle", line.title()));
         } else {
             line = line.withTitle(title);
         }
@@ -450,9 +498,31 @@ public class NotificationRollupService {
                 line = line.withVerdictNote(by.isEmpty() ? null : "reviewer: " + by);
                 noteThisBatch.add(workItemId);
             }
+            case COMMENT_ADDED, COMMENT_REPLY, DOC_COMMENT_ADDED, DOC_COMMENT_REPLY ->
+                    line = line.withComment(commentNote(meta));
             default -> { }
         }
         return line;
+    }
+
+    /** {@code Bryan: the comment's text}, on one line and shortened to {@link RollupLine#MAX_COMMENT_CHARS}. */
+    static String commentNote(Map<String, String> meta) {
+        String by = DiscordProvider.cleanName(meta.getOrDefault("commentAuthor", ""));
+        String text = meta.getOrDefault("excerpt", "").replaceAll("\\s+", " ").strip();
+        if (text.endsWith("...")) {
+            text = text.substring(0, text.length() - 3).stripTrailing();
+        }
+        boolean cut = text.length() > RollupLine.MAX_COMMENT_CHARS;
+        if (cut) {
+            text = text.substring(0, RollupLine.MAX_COMMENT_CHARS - 1).stripTrailing();
+        }
+        if (cut || meta.getOrDefault("excerpt", "").strip().endsWith("...")) {
+            text = text + "\u2026";
+        }
+        if (by.isEmpty()) {
+            return text.isEmpty() ? null : text;
+        }
+        return text.isEmpty() ? by : by + ": " + text;
     }
 
     private static String verdictNote(Map<String, String> meta) {
