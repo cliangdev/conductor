@@ -5,6 +5,7 @@ import com.conductor.knowledge.KnowledgeSubmission;
 import com.conductor.service.ProjectSettingsService;
 import com.conductor.service.WorkItemSnapshotService;
 import com.conductor.service.view.WorkItemSnapshot;
+import com.conductor.signal.AfterCommit;
 import com.conductor.signal.Signal;
 import com.conductor.signal.SignalDispatchOrder;
 import com.conductor.signal.SignalSubscriber;
@@ -13,8 +14,6 @@ import com.fasterxml.jackson.databind.ObjectMapper;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.stereotype.Component;
-import org.springframework.transaction.support.TransactionSynchronization;
-import org.springframework.transaction.support.TransactionSynchronizationManager;
 
 import java.nio.charset.StandardCharsets;
 import java.security.MessageDigest;
@@ -172,16 +171,7 @@ public class KnowledgeSignalSink implements SignalSubscriber {
         };
         // Filing waits for the commit: a rolled-back status change files nothing, and the downloads run
         // outside the transaction that changed the status.
-        if (TransactionSynchronizationManager.isSynchronizationActive()) {
-            TransactionSynchronizationManager.registerSynchronization(new TransactionSynchronization() {
-                @Override
-                public void afterCommit() {
-                    fileIt.run();
-                }
-            });
-        } else {
-            fileIt.run();
-        }
+        AfterCommit.run(fileIt);
     }
 
     private void fileSnapshot(Signal signal, String projectId, String workItemId, Map<String, String> attrs,

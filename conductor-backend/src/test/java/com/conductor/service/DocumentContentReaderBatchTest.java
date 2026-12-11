@@ -59,4 +59,33 @@ class DocumentContentReaderBatchTest {
 
         assertThat(texts).containsExactly(null, "fine");
     }
+
+    @Test
+    void readAllIsNotThrottledWhileSnapshotDownloadsHoldEveryPermit() throws Exception {
+        java.util.concurrent.CountDownLatch release = new java.util.concurrent.CountDownLatch(1);
+        java.util.concurrent.CountDownLatch started = new java.util.concurrent.CountDownLatch(4);
+        StorageService slow = mock(StorageService.class);
+        when(slow.download(anyString())).thenAnswer(inv -> {
+            started.countDown();
+            release.await();
+            return "text".getBytes(StandardCharsets.UTF_8);
+        });
+        List<Document> batch = new ArrayList<>();
+        for (int i = 0; i < 4; i++) {
+            batch.add(versioned("s" + i, "text"));
+        }
+        java.util.concurrent.CompletableFuture<List<String>> snapshot = java.util.concurrent.CompletableFuture
+                .supplyAsync(() -> new DocumentContentReader(slow).readAllOrNull(batch));
+        assertThat(started.await(5, java.util.concurrent.TimeUnit.SECONDS)).isTrue();
+
+        StorageService fast = mock(StorageService.class);
+        when(fast.download(anyString())).thenReturn("text".getBytes(StandardCharsets.UTF_8));
+        List<String> interactive = java.util.concurrent.CompletableFuture
+                .supplyAsync(() -> new DocumentContentReader(fast).readAll(List.of(versioned("i", "text"))))
+                .get(3, java.util.concurrent.TimeUnit.SECONDS);
+
+        assertThat(interactive).containsExactly("text");
+        release.countDown();
+        assertThat(snapshot.get(5, java.util.concurrent.TimeUnit.SECONDS)).hasSize(4);
+    }
 }

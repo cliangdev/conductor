@@ -28,7 +28,7 @@ public class DocumentContentReader {
 
     private static final Logger LOG = LoggerFactory.getLogger(DocumentContentReader.class);
 
-    /** Downloads of one batch run side by side on virtual threads, but never more than this many at once. */
+    /** Downloads of one batch run side by side on virtual threads. {@link #readAllOrNull} (the background snapshot path) never has more than this many going at once, so it cannot crowd out an interactive read; {@link #readAll} is uncapped. */
     private static final int MAX_CONCURRENT_DOWNLOADS = 4;
     private static final Executor PARALLEL = Executors.newVirtualThreadPerTaskExecutor();
     private static final Semaphore DOWNLOAD_SLOTS = new Semaphore(MAX_CONCURRENT_DOWNLOADS);
@@ -84,7 +84,7 @@ public class DocumentContentReader {
     /** Several documents' text at once, downloaded in parallel; same order as {@code documents}, null for no text. */
     public List<String> readAll(List<Document> documents) {
         List<CompletableFuture<String>> pending = documents.stream()
-                .map(document -> CompletableFuture.supplyAsync(() -> readWithinLimit(document), PARALLEL))
+                .map(document -> CompletableFuture.supplyAsync(() -> read(document), PARALLEL))
                 .toList();
         List<String> texts = new ArrayList<>(documents.size());
         RuntimeException failure = null;
