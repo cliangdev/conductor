@@ -42,6 +42,10 @@ public interface DocumentRepository extends JpaRepository<Document, String> {
     @Query("select d.contentHash from Document d where d.id = :id")
     String findContentHashById(@Param("id") String id);
 
+    /** The document's storage path alone (null when it has none or the row is gone). */
+    @Query("select d.storagePath from Document d where d.id = :id")
+    String findStoragePathById(@Param("id") String id);
+
     Optional<Document> findByWorkItemIdAndFilename(String workItemId, String filename);
 
     /**

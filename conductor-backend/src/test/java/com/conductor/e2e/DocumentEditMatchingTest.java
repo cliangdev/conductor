@@ -238,7 +238,7 @@ class DocumentEditMatchingTest extends AbstractE2ETest {
     @Test
     void aRowWithNoTextAndAnEmptyDocumentAreRefused() {
         seed("nulltext.md", "x");
-        jdbc.update("UPDATE documents SET content = NULL WHERE work_item_id = ? AND filename = 'nulltext.md'",
+        jdbc.update("UPDATE documents SET content = NULL, storage_path = NULL WHERE work_item_id = ? AND filename = 'nulltext.md'",
                 workItemId);
         String nullHash = jdbc.queryForObject(
                 "SELECT content_hash FROM documents WHERE work_item_id = ? AND filename = 'nulltext.md'",
@@ -496,8 +496,8 @@ class DocumentEditMatchingTest extends AbstractE2ETest {
                 Map.of("oldText", "a", "newText", "b".repeat(500), "replaceAll", true))));
         assertThat(ok.getStatusCode()).isEqualTo(HttpStatus.OK);
         assertThat(ok.getBody()).containsEntry("replacements", 100_000);
-        assertThat(jdbc.queryForObject("SELECT length(content) FROM documents WHERE work_item_id = ? AND filename = ?",
-                Integer.class, workItemId, "near.md")).isEqualTo(50_000_000);
+        assertThat(com.conductor.support.StoredDocuments.text(jdbc, "work_item_id = ? AND filename = ?", workItemId,
+                "near.md")).hasSize(50_000_000);
     }
 
     @Test
@@ -576,8 +576,8 @@ class DocumentEditMatchingTest extends AbstractE2ETest {
     }
 
     private String stored(String filename) {
-        return jdbc.queryForObject("SELECT content FROM documents WHERE work_item_id = ? AND filename = ?",
-                String.class, workItemId, filename);
+        return com.conductor.support.StoredDocuments.text(jdbc, "work_item_id = ? AND filename = ?", workItemId,
+                filename);
     }
 
     private List<Map<String, Object>> snapshot(String filename) {

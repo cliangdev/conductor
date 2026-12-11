@@ -115,8 +115,11 @@ class DocumentServiceTest {
         Document saved = captor.getValue();
 
         assertThat(saved.getFilename()).isEqualTo("spec.md");
-        assertThat(saved.getContent()).isEqualTo("# Content");
+        assertThat(saved.getContent()).as("the text lives in storage, not the row").isNull();
+        assertThat(saved.getContentHash()).isEqualTo(DocumentContent.sha256Hex("# Content"));
+        verify(gcpStorageService).uploadIfAbsent(eq(saved.getStoragePath()), eq("# Content".getBytes(java.nio.charset.StandardCharsets.UTF_8)), anyString());
         assertThat(response.filename()).isEqualTo("spec.md");
+        assertThat(response.content()).isEqualTo("# Content");
     }
 
     @Test
@@ -137,8 +140,30 @@ class DocumentServiceTest {
 
         assertThat(saved.getStoragePath()).isNotNull();
         assertThat(saved.getStoragePath()).startsWith("proj-1/issues/issue-1/");
-        assertThat(saved.getStoragePath()).endsWith("/spec.json");
+        assertThat(saved.getStoragePath()).endsWith("/" + DocumentContent.sha256Hex("{}"));
         assertThat(response.storagePath()).isEqualTo(saved.getStoragePath());
+    }
+
+    @Test
+    void anObjectIsLabelledFromAServerListNotByTheClientsContentType() {
+        assertThat(DocumentService.storedContentType("text/markdown")).isEqualTo("text/markdown");
+        assertThat(DocumentService.storedContentType("Text/HTML; charset=utf-8")).isEqualTo("text/html");
+        assertThat(DocumentService.storedContentType("application/json")).isEqualTo("application/json");
+        assertThat(DocumentService.storedContentType("image/svg+xml")).isEqualTo("application/octet-stream");
+        assertThat(DocumentService.storedContentType("application/xhtml+xml")).isEqualTo("application/octet-stream");
+        assertThat(DocumentService.storedContentType(null)).isEqualTo("application/octet-stream");
+    }
+
+    @Test
+    void anSvgDocumentIsUploadedAsOctetStream() {
+        when(workItemRepository.findById("issue-1")).thenReturn(Optional.of(testIssue));
+        when(documentRepository.save(any(Document.class))).thenAnswer(i -> i.getArgument(0));
+
+        DocumentView view = documentService.createDocument("proj-1", "issue-1", "x.svg", "<svg onload=alert(1)/>",
+                "image/svg+xml");
+
+        verify(gcpStorageService).uploadIfAbsent(anyString(), any(byte[].class), eq("application/octet-stream"));
+        assertThat(view.contentType()).as("the row keeps what the client said").isEqualTo("image/svg+xml");
     }
 
     @Test
@@ -153,7 +178,7 @@ class DocumentServiceTest {
 
         documentService.createDocument("proj-1", "issue-1", "spec.json", "{}", "application/json");
 
-        verify(gcpStorageService).upload(anyString(), any(byte[].class), anyString());
+        verify(gcpStorageService).uploadIfAbsent(anyString(), any(byte[].class), anyString());
         verify(documentRepository).save(any(Document.class));
     }
 
@@ -161,7 +186,7 @@ class DocumentServiceTest {
     void createDocumentForABinaryTypeWhenGcsUploadThrowsDocumentNotSaved() {
         when(workItemRepository.findById("issue-1")).thenReturn(Optional.of(testIssue));
         doThrow(new RuntimeException("GCS unavailable"))
-                .when(gcpStorageService).upload(anyString(), any(byte[].class), anyString());
+                .when(gcpStorageService).uploadIfAbsent(anyString(), any(byte[].class), anyString());
 
         assertThatThrownBy(() -> documentService.createDocument("proj-1", "issue-1", "spec.json", "{}", "application/json"))
                 .isInstanceOf(StorageUploadException.class)
@@ -188,7 +213,9 @@ class DocumentServiceTest {
     @Test
     void upsertByFilenameMarksCommentsStaleOnUpdate() {
         when(workItemRepository.findById("issue-1")).thenReturn(Optional.of(testIssue));
-        when(documentRepository.findForUpdateByWorkItemIdAndFilename("issue-1", "spec.md")).thenReturn(Optional.of(testDocument));
+        // The save reads the row without a lock, then locks it for the short commit step: both see the same row.
+        org.mockito.Mockito.lenient().when(documentRepository.findForUpdateByWorkItemIdAndFilename("issue-1", "spec.md")).thenReturn(Optional.of(testDocument));
+        org.mockito.Mockito.lenient().when(documentRepository.findByWorkItemIdAndFilename("issue-1", "spec.md")).thenReturn(Optional.of(testDocument));
         when(documentRepository.save(any(Document.class))).thenReturn(testDocument);
 
         Comment staleComment = new Comment();
@@ -214,13 +241,13 @@ class DocumentServiceTest {
     }
 
     @Test
-    void deleteDocumentCallsGcsDeleteWithStoragePath() {
+    void deleteDocumentRemovesEveryObjectUnderTheDocumentsFolder() {
         when(workItemRepository.findById("issue-1")).thenReturn(Optional.of(testIssue));
         when(documentRepository.findByIdAndWorkItemId("doc-1", "issue-1")).thenReturn(Optional.of(testDocument));
 
         documentService.deleteDocument("proj-1", "issue-1", "doc-1");
 
-        verify(gcpStorageService).delete("proj-1/issues/issue-1/doc-1/spec.md");
+        verify(gcpStorageService).deleteByPrefix("proj-1/issues/issue-1/doc-1/");
     }
 
     @Test
@@ -233,7 +260,7 @@ class DocumentServiceTest {
         documentService.deleteDocument("proj-1", "issue-1", "doc-1");
 
         verify(documentRepository).delete(testDocument);
-        verify(gcpStorageService).delete("proj-1/issues/issue-1/doc-1/spec.md");
+        verify(gcpStorageService).deleteByPrefix("proj-1/issues/issue-1/doc-1/");
     }
 
     @Test
@@ -333,7 +360,9 @@ class DocumentServiceTest {
     @Test
     void upsertByFilenameCreatesNewDocumentWhenNotFound() {
         when(workItemRepository.findById("issue-1")).thenReturn(Optional.of(testIssue));
-        when(documentRepository.findForUpdateByWorkItemIdAndFilename("issue-1", "new.md")).thenReturn(Optional.empty());
+        // The save reads the row without a lock, then locks it for the short commit step: both see the same row.
+        org.mockito.Mockito.lenient().when(documentRepository.findForUpdateByWorkItemIdAndFilename("issue-1", "new.md")).thenReturn(Optional.empty());
+        org.mockito.Mockito.lenient().when(documentRepository.findByWorkItemIdAndFilename("issue-1", "new.md")).thenReturn(Optional.empty());
         when(documentRepository.save(any(Document.class))).thenAnswer(invocation -> {
             Document d = invocation.getArgument(0);
             if (d.getCreatedAt() == null) d.setCreatedAt(OffsetDateTime.now());
@@ -350,13 +379,18 @@ class DocumentServiceTest {
     @Test
     void upsertByFilenameUpdatesExistingDocumentWhenFound() {
         when(workItemRepository.findById("issue-1")).thenReturn(Optional.of(testIssue));
-        when(documentRepository.findForUpdateByWorkItemIdAndFilename("issue-1", "spec.md")).thenReturn(Optional.of(testDocument));
+        // The save reads the row without a lock, then locks it for the short commit step: both see the same row.
+        org.mockito.Mockito.lenient().when(documentRepository.findForUpdateByWorkItemIdAndFilename("issue-1", "spec.md")).thenReturn(Optional.of(testDocument));
+        org.mockito.Mockito.lenient().when(documentRepository.findByWorkItemIdAndFilename("issue-1", "spec.md")).thenReturn(Optional.of(testDocument));
         when(documentRepository.save(any(Document.class))).thenReturn(testDocument);
 
         DocumentWriteResult result = documentService.upsertDocumentByFilename("proj-1", "issue-1", "spec.md", "# Updated Content", null, currentHash());
 
         assertThat(result.created()).isFalse();
-        assertThat(testDocument.getContent()).isEqualTo("# Updated Content");
+        assertThat(testDocument.getContent()).as("the text lives in storage, not the row").isNull();
+        assertThat(testDocument.getContentHash()).isEqualTo(DocumentContent.sha256Hex("# Updated Content"));
+        verify(gcpStorageService).uploadIfAbsent(eq(testDocument.getStoragePath()),
+                eq("# Updated Content".getBytes(java.nio.charset.StandardCharsets.UTF_8)), anyString());
         verify(documentRepository).save(testDocument);
     }
 
@@ -364,21 +398,26 @@ class DocumentServiceTest {
     void upsertByFilenameWithMatchingBaseContentHashWrites() {
         testDocument.setContentHash(DocumentContent.sha256Hex("# Original Content"));
         when(workItemRepository.findById("issue-1")).thenReturn(Optional.of(testIssue));
-        when(documentRepository.findForUpdateByWorkItemIdAndFilename("issue-1", "spec.md")).thenReturn(Optional.of(testDocument));
+        // The save reads the row without a lock, then locks it for the short commit step: both see the same row.
+        org.mockito.Mockito.lenient().when(documentRepository.findForUpdateByWorkItemIdAndFilename("issue-1", "spec.md")).thenReturn(Optional.of(testDocument));
+        org.mockito.Mockito.lenient().when(documentRepository.findByWorkItemIdAndFilename("issue-1", "spec.md")).thenReturn(Optional.of(testDocument));
         when(documentRepository.save(any(Document.class))).thenReturn(testDocument);
 
         DocumentWriteResult result = documentService.upsertDocumentByFilename("proj-1", "issue-1", "spec.md", "# Edited", null,
                 DocumentContent.sha256Hex("# Original Content"));
 
         assertThat(result.created()).isFalse();
-        assertThat(testDocument.getContent()).isEqualTo("# Edited");
+        assertThat(testDocument.getContent()).as("the text lives in storage, not the row").isNull();
+        assertThat(testDocument.getContentHash()).isEqualTo(DocumentContent.sha256Hex("# Edited"));
     }
 
     @Test
     void upsertByFilenameWithStaleBaseContentHashIsRefusedAndWritesNothing() {
         testDocument.setContentHash(DocumentContent.sha256Hex("# Original Content"));
         when(workItemRepository.findById("issue-1")).thenReturn(Optional.of(testIssue));
-        when(documentRepository.findForUpdateByWorkItemIdAndFilename("issue-1", "spec.md")).thenReturn(Optional.of(testDocument));
+        // The save reads the row without a lock, then locks it for the short commit step: both see the same row.
+        org.mockito.Mockito.lenient().when(documentRepository.findForUpdateByWorkItemIdAndFilename("issue-1", "spec.md")).thenReturn(Optional.of(testDocument));
+        org.mockito.Mockito.lenient().when(documentRepository.findByWorkItemIdAndFilename("issue-1", "spec.md")).thenReturn(Optional.of(testDocument));
 
         org.assertj.core.api.Assertions.assertThatThrownBy(() -> documentService.upsertDocumentByFilename(
                         "proj-1", "issue-1", "spec.md", "# Edited", null, DocumentContent.sha256Hex("something older")))
@@ -393,7 +432,9 @@ class DocumentServiceTest {
     @Test
     void upsertByFilenameWithBaseContentHashForAMissingDocumentIsAConflictNotACreate() {
         when(workItemRepository.findById("issue-1")).thenReturn(Optional.of(testIssue));
-        when(documentRepository.findForUpdateByWorkItemIdAndFilename("issue-1", "new.md")).thenReturn(Optional.empty());
+        // The save reads the row without a lock, then locks it for the short commit step: both see the same row.
+        org.mockito.Mockito.lenient().when(documentRepository.findForUpdateByWorkItemIdAndFilename("issue-1", "new.md")).thenReturn(Optional.empty());
+        org.mockito.Mockito.lenient().when(documentRepository.findByWorkItemIdAndFilename("issue-1", "new.md")).thenReturn(Optional.empty());
 
         assertThatThrownBy(() -> documentService.upsertDocumentByFilename("proj-1", "issue-1", "new.md", "# New", null, "abc"))
                 .isInstanceOfSatisfying(com.conductor.exception.DocumentConflictException.class,
@@ -404,7 +445,9 @@ class DocumentServiceTest {
     @Test
     void upsertByFilenameForABinaryTypeUploadsToGcsOnCreate() {
         when(workItemRepository.findById("issue-1")).thenReturn(Optional.of(testIssue));
-        when(documentRepository.findForUpdateByWorkItemIdAndFilename("issue-1", "new.json")).thenReturn(Optional.empty());
+        // The save reads the row without a lock, then locks it for the short commit step: both see the same row.
+        org.mockito.Mockito.lenient().when(documentRepository.findForUpdateByWorkItemIdAndFilename("issue-1", "new.json")).thenReturn(Optional.empty());
+        org.mockito.Mockito.lenient().when(documentRepository.findByWorkItemIdAndFilename("issue-1", "new.json")).thenReturn(Optional.empty());
         when(documentRepository.save(any(Document.class))).thenAnswer(invocation -> {
             Document d = invocation.getArgument(0);
             if (d.getCreatedAt() == null) d.setCreatedAt(OffsetDateTime.now());
@@ -414,39 +457,45 @@ class DocumentServiceTest {
 
         documentService.upsertDocumentByFilename("proj-1", "issue-1", "new.json", "{}", "application/json");
 
-        verify(gcpStorageService).upload(anyString(), any(byte[].class), eq("application/json"));
+        verify(gcpStorageService).uploadIfAbsent(anyString(), any(byte[].class), eq("application/json"));
     }
 
     // --- COND-114: saves skip storage, skip identical content, answer from their own transaction ---
 
     @Test
-    void aTextSaveOfANewDocumentMakesNoStorageUploadAndLeavesNoStoragePath() {
+    void aTextSaveOfANewDocumentUploadsOneHashNamedObjectAndPointsTheRowAtIt() {
         when(workItemRepository.findById("issue-1")).thenReturn(Optional.of(testIssue));
-        when(documentRepository.findForUpdateByWorkItemIdAndFilename("issue-1", "new.md")).thenReturn(Optional.empty());
+        // The save reads the row without a lock, then locks it for the short commit step: both see the same row.
+        org.mockito.Mockito.lenient().when(documentRepository.findForUpdateByWorkItemIdAndFilename("issue-1", "new.md")).thenReturn(Optional.empty());
+        org.mockito.Mockito.lenient().when(documentRepository.findByWorkItemIdAndFilename("issue-1", "new.md")).thenReturn(Optional.empty());
         when(documentRepository.save(any(Document.class))).thenAnswer(i -> i.getArgument(0));
 
         DocumentWriteResult result = documentService.upsertDocumentByFilename("proj-1", "issue-1", "new.md", "hello", null);
 
-        verifyNoInteractions(gcpStorageService);
         ArgumentCaptor<Document> captor = ArgumentCaptor.forClass(Document.class);
         verify(documentRepository).save(captor.capture());
-        assertThat(captor.getValue().getStoragePath()).isNull();
+        assertThat(captor.getValue().getStoragePath()).isEqualTo(
+                "proj-1/issues/issue-1/" + result.id() + "/" + HELLO_SHA256);
+        verify(gcpStorageService).uploadIfAbsent(eq(captor.getValue().getStoragePath()), any(byte[].class), anyString());
         assertThat(result.created()).isTrue();
         assertThat(result.id()).isEqualTo(captor.getValue().getId());
         assertThat(result.contentHash()).isEqualTo(HELLO_SHA256);
     }
 
     @Test
-    void aTextOverwriteOfALegacyDocumentClearsItsStorageReferenceAndDeletesTheOldObject() {
+    void aTextOverwriteOfALegacyDocumentMovesItToAHashNamedObjectAndDeletesTheOldObject() {
         String legacy = testDocument.getStoragePath();
         when(workItemRepository.findById("issue-1")).thenReturn(Optional.of(testIssue));
-        when(documentRepository.findForUpdateByWorkItemIdAndFilename("issue-1", "spec.md")).thenReturn(Optional.of(testDocument));
+        // The save reads the row without a lock, then locks it for the short commit step: both see the same row.
+        org.mockito.Mockito.lenient().when(documentRepository.findForUpdateByWorkItemIdAndFilename("issue-1", "spec.md")).thenReturn(Optional.of(testDocument));
+        org.mockito.Mockito.lenient().when(documentRepository.findByWorkItemIdAndFilename("issue-1", "spec.md")).thenReturn(Optional.of(testDocument));
         when(documentRepository.save(any(Document.class))).thenReturn(testDocument);
 
         documentService.upsertDocumentByFilename("proj-1", "issue-1", "spec.md", "hello", null, currentHash());
 
-        verify(gcpStorageService, never()).upload(anyString(), any(byte[].class), anyString());
-        assertThat(testDocument.getStoragePath()).isNull();
+        assertThat(testDocument.getStoragePath()).isEqualTo("proj-1/issues/issue-1/doc-1/" + HELLO_SHA256);
+        assertThat(testDocument.getContent()).isNull();
+        verify(gcpStorageService).uploadIfAbsent(eq(testDocument.getStoragePath()), any(byte[].class), anyString());
         verify(gcpStorageService).delete(legacy);
     }
 
@@ -468,7 +517,9 @@ class DocumentServiceTest {
         testDocument.setUpdatedAt(stamp);
         testDocument.setContentHash(DocumentContent.sha256Hex("# Original Content"));
         when(workItemRepository.findById("issue-1")).thenReturn(Optional.of(testIssue));
-        when(documentRepository.findForUpdateByWorkItemIdAndFilename("issue-1", "spec.md")).thenReturn(Optional.of(testDocument));
+        // The save reads the row without a lock, then locks it for the short commit step: both see the same row.
+        org.mockito.Mockito.lenient().when(documentRepository.findForUpdateByWorkItemIdAndFilename("issue-1", "spec.md")).thenReturn(Optional.of(testDocument));
+        org.mockito.Mockito.lenient().when(documentRepository.findByWorkItemIdAndFilename("issue-1", "spec.md")).thenReturn(Optional.of(testDocument));
 
         DocumentWriteResult result = documentService.upsertDocumentByFilename("proj-1", "issue-1", "spec.md",
                 "# Original Content", "text/markdown", DocumentContent.sha256Hex("# Original Content"));
@@ -485,7 +536,9 @@ class DocumentServiceTest {
     void identicalContentWithAStaleBaseIsStillRefused() {
         testDocument.setContentHash(DocumentContent.sha256Hex("# Original Content"));
         when(workItemRepository.findById("issue-1")).thenReturn(Optional.of(testIssue));
-        when(documentRepository.findForUpdateByWorkItemIdAndFilename("issue-1", "spec.md")).thenReturn(Optional.of(testDocument));
+        // The save reads the row without a lock, then locks it for the short commit step: both see the same row.
+        org.mockito.Mockito.lenient().when(documentRepository.findForUpdateByWorkItemIdAndFilename("issue-1", "spec.md")).thenReturn(Optional.of(testDocument));
+        org.mockito.Mockito.lenient().when(documentRepository.findByWorkItemIdAndFilename("issue-1", "spec.md")).thenReturn(Optional.of(testDocument));
 
         assertThatThrownBy(() -> documentService.upsertDocumentByFilename("proj-1", "issue-1", "spec.md",
                 "# Original Content", "text/markdown", DocumentContent.sha256Hex("older")))
@@ -498,7 +551,9 @@ class DocumentServiceTest {
     void identicalContentWithoutABaseIsRefusedWith428() {
         testDocument.setContentHash(DocumentContent.sha256Hex("# Original Content"));
         when(workItemRepository.findById("issue-1")).thenReturn(Optional.of(testIssue));
-        when(documentRepository.findForUpdateByWorkItemIdAndFilename("issue-1", "spec.md")).thenReturn(Optional.of(testDocument));
+        // The save reads the row without a lock, then locks it for the short commit step: both see the same row.
+        org.mockito.Mockito.lenient().when(documentRepository.findForUpdateByWorkItemIdAndFilename("issue-1", "spec.md")).thenReturn(Optional.of(testDocument));
+        org.mockito.Mockito.lenient().when(documentRepository.findByWorkItemIdAndFilename("issue-1", "spec.md")).thenReturn(Optional.of(testDocument));
 
         assertThatThrownBy(() -> documentService.upsertDocumentByFilename("proj-1", "issue-1", "spec.md",
                 "# Original Content", "text/markdown"))
@@ -509,7 +564,9 @@ class DocumentServiceTest {
     @Test
     void anOverwriteWithoutABaseHashIs428AndWritesNothing() {
         when(workItemRepository.findById("issue-1")).thenReturn(Optional.of(testIssue));
-        when(documentRepository.findForUpdateByWorkItemIdAndFilename("issue-1", "spec.md")).thenReturn(Optional.of(testDocument));
+        // The save reads the row without a lock, then locks it for the short commit step: both see the same row.
+        org.mockito.Mockito.lenient().when(documentRepository.findForUpdateByWorkItemIdAndFilename("issue-1", "spec.md")).thenReturn(Optional.of(testDocument));
+        org.mockito.Mockito.lenient().when(documentRepository.findByWorkItemIdAndFilename("issue-1", "spec.md")).thenReturn(Optional.of(testDocument));
 
         assertThatThrownBy(() -> documentService.upsertDocumentByFilename("proj-1", "issue-1", "spec.md",
                 "# Changed", "text/markdown"))
@@ -521,7 +578,9 @@ class DocumentServiceTest {
     @Test
     void aStaleBaseHashCarriesTheCurrentHash() {
         when(workItemRepository.findById("issue-1")).thenReturn(Optional.of(testIssue));
-        when(documentRepository.findForUpdateByWorkItemIdAndFilename("issue-1", "spec.md")).thenReturn(Optional.of(testDocument));
+        // The save reads the row without a lock, then locks it for the short commit step: both see the same row.
+        org.mockito.Mockito.lenient().when(documentRepository.findForUpdateByWorkItemIdAndFilename("issue-1", "spec.md")).thenReturn(Optional.of(testDocument));
+        org.mockito.Mockito.lenient().when(documentRepository.findByWorkItemIdAndFilename("issue-1", "spec.md")).thenReturn(Optional.of(testDocument));
 
         assertThatThrownBy(() -> documentService.upsertDocumentByFilename("proj-1", "issue-1", "spec.md",
                 "# Changed", "text/markdown", DocumentContent.sha256Hex("older")))
@@ -533,7 +592,9 @@ class DocumentServiceTest {
     void identicalContentUnderANewContentTypeIsStillSaved() {
         testDocument.setContentHash(DocumentContent.sha256Hex("# Original Content"));
         when(workItemRepository.findById("issue-1")).thenReturn(Optional.of(testIssue));
-        when(documentRepository.findForUpdateByWorkItemIdAndFilename("issue-1", "spec.md")).thenReturn(Optional.of(testDocument));
+        // The save reads the row without a lock, then locks it for the short commit step: both see the same row.
+        org.mockito.Mockito.lenient().when(documentRepository.findForUpdateByWorkItemIdAndFilename("issue-1", "spec.md")).thenReturn(Optional.of(testDocument));
+        org.mockito.Mockito.lenient().when(documentRepository.findByWorkItemIdAndFilename("issue-1", "spec.md")).thenReturn(Optional.of(testDocument));
         when(documentRepository.save(any(Document.class))).thenReturn(testDocument);
 
         documentService.upsertDocumentByFilename("proj-1", "issue-1", "spec.md", "# Original Content", "text/plain", currentHash());
@@ -573,7 +634,9 @@ class DocumentServiceTest {
     @Test
     void upsertByFilenameComputesContentHashOnCreate() {
         when(workItemRepository.findById("issue-1")).thenReturn(Optional.of(testIssue));
-        when(documentRepository.findForUpdateByWorkItemIdAndFilename("issue-1", "new.md")).thenReturn(Optional.empty());
+        // The save reads the row without a lock, then locks it for the short commit step: both see the same row.
+        org.mockito.Mockito.lenient().when(documentRepository.findForUpdateByWorkItemIdAndFilename("issue-1", "new.md")).thenReturn(Optional.empty());
+        org.mockito.Mockito.lenient().when(documentRepository.findByWorkItemIdAndFilename("issue-1", "new.md")).thenReturn(Optional.empty());
         when(documentRepository.save(any(Document.class))).thenAnswer(invocation -> invocation.getArgument(0));
 
         documentService.upsertDocumentByFilename("proj-1", "issue-1", "new.md", "hello", null);
@@ -587,7 +650,9 @@ class DocumentServiceTest {
     void upsertByFilenameRecomputesContentHashOnUpdate() {
         testDocument.setContentHash("stale");
         when(workItemRepository.findById("issue-1")).thenReturn(Optional.of(testIssue));
-        when(documentRepository.findForUpdateByWorkItemIdAndFilename("issue-1", "spec.md")).thenReturn(Optional.of(testDocument));
+        // The save reads the row without a lock, then locks it for the short commit step: both see the same row.
+        org.mockito.Mockito.lenient().when(documentRepository.findForUpdateByWorkItemIdAndFilename("issue-1", "spec.md")).thenReturn(Optional.of(testDocument));
+        org.mockito.Mockito.lenient().when(documentRepository.findByWorkItemIdAndFilename("issue-1", "spec.md")).thenReturn(Optional.of(testDocument));
         when(documentRepository.save(any(Document.class))).thenReturn(testDocument);
 
         documentService.upsertDocumentByFilename("proj-1", "issue-1", "spec.md", "hello", null, currentHash());
@@ -598,7 +663,9 @@ class DocumentServiceTest {
     @Test
     void upsertByFilenameForHtmlStoresOnlyTheRow() {
         when(workItemRepository.findById("issue-1")).thenReturn(Optional.of(testIssue));
-        when(documentRepository.findForUpdateByWorkItemIdAndFilename("issue-1", "prd.html")).thenReturn(Optional.empty());
+        // The save reads the row without a lock, then locks it for the short commit step: both see the same row.
+        org.mockito.Mockito.lenient().when(documentRepository.findForUpdateByWorkItemIdAndFilename("issue-1", "prd.html")).thenReturn(Optional.empty());
+        org.mockito.Mockito.lenient().when(documentRepository.findByWorkItemIdAndFilename("issue-1", "prd.html")).thenReturn(Optional.empty());
         when(documentRepository.save(any(Document.class))).thenAnswer(invocation -> invocation.getArgument(0));
 
         documentService.upsertDocumentByFilename("proj-1", "issue-1", "prd.html", "<p>hi</p>", "text/html");
@@ -610,7 +677,9 @@ class DocumentServiceTest {
     void upsertByFilenameJudgesAnchoredCommentsByTheirQuoteNotALine() {
         // An HTML page can be far shorter than the old line numbers; anchored comments have no line at all.
         when(workItemRepository.findById("issue-1")).thenReturn(Optional.of(testIssue));
-        when(documentRepository.findForUpdateByWorkItemIdAndFilename("issue-1", "spec.md")).thenReturn(Optional.of(testDocument));
+        // The save reads the row without a lock, then locks it for the short commit step: both see the same row.
+        org.mockito.Mockito.lenient().when(documentRepository.findForUpdateByWorkItemIdAndFilename("issue-1", "spec.md")).thenReturn(Optional.of(testDocument));
+        org.mockito.Mockito.lenient().when(documentRepository.findByWorkItemIdAndFilename("issue-1", "spec.md")).thenReturn(Optional.of(testDocument));
         when(documentRepository.save(any(Document.class))).thenReturn(testDocument);
 
         Comment anchored = new Comment();
@@ -634,7 +703,9 @@ class DocumentServiceTest {
         // markdown -> HTML: the comment keeps its lineNumber and gains no anchor; its line text ("# Original
         // Content") is not in the new content, so it is flagged stale. (The HTML viewer lists it as unplaced.)
         when(workItemRepository.findById("issue-1")).thenReturn(Optional.of(testIssue));
-        when(documentRepository.findForUpdateByWorkItemIdAndFilename("issue-1", "spec.md")).thenReturn(Optional.of(testDocument));
+        // The save reads the row without a lock, then locks it for the short commit step: both see the same row.
+        org.mockito.Mockito.lenient().when(documentRepository.findForUpdateByWorkItemIdAndFilename("issue-1", "spec.md")).thenReturn(Optional.of(testDocument));
+        org.mockito.Mockito.lenient().when(documentRepository.findByWorkItemIdAndFilename("issue-1", "spec.md")).thenReturn(Optional.of(testDocument));
         when(documentRepository.save(any(Document.class))).thenReturn(testDocument);
         Comment line = new Comment();
         line.setLineNumber(1);
@@ -696,7 +767,7 @@ class DocumentServiceTest {
         documentService.deleteDocument("proj-1", "issue-1", "spec.md");
 
         verify(documentRepository).delete(testDocument);
-        verify(gcpStorageService).delete("proj-1/issues/issue-1/doc-1/spec.md");
+        verify(gcpStorageService).deleteByPrefix("proj-1/issues/issue-1/doc-1/");
     }
 
     @Test

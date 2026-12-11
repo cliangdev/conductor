@@ -65,19 +65,41 @@ public class GcpStorageService implements StorageService {
         }
     }
 
+    /** One create call with {@code doesNotExist()}; transient errors are the client's own retries, not ours. */
+    @Override
+    public void uploadIfAbsent(String gcsPath, byte[] content, String contentType) {
+        long startNanos = System.nanoTime();
+        try {
+            // A document object is never rendered from the bucket's origin: it is always a download.
+            storage.create(blobInfo(gcsPath, contentType).setContentDisposition("attachment").build(), content,
+                    Storage.BlobTargetOption.doesNotExist());
+        } catch (com.google.cloud.storage.StorageException e) {
+            if (e.getCode() != 412) {
+                throw e;
+            }
+            // Precondition failed: the object exists, with identical content because its name is its hash.
+        } finally {
+            RequestStats.recordGcsCall(System.nanoTime() - startNanos);
+        }
+    }
+
+    private BlobInfo.Builder blobInfo(String gcsPath, String contentType) {
+        BlobInfo.Builder blobInfo = BlobInfo.newBuilder(BlobId.of(bucketName, gcsPath))
+                .setContentType(contentType)
+                .setCacheControl(CACHE_CONTROL);
+        if (DocumentContent.isHtml(contentType, null)) {
+            // A signed URL to user-supplied HTML must download, not render on the storage origin.
+            blobInfo.setContentDisposition("attachment");
+        }
+        return blobInfo;
+    }
+
     private void doUpload(String gcsPath, byte[] content, String contentType) {
         int maxAttempts = 3;
         Exception lastEx = null;
         for (int attempt = 1; attempt <= maxAttempts; attempt++) {
             try {
-                BlobInfo.Builder blobInfo = BlobInfo.newBuilder(BlobId.of(bucketName, gcsPath))
-                        .setContentType(contentType)
-                        .setCacheControl(CACHE_CONTROL);
-                if (DocumentContent.isHtml(contentType, null)) {
-                    // A signed URL to user-supplied HTML must download, not render on the storage origin.
-                    blobInfo.setContentDisposition("attachment");
-                }
-                storage.create(blobInfo.build(), content);
+                storage.create(blobInfo(gcsPath, contentType).build(), content);
                 return;
             } catch (Exception e) {
                 lastEx = e;
@@ -135,6 +157,19 @@ public class GcpStorageService implements StorageService {
         } catch (Exception e) {
             log.warn("GCS health check failed: {}", e.getMessage());
             return false;
+        } finally {
+            RequestStats.recordGcsCall(System.nanoTime() - startNanos);
+        }
+    }
+
+    @Override
+    public void deleteByPrefix(String prefix) {
+        StorageService.requireFolderPrefix(prefix);
+        long startNanos = System.nanoTime();
+        try {
+            for (com.google.cloud.storage.Blob blob : storage.list(bucketName, Storage.BlobListOption.prefix(prefix)).iterateAll()) {
+                delete(blob.getName());
+            }
         } finally {
             RequestStats.recordGcsCall(System.nanoTime() - startNanos);
         }

@@ -127,7 +127,7 @@ class DocumentBaseHashRequiredTest extends AbstractE2ETest {
 
         assertThat(refused.getStatusCode()).isEqualTo(HttpStatus.PRECONDITION_REQUIRED);
         assertThat(snapshot()).isEqualTo(before);
-        assertThat(jdbc.queryForObject("SELECT content FROM documents WHERE id = ?", String.class, documentId))
+        assertThat(com.conductor.support.StoredDocuments.text(jdbc, "id = ?", documentId))
                 .isEqualTo(V1);
     }
 

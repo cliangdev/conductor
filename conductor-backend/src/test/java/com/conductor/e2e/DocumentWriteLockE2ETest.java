@@ -104,8 +104,7 @@ class DocumentWriteLockE2ETest extends AbstractE2ETest {
                     wins++;
                     assertThat(outcome.getValue().getBody().get("contentHash"))
                             .isEqualTo(DocumentContent.sha256Hex(outcome.getKey()));
-                    assertThat(jdbc.queryForObject("SELECT content FROM documents WHERE id = ?", String.class,
-                            documentId)).isEqualTo(outcome.getKey());
+                    assertThat(com.conductor.support.StoredDocuments.text(jdbc, "id = ?", documentId)).isEqualTo(outcome.getKey());
                 } else {
                     assertThat(outcome.getValue().getStatusCode()).isEqualTo(HttpStatus.CONFLICT);
                 }
@@ -116,7 +115,7 @@ class DocumentWriteLockE2ETest extends AbstractE2ETest {
         }
     }
 
-    /** TP-9 and TP-10 over HTTP: an identical save changes nothing, and no save leaves a storage reference. */
+    /** TP-9 and TP-10 over HTTP: an identical save changes nothing, and a save leaves a hash-named storage reference. */
     @Test
     @SuppressWarnings("unchecked")
     void anIdenticalSaveLeavesTheRowUntouchedAndASaveLeavesNoStorageReference() {
@@ -138,7 +137,8 @@ class DocumentWriteLockE2ETest extends AbstractE2ETest {
         assertThat(changed.getStatusCode()).isEqualTo(HttpStatus.OK);
         assertThat(changed.getBody().get("contentHash")).isEqualTo(DocumentContent.sha256Hex("v2"));
         assertThat(jdbc.queryForObject("SELECT storage_path FROM documents WHERE id = ?", String.class, documentId))
-                .isNull();
+                .as("a save points the row at the new version's hash-named object")
+                .endsWith("/" + DocumentContent.sha256Hex("v2"));
         var fetched = rest.exchange(url("/api/v2/projects/" + projectId + "/work-items/" + workItemId
                 + "/documents/" + documentId), HttpMethod.GET, new HttpEntity<>(admin), Map.class);
         assertThat(fetched.getBody().get("storageUrl")).isNull();
@@ -169,7 +169,7 @@ class DocumentWriteLockE2ETest extends AbstractE2ETest {
             assertThat(documentService.upsertDocumentByFilename(projectId, workItemId, "spec.md", "v2", "text/markdown",
                     DocumentContent.sha256Hex("v1")).created())
                     .as("existing document: updated, not created").isFalse();
-            assertThat(jdbc.queryForObject("SELECT content FROM documents WHERE id = ?", String.class, documentId))
+            assertThat(com.conductor.support.StoredDocuments.text(jdbc, "id = ?", documentId))
                     .isEqualTo("v2");
 
             projectDocService.updateDoc(projectId, projectDocId, "v2", com.conductor.service.ProjectActor.agent("test"));
@@ -201,7 +201,7 @@ class DocumentWriteLockE2ETest extends AbstractE2ETest {
                 documentService.upsertDocumentByFilename(projectId, workItemId, "spec.md", "mine", "text/markdown", base);
             });
             assertThat(wi).isInstanceOf(com.conductor.exception.ConflictException.class);
-            assertThat(jdbc.queryForObject("SELECT content FROM documents WHERE id = ?", String.class, documentId))
+            assertThat(com.conductor.support.StoredDocuments.text(jdbc, "id = ?", documentId))
                     .isEqualTo("theirs");
 
             Throwable pd = catchInTransaction(() -> {

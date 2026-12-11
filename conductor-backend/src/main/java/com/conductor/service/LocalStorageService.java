@@ -45,6 +45,20 @@ public class LocalStorageService implements StorageService {
     }
 
     @Override
+    public void uploadIfAbsent(String gcsPath, byte[] content, String contentType) {
+        Path target = resolveWithinStorageRoot(gcsPath);
+        try {
+            Files.createDirectories(target.getParent());
+            Files.write(target, content, java.nio.file.StandardOpenOption.CREATE_NEW,
+                    java.nio.file.StandardOpenOption.WRITE);
+        } catch (java.nio.file.FileAlreadyExistsException exists) {
+            // Same name, same content: nothing to write.
+        } catch (IOException e) {
+            throw new RuntimeException("Local storage upload failed: " + gcsPath, e);
+        }
+    }
+
+    @Override
     public byte[] download(String gcsPath) {
         Path target = resolveWithinStorageRoot(gcsPath);
         try {
@@ -94,12 +108,28 @@ public class LocalStorageService implements StorageService {
     @Override
     public void delete(String gcsPath) {
         try {
-            Path target = storagePath.resolve(gcsPath);
+            Path target = resolveWithinStorageRoot(gcsPath);
             Files.deleteIfExists(target);
         } catch (IOException e) {
             // Propagate per the interface contract — a missing file is success (deleteIfExists),
             // but a real IO failure must reach the caller so it can keep its reference and retry.
             throw new java.io.UncheckedIOException("Failed to delete local file '" + gcsPath + "'", e);
+        }
+    }
+
+    @Override
+    public void deleteByPrefix(String prefix) {
+        StorageService.requireFolderPrefix(prefix);
+        Path folder = resolveWithinStorageRoot(prefix);
+        if (folder.equals(storagePath) || !Files.isDirectory(folder)) {
+            return;
+        }
+        try (java.util.stream.Stream<Path> tree = Files.walk(folder)) {
+            for (Path path : tree.sorted(java.util.Comparator.reverseOrder()).toList()) {
+                Files.deleteIfExists(path);
+            }
+        } catch (IOException e) {
+            throw new java.io.UncheckedIOException("Failed to delete local folder '" + prefix + "'", e);
         }
     }
 

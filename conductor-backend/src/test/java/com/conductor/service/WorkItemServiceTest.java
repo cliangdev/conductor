@@ -105,6 +105,9 @@ class WorkItemServiceTest {
     @Mock
     private ApplicationEventPublisher eventPublisher;
 
+    @Mock
+    private StorageService storageService;
+
     @InjectMocks
     private WorkItemService workItemService;
 

@@ -23,6 +23,9 @@ class CommentSuggestionsE2ETest extends AbstractE2ETest {
     private static final String MD = "# Plan\n\nShip in March.\n\nBudget is 10k.\n\nRepeat me. Repeat me.\n";
 
     @Autowired JdbcTemplate jdbc;
+    @Autowired org.springframework.context.ApplicationContext context;
+    @Autowired com.conductor.service.StorageService storage;
+    @Autowired org.springframework.transaction.PlatformTransactionManager txm;
 
     HttpHeaders admin;
     HttpHeaders agent;
@@ -68,7 +71,7 @@ class CommentSuggestionsE2ETest extends AbstractE2ETest {
     }
 
     private String wiContent() {
-        return jdbc.queryForObject("SELECT content FROM documents WHERE id = ?", String.class, docId);
+        return com.conductor.support.StoredDocuments.text(jdbc, "id = ?", docId);
     }
 
     private String pdContent() {
@@ -89,6 +92,148 @@ class CommentSuggestionsE2ETest extends AbstractE2ETest {
 
     private Map<String, Object> decide(Object id, String decision, HttpHeaders as, HttpStatus expected) {
         return post(base() + "/" + id + "/suggestion-decision", Map.of("decision", decision), as, expected);
+    }
+
+    @Test
+    void acceptingASuggestionOnAWorkItemDocumentDoesNoStorageCallInsideATransaction() {
+        Map<String, Object> sug = suggest(wi(), anchor("Ship in March.", "Plan ", " Budget"), "Ship in April.", admin,
+                HttpStatus.CREATED);
+        try (var probe = com.conductor.support.StorageTransactionProbe.install(context)) {
+            decide(sug.get("id"), "ACCEPT", admin, HttpStatus.OK);
+
+            assertThat(probe.calls()).as("it downloaded the text and uploaded the new version").isNotEmpty();
+            assertThat(probe.callsInsideATransaction()).isEmpty();
+        }
+        assertThat(wiContent()).isEqualTo(MD.replace("Ship in March.", "Ship in April."));
+        assertThat(jdbc.queryForObject("SELECT suggestion_status FROM comments WHERE id = ?", String.class,
+                sug.get("id"))).isEqualTo("ACCEPTED");
+        assertThat(jdbc.queryForObject("SELECT resolved_at IS NOT NULL FROM comments WHERE id = ?", Boolean.class,
+                sug.get("id"))).isTrue();
+    }
+
+    @Test
+    void aSuggestionWhoseDocumentChangedAfterTheDownloadIsRefusedAndStaysPending() throws Exception {
+        Map<String, Object> sug = suggest(wi(), anchor("Ship in March.", "Plan ", " Budget"), "Ship in April.", admin,
+                HttpStatus.CREATED);
+        // A concurrent writer commits after our read but before the swap: the base hash check refuses, nothing resolves.
+        try (var probe = com.conductor.support.StorageTransactionProbe.install(context)) {
+            String other = MD + "\nAppended.";
+            java.util.concurrent.CountDownLatch holding = new java.util.concurrent.CountDownLatch(1);
+            java.util.concurrent.CountDownLatch release = new java.util.concurrent.CountDownLatch(1);
+            var pool = java.util.concurrent.Executors.newFixedThreadPool(2);
+            try {
+                var lock = pool.submit(() -> new org.springframework.transaction.support.TransactionTemplate(txm)
+                        .executeWithoutResult(s -> {
+                            jdbc.queryForObject("SELECT id FROM documents WHERE id = ? FOR UPDATE", String.class, docId);
+                            holding.countDown();
+                            try { release.await(30, java.util.concurrent.TimeUnit.SECONDS); }
+                            catch (InterruptedException e) { Thread.currentThread().interrupt(); }
+                            String path = projectId + "/issues/" + workItemId + "/" + docId + "/"
+                                    + com.conductor.service.DocumentContent.sha256Hex(other);
+                            storage.uploadIfAbsent(path, other.getBytes(java.nio.charset.StandardCharsets.UTF_8),
+                                    "text/markdown");
+                            jdbc.update("UPDATE documents SET content_hash = ?, storage_path = ? WHERE id = ?",
+                                    com.conductor.service.DocumentContent.sha256Hex(other), path, docId);
+                        }));
+                holding.await(10, java.util.concurrent.TimeUnit.SECONDS);
+                var accept = pool.submit(() -> decide(sug.get("id"), "ACCEPT", admin, HttpStatus.CONFLICT));
+                while (probe.calls().stream().noneMatch(c -> c.startsWith("uploadIfAbsent"))) {
+                    Thread.sleep(20);
+                }
+                release.countDown();
+                lock.get(10, java.util.concurrent.TimeUnit.SECONDS);
+                accept.get(20, java.util.concurrent.TimeUnit.SECONDS);
+            } finally {
+                release.countDown();
+                pool.shutdownNow();
+            }
+        }
+        assertThat(jdbc.queryForObject("SELECT suggestion_status FROM comments WHERE id = ?", String.class,
+                sug.get("id"))).isEqualTo("PENDING");
+        assertThat(wiContent()).endsWith("Appended.").contains("Ship in March.");
+    }
+
+    /** Holds the comment row's lock until released; commits whatever {@code whileHeld} wrote. */
+    private java.util.concurrent.Future<?> holdCommentLock(java.util.concurrent.ExecutorService pool, Object commentId,
+                                                           java.util.concurrent.CountDownLatch holding,
+                                                           java.util.concurrent.CountDownLatch release,
+                                                           Runnable whileHeld) {
+        return pool.submit(() -> new org.springframework.transaction.support.TransactionTemplate(txm)
+                .executeWithoutResult(s -> {
+                    jdbc.queryForObject("SELECT id FROM comments WHERE id = ? FOR UPDATE", String.class, commentId);
+                    holding.countDown();
+                    try {
+                        release.await(30, java.util.concurrent.TimeUnit.SECONDS);
+                    } catch (InterruptedException e) {
+                        Thread.currentThread().interrupt();
+                    }
+                    whileHeld.run();
+                }));
+    }
+
+    @Test
+    void aRejectThatCommitsWhileAnAcceptIsBetweenDownloadAndCommitFailsTheAcceptAndLeavesTheDocument()
+            throws Exception {
+        Map<String, Object> sug = suggest(wi(), anchor("Ship in March.", "Plan ", " Budget"), "Ship in April.", admin,
+                HttpStatus.CREATED);
+        var pool = java.util.concurrent.Executors.newFixedThreadPool(2);
+        var holding = new java.util.concurrent.CountDownLatch(1);
+        var release = new java.util.concurrent.CountDownLatch(1);
+        try (var probe = com.conductor.support.StorageTransactionProbe.install(context)) {
+            // The "reject" is a committed decision written while the accept waits at the comment's lock.
+            var rejecter = holdCommentLock(pool, sug.get("id"), holding, release, () -> jdbc.update(
+                    "UPDATE comments SET suggestion_status = 'REJECTED', resolved_at = now() WHERE id = ?",
+                    sug.get("id")));
+            assertThat(holding.await(10, java.util.concurrent.TimeUnit.SECONDS)).isTrue();
+            var accept = pool.submit(() -> decide(sug.get("id"), "ACCEPT", admin, HttpStatus.CONFLICT));
+            while (probe.calls().stream().noneMatch(c -> c.startsWith("uploadIfAbsent"))) {
+                Thread.sleep(20);
+            }
+            Thread.sleep(300);
+            assertThat(accept.isDone()).as("the accept waits for the lock instead of reading a stale PENDING").isFalse();
+            release.countDown();
+            rejecter.get(10, java.util.concurrent.TimeUnit.SECONDS);
+            accept.get(20, java.util.concurrent.TimeUnit.SECONDS);
+        } finally {
+            release.countDown();
+            pool.shutdownNow();
+        }
+        assertThat(wiContent()).isEqualTo(MD);
+        assertThat(jdbc.queryForObject("SELECT suggestion_status FROM comments WHERE id = ?", String.class,
+                sug.get("id"))).isEqualTo("REJECTED");
+    }
+
+    @Test
+    void anAcceptAndARejectDecidedAtTheSameTimeLetExactlyOneWinAndTheDocumentFollowsIt() throws Exception {
+        for (int round = 0; round < 4; round++) {
+            put(MD);
+            Map<String, Object> sug = suggest(wi(), anchor("Ship in March.", "Plan ", " Budget"), "Ship in April.",
+                    admin, HttpStatus.CREATED);
+            var pool = java.util.concurrent.Executors.newFixedThreadPool(2);
+            var go = new java.util.concurrent.CountDownLatch(1);
+            try {
+                var accept = pool.submit(() -> {
+                    go.await();
+                    return rest.exchange(url(base() + "/" + sug.get("id") + "/suggestion-decision"), HttpMethod.POST,
+                            new HttpEntity<>(Map.of("decision", "ACCEPT"), admin), Map.class).getStatusCode();
+                });
+                var reject = pool.submit(() -> {
+                    go.await();
+                    return rest.exchange(url(base() + "/" + sug.get("id") + "/suggestion-decision"), HttpMethod.POST,
+                            new HttpEntity<>(Map.of("decision", "REJECT"), admin), Map.class).getStatusCode();
+                });
+                go.countDown();
+                var a = accept.get(30, java.util.concurrent.TimeUnit.SECONDS);
+                var r = reject.get(30, java.util.concurrent.TimeUnit.SECONDS);
+                assertThat(java.util.List.of(a.value(), r.value())).containsExactlyInAnyOrder(200, 409);
+                String status = jdbc.queryForObject("SELECT suggestion_status FROM comments WHERE id = ?",
+                        String.class, sug.get("id"));
+                assertThat(status).isEqualTo(a.value() == 200 ? "ACCEPTED" : "REJECTED");
+                assertThat(wiContent()).isEqualTo(a.value() == 200 ? MD.replace("Ship in March.", "Ship in April.") : MD);
+            } finally {
+                pool.shutdownNow();
+            }
+        }
     }
 
     @Test
@@ -279,7 +424,7 @@ class CommentSuggestionsE2ETest extends AbstractE2ETest {
         Map<String, Object> sug = suggest(target, anchor("scope: small", "Budget & ", ""), "scope: large & clear", admin,
                 HttpStatus.CREATED);
         decide(sug.get("id"), "ACCEPT", admin, HttpStatus.OK);
-        assertThat(jdbc.queryForObject("SELECT content FROM documents WHERE id = ?", String.class, htmlId))
+        assertThat(com.conductor.support.StoredDocuments.text(jdbc, "id = ?", htmlId))
                 .isEqualTo("<p>Launch is <i>soon</i>.</p><p>Budget &amp; scope: large &amp; clear</p>");
     }
 

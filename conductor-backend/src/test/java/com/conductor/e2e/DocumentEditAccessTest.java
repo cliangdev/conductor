@@ -134,7 +134,7 @@ class DocumentEditAccessTest extends AbstractE2ETest {
     @Test
     void anApiKeyEditsLikeItWritesAndAnEditorEditsToo() {
         assertThat(patch(projectId, workItemId, "spec.md", agent).getStatusCode()).isEqualTo(HttpStatus.OK);
-        String after = jdbc.queryForObject("SELECT content FROM documents WHERE id = ?", String.class, documentId);
+        String after = com.conductor.support.StoredDocuments.text(jdbc, "id = ?", documentId);
         assertThat(after).isEqualTo("ALPHA\nbeta\ngamma");
         String h2 = DocumentContent.sha256Hex(after);
         var second = rest.exchange(docUrl(projectId, workItemId, "spec.md"), HttpMethod.PATCH, new HttpEntity<>(
