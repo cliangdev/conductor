@@ -13,6 +13,8 @@ import com.fasterxml.jackson.databind.ObjectMapper;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.stereotype.Component;
+import org.springframework.transaction.support.TransactionSynchronization;
+import org.springframework.transaction.support.TransactionSynchronizationManager;
 
 import java.nio.charset.StandardCharsets;
 import java.security.MessageDigest;
@@ -146,19 +148,44 @@ public class KnowledgeSignalSink implements SignalSubscriber {
             return;
         }
 
-        Optional<WorkItemSnapshot> snapshotOpt;
+        // Rows are read here, inside the publisher's transaction (it sees that transaction's unflushed
+        // writes, e.g. the merged-PR Asset). Document text is NOT fetched here: storage I/O inside a
+        // transaction costs a pooled connection and a storage failure would mark it rollback-only.
+        Optional<WorkItemSnapshotService.PendingSnapshot> pending;
         try {
-            snapshotOpt = workItemSnapshotService.snapshot(workItemId);
+            pending = workItemSnapshotService.load(workItemId);
         } catch (Exception e) {
             log.warn("Knowledge snapshot failed for work item {}: {}", workItemId, e.getMessage());
             return;
         }
-        if (snapshotOpt.isEmpty()) {
+        if (pending.isEmpty()) {
             // Deleted between the status-change publish and this handler running -- not filed, not an error.
             return;
         }
 
-        WorkItemSnapshot snapshot = snapshotOpt.get();
+        Runnable fileIt = () -> {
+            try {
+                fileSnapshot(signal, projectId, workItemId, attrs, workItemSnapshotService.complete(pending.get()));
+            } catch (Exception e) {
+                log.warn("Knowledge ingestion tap failed for event {}: {}", signal.type(), e.getMessage());
+            }
+        };
+        // Filing waits for the commit: a rolled-back status change files nothing, and the downloads run
+        // outside the transaction that changed the status.
+        if (TransactionSynchronizationManager.isSynchronizationActive()) {
+            TransactionSynchronizationManager.registerSynchronization(new TransactionSynchronization() {
+                @Override
+                public void afterCommit() {
+                    fileIt.run();
+                }
+            });
+        } else {
+            fileIt.run();
+        }
+    }
+
+    private void fileSnapshot(Signal signal, String projectId, String workItemId, Map<String, String> attrs,
+                              WorkItemSnapshot snapshot) {
         if (!snapshot.hasArtifacts()) {
             // Producer-side filter, NOT a knowledge_sources row: this material never entered the inbox at
             // all, as opposed to SKIPPED, which means "entered the inbox, was read by the librarian, and

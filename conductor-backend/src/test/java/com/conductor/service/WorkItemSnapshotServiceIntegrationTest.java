@@ -60,7 +60,7 @@ class WorkItemSnapshotServiceIntegrationTest extends AbstractNoneWebIntegrationT
 
     @Test
     void missingWorkItem_returnsEmpty() {
-        assertThat(snapshotService.snapshot(UUID.randomUUID().toString())).isEmpty();
+        assertThat(snapshotService.load(UUID.randomUUID().toString())).isEmpty();
     }
 
     @Test
@@ -118,7 +118,7 @@ class WorkItemSnapshotServiceIntegrationTest extends AbstractNoneWebIntegrationT
         review.setBody("ship it");
         reviewRepository.save(review);
 
-        WorkItemSnapshot snapshot = snapshotService.snapshot(workItem.getId()).orElseThrow();
+        WorkItemSnapshot snapshot = snapshotService.complete(snapshotService.load(workItem.getId()).orElseThrow());
 
         assertThat(snapshot.workItemId()).isEqualTo(workItem.getId());
         assertThat(snapshot.projectId()).isEqualTo(project.getId());

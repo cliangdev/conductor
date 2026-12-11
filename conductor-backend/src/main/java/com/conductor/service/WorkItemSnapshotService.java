@@ -24,6 +24,7 @@ import java.util.List;
 import java.util.Map;
 import java.util.stream.IntStream;
 import java.util.Optional;
+import java.util.function.Function;
 
 /**
  * Assembles a {@link WorkItemSnapshot} -- a Work Item plus everything it produced -- in five fixed
@@ -123,14 +124,28 @@ public class WorkItemSnapshotService {
      * no transaction already active.
      */
     @Transactional(readOnly = true)
-    public Optional<WorkItemSnapshot> snapshot(String workItemId) {
+    public Optional<PendingSnapshot> load(String workItemId) {
         return workItemRepository.findByIdWithProjectAndAssignee(workItemId).map(this::assemble);
     }
 
-    private WorkItemSnapshot assemble(WorkItem workItem) {
+    /**
+     * Everything {@link #load} read from the database, with the documents' text still to fetch. Holds no open
+     * session: {@link #complete} touches storage only, so it can run after the transaction that loaded it.
+     */
+    public record PendingSnapshot(List<Document> documents, Function<List<String>, WorkItemSnapshot> build) {
+    }
+
+    /**
+     * Downloads the text of every document that has none in its row, then builds the snapshot. Call it outside
+     * any transaction. A document whose object is missing, corrupt or unreachable gets null text and a warning
+     * naming its id: one bad object never fails the caller.
+     */
+    public WorkItemSnapshot complete(PendingSnapshot pending) {
+        return pending.build().apply(documentContentReader.readAllOrNull(pending.documents()));
+    }
+
+    private PendingSnapshot assemble(WorkItem workItem) {
         List<Document> documents = documentRepository.findByWorkItemId(workItem.getId());
-        // One download per document that has no text in its row, all at once.
-        List<String> texts = documentContentReader.readAll(documents);
         List<Comment> comments = commentRepository.findAllByWorkItemIdWithAuthorAndDocument(workItem.getId());
         List<Asset> assets = assetRepository.findAllByWorkItemId(workItem.getId());
         List<Review> reviews = reviewRepository.findAllByWorkItemId(workItem.getId());
@@ -139,7 +154,7 @@ public class WorkItemSnapshotService {
         Project project = workItem.getProject();
         User assignee = workItem.getAssignee();
 
-        return new WorkItemSnapshot(
+        return new PendingSnapshot(documents, texts -> new WorkItemSnapshot(
                 workItem.getId(),
                 project != null ? project.getId() : null,
                 project != null ? project.getKey() : null,
@@ -156,7 +171,7 @@ public class WorkItemSnapshotService {
                         .sorted(DOC_ORDER).toList(),
                 comments.stream().map(this::toNote).sorted(NOTE_ORDER).toList(),
                 assets.stream().map(this::toArtifact).sorted(ARTIFACT_ORDER).toList(),
-                reviews.stream().map(r -> toVerdict(r, reviewerNames)).sorted(VERDICT_ORDER).toList());
+                reviews.stream().map(r -> toVerdict(r, reviewerNames)).sorted(VERDICT_ORDER).toList()));
     }
 
     /**
