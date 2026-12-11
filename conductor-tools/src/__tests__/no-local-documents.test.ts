@@ -87,7 +87,8 @@ describe('no local document files in shipped text', () => {
       read(rel)
         .split('\n')
         .forEach((line, i) => {
-          if (/scaffold_document/.test(line) && !/deprecated/i.test(line)) bad.push(`${rel}:${i + 1} ${line.trim().slice(0, 100)}`)
+          // The manifest's `"name": "scaffold_document"` line is the entry whose description says Deprecated.
+          if (/scaffold_document/.test(line) && !/deprecated/i.test(line) && !/^\s*"name": "scaffold_document",$/.test(line)) bad.push(`${rel}:${i + 1} ${line.trim().slice(0, 100)}`)
         })
     }
     expect(bad).toEqual([])
