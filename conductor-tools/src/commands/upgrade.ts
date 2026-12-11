@@ -7,6 +7,7 @@ import chalk from 'chalk'
 import { clearCache, PACKAGE_NAME } from '../lib/update-check.js'
 import { PID_FILE } from './stop.js'
 import { readDaemonState } from '../daemon/state.js'
+import { identifyDaemon, unverifiedMessage, type DaemonIdentity } from '../lib/daemon-process.js'
 import { getAssetSrcDir, getPluginInstallStatus } from '../lib/plugin-assets.js'
 
 export interface UpgradeDeps {
@@ -19,6 +20,8 @@ export interface UpgradeDeps {
   pluginInstalled: (globalDir: string, localDir: string) => boolean
   /** Pid of the running daemon, or null when none is. */
   daemonPid: () => number | null
+  /** Whether the pid from the pid file is a Conductor daemon; only a `daemon` is ever signalled. */
+  identify: (pid: number) => DaemonIdentity
   terminate: (pid: number) => void
   isAlive: (pid: number) => boolean
   sleep: (ms: number) => Promise<void>
@@ -55,6 +58,7 @@ function defaults(): UpgradeDeps {
     clearCache: () => clearCache(),
     pluginInstalled: (g, l) => getPluginInstallStatus(getAssetSrcDir(), g, l).location !== 'none',
     daemonPid: runningDaemonPid,
+    identify: (pid) => identifyDaemon(pid),
     terminate: (pid) => {
       try {
         process.kill(pid, 'SIGTERM')
@@ -132,6 +136,16 @@ const MANUAL_RESTART = 'conductor stop && conductor start'
 async function restartDaemon(deps: UpgradeDeps): Promise<void> {
   const pid = deps.daemonPid()
   if (pid === null) return
+  const identity = deps.identify(pid)
+  if (identity === 'not-running' || identity === 'not-daemon') {
+    // A stale pid file: nothing to restart, and the pid is never signalled.
+    deps.removePidFile()
+    return
+  }
+  if (identity === 'unknown') {
+    deps.errLog(`${unverifiedMessage(pid)} Then run: conductor start`)
+    return
+  }
   const inFlight = deps.jobsInFlight()
   if (inFlight > 0) {
     deps.log(`The daemon is still running the old version because ${inFlight} job${inFlight === 1 ? ' is' : 's are'} in flight. When they finish, run: ${MANUAL_RESTART}`)

@@ -30,6 +30,8 @@ const LOG_FILE = path.join(CONDUCTOR_DIR, 'daemon.log')
 const LOG_FILE_ROTATED = path.join(CONDUCTOR_DIR, 'daemon.log.1')
 const LOG_ROTATION_BYTES = 5 * 1024 * 1024
 const REPLAY_INTERVAL_MS = 60_000
+/** How long a SIGTERM waits for the send in flight and its queue write; `conductor start` waits 5 s for exit. */
+export const SHUTDOWN_WAIT_MS = 3_000
 
 export function rotateDaemonLogIfNeeded(): void {
   try {
@@ -65,6 +67,15 @@ async function sendQueued(
 }
 
 let replayInFlight = false
+let stopping = false
+const inFlight = new Set<Promise<unknown>>()
+
+function track<T>(work: Promise<T>): Promise<T> {
+  inFlight.add(work)
+  const done = () => inFlight.delete(work)
+  work.then(done, done)
+  return work
+}
 
 /**
  * Drain the offline queue of MCP calls. Safe to call repeatedly (idle/active poll cadence): a re-entrancy
@@ -74,10 +85,10 @@ let replayInFlight = false
  * mid-write) skips this tick and is left byte for byte as it is.
  */
 export async function replayQueue(getConfig: () => Config): Promise<void> {
-  if (replayInFlight) return
+  if (replayInFlight || stopping) return
   replayInFlight = true
   try {
-    await replayQueueEntries({
+    await track(replayQueueEntries({
       read: () => readQueueFileStrict(SYNC_QUEUE_PATH),
       write: (entries) => writeQueueFile(SYNC_QUEUE_PATH, entries),
       send: (entry) => sendQueued(entry.method, entry.path, entry.body, getConfig),
@@ -86,9 +97,10 @@ export async function replayQueue(getConfig: () => Config): Promise<void> {
       ...SHARED_REPLAY_POLICY,
       stopMessage: 'Queued calls are waiting on a valid login: the server refused the API key. Run conductor login, then conductor stop && conductor start.',
       lockPath: `${SYNC_QUEUE_PATH}.lock`,
+      shouldStop: () => stopping,
       info: (m) => console.log(m),
       error: (m) => console.error(m),
-    })
+    }))
   } finally {
     replayInFlight = false
   }
@@ -96,8 +108,32 @@ export async function replayQueue(getConfig: () => Config): Promise<void> {
 
 /** The document upgrade step (every time: an old daemon may still be queueing), then the replay. */
 export async function replayAfterUpgrade(getConfig: () => Config): Promise<void> {
-  await runQueueUpgrade(getConfig, (m) => console.log(m))
+  if (stopping) return
+  await track(runQueueUpgrade(getConfig, (m) => console.log(m)))
   await replayQueue(getConfig)
+}
+
+/**
+ * Orderly shutdown: no new replay starts, the replay in flight stops after the entry it is sending, that
+ * entry's outcome is written to the queue and the replay lock is released. Waits at most `waitMs` for that;
+ * a send that outlasts it is abandoned (it was not settled, so it is retried on the next start).
+ */
+export async function requestShutdown(waitMs = SHUTDOWN_WAIT_MS): Promise<void> {
+  stopping = true
+  let timer: ReturnType<typeof setTimeout> | undefined
+  const deadline = new Promise<void>((resolve) => { timer = setTimeout(resolve, waitMs) })
+  await Promise.race([Promise.allSettled([...inFlight]), deadline])
+  clearTimeout(timer)
+}
+
+/** SIGTERM: finish what is in flight (bounded), remove the state file, exit. */
+export function installSigtermHandler(exit: (code: number) => void = (code) => process.exit(code)): void {
+  process.on('SIGTERM', () => {
+    requestShutdown().finally(() => {
+      deleteDaemonState()
+      exit(0)
+    })
+  })
 }
 
 /** Daemon startup after config is validated: the queue replay and the workflow poller. */
@@ -156,10 +192,7 @@ if (process.argv[1] === __filename) {
     syncQueueSize: 0,
   })
 
-  process.on('SIGTERM', () => {
-    deleteDaemonState()
-    process.exit(0)
-  })
+  installSigtermHandler()
 
   startDaemonLoops(getConfig)
 }

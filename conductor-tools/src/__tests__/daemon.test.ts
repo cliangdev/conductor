@@ -13,6 +13,17 @@ const mockFs = vi.mocked(fs)
 const realFs = await vi.importActual<typeof import('fs')>('fs')
 const mockChildProcess = vi.mocked(await import('child_process'))
 
+const DAEMON_CMD = '/usr/local/bin/node /usr/lib/node_modules/@cliangdev/conductor/dist/daemon/main.js'
+const OLD_DAEMON_CMD = '/usr/local/bin/node /usr/lib/node_modules/@cliangdev/conductor/dist/daemon/watcher.js'
+/** What `ps -p <pid> -o command=` answers: a command line, null (no such process), or an Error (cannot run). */
+function psSays(answer: string | Error | null) {
+  mockChildProcess.execFileSync.mockImplementation((() => {
+    if (answer instanceof Error) throw answer
+    if (answer === null) throw Object.assign(new Error('exit 1'), { status: 1, stdout: '' })
+    return answer
+  }) as never)
+}
+
 const mockReadConfig = vi.fn()
 vi.mock('../lib/config.js', () => ({ readConfig: mockReadConfig }))
 
@@ -46,6 +57,7 @@ describe('conductor start', () => {
   beforeEach(() => {
     vi.resetModules()
     vi.resetAllMocks()
+    psSays(DAEMON_CMD)
     mockReadConfig.mockReturnValue(mockConfig)
   })
 
@@ -202,6 +214,7 @@ describe('conductor start with a daemon from an older install still running', ()
     vi.resetModules()
     vi.resetAllMocks()
     vi.useFakeTimers()
+    psSays(OLD_DAEMON_CMD)
     mockReadConfig.mockReturnValue(mockConfig)
   })
   afterEach(() => {
@@ -249,6 +262,66 @@ describe('conductor start with a daemon from an older install still running', ()
     expect(output).toContain('conductor stop && conductor start')
   })
 
+  it('never signals a live pid that is not a daemon (a leftover pid file after a reboot): the files are replaced and a new daemon starts', async () => {
+    psSays('/Applications/Editor.app/Contents/MacOS/Editor --some-flag')
+    const kill = oldDaemon({ ...runningState, pid: OLD_PID })
+    const output = await runStart()
+
+    expect(kill).not.toHaveBeenCalledWith(OLD_PID, 'SIGTERM')
+    expect(kill.mock.calls.filter((c) => c[1] === 'SIGTERM' || c[1] === 'SIGKILL')).toEqual([])
+    expect(mockFs.unlinkSync).toHaveBeenCalledWith(PID_FILE)
+    expect(mockFs.unlinkSync).toHaveBeenCalledWith(STATE_FILE)
+    expect(mockChildProcess.spawn).toHaveBeenCalledTimes(1)
+    expect(mockFs.writeFileSync).toHaveBeenCalledWith(PID_FILE, String(NEW_PID), 'utf8')
+    expect(output).not.toContain('already running')
+  })
+
+  it('asks the process list for the pid as an argument, never through a shell', async () => {
+    oldDaemon({ ...runningState, pid: OLD_PID })
+    await runStart()
+    expect(mockChildProcess.execFileSync).toHaveBeenCalledWith('ps', ['-p', String(OLD_PID), '-o', 'command='], expect.anything())
+    expect(mockChildProcess.execSync.mock.calls.filter((c) => String(c[0]).includes(String(OLD_PID)))).toEqual([])
+  })
+
+  it('signals only the daemon whose command line matches, and only that pid', async () => {
+    const kill = oldDaemon({ ...runningState, pid: OLD_PID })
+    await runStart()
+    expect(kill.mock.calls.filter((c) => c[1] === 'SIGTERM')).toEqual([[OLD_PID, 'SIGTERM']])
+  })
+
+  it('does not signal and says what to do when the process list is unavailable', async () => {
+    psSays(Object.assign(new Error('spawn ps ENOENT'), { code: 'ENOENT' }))
+    const kill = oldDaemon({ ...runningState, pid: OLD_PID })
+    const output = await runStart()
+    expect(kill.mock.calls.filter((c) => c[1] === 'SIGTERM')).toEqual([])
+    expect(mockChildProcess.spawn).not.toHaveBeenCalled()
+    expect(mockFs.unlinkSync).not.toHaveBeenCalled()
+    expect(output).toContain('Could not verify')
+    expect(output).toContain('daemon.pid')
+  })
+
+  it('does not take a state file written by another pid as proof about this daemon', async () => {
+    const kill = oldDaemon({ ...runningState, pid: 777 })
+    await runStart()
+    expect(kill.mock.calls.filter((c) => c[1] === 'SIGTERM')).toEqual([])
+    expect(mockChildProcess.spawn).not.toHaveBeenCalled()
+  })
+
+  it('replaces a daemon that is only OLDER: 0.9.0 is older than 0.71.0, compared as numbers', async () => {
+    const kill = oldDaemon({ ...runningState, pid: OLD_PID, version: '0.9.0' })
+    await runStart()
+    expect(kill).toHaveBeenCalledWith(OLD_PID, 'SIGTERM')
+    expect(mockChildProcess.spawn).toHaveBeenCalledTimes(1)
+  })
+
+  it('leaves a NEWER daemon (another install at a higher version) running and says so', async () => {
+    const kill = oldDaemon({ ...runningState, pid: OLD_PID, version: '99.0.0' })
+    const output = await runStart()
+    expect(kill.mock.calls.filter((c) => c[1] === 'SIGTERM')).toEqual([])
+    expect(mockChildProcess.spawn).not.toHaveBeenCalled()
+    expect(output).toContain('newer than this install')
+  })
+
   it('leaves a daemon with no state file alone: it is still starting', async () => {
     const kill = oldDaemon(null)
     await runStart()
@@ -263,6 +336,7 @@ describe('conductor stop', () => {
   beforeEach(() => {
     vi.resetModules()
     vi.resetAllMocks()
+    psSays(DAEMON_CMD)
   })
 
   afterEach(() => {
@@ -289,6 +363,43 @@ describe('conductor stop', () => {
 
     killSpy.mockRestore()
     consoleSpy.mockRestore()
+  })
+
+  it('never signals a live pid that is not a daemon: removes the stale pid file instead', async () => {
+    psSays('/usr/bin/postgres -D /var/db')
+    mockFs.existsSync.mockReturnValue(true)
+    mockFs.readFileSync.mockReturnValue('54321')
+    mockFs.unlinkSync.mockReturnValue(undefined)
+    const killSpy = vi.spyOn(process, 'kill').mockImplementation(() => true)
+    const consoleSpy = vi.spyOn(console, 'log').mockImplementation(() => undefined)
+
+    const { registerStop } = await import('../commands/stop.js')
+    const program = makeProgram()
+    registerStop(program)
+    await program.parseAsync(['node', 'conductor', 'stop'])
+
+    expect(killSpy.mock.calls.filter((c) => c[1] === 'SIGTERM')).toEqual([])
+    expect(mockFs.unlinkSync).toHaveBeenCalledWith(PID_FILE)
+    expect(consoleSpy).toHaveBeenCalledWith(expect.stringContaining('stale'))
+  })
+
+  it('does not signal, keeps the pid file and says what to do when the process list is unavailable', async () => {
+    psSays(Object.assign(new Error('spawn ps ENOENT'), { code: 'ENOENT' }))
+    mockFs.existsSync.mockReturnValue(true)
+    mockFs.readFileSync.mockReturnValue('54321')
+    const killSpy = vi.spyOn(process, 'kill').mockImplementation(() => true)
+    const errSpy = vi.spyOn(console, 'error').mockImplementation(() => undefined)
+    const exitCode = process.exitCode
+
+    const { registerStop } = await import('../commands/stop.js')
+    const program = makeProgram()
+    registerStop(program)
+    await program.parseAsync(['node', 'conductor', 'stop'])
+    process.exitCode = exitCode
+
+    expect(killSpy.mock.calls.filter((c) => c[1] === 'SIGTERM')).toEqual([])
+    expect(mockFs.unlinkSync).not.toHaveBeenCalled()
+    expect(errSpy).toHaveBeenCalledWith(expect.stringContaining('Could not verify'))
   })
 
   it('stops an old daemon by the pid in daemon.pid alone, whatever script it was started from', async () => {

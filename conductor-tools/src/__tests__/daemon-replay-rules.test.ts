@@ -138,3 +138,185 @@ describe('the daemon and the MCP server treat a failed replay the same way', () 
     ])
   })
 })
+
+// ─── COND-131 fix round: each entry is saved as it settles; orderly shutdown ─────────────────────────────
+
+/** A fetch whose Nth call (1-based) waits until `release` is called; the others answer 200 at once. */
+function holdCall(n: number) {
+  let calls = 0
+  let release!: (status?: number) => void
+  const gate = new Promise<number>((resolve) => { release = (s = 200) => resolve(s) })
+  vi.mocked(fetch).mockImplementation((async (url: string, init: RequestInit) => {
+    calls++
+    requests.push(`${init?.method} ${url}`)
+    const code = calls === n ? await gate : 200
+    return new Response('{}', { status: code })
+  }) as never)
+  return { release, reached: async () => { while (calls < n) await new Promise((r) => setTimeout(r, 5)) } }
+}
+const queued = () => (fs.existsSync(queueFile()) ? (JSON.parse(fs.readFileSync(queueFile(), 'utf8')) as Array<{ path: string }>) : null)
+const ageLock = () => {
+  const lock = `${queueFile()}.lock`
+  const old = new Date(Date.now() - 10 * 60_000)
+  fs.utimesSync(lock, old, old)
+}
+
+type Who = 'daemon' | 'mcp'
+async function startReplay(who: Who): Promise<{ done: Promise<void> }> {
+  vi.resetModules()
+  if (who === 'daemon') {
+    const { replayQueue } = await import('../daemon/main.js')
+    return { done: replayQueue(() => config as never) }
+  }
+  const { replayQueuedMcpCalls } = await import('../mcp/queue.js')
+  return { done: replayQueuedMcpCalls(() => config as never) }
+}
+
+describe.each<Who>(['daemon', 'mcp'])('the %s replay saves each entry as soon as it is settled', (who) => {
+  it('holds exactly the unsent entries (plus anything appended meanwhile) while the third send is in flight', async () => {
+    writeQueue([call(1), call(2), call(3)])
+    const third = holdCall(3)
+    const running = (await startReplay(who)).done
+    await third.reached()
+
+    expect(requests).toHaveLength(3)
+    expect(queued()?.map((e) => e.path)).toEqual([`${P}/iss_3`])
+
+    // another process appends while the third send is out
+    fs.writeFileSync(queueFile(), JSON.stringify([call(3), call(4)], null, 2))
+    third.release(200)
+    await running
+    expect(queued()?.map((e) => e.path)).toEqual([`${P}/iss_4`])
+  })
+
+  it('a replay killed there and run again sends only the third (after the dead replayer\'s lock goes stale)', async () => {
+    writeQueue([call(1), call(2), call(3)])
+    const third = holdCall(3)
+    const killed = (await startReplay(who)).done
+    await third.reached()
+    expect(requests).toHaveLength(3)
+
+    // the process dies here: its lock stays behind, its queue file is what it last wrote
+    ageLock()
+    requests = []
+    status = 200
+    vi.mocked(fetch).mockImplementation((async (url: string, init: RequestInit) => {
+      requests.push(`${init?.method} ${url}`)
+      return new Response('{}', { status: 200 })
+    }) as never)
+    await (await startReplay(who)).done
+
+    expect(requests).toEqual([`PATCH ${API}${P}/iss_3`])
+    expect(fs.existsSync(queueFile())).toBe(false)
+    third.release(200)
+    await killed
+  })
+
+  it('persists a failed entry\'s attempt count at once and keeps going', async () => {
+    writeQueue([call(1), call(2)])
+    let n = 0
+    vi.mocked(fetch).mockImplementation((async () => new Response('x', { status: ++n === 1 ? 503 : 200 })) as never)
+    await (await startReplay(who)).done
+    expect(queued()).toEqual([expect.objectContaining({ path: `${P}/iss_1`, attempts: 1 })])
+  })
+})
+
+describe('the daemon and the MCP server leave the same file behind a replay stopped mid-way', () => {
+  async function midReplay(who: Who) {
+    fs.rmSync(path.join(home, '.conductor'), { recursive: true, force: true })
+    requests = []
+    writeQueue([call(1), call(2), call(3)])
+    const third = holdCall(3)
+    const running = (await startReplay(who)).done
+    await third.reached()
+    const file = fs.readFileSync(queueFile(), 'utf8')
+    third.release(200)
+    await running
+    return { file, requests: [...requests] }
+  }
+  it('same requests, same bytes', async () => {
+    expect(await midReplay('daemon')).toEqual(await midReplay('mcp'))
+  })
+})
+
+describe('the daemon shuts down in order on SIGTERM', () => {
+  it('lets the send in flight finish and its write land, sends nothing more, releases the lock, then exits', async () => {
+    writeQueue([call(1), call(2), call(3)])
+    const first = holdCall(1)
+    vi.resetModules()
+    const main = await import('../daemon/main.js')
+    const running = main.replayQueue(() => config as never)
+    await first.reached()
+    expect(fs.existsSync(`${queueFile()}.lock`)).toBe(true)
+
+    const shutdown = main.requestShutdown(5_000)
+    first.release(200)
+    await shutdown
+    await running
+
+    expect(requests).toEqual([`PATCH ${API}${P}/iss_1`])
+    expect(queued()?.map((e) => e.path)).toEqual([`${P}/iss_2`, `${P}/iss_3`])
+    expect(fs.existsSync(`${queueFile()}.lock`)).toBe(false)
+
+    await main.replayQueue(() => config as never)
+    expect(requests).toHaveLength(1)
+  })
+
+  it('waits only a bounded time for a send that never finishes', async () => {
+    writeQueue([call(1)])
+    const first = holdCall(1)
+    vi.resetModules()
+    const main = await import('../daemon/main.js')
+    const running = main.replayQueue(() => config as never)
+    await first.reached()
+    const started = Date.now()
+    await main.requestShutdown(100)
+    expect(Date.now() - started).toBeLessThan(2_000)
+    first.release(200)
+    await running
+  })
+
+  it('the SIGTERM handler waits for that, removes the state file and exits 0', async () => {
+    fs.mkdirSync(path.join(home, '.conductor'), { recursive: true })
+    fs.writeFileSync(path.join(home, '.conductor', 'daemon-state.json'), '{}')
+    let handler: (() => void) | undefined
+    vi.spyOn(process, 'on').mockImplementation(((event: string, fn: () => void) => {
+      if (event === 'SIGTERM') handler = fn
+      return process
+    }) as never)
+    vi.resetModules()
+    const main = await import('../daemon/main.js')
+    const exit = vi.fn()
+    main.installSigtermHandler(exit)
+    handler!()
+    await vi.waitFor(() => expect(exit).toHaveBeenCalledWith(0))
+    expect(fs.existsSync(path.join(home, '.conductor', 'daemon-state.json'))).toBe(false)
+  })
+})
+
+describe('queueChange (the MCP offline queue) reads strictly', () => {
+  it('does not overwrite an unparsable file: bytes untouched, and the caller is told the change was not queued', async () => {
+    const damaged = '[{"method":"PATCH","path":"/api/v2/x","timestamp":"t","source":"mcp"},'
+    fs.mkdirSync(path.dirname(queueFile()), { recursive: true })
+    fs.writeFileSync(queueFile(), damaged)
+    const { queueChange } = await import('../mcp/queue.js')
+    expect(() => queueChange({ method: 'POST', path: '/api/v2/y', timestamp: 't2' })).toThrow(/NOT queued/)
+    expect(fs.readFileSync(queueFile(), 'utf8')).toBe(damaged)
+    expect(fs.readdirSync(path.join(home, '.conductor')).filter((f) => f.endsWith('.tmp'))).toEqual([])
+  })
+
+  it('does not overwrite JSON that is not an array', async () => {
+    fs.mkdirSync(path.dirname(queueFile()), { recursive: true })
+    fs.writeFileSync(queueFile(), '{"a":1}')
+    const { queueChange } = await import('../mcp/queue.js')
+    expect(() => queueChange({ method: 'POST', path: '/api/v2/y', timestamp: 't2' })).toThrow(/NOT queued/)
+    expect(fs.readFileSync(queueFile(), 'utf8')).toBe('{"a":1}')
+  })
+
+  it('still appends to a valid queue, and creates the file when there is none', async () => {
+    const { queueChange } = await import('../mcp/queue.js')
+    expect(queueChange({ method: 'POST', path: '/api/v2/a', timestamp: 't1' })).toBe(1)
+    expect(queueChange({ method: 'POST', path: '/api/v2/b', timestamp: 't2' })).toBe(2)
+    expect(queued()?.map((e) => e.path)).toEqual(['/api/v2/a', '/api/v2/b'])
+  })
+})

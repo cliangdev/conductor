@@ -21,14 +21,21 @@ function queuePath(): string {
   return path.join(os.homedir(), '.conductor', 'sync-queue.json')
 }
 
+/**
+ * Appends one change to the offline queue. The queue is read strictly: a file that does not parse (damage, or
+ * an old daemon's half-written save; cooperating processes write by temp file and rename, so they never leave
+ * one) is NOT overwritten, because that would drop every change already queued. The call throws instead, and
+ * the MCP tool answers with an error saying the change was not queued and the file was left as it is.
+ */
 export function queueChange(change: QueuedChange): number {
-  let queue: QueuedChange[] = []
-
+  let queue: QueuedChange[]
   try {
-    const raw = fs.readFileSync(queuePath(), 'utf8')
-    queue = JSON.parse(raw) as QueuedChange[]
-  } catch {
-    queue = []
+    queue = readQueueFileStrict(queuePath()) as QueuedChange[]
+  } catch (err) {
+    throw new Error(
+      `The offline queue (${queuePath()}) could not be read (${(err as Error).message}), so this change was NOT queued and the file was left as it is. ` +
+        'Retry once the backend is reachable; if the error persists, move that file aside after checking what is in it.'
+    )
   }
 
   queue.push({ ...change, source: 'mcp' })
