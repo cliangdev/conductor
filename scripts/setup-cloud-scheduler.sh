@@ -36,6 +36,7 @@ JOBS=(
   "marketing-insights-feed-provisioner|7 * * * *|900s|2|30s|300s"
   "knowledge-retention-sweep|23 * * * *|900s|2|30s|300s"
   "daemon-event-purge|41 * * * *|900s|2|30s|300s"
+  "document-storage-backfill|*/15 * * * *|300s|0|30s|300s"
   "memory-maintenance|17 3 * * *|1800s|3|5m|1h"
   "workflow-stuck-run-cleanup|0 2 * * *|1800s|3|5m|1h"
   "marketing-growth-signals|0 6 * * 1|1800s|2|5m|1h"

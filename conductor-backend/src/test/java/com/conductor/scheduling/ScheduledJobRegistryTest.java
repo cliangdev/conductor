@@ -10,6 +10,7 @@ import com.conductor.marketing.switchback.SwitchbackSettleJob;
 import com.conductor.memory.MemoryMaintenanceScheduler;
 import com.conductor.service.ActionInvocationService;
 import com.conductor.service.DaemonEventService;
+import com.conductor.service.DocumentStorageBackfill;
 import com.conductor.service.NativeHandoffService;
 import com.conductor.service.NativePublishConfirmationPoller;
 import com.conductor.service.PublishOutcomeService;
@@ -50,11 +51,12 @@ class ScheduledJobRegistryTest {
     private final GrowthSignalsJob growthSignals = mock(GrowthSignalsJob.class);
     private final AiVisibilityJob aiVisibility = mock(AiVisibilityJob.class);
     private final SwitchbackSettleJob switchbackSettle = mock(SwitchbackSettleJob.class);
+    private final DocumentStorageBackfill backfill = mock(DocumentStorageBackfill.class);
 
     private ScheduledJobRegistry registry() {
         return new ScheduledJobRegistry(marketing, feeds, ingest, retention, memory, actions, daemon, handoff,
                 confirm, outcomes, webhooks, publish, engine, workflows, growthSignals, aiVisibility,
-                switchbackSettle);
+                switchbackSettle, backfill);
     }
 
     @Test
@@ -65,7 +67,7 @@ class ScheduledJobRegistryTest {
                 "daemon-event-purge", "native-handoff-sweep", "native-publish-confirmation-poll",
                 "publish-reconcile-stranded-targets", "webhook-retry", "post-publish-poll",
                 "workflow-stuck-run-cleanup", "workflow-local-pickup-timeout", "workflow-schedule-poll",
-                "marketing-growth-signals", "marketing-ai-visibility", "marketing-switchback-settle");
+                "marketing-growth-signals", "marketing-ai-visibility", "marketing-switchback-settle", "document-storage-backfill");
     }
 
     @Test
@@ -91,6 +93,7 @@ class ScheduledJobRegistryTest {
         verify(growthSignals).run();
         verify(aiVisibility).run();
         verify(switchbackSettle).run();
+        verify(backfill).run();
     }
 
     @Test
@@ -119,7 +122,7 @@ class ScheduledJobRegistryTest {
         base.run(ctx -> {
             ScheduledTaskRegistrar registrar = new ScheduledTaskRegistrar();
             ctx.getBean(InAppScheduledJobs.class).configureTasks(registrar);
-            assertThat(registrar.getFixedDelayTaskList()).hasSize(13);
+            assertThat(registrar.getFixedDelayTaskList()).hasSize(14);
             assertThat(registrar.getCronTaskList()).hasSize(5);
             registrar.getFixedDelayTaskList().forEach(t -> t.getRunnable().run());
             verify(runner).run("connector-feed-poll");
@@ -131,6 +134,15 @@ class ScheduledJobRegistryTest {
             ctx.getBean(InAppScheduledJobs.class).configureTasks(registrar);
             assertThat(registrar.hasTasks()).isFalse();
         });
+    }
+
+    @Test
+    void documentStorageBackfillRunsEvery15MinutesUnderAShortLease() {
+        var job = registry().find("document-storage-backfill").orElseThrow();
+        assertThat(job.inAppTrigger()).isInstanceOf(ScheduledJobDefinition.Trigger.FixedDelay.class);
+        assertThat(((ScheduledJobDefinition.Trigger.FixedDelay) job.inAppTrigger()).delay())
+                .isEqualTo(java.time.Duration.ofMinutes(15));
+        assertThat(job.leaseTtl()).isEqualTo(java.time.Duration.ofMinutes(5));
     }
 
     @Test

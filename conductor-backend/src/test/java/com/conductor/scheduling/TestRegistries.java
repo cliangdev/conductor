@@ -10,6 +10,7 @@ import com.conductor.marketing.switchback.SwitchbackSettleJob;
 import com.conductor.memory.MemoryMaintenanceScheduler;
 import com.conductor.service.ActionInvocationService;
 import com.conductor.service.DaemonEventService;
+import com.conductor.service.DocumentStorageBackfill;
 import com.conductor.service.NativeHandoffService;
 import com.conductor.service.NativePublishConfirmationPoller;
 import com.conductor.service.PublishOutcomeService;
@@ -33,7 +34,8 @@ public final class TestRegistries {
                 mock(NativePublishConfirmationPoller.class), mock(PublishOutcomeService.class),
                 mock(WebhookRetryScheduler.class), mock(PostPublishScheduler.class),
                 mock(WorkflowExecutionEngine.class), mock(WorkflowScheduler.class), mock(GrowthSignalsJob.class),
-                mock(AiVisibilityJob.class), mock(SwitchbackSettleJob.class));
+                mock(AiVisibilityJob.class), mock(SwitchbackSettleJob.class),
+                mock(DocumentStorageBackfill.class));
     }
 
     public static java.time.Duration fixedDelay(String job) {
