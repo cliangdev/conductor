@@ -52,8 +52,9 @@ Wording comes from `DocumentService`, `DocumentEditService`, `GlobalExceptionHan
 | Status | Meaning | Fix |
 |---|---|---|
 | 428 | "This document already exists. Read it first, then send its contentHash as baseContentHash." No base hash on an existing document. | Call `read_document`, pass its `contentHash` as `baseContentHash`. |
+| 400 | `idempotencyKey` is not 16 to 128 characters of letters, digits, `_` and `-`. | Fix or drop the key. |
 | 409 | Stale base: the document changed since you read it. The body carries `currentContentHash`. It has none when the document was deleted or a create raced ("no longer exists", "Another request created this document first"). | Read again, redo the edit on the new text, resend. Deleted: create it without a base hash. |
-| 422 | `edit_document` refused; nothing saved. Body may carry `editIndex` and `matchCount`. Causes: no match ("no match for edit N of M", with the closest text near it); several matches ("N matches were found"), including overlapping ones; `oldText` empty; `oldText` equal to `newText`; no edits or more than 50; invalid Unicode; a binary document with no text to edit; an idempotency key reused with different edits. | Re-read, then use more surrounding text in `oldText` so it matches once, or set `replaceAll`. Fix the named edit. Use a fresh key for different edits. |
+| 422 | `edit_document` refused; nothing saved. Body may carry `editIndex` and `matchCount`. Causes: no match ("no match for edit N of M", with the closest text near it); several matches ("N matches were found"), including overlapping ones; `oldText` empty; `oldText` equal to `newText`; no edits or more than 50; invalid Unicode; a binary document with no text to edit; an idempotency key reused with different edits ("This idempotency key was already used on this document with different edits…"). | Re-read, then use more surrounding text in `oldText` so it matches once, or set `replaceAll`. Fix the named edit. For a reused key, send a new key for a different edit. |
 | 413 | Too large: more than 1 MB (1,048,576 bytes) of old plus new text in one `edit_document` request; an edit whose result would pass 50 MB (52,428,800 characters); or a `write_document` over 50 MB (52,428,800 bytes). | Send fewer or smaller edits, or split the work across calls. |
 | 404 | Document or Work Item not found, or the Work Item is in another project, or the id is wrong. A `read_document` 404 does not prove the document is missing. | Check the Work Item id and filename with `get_work_item`. |
 | 403 | You have no edit rights on the project. | Ask for a role that can edit. |
@@ -63,7 +64,14 @@ Wording comes from `DocumentService`, `DocumentEditService`, `GlobalExceptionHan
 
 ## Idempotency
 
-`edit_document` sends an `idempotencyKey` with each call and reuses it on its own retries. Keys are scoped to the document and the user and kept for 24 hours. If an edit was saved but its response was lost, the retry (or a retry that arrives while the first is still running) gets the first result back and the replacement exists once. The same key with different edits gets 422 and saves nothing. You do not pass the key yourself.
+An edit request may carry an optional `idempotencyKey` (PATCH body, 16 to 128 characters of letters, digits, `_` and `-`; anything else is a 400). Without one the edit still works, it just isn't safe to retry blindly.
+
+- Keys are scoped to the document and the user, and kept for 24 hours.
+- The same key with the same request returns the first result and applies nothing again, even when the first call is still running or the document has changed since. The replacement exists once.
+- The same key with different edits is a 422 ("This idempotency key was already used on this document with different edits. Send a new key for a different edit; nothing was saved.").
+- Refusals (409, 422, ...) are not stored, so the same key works again once the request is fixed.
+
+The `edit_document` tool makes one key per call and reuses it on up to 3 tries, retrying on no response or a 502, 503 or 504. If every try fails it says the edit may or may not have been saved: `read_document` and check before redoing it. You never pass a key yourself.
 
 ## Known limit
 
