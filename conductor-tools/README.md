@@ -8,7 +8,7 @@
 
 Conductor is the coordination layer for an agentic organization: AI agents do the work — author specs, write code, run automations, maintain the knowledge base — and humans review, approve, and steer. The platform combines work items with review gates, lifecycle + automation workflows, named agents, a Knowledge Center, and third-party integrations.
 
-This package is the local toolkit: a CLI for auth/sync and an MCP server that gives Claude Code (or any MCP client) full access to the platform.
+This package is the local toolkit: a CLI for auth, setup and the workflow runner, plus an MCP server that gives Claude Code (or any MCP client) full access to the platform.
 
 ## How it works
 
@@ -34,9 +34,6 @@ conductor login
 
 # Connect to a project and configure Claude Code integration
 conductor init
-
-# Start the background sync daemon
-conductor start
 ```
 
 Then open Claude Code in your project and run `/conductor:prd` to create your first PRD.
@@ -61,14 +58,14 @@ These commands are installed automatically when you run `conductor init` (projec
 | `conductor login` | Authenticate via browser (Google OAuth) |
 | `conductor logout` | Clear stored credentials |
 | `conductor init` | Connect to a project and set up Claude Code MCP integration |
-| `conductor start` | Start the background sync daemon |
-| `conductor stop` | Stop the sync daemon |
-| `conductor status` | Show daemon status and sync queue |
+| `conductor start` | Optional. Start the background runner for self-hosted workflow jobs and web renders |
+| `conductor stop` | Stop the background runner |
+| `conductor status` | Show runner status and the offline queue |
 | `conductor doctor` | Check config, API connectivity, and Claude Code integration |
 | `conductor upgrade` | Update the CLI to the latest version (`npm i -g @cliangdev/conductor@latest`) |
 | `conductor config show` | Print current config (API key redacted) |
 | `conductor config set-url <url>` | Hot-swap API URL without re-auth |
-| `conductor dashboard` | Live terminal view of daemon, sync queue, and active workflow runs |
+| `conductor dashboard` | Live terminal view of the runner, offline queue, and active workflow runs |
 | `conductor lint [issueId] [--file path]` | Lint a Work Item's PRD and tasks from Conductor, or a local file offline |
 | `conductor mcp` | Run the MCP server (stdio) — wired into Claude Code by `conductor init` |
 
@@ -90,7 +87,8 @@ Once `conductor init` runs, Claude Code gets access to 40 tools via the Conducto
 | Area | Tools |
 |------|-------|
 | Work items | `create_work_item`, `update_work_item`, `get_work_item`, `list_work_items`, `set_work_item_status`, `get_available_transitions`, `transition_work_item`, `record_asset` |
-| Documents | `read_document` (content + `contentHash`), `write_document` (headless upsert; optional `baseContentHash` refuses a stale write), `scaffold_document` (local file, needs daemon), `delete_document` |
+| Documents | `read_document` (content + `contentHash`), `write_document` (headless upsert; optional `baseContentHash` refuses a stale write), `edit_document` (small change, with idempotency key), `delete_document`, `scaffold_document` (deprecated: only creates an empty document) |
+| Tasks | `set_work_item_tasks`, `get_work_item_tasks` |
 | Comments | `list_comments`, `add_comment`, `respond_to_comment` — one set for Work Item documents and project docs |
 | Workflows | `list_workflows`, `create_workflow`, `get_workflow`, `update_workflow`, `publish_workflow`, `delete_workflow`, `dispatch_workflow`, `cancel_workflow_run`, `get_workflow_run`, `list_workflow_runs`, `list_workflow_secrets`, `get_workflow_step_schema`, `report_step_run` |
 | Integrations & discovery | `list_integration_tools`, `list_connector_catalog`, `list_agents`, `create_agent`, `update_agent`, `delete_agent`, `list_skills`, `register_skill` |

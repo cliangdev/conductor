@@ -70,7 +70,7 @@ The same content rules as the markdown PRD, expressed with attributes. `conducto
 - Seven `<section id="…" data-prd-section="…">` elements, each with an `<h2>`, in this order: `problem`, `glossary`, `goals`, `non-goals`, `users`, `reference-patterns`, `features`. Optional after them, in this order: `decisions`, `alternatives`, `testing-decisions`, `security-privacy`, `risks`, `out-of-scope`, `open-questions`, `supporting-documents`.
 - `glossary` and `reference-patterns` hold real entries or exactly `<p><em>None.</em></p>` (lint also accepts `_None._`).
 - Each feature is `<article id="P0-1" data-feature="P0-1">` with an `<h3>`, a `<dl>` whose `<dt>`s are What, Not, Inputs, Outputs, Invariants, and a `<ul data-acs>` of `<li data-ac="AC-P0-1.1">`. P0 features need all of them; P1 features may omit Not, Inputs, Outputs and Invariants.
-- AC ids match `^AC-P[01]-\d+\.\d+$`, are unique, and carry their feature's id (`AC-P0-3.2` only inside `P0-3`). `tasks.json` `covers_acs` is cross-checked against them.
+- AC ids match `^AC-P[01]-\d+\.\d+$`, are unique, and carry their feature's id (`AC-P0-3.2` only inside `P0-3`). The task list's `covers_acs` is cross-checked against them.
 - Contents: `<nav class="toc" data-prd-toc data-conductor-skip>` beside `<main>` in a `<div class="shell">`, with the template's contents CSS and script, which build the outline from the section, feature and AC markers (a rail at 960px and wider, a sticky one-line bar below). The script adds no ids. Lint warns, without failing, when a `prd.html` has no `nav[data-prd-toc]`; `/conductor:prd` documents a contents upgrade for older PRDs.
 - Unfinished: `/conductor:prd` starts from the `conductor-prd` skill's `template.html`, whose sections hold `class="pending"` lines. Lint warns while any remain, while `conductor:issue-id` holds a `{…}` placeholder, and when there are no features or no ACs.
 - Self-contained: inline `<style>`/`<script>`, Google Fonts, and pinned scripts only from the five CSP hosts. Lint warns on `fetch`/XHR, `window.claude`, `window.open` and scripts from other hosts. Links are plain `<a href>`: `#hash` scrolls in the frame and `http(s)` opens in a new tab through the app.
@@ -81,7 +81,7 @@ The same content rules as the markdown PRD, expressed with attributes. `conducto
 
 1. The Artifact tool reads the page. For someone else's artifact it returns only a summary, so the command stops and asks for the `.html` file. Declared runtime capabilities (live data, Claude calls) trigger a warning: they will not work in Conductor.
 2. A page that already meets the contract is kept verbatim, apart from setting `conductor:issue-id`. Otherwise the user chooses: convert it to the PRD contract (content and styling kept), attach it as-is as a supporting document of a new or existing Work Item, or cancel.
-3. A PRD is saved with the usual sequence: `create_work_item`, `scaffold_document({filename: "prd.html"})`, Write, transition to IN_REVIEW.
+3. A PRD is saved with the usual sequence: `create_work_item`, `write_document` with the template path as `filename: "prd.html"`, `edit_document` for later changes, transition to IN_REVIEW.
 
 claude.ai artifact comments are not synced; once imported, review happens on the Work Item.
 
