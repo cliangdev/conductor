@@ -305,7 +305,7 @@ describe('baseContentHash on writes', () => {
   })
 
   it('write_document turns a 409 into an instruction to re-read', async () => {
-    mockPutStatus.mockRejectedValue(conflict())
+    mockPutStatus.mockRejectedValue(Object.assign(conflict(), { currentContentHash: 'c'.repeat(64) }))
     await expect(
       writeDocument({ issueId: 'w1', filename: 'prd.md', content: 'x', baseContentHash: 'old' }, cfg)
     ).rejects.toThrow('read it again, redo your edit')
