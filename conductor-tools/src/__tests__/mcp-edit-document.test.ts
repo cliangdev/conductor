@@ -15,7 +15,7 @@ import { editDocument, BASE_HASH_REQUIRED_MESSAGE } from '../mcp/tools/documents
 import * as read from '../mcp/tools/documents/read.js'
 import * as write from '../mcp/tools/documents/write.js'
 import { DOCUMENT_HANDLERS, DOCUMENT_TOOLS, findDocumentHandler } from '../mcp/tools/documents/index.js'
-import { apiPatch, apiGet } from '../mcp/api.js'
+import { apiPatch, apiGet, apiPost } from '../mcp/api.js'
 import { conflictAsClearError } from '../mcp/tools/doc-conflict.js'
 import type { Config } from '../mcp/config.js'
 
@@ -23,6 +23,8 @@ const mockedPatch = vi.mocked(apiPatch)
 const config: Config = { apiKey: 'k', projectId: 'proj_test', projectName: 'T', email: 'u@x.test', apiUrl: 'http://localhost' }
 const issueId = 'iss_1'
 const edits = [{ oldText: 'March', newText: 'April' }]
+const KEY_FORMAT = /^[A-Za-z0-9_-]{16,128}$/ // the backend's accepted form (openapi-v2 EditDocumentRequest.idempotencyKey)
+const noWait = { sleep: async () => {} }
 const apiError = (status: number, message: string) => Object.assign(new Error(message), { status })
 
 beforeEach(() => {
@@ -37,7 +39,7 @@ describe('edit_document', () => {
     expect(mockedPatch).toHaveBeenCalledTimes(1)
     expect(mockedPatch).toHaveBeenCalledWith(
       `/api/v2/projects/proj_test/work-items/${issueId}/documents/my%20plan.md`,
-      { baseContentHash: 'h1', edits },
+      { baseContentHash: 'h1', edits, idempotencyKey: expect.stringMatching(KEY_FORMAT) },
       config
     )
     expect(result).toEqual({ contentHash: 'h2', replacements: 1, changes: '> 3 | April' })
@@ -104,11 +106,49 @@ describe('edit_document', () => {
     )
   })
 
-  it('says nothing was saved when the network fails, and never queues anything offline', async () => {
+  it('says the edit may or may not have been saved when every attempt fails, and never queues anything offline', async () => {
     mockedPatch.mockRejectedValue(new TypeError('fetch failed'))
-    const attempt = editDocument({ issueId, filename: 'prd.md', baseContentHash: 'h1', edits }, config)
-    await expect(attempt).rejects.toThrow(/nothing was saved/i)
-    expect(mockedPatch).toHaveBeenCalledTimes(1)
+    const attempt = editDocument({ issueId, filename: 'prd.md', baseContentHash: 'h1', edits }, config, noWait)
+    await expect(attempt).rejects.toThrow(/may or may not have been saved/i)
+    await expect(attempt).rejects.toThrow(/read_document/)
+    expect(mockedPatch).toHaveBeenCalledTimes(3)
+    expect(vi.mocked(apiPost)).not.toHaveBeenCalled()
+  })
+
+  it('TP-32 makes a key for each call and sends it as idempotencyKey', async () => {
+    await editDocument({ issueId, filename: 'prd.md', baseContentHash: 'h1', edits }, config)
+    await editDocument({ issueId, filename: 'prd.md', baseContentHash: 'h2', edits }, config)
+
+    const keys = mockedPatch.mock.calls.map((c) => (c[1] as { idempotencyKey: string }).idempotencyKey)
+    expect(keys).toHaveLength(2)
+    for (const key of keys) expect(key).toMatch(KEY_FORMAT)
+    expect(keys[0]).not.toBe(keys[1])
+  })
+
+  it.each([
+    ['a timeout', Object.assign(new Error('The operation timed out'), { name: 'TimeoutError' })],
+    ['a dropped connection', new TypeError('fetch failed')],
+    ['a gateway error', apiError(503, 'Service Unavailable')],
+  ])('TP-32 retries after %s with the same key and returns the result of the attempt that got through', async (_n, failure) => {
+    mockedPatch.mockReset()
+    mockedPatch.mockRejectedValueOnce(failure).mockResolvedValueOnce({ contentHash: 'h2', replacements: 1, changes: '> 3 | April' })
+
+    const result = await editDocument({ issueId, filename: 'prd.md', baseContentHash: 'h1', edits }, config, noWait)
+
+    expect(result).toEqual({ contentHash: 'h2', replacements: 1, changes: '> 3 | April' })
+    expect(mockedPatch).toHaveBeenCalledTimes(2)
+    const [first, second] = mockedPatch.mock.calls.map((c) => c[1] as { idempotencyKey: string; baseContentHash: string })
+    expect(second.idempotencyKey).toBe(first.idempotencyKey)
+    expect(second.baseContentHash).toBe('h1') // the same request, not a re-based one
+  })
+
+  it('TP-32 does not retry an answer from the server: 409, 422 and 428 are final', async () => {
+    for (const status of [409, 422, 428, 404]) {
+      mockedPatch.mockReset()
+      mockedPatch.mockRejectedValue(apiError(status, 'refused'))
+      await expect(editDocument({ issueId, filename: 'prd.md', baseContentHash: 'h1', edits }, config, noWait)).rejects.toThrow()
+      expect(mockedPatch).toHaveBeenCalledTimes(1)
+    }
   })
 
   it('TP-22 refuses a missing base hash before sending anything, with the server 428 wording', async () => {
@@ -146,7 +186,11 @@ describe('edit_document', () => {
       { oldText: 'c', newText: 'd' },
     ]
     await editDocument({ issueId, filename: 'prd.md', baseContentHash: 'h1', edits: batch }, config)
-    expect(mockedPatch.mock.calls[0][1]).toEqual({ baseContentHash: 'h1', edits: batch })
+    expect(mockedPatch.mock.calls[0][1]).toEqual({
+      baseContentHash: 'h1',
+      edits: batch,
+      idempotencyKey: expect.stringMatching(KEY_FORMAT),
+    })
   })
 
   it('relays a 422 naming the failing edit and the match count to the agent', async () => {

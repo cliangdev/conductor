@@ -1045,11 +1045,18 @@ paths:
               $ref: "#/components/schemas/EditDocumentRequest"
       responses:
         "200":
-          description: Edit saved
+          description: |
+            Edit saved, or, for a retried `idempotencyKey`, the stored response of the first call.
           content:
             application/json:
               schema:
                 $ref: "#/components/schemas/EditDocumentResponse"
+        "400":
+          description: The `idempotencyKey` is not 16 to 128 characters of letters, digits, `_` and `-`.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorResponse"
         "401":
           description: Not authenticated
           content:
@@ -1090,7 +1097,8 @@ paths:
             `oldText` equal to `newText`, an unpaired surrogate in a text, a null edit, no match, or more than
             one match without `replaceAll`. `editIndex` (1-based, the "2" of "edit 2 of 3") names the failing
             edit; `matchCount` is set for a more-than-one-match failure. The detail never contains document
-            text or the caller's `oldText`/`newText`. A document with no text is also refused here.
+            text or the caller's `oldText`/`newText`. A document with no text is also refused here. Also: an
+            `idempotencyKey` already used on this document by this caller with a different request. Nothing is saved.
           content:
             application/json:
               schema:
@@ -11471,6 +11479,18 @@ components:
           description: |
             The `contentHash` the caller last read. Required: absent or blank -> 428, not the current hash -> 409
             with `currentContentHash`.
+        idempotencyKey:
+          type: string
+          pattern: '^[A-Za-z0-9_-]{16,128}$'
+          description: |
+            Optional. A client-generated key (16 to 128 characters of letters, digits, `_` and `-`) that makes a
+            retry safe. The server stores the key with a SHA-256 fingerprint of the request (base hash and edits)
+            and the response, in the same transaction as the save, scoped to the document and the caller, for 24
+            hours. A retry with the same key and the same request returns the stored response (200) and applies
+            nothing, even when the first call is still running or the document has changed since. The same key with
+            different edits is a 422 and nothing is saved. Refusals (409, 422, ...) are not stored, so the same key
+            may be sent again after fixing the request. Another caller's identical key is unrelated. A malformed
+            key is a 400.
         edits:
           type: array
           description: |

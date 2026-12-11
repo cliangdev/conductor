@@ -186,6 +186,19 @@ public class ProjectSecurityService {
         return auth != null && auth.getPrincipal() instanceof User user ? user : null;
     }
 
+    /**
+     * Who the current caller is, as a stable string for scoping per-caller records such as idempotency keys: the
+     * user's id, or for a project key or run token the credential's own name (its project id). Never null.
+     */
+    public String currentActorId() {
+        Authentication auth = SecurityContextHolder.getContext().getAuthentication();
+        if (auth != null && auth.getPrincipal() instanceof User user) {
+            return user.getId();
+        }
+        String name = auth == null ? null : auth.getName();
+        return "machine:" + (name == null ? "unknown" : name);
+    }
+
     /** How the current request authenticated, for the consent audit. */
     public String credentialType() {
         Authentication auth = SecurityContextHolder.getContext().getAuthentication();
