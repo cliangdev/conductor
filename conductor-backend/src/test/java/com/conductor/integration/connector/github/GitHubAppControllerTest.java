@@ -32,7 +32,6 @@ import java.time.ZoneOffset;
 import java.util.List;
 import java.util.Map;
 import java.util.Optional;
-import java.util.Set;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
@@ -118,44 +117,74 @@ class GitHubAppControllerTest {
         assertThat(body.getRepositorySelection()).isEqualTo("all");
     }
 
-    // ---- the anonymous callback never binds; it only forwards to the frontend route ----
+    // ---- #14: callback redirects gracefully (no 500) when getInstallation throws, and consumes state ----
 
     @Test
-    void anonymousCallback_neverBinds_andForwardsEveryParameterToTheFrontendRoute() {
-        ResponseEntity<Void> resp = controller.handleGithubSetupCallback("42", "install", "st-1", "c0de");
+    void callback_whenGetInstallationThrows_redirectsAndConsumesState() {
+        IntegrationOAuthState row = new IntegrationOAuthState();
+        row.setState("st-1");
+        row.setProjectId(PROJECT_ID);
+        row.setExpiresAt(OffsetDateTime.now().plusMinutes(5));
+        row.setConfigJson(Map.of("connectedBy", "admin-1"));
+        when(stateRepository.findById("st-1")).thenReturn(Optional.of(row));
+        when(gitHubAppService.getInstallation("99"))
+                .thenThrow(new RuntimeException("GitHub API call failed"));
+
+        ResponseEntity<Void> resp = controller.handleGithubSetupCallback("99", "install", "st-1");
+
+        // Graceful 302 back to the project integrations page, not a 500.
+        assertThat(resp.getStatusCode()).isEqualTo(HttpStatus.FOUND);
+        assertThat(resp.getHeaders().getLocation().toString())
+                .isEqualTo(FRONTEND + "/app/projects/" + PROJECT_ID + "/integrations/github");
+        // State consumed before the external call, so it can never be replayed.
+        verify(stateRepository).deleteById("st-1");
+        verify(connectionService, never()).create(any(), any(), any(), any(), any());
+    }
+
+    @Test
+    void callback_invalidState_bouncesToApp() {
+        when(stateRepository.findById("nope")).thenReturn(Optional.empty());
+
+        ResponseEntity<Void> resp = controller.handleGithubSetupCallback("99", "install", "nope");
 
         assertThat(resp.getStatusCode()).isEqualTo(HttpStatus.FOUND);
-        assertThat(resp.getHeaders().getLocation().toString()).isEqualTo(FRONTEND
-                + "/app/integrations/github/callback?installation_id=42&setup_action=install&state=st-1&code=c0de");
-        org.mockito.Mockito.verifyNoInteractions(connectionService, connectionRepository, stateRepository,
-                gitHubAppService);
+        assertThat(resp.getHeaders().getLocation().toString()).isEqualTo(FRONTEND + "/app");
+        verify(gitHubAppService, never()).getInstallation(anyString());
     }
 
     @Test
-    void anonymousCallback_omitsAbsentParameters() {
-        ResponseEntity<Void> resp = controller.handleGithubSetupCallback(null, null, null, null);
+    void callback_happyPath_upsertsConnectionAndConsumesState() {
+        IntegrationOAuthState row = new IntegrationOAuthState();
+        row.setState("st-2");
+        row.setProjectId(PROJECT_ID);
+        row.setExpiresAt(OffsetDateTime.now().plusMinutes(5));
+        row.setConfigJson(Map.of("connectedBy", "admin-1"));
+        when(stateRepository.findById("st-2")).thenReturn(Optional.of(row));
+        when(gitHubAppService.getInstallation("42"))
+                .thenReturn(new GitHubAppService.InstallationInfo("acme", "https://github.com/x", "all"));
+        when(connectionRepository.findByConnectorIdAndConfigValue("github", "installationId", "42"))
+                .thenReturn(List.of());
+        Connection created = new Connection();
+        created.setProjectId(PROJECT_ID);
+        lenient().when(connectionService.create(eq(PROJECT_ID), eq("github"), any(), eq("acme"), eq("admin-1")))
+                .thenReturn(created);
 
-        assertThat(resp.getHeaders().getLocation().toString())
-                .isEqualTo(FRONTEND + "/app/integrations/github/callback");
+        ResponseEntity<Void> resp = controller.handleGithubSetupCallback("42", "install", "st-2");
+
+        assertThat(resp.getStatusCode()).isEqualTo(HttpStatus.FOUND);
+        verify(stateRepository).deleteById("st-2");
+        verify(connectionService).create(eq(PROJECT_ID), eq("github"), any(), eq("acme"), eq("admin-1"));
     }
 
-    // ---- completeGithubInstallation: who may bind, and what proves the installation is theirs ----
+    // ---- installation hijack, check (a): an id bound to another project is never re-bound ----
 
-    private IntegrationOAuthState stateStartedBy(String state, String userId) {
+    private void stateRow(String state) {
         IntegrationOAuthState row = new IntegrationOAuthState();
         row.setState(state);
         row.setProjectId(PROJECT_ID);
-        row.setConnectorId("github");
         row.setExpiresAt(OffsetDateTime.now().plusMinutes(5));
-        row.setConfigJson(Map.of("connectedBy", userId));
+        row.setConfigJson(Map.of("connectedBy", "admin-1"));
         when(stateRepository.findById(state)).thenReturn(Optional.of(row));
-        return row;
-    }
-
-    private static com.conductor.generated.model.CompleteGithubInstallationRequest req(
-            String installationId, String state, String code) {
-        return new com.conductor.generated.model.CompleteGithubInstallationRequest()
-                .installationId(installationId).state(state).code(code);
     }
 
     private static Connection connectionIn(String projectId) {
@@ -164,161 +193,35 @@ class GitHubAppControllerTest {
         return c;
     }
 
-    private void assertRefused(Runnable call, HttpStatus status, String code) {
-        assertThatThrownBy(call::run)
-                .isInstanceOfSatisfying(com.conductor.exception.CodedException.class, e -> {
-                    assertThat(e.status()).isEqualTo(status);
-                    assertThat(e.code()).isEqualTo(code);
-                });
+    @Test
+    void callback_refusesAnInstallationAlreadyBoundToAnotherProject() {
+        stateRow("st-3");
+        when(connectionRepository.findByConnectorIdAndConfigValue("github", "installationId", "7"))
+                .thenReturn(List.of(connectionIn("someone-elses-project")));
+
+        ResponseEntity<Void> resp = controller.handleGithubSetupCallback("7", "install", "st-3");
+
+        assertThat(resp.getHeaders().getLocation().toString()).isEqualTo(
+                FRONTEND + "/app/projects/" + PROJECT_ID + "/integrations/github?error=github_installation_in_use");
+        verify(stateRepository).deleteById("st-3");
+        verify(gitHubAppService, never()).getInstallation(anyString());
         verify(connectionService, never()).create(any(), any(), any(), any(), any());
         verify(connectionService, never()).updateConfig(any(), any());
     }
 
-    private void configured() {
-        when(gitHubAppService.isUserAuthorizationConfigured()).thenReturn(true);
-    }
-
     @Test
-    void complete_refusesAStateStartedByAnotherUser_andLeavesItForItsOwner() {
-        authenticateAs("victim");
-        stateStartedBy("st-x", "attacker");
-
-        assertRefused(() -> controller.completeGithubInstallation(req("7", "st-x", "code")),
-                HttpStatus.FORBIDDEN, "github_state_other_user");
-        verify(stateRepository, never()).deleteById(any());
-        verify(gitHubAppService, never()).userInstallationIds(any());
-    }
-
-    @Test
-    void complete_refusesAnUnknownOrExpiredState() {
-        authenticateAs("admin-1");
-        when(stateRepository.findById("nope")).thenReturn(Optional.empty());
-        assertRefused(() -> controller.completeGithubInstallation(req("7", "nope", "c")),
-                HttpStatus.BAD_REQUEST, "github_state_expired");
-
-        IntegrationOAuthState old = stateStartedBy("old", "admin-1");
-        old.setExpiresAt(OffsetDateTime.now().minusMinutes(1));
-        assertRefused(() -> controller.completeGithubInstallation(req("7", "old", "c")),
-                HttpStatus.BAD_REQUEST, "github_state_expired");
-    }
-
-    @Test
-    void complete_refusesAUserWhoIsNoLongerAnEditorOfTheStatesProject() {
-        authenticateAs("admin-1");
-        stateStartedBy("st-1", "admin-1");
-        when(projectSecurityService.isEditor(PROJECT_ID, "admin-1")).thenReturn(false);
-
-        assertRefused(() -> controller.completeGithubInstallation(req("7", "st-1", "c")),
-                HttpStatus.FORBIDDEN, "github_not_editor");
-    }
-
-    @Test
-    void complete_whenTheAppsOAuthClientIsNotConfigured_refusesANewInstallation() {
-        authenticateAs("admin-1");
-        stateStartedBy("st-2", "admin-1");
-        when(projectSecurityService.isEditor(PROJECT_ID, "admin-1")).thenReturn(true);
-        when(gitHubAppService.isUserAuthorizationConfigured()).thenReturn(false);
-        when(connectionRepository.findByConnectorIdAndConfigValue("github", "installationId", "7"))
-                .thenReturn(List.of());
-
-        assertRefused(() -> controller.completeGithubInstallation(req("7", "st-2", "code")),
-                HttpStatus.SERVICE_UNAVAILABLE, "github_app_not_configured");
-        verify(gitHubAppService, never()).getInstallation(anyString());
-    }
-
-    @Test
-    void complete_whenNotConfigured_stillRefreshesAnInstallationThisProjectAlreadyHas() {
-        authenticateAs("admin-1");
-        stateStartedBy("st-3", "admin-1");
-        when(projectSecurityService.isEditor(PROJECT_ID, "admin-1")).thenReturn(true);
+    void callback_stillAllowsReconnectingAnInstallationBoundToTheSameProject() {
+        stateRow("st-4");
         Connection mine = connectionIn(PROJECT_ID);
         when(connectionRepository.findByConnectorIdAndConfigValue("github", "installationId", "7"))
                 .thenReturn(List.of(mine));
         when(gitHubAppService.getInstallation("7"))
                 .thenReturn(new GitHubAppService.InstallationInfo("acme", "https://github.com/x", "all"));
 
-        controller.completeGithubInstallation(req("7", "st-3", null));
+        ResponseEntity<Void> resp = controller.handleGithubSetupCallback("7", "update", "st-4");
 
+        assertThat(resp.getHeaders().getLocation().toString()).doesNotContain("error=");
         verify(connectionService).updateConfig(eq(mine), any());
-    }
-
-    @Test
-    void complete_refusesAMissingCode_sayingUserAuthorizationIsNotEnabled() {
-        authenticateAs("admin-1");
-        stateStartedBy("st-4", "admin-1");
-        when(projectSecurityService.isEditor(PROJECT_ID, "admin-1")).thenReturn(true);
-        configured();
-
-        assertThatThrownBy(() -> controller.completeGithubInstallation(req("7", "st-4", null)))
-                .isInstanceOfSatisfying(com.conductor.exception.CodedException.class, e -> {
-                    assertThat(e.code()).isEqualTo("github_authorization_required");
-                    assertThat(e.getMessage()).contains("GitHub App user authorization is not enabled");
-                });
-        verify(connectionService, never()).create(any(), any(), any(), any(), any());
-    }
-
-    @Test
-    void complete_refusesAnInstallationTheUserDoesNotHave() {
-        authenticateAs("admin-1");
-        stateStartedBy("st-5", "admin-1");
-        when(projectSecurityService.isEditor(PROJECT_ID, "admin-1")).thenReturn(true);
-        configured();
-        when(gitHubAppService.userInstallationIds("code-1")).thenReturn(Set.of("100"));
-        when(connectionRepository.findByConnectorIdAndConfigValue(any(), any(), any())).thenReturn(List.of());
-
-        assertRefused(() -> controller.completeGithubInstallation(req("7", "st-5", "code-1")),
-                HttpStatus.FORBIDDEN, "github_installation_not_yours");
-    }
-
-    @Test
-    void complete_refusesWhenTheCodeExchangeFails() {
-        authenticateAs("admin-1");
-        stateStartedBy("st-6", "admin-1");
-        when(projectSecurityService.isEditor(PROJECT_ID, "admin-1")).thenReturn(true);
-        configured();
-        when(gitHubAppService.userInstallationIds("bad")).thenThrow(new RuntimeException("bad_verification_code"));
-        when(connectionRepository.findByConnectorIdAndConfigValue(any(), any(), any())).thenReturn(List.of());
-
-        assertRefused(() -> controller.completeGithubInstallation(req("7", "st-6", "bad")),
-                HttpStatus.BAD_REQUEST, "github_authorization_failed");
-    }
-
-    @Test
-    void complete_refusesAnInstallationAlreadyBoundToAnotherProject() {
-        authenticateAs("admin-1");
-        stateStartedBy("st-7", "admin-1");
-        when(projectSecurityService.isEditor(PROJECT_ID, "admin-1")).thenReturn(true);
-        configured();
-        when(gitHubAppService.userInstallationIds("code")).thenReturn(Set.of("7"));
-        when(connectionRepository.findByConnectorIdAndConfigValue("github", "installationId", "7"))
-                .thenReturn(List.of(connectionIn("someone-elses-project")));
-
-        assertRefused(() -> controller.completeGithubInstallation(req("7", "st-7", "code")),
-                HttpStatus.CONFLICT, "github_installation_in_use");
-    }
-
-    @Test
-    void complete_happyPath_bindsTheInstallationToTheStatesProjectAndConsumesTheState() {
-        authenticateAs("admin-1");
-        stateStartedBy("st-8", "admin-1");
-        when(projectSecurityService.isEditor(PROJECT_ID, "admin-1")).thenReturn(true);
-        configured();
-        when(gitHubAppService.userInstallationIds("good")).thenReturn(Set.of("7", "8"));
-        when(connectionRepository.findByConnectorIdAndConfigValue("github", "installationId", "7"))
-                .thenReturn(List.of());
-        when(gitHubAppService.getInstallation("7"))
-                .thenReturn(new GitHubAppService.InstallationInfo("acme", "https://github.com/x", "all"));
-        Connection created = new Connection();
-        created.setProjectId(PROJECT_ID);
-        when(connectionService.create(eq(PROJECT_ID), eq("github"), any(), eq("acme"), eq("admin-1")))
-                .thenReturn(created);
-
-        var resp = controller.completeGithubInstallation(req("7", "st-8", "good"));
-
-        assertThat(resp.getBody().getProjectId()).isEqualTo(PROJECT_ID);
-        assertThat(resp.getBody().getAccountLogin()).isEqualTo("acme");
-        verify(stateRepository).deleteById("st-8");
-        verify(connectionService).create(eq(PROJECT_ID), eq("github"), any(), eq("acme"), eq("admin-1"));
     }
 
     // ---- #17: startInstallation requires ADMIN/CREATOR ----

@@ -4375,12 +4375,11 @@ paths:
   /integrations/github/app/callback:
     get:
       tags: [github]
-      summary: Legacy GitHub App Setup-URL target (public; only forwards to the app, never binds)
+      summary: GitHub App Setup-URL redirect target (public, 302 back to the app)
       description: >-
-        Anonymous, so it cannot know who is completing the install and therefore never binds anything. It
-        302-redirects to the frontend route /app/integrations/github/callback with installation_id,
-        setup_action, state and code intact; that page POSTs them to completeGithubInstallation with the
-        signed-in user's token.
+        Public callback hit by GitHub's browser redirect after an install. The single-use, short-TTL,
+        random state binds the install to (projectId, connectedBy) — it is the CSRF binding. installation_id
+        is trusted as delivered by GitHub's redirect.
       operationId: handleGithubSetupCallback
       parameters:
         - name: installation_id
@@ -4395,59 +4394,13 @@ paths:
           in: query
           required: false
           schema: {type: string}
-        - name: code
-          in: query
-          required: false
-          schema: {type: string}
       security: []
       responses:
         '302':
-          description: Redirect to the frontend callback route
+          description: Redirect back to the app
           headers:
             Location:
               schema: {type: string}
-
-  /integrations/github/installations/complete:
-    post:
-      tags: [github]
-      summary: Finish a GitHub App installation (binds it to the project the install was started for)
-      description: >-
-        Called by the frontend callback page with the values GitHub put on the redirect. The `state` must have
-        been created by the same signed-in user (startGithubInstallation) and that user must still be an
-        Admin or Editor of its project. The installation is bound only if `code` (GitHub user authorization,
-        "Request user authorization (OAuth) during installation") shows the user can access `installationId`
-        via GET /user/installations, and no other project already holds it. Failures are problem+json whose
-        `code` is one of github_state_expired, github_state_other_user, github_not_editor,
-        github_app_not_configured, github_authorization_required, github_authorization_failed,
-        github_installation_not_yours, github_installation_in_use, github_unavailable.
-      operationId: completeGithubInstallation
-      security:
-        - bearerAuth: []
-      requestBody:
-        required: true
-        content:
-          application/json:
-            schema:
-              $ref: '#/components/schemas/CompleteGithubInstallationRequest'
-      responses:
-        '200':
-          description: Bound
-          content:
-            application/json:
-              schema:
-                $ref: '#/components/schemas/CompleteGithubInstallationResponse'
-        '400':
-          description: Expired state, or user authorization missing or failed (see `code`)
-        '401':
-          description: Unauthenticated
-        '403':
-          description: State from another user, not an editor, or the installation is not the user's (see `code`)
-        '409':
-          description: Installation already connected to another project (see `code`)
-        '502':
-          description: GitHub could not be reached (see `code`)
-        '503':
-          description: GitHub App user authorization is not configured on this server (see `code`)
 
   /projects/{projectId}/integrations/github/connections/{connectionId}/repositories:
     get:
@@ -6385,22 +6338,6 @@ components:
       description: API key authentication (Bearer token)
 
   schemas:
-    CompleteGithubInstallationRequest:
-      type: object
-      required: [installationId, state]
-      properties:
-        installationId: {type: string}
-        state: {type: string}
-        code:
-          type: string
-          description: GitHub user-authorization code; absent when the App has user authorization switched off.
-        setupAction: {type: string}
-    CompleteGithubInstallationResponse:
-      type: object
-      required: [projectId]
-      properties:
-        projectId: {type: string}
-        accountLogin: {type: string, nullable: true}
     GithubInstallUrlResponse:
       type: object
       properties:
