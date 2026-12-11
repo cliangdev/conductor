@@ -8,7 +8,7 @@ import { readConfig } from '../lib/config.js'
 import { CLI_VERSION } from '../lib/version.js'
 import { refreshInstalledPluginAssets } from '../lib/plugin-assets.js'
 import { readDaemonState, deleteDaemonState } from '../daemon/state.js'
-import { identifyDaemon, isProcessAlive, readPidFile, unverifiedMessage } from '../lib/daemon-process.js'
+import { identifyDaemon, isProcessAlive, readPidFile } from '../lib/daemon-process.js'
 import { compareVersions } from '../lib/version.js'
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url))
@@ -44,7 +44,10 @@ export async function startDaemon(): Promise<boolean> {
       // The pid file outlived its daemon (reboot, SIGKILL): the number is free or someone else's. Never signalled.
       clearStalePidFile()
     } else if (identity === 'unknown') {
-      console.log(`Daemon already running (PID ${pid}). ${unverifiedMessage(pid)}`)
+      console.log(
+        `A process with PID ${pid} is running, but it could not be verified as the Conductor runner (the process list is unavailable here), so it was left alone and no new runner was started. ` +
+          'If it is the runner, nothing more is needed. If it is not, delete ~/.conductor/daemon.pid and run: conductor start'
+      )
       return true
     } else if (!(await replaceOlderDaemon(pid))) {
       console.log(`Daemon already running (PID ${pid})`)
@@ -149,7 +152,7 @@ async function replaceOlderDaemon(pid: number): Promise<boolean> {
 export function registerStart(program: Command): void {
   program
     .command('start')
-    .description('Start the file watcher daemon')
+    .description('Run the workflow runner in the background, for self-hosted workflow jobs and web renders on this machine')
     .addHelpText('after', `
 Examples:
   conductor start`)

@@ -18,7 +18,7 @@ function removePidFile(): void {
 export function registerStop(program: Command): void {
   program
     .command('stop')
-    .description('Stop the file watcher daemon')
+    .description('Stop the workflow runner after its current job, so this machine stops taking jobs')
     .addHelpText('after', `
 Examples:
   conductor stop`)

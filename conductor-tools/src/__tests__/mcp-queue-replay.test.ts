@@ -175,7 +175,7 @@ describe('replay of queued MCP calls at start', () => {
     await replay()
 
     // queueChange now marks the calls it queues as MCP's (source), which is how the document upgrade tells them from the old watcher's pushes.
-    expect(readQueue()).toEqual([{ ...create(2), source: 'mcp' }])
+    expect(readQueue()).toEqual([{ ...create(2), source: 'mcp', id: expect.any(String) }])
   })
 })
 
@@ -346,5 +346,39 @@ describe('lock ownership', () => {
 
     expect(sent.map((s) => (s.body as { title: string }).title)).toEqual(['T1', 'T2'])
     expect(fs.existsSync(queueFile)).toBe(false)
+  })
+})
+
+describe('entries are settled by id, not by method + path + timestamp', () => {
+  it('two queued calls with the same key settle independently (one sent, one failed stays)', async () => {
+    let n = 0
+    status = () => (++n === 1 ? 200 : 503)
+    const a = { ...create(1), id: 'id-a' }
+    const b = { ...create(1), id: 'id-b' } // same method, path and timestamp
+    writeQueue([a, b])
+
+    await replay()
+
+    const left = readQueue()
+    expect(left).toHaveLength(1)
+    expect(left[0]).toMatchObject({ id: 'id-b', attempts: 1 })
+  })
+
+  it('an entry queued by an older CLI (no id) is still settled by the old key', async () => {
+    writeQueue([create(1), create(2)])
+    status = (_m, url) => (url.endsWith(P) ? 200 : 503)
+
+    await replay()
+
+    expect(fs.existsSync(queueFile)).toBe(false)
+  })
+
+  it('queueChange gives each queued call its own id', async () => {
+    const { queueChange } = await import('../mcp/queue.js')
+    queueChange(create(1))
+    queueChange(create(1))
+    const ids = readQueue().map((e) => e.id)
+    expect(ids.every((i) => typeof i === 'string' && i.length > 0)).toBe(true)
+    expect(new Set(ids).size).toBe(2)
   })
 })

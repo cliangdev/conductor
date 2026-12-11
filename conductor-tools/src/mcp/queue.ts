@@ -1,13 +1,15 @@
 import * as fs from 'fs'
 import * as path from 'path'
 import * as os from 'os'
+import { randomUUID } from 'crypto'
 import type { Config } from './config.js'
 import {
-  replayQueueEntries, ReplayHttpError, isFileSyncEntry, readQueueFileStrict, writeQueueFile, writeFileAtomically,
+  replayQueueEntries, ReplayHttpError, QueueFormatError, isFileSyncEntry, readQueueFileStrict, writeQueueFile, writeFileAtomically,
   SHARED_REPLAY_POLICY, type QueueEntry,
 } from '../lib/queue-replay.js'
 
 export interface QueuedChange {
+  id?: string
   method: string
   path: string
   body?: unknown
@@ -21,27 +23,55 @@ function queuePath(): string {
   return path.join(os.homedir(), '.conductor', 'sync-queue.json')
 }
 
+/** `sync-queue.json.unreadable-20261210T101500Z`, with `-1`, `-2`... when that name is taken. Never overwrites. */
+function unreadableAsidePath(file: string): string {
+  const stamp = new Date().toISOString().replace(/[-:]/g, '').replace(/\.\d+/, '')
+  const base = `${file}.unreadable-${stamp}`
+  let candidate = base
+  for (let n = 1; fs.existsSync(candidate); n++) candidate = `${base}-${n}`
+  return candidate
+}
+
 /**
- * Appends one change to the offline queue. The queue is read strictly: a file that does not parse (damage, or
- * an old daemon's half-written save; cooperating processes write by temp file and rename, so they never leave
- * one) is NOT overwritten, because that would drop every change already queued. The call throws instead, and
- * the MCP tool answers with an error saying the change was not queued and the file was left as it is.
+ * Appends one change to the offline queue. The queue is read strictly. A file that is not a JSON array (damage,
+ * or an old CLI's half-written save; cooperating writers use temp file + rename and never leave one) is moved
+ * aside, never deleted or overwritten, to `sync-queue.json.unreadable-<UTC timestamp>` in the same folder; the
+ * change then goes into a fresh queue, and `notes` gets a sentence saying where the old file went so the tool's
+ * warning can tell the agent. Only this append path moves a file; the replayers leave an unparsable queue alone
+ * because another writer may be mid-write. Any other read failure (permissions, a directory in the way) throws
+ * and the change is not queued.
  */
-export function queueChange(change: QueuedChange): number {
+export function queueChange(change: QueuedChange, notes?: string[]): number {
+  const file = queuePath()
   let queue: QueuedChange[]
   try {
-    queue = readQueueFileStrict(queuePath()) as QueuedChange[]
+    queue = readQueueFileStrict(file) as QueuedChange[]
   } catch (err) {
-    throw new Error(
-      `The offline queue (${queuePath()}) could not be read (${(err as Error).message}), so this change was NOT queued and the file was left as it is. ` +
-        'Retry once the backend is reachable; if the error persists, move that file aside after checking what is in it.'
+    if (!(err instanceof QueueFormatError)) {
+      const code = (err as NodeJS.ErrnoException).code ?? 'read error'
+      throw new Error(
+        `The offline queue (${file}) could not be read (${code}), so this change was NOT queued and the file was left as it is. ` +
+          'Retry once the backend is reachable; if the error persists, check that file.'
+      )
+    }
+    const aside = unreadableAsidePath(file)
+    try {
+      fs.renameSync(file, aside)
+    } catch {
+      throw new Error(
+        `The offline queue (${file}) is ${err.message} and could not be moved aside, so this change was NOT queued and the file was left as it is.`
+      )
+    }
+    notes?.push(
+      `The offline queue file was ${err.message}, so it was moved to ${aside} (kept, nothing deleted); this change was queued in a fresh queue. Calls queued before are in that file.`
     )
+    queue = []
   }
 
-  queue.push({ ...change, source: 'mcp' })
+  queue.push({ ...change, id: randomUUID(), source: 'mcp' })
 
-  fs.mkdirSync(path.dirname(queuePath()), { recursive: true })
-  writeFileAtomically(queuePath(), JSON.stringify(queue, null, 2))
+  fs.mkdirSync(path.dirname(file), { recursive: true })
+  writeFileAtomically(file, JSON.stringify(queue, null, 2))
 
   return queue.length
 }

@@ -144,7 +144,7 @@ async function askText(question: string): Promise<string> {
 export function registerInit(program: Command): void {
   program
     .command('init')
-    .description('Initialize Conductor in the current project')
+    .description('Set up this repo: log in if needed, pick or create the project, write .mcp.json, and install the /conductor:* commands, skills and agents')
     .option('--project-id <id>', 'Project ID to connect to (for new members or switching projects)')
     .option('--path <dir>', 'Working directory', process.cwd())
     .addHelpText('after', `

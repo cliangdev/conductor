@@ -79,13 +79,14 @@ async function createWorkItemImpl(
       return { error: `Work Item not created: ${err instanceof Error ? err.message : String(err)}` }
     }
     issueId = `local_${Date.now()}`
+    const notes: string[] = []
     const size = queueChange({
       method: 'POST',
       path: collectionPath,
       body,
       timestamp: new Date().toISOString(),
-    })
-    warning = `Sync failed — change queued. ${issueId} is a placeholder: it cannot be used in other calls until the queue has synced.`
+    }, notes)
+    warning = [`Sync failed — change queued. ${issueId} is a placeholder: it cannot be used in other calls until the queue has synced.`, ...notes].join(' ')
     queueSize = size
   }
 
@@ -166,13 +167,14 @@ async function updateWorkItemImpl(
     if (isClientError(err)) {
       return { error: `Work Item not updated: ${err instanceof Error ? err.message : String(err)}` }
     }
+    const notes: string[] = []
     const size = queueChange({
       method: 'PATCH',
       path: itemPath,
       body,
       timestamp: new Date().toISOString(),
-    })
-    warning = 'Sync failed — change queued'
+    }, notes)
+    warning = ['Sync failed — change queued', ...notes].join('. ')
     queueSize = size
   }
 
@@ -202,13 +204,14 @@ async function setWorkItemStatusImpl(
     if (isClientError(err)) {
       return { error: `Status not changed: ${err instanceof Error ? err.message : String(err)}` }
     }
+    const notes: string[] = []
     const size = queueChange({
       method: 'PATCH',
       path: itemPath,
       body: { status: params.status },
       timestamp: new Date().toISOString(),
-    })
-    warning = 'Sync failed — change queued'
+    }, notes)
+    warning = ['Sync failed — change queued', ...notes].join('. ')
     queueSize = size
   }
 

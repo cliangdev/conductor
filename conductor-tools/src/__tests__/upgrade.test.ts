@@ -1,5 +1,8 @@
 import { describe, it, expect, vi } from 'vitest'
-import { runUpgrade } from '../commands/upgrade.js'
+import * as fs from 'fs'
+import * as os from 'os'
+import * as path from 'path'
+import { runUpgrade, runningDaemonPid } from '../commands/upgrade.js'
 
 interface Daemon { running: boolean; jobs: number; exitsAfterPolls?: number; identity?: 'daemon' | 'not-running' | 'not-daemon' | 'unknown' }
 
@@ -119,5 +122,32 @@ describe('conductor upgrade', () => {
     expect(r.events).not.toContain('rmpid')
     expect(r.err).toContain('Could not verify')
     expect(r.err).toContain('conductor start')
+  })
+})
+
+describe('runningDaemonPid reads the pid file strictly', () => {
+  const read = (content: string | null) => {
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'conductor-upgrade-pid-'))
+    const file = path.join(dir, 'daemon.pid')
+    if (content !== null) fs.writeFileSync(file, content)
+    vi.spyOn(process, 'kill').mockImplementation((() => true) as never)
+    try {
+      return runningDaemonPid(file)
+    } finally {
+      vi.restoreAllMocks()
+      fs.rmSync(dir, { recursive: true, force: true })
+    }
+  }
+
+  it('returns the pid of a file holding just a number', () => {
+    expect(read('4242\n')).toBe(4242)
+  })
+
+  it.each(['12 34', '4242abc', '', '0', '-5'])('returns null for %j (parseInt would have accepted a prefix)', (content) => {
+    expect(read(content)).toBeNull()
+  })
+
+  it('returns null when there is no file', () => {
+    expect(read(null)).toBeNull()
   })
 })
