@@ -117,12 +117,17 @@ public class DocumentEditService {
         return new DocumentEditRefusedException("edit " + (index + 1) + " of " + total + ": " + why, index + 1, null);
     }
 
+    /** Adds to a running replacement count without wrapping: a huge batch reports Integer.MAX_VALUE, never a negative. */
+    static int addSaturating(int total, long count) {
+        return (int) Math.min(Integer.MAX_VALUE, (long) total + count);
+    }
+
     private static Applied apply(String current, List<TextEdit> edits) {
         boolean crlf = isAllCrlf(current);
         int total = edits.size();
         String content = current;
         List<int[]> spans = new ArrayList<>();
-        long replacements = 0;
+        int replacements = 0;
         for (int i = 0; i < total; i++) {
             TextEdit edit = edits.get(i);
             String oldText = crlf ? toCrlf(edit.oldText()) : edit.oldText();
@@ -134,9 +139,9 @@ public class DocumentEditService {
             Replaced replaced = replace(content, oldText, newText, edit.replaceAll() ? count : 1, spans);
             content = replaced.content();
             spans = replaced.spans();
-            replacements += count;
+            replacements = addSaturating(replacements, count);
         }
-        return new Applied(content, (int) replacements, excerpt(content, spans));
+        return new Applied(content, replacements, excerpt(content, spans));
     }
 
     /**

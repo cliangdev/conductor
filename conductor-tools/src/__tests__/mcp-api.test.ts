@@ -34,6 +34,16 @@ beforeEach(() => {
 })
 
 describe('api error parsing', () => {
+  it('keeps currentContentHash from a document 409 on the ApiError', async () => {
+    vi.stubGlobal(
+      'fetch',
+      vi.fn().mockResolvedValue(
+        jsonResponse(409, 'Conflict', { title: 'Conflict', status: 409, detail: 'changed', currentContentHash: 'c'.repeat(64) })
+      )
+    )
+    await expect(apiGet('/x', config)).rejects.toMatchObject({ status: 409, currentContentHash: 'c'.repeat(64) })
+  })
+
   it('turns a 422 RFC 7807 problem into an ApiError whose message is the detail', async () => {
     vi.stubGlobal(
       'fetch',

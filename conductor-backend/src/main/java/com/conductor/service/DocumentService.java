@@ -180,6 +180,8 @@ public class DocumentService {
         if (existing.getContent() == null) {
             throw new UnprocessableEntityException("This document has no text to edit.");
         }
+        // Must run on the row read under the lock, after the hash check above: never on content read earlier.
+        // A stale base is refused, not rebased, so this is the only text an edit is ever applied to.
         String edited = edit.apply(existing.getContent());
         if (edited.getBytes(StandardCharsets.UTF_8).length > MAX_CONTENT_BYTES) {
             throw new FileTooLargeException("File exceeds maximum allowed size of 50 MB");
