@@ -14,6 +14,7 @@ import {
   replayQueueEntries,
   ReplayHttpError,
   isFileSyncEntry,
+  buildReplayUrl,
   readQueueFileStrict,
   writeQueueFile,
   SHARED_REPLAY_POLICY,
@@ -51,7 +52,7 @@ async function sendQueued(
   getConfig: () => Config
 ): Promise<void> {
   const config = getConfig()
-  const response = await fetch(`${config.apiUrl}${apiPath}`, {
+  const response = await fetch(buildReplayUrl(config.apiUrl, apiPath), {
     method,
     headers: {
       Authorization: `Bearer ${config.apiKey}`,

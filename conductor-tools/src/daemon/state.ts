@@ -28,8 +28,8 @@ export interface DaemonState {
 }
 
 export function writeDaemonState(state: DaemonState): void {
-  fs.mkdirSync(CONDUCTOR_DIR, { recursive: true })
-  fs.writeFileSync(STATE_FILE_PATH, JSON.stringify(state, null, 2), 'utf8')
+  fs.mkdirSync(CONDUCTOR_DIR, { recursive: true, mode: 0o700 })
+  fs.writeFileSync(STATE_FILE_PATH, JSON.stringify(state, null, 2), { encoding: 'utf8', mode: 0o600 })
 }
 
 export function readDaemonState(): DaemonState | null {

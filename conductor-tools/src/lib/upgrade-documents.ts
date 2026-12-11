@@ -10,7 +10,10 @@ import {
   isFileSyncEntry,
   isOldIssueMdPush,
   isWellFormedEntry,
+  isUnsafePathEntry,
   readQueueFileStrict,
+  PRIVATE_DIR_MODE,
+  PRIVATE_FILE_MODE,
   type QueueEntry,
 } from './queue-replay.js'
 
@@ -78,7 +81,7 @@ const stderrLog = (m: string) => process.stderr.write(`[conductor] ${m}\n`)
 
 function writeAtomically(file: string, content: string): void {
   const tmp = `${file}.${process.pid}.${randomUUID()}.tmp`
-  fs.writeFileSync(tmp, content, 'utf8')
+  fs.writeFileSync(tmp, content, { encoding: 'utf8', mode: PRIVATE_FILE_MODE })
   fs.renameSync(tmp, file)
 }
 
@@ -191,6 +194,12 @@ function plan(entry: QueueEntry): Planned | null {
   if (!isWellFormedEntry(entry)) return null
   const p = entry.path.split('?')[0]
   const rawEntry = JSON.stringify(entry, null, 2)
+  if (isUnsafePathEntry(entry)) {
+    return {
+      entry, projectId: 'unknown', issueId: 'unknown', name: `unsafe-${entry.method.toLowerCase()}.json`, content: rawEntry,
+      reason: `unsafe path: ${JSON.stringify(entry.path.slice(0, 80))} is not an /api/vN/ path, so the queued ${entry.method} was never sent`,
+    }
+  }
   const doc = DOC_PATH.exec(p)
   if (doc) {
     const [, projectId, issueId, seg] = doc
@@ -229,9 +238,26 @@ function plan(entry: QueueEntry): Planned | null {
   return null
 }
 
+/**
+ * The `unsent/` folder holds queued request bodies and local document text; a `.gitignore` of `*` keeps it out of
+ * a commit. Written once, when the folder first gets a file, never overwritten. `dir` is `.../unsent/{issueId}`,
+ * or `.../unsent/{projectId}/{issueId}` when no repo is linked.
+ */
+function ignoreUnsentFolder(dir: string): void {
+  let root = dir
+  for (let up = 0; up < 3 && path.basename(root) !== 'unsent'; up++) root = path.dirname(root)
+  if (path.basename(root) !== 'unsent') return
+  try {
+    fs.writeFileSync(path.join(root, '.gitignore'), '*\n', { flag: 'wx', mode: PRIVATE_FILE_MODE })
+  } catch {
+    // Already there (or not writable): the saved copy matters more than the ignore file.
+  }
+}
+
 /** Writes `content` to `dir/name` without ever replacing a different file; returns the path it lives at. */
 function saveNoClobber(dir: string, name: string, content: string): string {
-  fs.mkdirSync(dir, { recursive: true })
+  fs.mkdirSync(dir, { recursive: true, mode: PRIVATE_DIR_MODE })
+  ignoreUnsentFolder(dir)
   const bytes = Buffer.from(content, 'utf8')
   const ext = path.extname(name)
   const stem = ext ? name.slice(0, -ext.length) : name
@@ -242,7 +268,7 @@ function saveNoClobber(dir: string, name: string, content: string): string {
       continue
     }
     const tmp = `${dest}.${process.pid}.tmp`
-    const fd = fs.openSync(tmp, 'wx')
+    const fd = fs.openSync(tmp, 'wx', PRIVATE_FILE_MODE)
     try {
       fs.writeSync(fd, bytes)
       fs.fsyncSync(fd)

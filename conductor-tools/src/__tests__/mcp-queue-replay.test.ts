@@ -283,14 +283,13 @@ describe('which rejections the MCP replay keeps', () => {
 })
 
 describe('path hardening', () => {
-  it('drops an entry whose path is not an /api/ path without sending the key anywhere', async () => {
+  it('never sends an entry whose path is not an /api/vN/ path (COND-136: it stays for the upgrade step to file under unsent/, no longer dropped)', async () => {
     writeQueue([entry('POST', '@evil.example/x', { a: 1 }, 1), create(2)])
 
     await replay()
 
     expect(sent.map((s) => s.url)).toEqual([`${API}${P}`])
-    expect(fs.existsSync(queueFile)).toBe(false)
-    expect(stderr.some((l) => l.includes('not an API path'))).toBe(true)
+    expect(readQueue().map((e) => e['path'])).toEqual(['@evil.example/x'])
   })
 })
 
