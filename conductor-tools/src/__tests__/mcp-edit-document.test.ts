@@ -9,7 +9,9 @@ vi.mock('../mcp/api.js', () => ({
   apiDelete: vi.fn(),
 }))
 
-import { editDocument } from '../mcp/tools/documents/edit.js'
+import { readFileSync, existsSync } from 'node:fs'
+import { fileURLToPath } from 'node:url'
+import { editDocument, BASE_HASH_REQUIRED_MESSAGE } from '../mcp/tools/documents/edit.js'
 import * as read from '../mcp/tools/documents/read.js'
 import * as write from '../mcp/tools/documents/write.js'
 import { DOCUMENT_HANDLERS, DOCUMENT_TOOLS, findDocumentHandler } from '../mcp/tools/documents/index.js'
@@ -53,7 +55,7 @@ describe('edit_document', () => {
     expect(d).toMatch(/once/i)
     expect(d).toMatch(/read_document/)
     expect(d).toMatch(/contentHash/)
-    expect(d.length).toBeLessThan(700)
+    expect(d.length).toBeLessThan(900)
   })
 
   it('maps a 409 to the clear re-read error', async () => {
@@ -81,10 +83,53 @@ describe('edit_document', () => {
     expect(mockedPatch).toHaveBeenCalledTimes(1)
   })
 
-  it('refuses a missing base hash or empty edits before sending anything', async () => {
-    await expect(editDocument({ issueId, filename: 'prd.md', baseContentHash: '', edits }, config)).rejects.toThrow(
-      /baseContentHash/
+  it('TP-22 refuses a missing base hash before sending anything, with the server 428 wording', async () => {
+    const def = DOCUMENT_TOOLS.find((t) => t.name === 'edit_document')!
+    expect(def.inputSchema.required).toContain('baseContentHash')
+    for (const missing of ['', undefined as unknown as string]) {
+      await expect(
+        editDocument({ issueId, filename: 'prd.md', baseContentHash: missing, edits }, config)
+      ).rejects.toThrow(BASE_HASH_REQUIRED_MESSAGE)
+    }
+    expect(mockedPatch).not.toHaveBeenCalled()
+  })
+
+  it('TP-22 uses the very sentence the backend sends with its 428', () => {
+    const java = fileURLToPath(
+      new URL(
+        '../../../conductor-backend/src/main/java/com/conductor/exception/DocumentBaseHashRequiredException.java',
+        import.meta.url
+      )
     )
+    if (!existsSync(java)) return // package installed outside the monorepo
+    expect(readFileSync(java, 'utf8')).toContain(BASE_HASH_REQUIRED_MESSAGE)
+  })
+
+  it('advertises replaceAll and up to 50 edits, and sends replaceAll through unchanged', async () => {
+    const def = DOCUMENT_TOOLS.find((t) => t.name === 'edit_document')!
+    const item = (def.inputSchema.properties.edits as { items: { properties: Record<string, unknown> } }).items
+    expect(Object.keys(item.properties)).toEqual(['oldText', 'newText', 'replaceAll'])
+    expect(def.description).toMatch(/50 edits/)
+    expect(def.description).toMatch(/all or nothing/i)
+    expect(def.description).toMatch(/replaceAll/)
+
+    const batch = [
+      { oldText: 'a', newText: 'b', replaceAll: true },
+      { oldText: 'c', newText: 'd' },
+    ]
+    await editDocument({ issueId, filename: 'prd.md', baseContentHash: 'h1', edits: batch }, config)
+    expect(mockedPatch.mock.calls[0][1]).toEqual({ baseContentHash: 'h1', edits: batch })
+  })
+
+  it('relays a 422 naming the failing edit and the match count to the agent', async () => {
+    const detail = 'edit 2 of 3: 3 matches were found; include more surrounding text so it matches exactly once, or set replaceAll to replace every match'
+    mockedPatch.mockRejectedValue(apiError(422, detail))
+    await expect(editDocument({ issueId, filename: 'prd.md', baseContentHash: 'h1', edits }, config)).rejects.toThrow(
+      /edit 2 of 3: 3 matches/
+    )
+  })
+
+  it('refuses empty edits before sending anything', async () => {
     await expect(
       editDocument({ issueId, filename: 'prd.md', baseContentHash: 'h1', edits: [] }, config)
     ).rejects.toThrow(/edits/)

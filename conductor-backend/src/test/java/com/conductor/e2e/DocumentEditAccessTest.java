@@ -110,6 +110,27 @@ class DocumentEditAccessTest extends AbstractE2ETest {
         assertThat(snapshot()).isEqualTo(before);
     }
 
+    /** No oracle: a refused caller gets 403 whatever the hash, the text or the request limits. */
+    @Test
+    void aRefusedCallerGets403WhateverTheHashTheTextOrTheLimits() {
+        var before = snapshot();
+        List<Map<String, Object>> tooMany = new java.util.ArrayList<>();
+        for (int i = 0; i < 51; i++) {
+            tooMany.add(Map.of("oldText", "a", "newText", "b"));
+        }
+        List<Map<String, Object>> oversize = List.of(Map.of("oldText", "alpha", "newText", "x".repeat(1_100_000)));
+        List<Map<String, Object>> empty = List.of(Map.of("oldText", "", "newText", "b"));
+        for (var edits : List.of(
+                List.of(Map.of("oldText", "does not occur", "newText", "x")), tooMany, oversize, empty)) {
+            for (String sentHash : List.of("0".repeat(64), hash)) {
+                var r = rest.exchange(docUrl(projectId, workItemId, "spec.md"), HttpMethod.PATCH,
+                        new HttpEntity<>(Map.of("baseContentHash", sentHash, "edits", edits), reviewer), Map.class);
+                assertThat(r.getStatusCode()).isEqualTo(HttpStatus.FORBIDDEN);
+            }
+        }
+        assertThat(snapshot()).isEqualTo(before);
+    }
+
     @Test
     void anApiKeyEditsLikeItWritesAndAnEditorEditsToo() {
         assertThat(patch(projectId, workItemId, "spec.md", agent).getStatusCode()).isEqualTo(HttpStatus.OK);

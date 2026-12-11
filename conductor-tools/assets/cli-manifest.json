@@ -419,7 +419,7 @@
     },
     {
       "name": "edit_document",
-      "description": "Replace text in a Work Item document by exact match (oldText must occur exactly once) without sending the whole document. Requires baseContentHash from read_document; returns the new contentHash, the replacement count and the changed lines.",
+      "description": "Replace text in a Work Item document by exact match without sending the whole document: up to 50 edits per call, applied in order, all or nothing; each oldText must occur exactly once unless replaceAll. Requires baseContentHash from read_document; returns the new contentHash, the replacement count and the changed lines.",
       "category": "documents",
       "requiredParams": [
         "issueId",

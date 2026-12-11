@@ -162,12 +162,18 @@ public class DocumentService {
      * {@code baseContentHash}, and a concurrent writer waits for this commit, so no save can slip in between the
      * read and the write. A missing document is a 404; an edit never creates one. Whatever {@code edit} throws
      * rolls the transaction back, so a refused edit saves nothing.
+     *
+     * <p>{@code checkRequest} validates the request itself (limits, shape of the edits). It runs after the access
+     * checks, so a caller who may not edit never learns anything from it, and before the row lock, so an
+     * over-limit request never holds the lock.
      */
     @Transactional
     public DocumentWriteResult editDocumentByFilename(String projectId, String workItemId, String filename,
-                                                      String baseContentHash, UnaryOperator<String> edit) {
+                                                      String baseContentHash, Runnable checkRequest,
+                                                      UnaryOperator<String> edit) {
         findWorkItemInProject(projectId, workItemId);
         projectSecurityService.requireProjectEditor(projectId);
+        checkRequest.run();
         Document existing = documentRepository.findForUpdateByWorkItemIdAndFilename(workItemId, filename)
                 .orElseThrow(() -> new EntityNotFoundException("Document not found"));
         String currentHash = requireCurrentHash(existing, baseContentHash);

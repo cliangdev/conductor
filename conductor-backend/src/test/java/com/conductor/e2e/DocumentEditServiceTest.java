@@ -115,7 +115,7 @@ class DocumentEditServiceTest extends AbstractE2ETest {
     }
 
     @Test
-    void requestsThisVersionCannotHonourAreRefusedWith422AndSaveNothing() {
+    void requestsTheRulesRefuseAreAnswered422AndSaveNothing() {
         String hash = DocumentContent.sha256Hex(V1);
         String twice = "dup dup";
         seed("dup.md", twice);
@@ -124,12 +124,8 @@ class DocumentEditServiceTest extends AbstractE2ETest {
                 workItemId);
 
         List<ResponseEntity<Map>> refusals = new ArrayList<>();
-        refusals.add(patch("spec.md", Map.of("baseContentHash", hash, "edits", List.of(
-                Map.of("oldText", "Plan", "newText", "A"), Map.of("oldText", "last", "newText", "B")))));
         refusals.add(patch("dup.md", Map.of("baseContentHash", DocumentContent.sha256Hex(twice),
                 "edits", List.of(Map.of("oldText", "dup", "newText", "x")))));
-        refusals.add(patch("spec.md", Map.of("baseContentHash", hash, "edits", List.of(
-                Map.of("oldText", "Plan", "newText", "A", "replaceAll", true)))));
         refusals.add(patch("spec.md", Map.of("baseContentHash", hash, "edits", List.of(
                 Map.of("oldText", "", "newText", "A")))));
         refusals.add(patch("spec.md", Map.of("baseContentHash", hash, "edits", List.of(

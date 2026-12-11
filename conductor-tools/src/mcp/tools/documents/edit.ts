@@ -4,7 +4,7 @@ import { conflictAsClearError } from '../doc-conflict.js'
 
 export const definition = {
   name: 'edit_document',
-  description: 'Replace text in a Work Item document without sending the whole document. oldText must match the stored text exactly (case, spacing, line breaks) and, in this version, exactly once; give one edit. Read first with read_document and pass its contentHash as baseContentHash; the line-number prefix of a ranged read is not part of the text. Returns {contentHash, replacements, changes}: use the new contentHash as baseContentHash for your next edit without re-reading. Nothing is saved on any error.',
+  description: 'Replace text in a Work Item document without sending the whole document. Read first with read_document and pass its contentHash as baseContentHash (required). Up to 50 edits per call, applied in order, all or nothing; an error names the failing edit. Each oldText must match the stored text exactly (case, spacing, line breaks; the line-number prefix of a ranged read is not part of it) exactly once, unless replaceAll: true replaces every match. Returns {contentHash, replacements, changes}: use the new contentHash as baseContentHash for your next edit without re-reading. Nothing is saved on any error.',
   inputSchema: {
     type: 'object',
     properties: {
@@ -13,12 +13,13 @@ export const definition = {
       baseContentHash: { type: 'string', description: 'contentHash from read_document or from your previous edit_document. If the document changed since, the edit is refused (409) — read again and redo' },
       edits: {
         type: 'array',
-        description: 'Exactly one edit for now',
+        description: '1 to 50 edits, applied in order to the running result (edit 2 sees edit 1), all or nothing',
         items: {
           type: 'object',
           properties: {
-            oldText: { type: 'string', description: 'Text to replace; must occur exactly once' },
+            oldText: { type: 'string', description: 'Text to replace; must be non-empty, differ from newText and occur exactly once unless replaceAll' },
             newText: { type: 'string', description: 'Replacement text (empty string deletes oldText)' },
+            replaceAll: { type: 'boolean', description: 'Replace every match instead of requiring exactly one (default false)' },
           },
           required: ['oldText', 'newText'],
         },
@@ -31,7 +32,15 @@ export const definition = {
 interface Edit {
   oldText: string
   newText: string
+  replaceAll?: boolean
 }
+
+/**
+ * Same wording as the backend's 428 (DocumentBaseHashRequiredException). Duplicated on purpose so a call without
+ * a hash is refused before any request; mcp-edit-document.test.ts reads the Java file and fails if they drift.
+ */
+export const BASE_HASH_REQUIRED_MESSAGE =
+  'This document already exists. Read it first, then send its contentHash as baseContentHash.'
 
 /**
  * Applies exact-text edits on the backend, which locks the document, checks the hash and saves. Never queued
@@ -42,10 +51,10 @@ export async function editDocument(
   config: Config
 ): Promise<Record<string, unknown>> {
   if (!params.baseContentHash) {
-    throw new Error('edit_document needs baseContentHash: read the document with read_document and pass its contentHash.')
+    throw new Error(BASE_HASH_REQUIRED_MESSAGE)
   }
   if (!Array.isArray(params.edits) || params.edits.length === 0) {
-    throw new Error('edit_document needs edits: one {oldText, newText}.')
+    throw new Error('edit_document needs edits: 1 to 50 {oldText, newText} edits.')
   }
 
   try {

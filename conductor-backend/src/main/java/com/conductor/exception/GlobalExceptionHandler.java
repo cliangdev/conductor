@@ -134,6 +134,21 @@ public class GlobalExceptionHandler {
         return problem;
     }
 
+    /** A document edit refused: names the failing edit (1-based) and, for a match-count failure, the count. */
+    @ExceptionHandler(DocumentEditRefusedException.class)
+    public ProblemDetail handleDocumentEditRefused(DocumentEditRefusedException e) {
+        ProblemDetail problem = ProblemDetail.forStatus(HttpStatus.UNPROCESSABLE_ENTITY);
+        problem.setType(URI.create("about:blank"));
+        problem.setDetail(e.getMessage());
+        if (e.editIndex() != null) {
+            problem.setProperty("editIndex", e.editIndex());
+        }
+        if (e.matchCount() != null) {
+            problem.setProperty("matchCount", e.matchCount());
+        }
+        return problem;
+    }
+
     @ExceptionHandler(UnprocessableEntityException.class)
     public ProblemDetail handleUnprocessableEntityException(UnprocessableEntityException e) {
         ProblemDetail problem = ProblemDetail.forStatus(HttpStatus.UNPROCESSABLE_ENTITY);
