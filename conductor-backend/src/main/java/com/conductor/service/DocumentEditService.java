@@ -5,7 +5,6 @@ import com.conductor.exception.FileTooLargeException;
 import org.springframework.stereotype.Service;
 
 import java.util.ArrayList;
-import java.util.Arrays;
 import java.util.Comparator;
 import java.util.List;
 import java.util.concurrent.atomic.AtomicReference;
@@ -33,9 +32,12 @@ import java.util.concurrent.atomic.AtomicReference;
  * </ul>
  * Error details never contain document text or the caller's texts.
  *
- * <p>Cost: each edit scans the running text once to find matches and builds the result once in a
- * {@link StringBuilder} sized up front, so a batch is O(edits x document length) in time and memory, plus
- * O(matches) ints for the match positions: 50 edits on 2.3 MB copy about 115 MB of characters.
+ * <p>Cost and memory: each edit counts its matches without storing positions (O(1) memory), refuses with the PUT's
+ * 413 as soon as the predicted result length, in {@code long} arithmetic, passes 50 M characters (characters never
+ * outnumber UTF-8 bytes, so nothing legal under the PUT's byte cap is refused), then builds the result once in a
+ * builder of exactly that length. Time is O(edits x document length). The per-edit peak is the old text, the
+ * builder and the {@code toString} copy: up to about 3 x 100 MB at the cap (UTF-16 worst case), freed after each
+ * edit; the changed-region tracking is capped at 50 regions.
  */
 @Service
 public class DocumentEditService {
@@ -120,25 +122,31 @@ public class DocumentEditService {
         int total = edits.size();
         String content = current;
         List<int[]> spans = new ArrayList<>();
-        int replacements = 0;
+        long replacements = 0;
         for (int i = 0; i < total; i++) {
             TextEdit edit = edits.get(i);
             String oldText = crlf ? toCrlf(edit.oldText()) : edit.oldText();
             String newText = crlf ? toCrlf(edit.newText()) : edit.newText();
-            int[] matches = findMatches(content, oldText, edit.replaceAll(), i, total);
-            int count = matches.length;
-            content = replace(content, oldText.length(), newText, matches);
-            spans = moveSpans(spans, matches, oldText.length(), newText.length());
+            if (oldText.equals(newText)) {
+                throw refused(i, total, "oldText and newText are the same");
+            }
+            long count = countMatches(content, oldText, newText, edit.replaceAll(), i, total);
+            Replaced replaced = replace(content, oldText, newText, edit.replaceAll() ? count : 1, spans);
+            content = replaced.content();
+            spans = replaced.spans();
             replacements += count;
         }
-        return new Applied(content, replacements, excerpt(content, spans));
+        return new Applied(content, (int) replacements, excerpt(content, spans));
     }
 
     /**
-     * The match positions, ascending and non-overlapping. Without {@code replaceAll} exactly one is required: none
-     * is a "no match", a second occurrence (overlapping ones count) a "matches more than once".
+     * How many matches this edit will replace, counted without storing positions. Without {@code replaceAll}
+     * exactly one is required: none is a "no match", a second occurrence (overlapping ones count) a "matches more
+     * than once". With {@code replaceAll} the non-overlapping matches are counted, and the count stops with a 413
+     * the moment the result would be over the cap, so nothing proportional to the result is ever allocated.
      */
-    private static int[] findMatches(String content, String oldText, boolean replaceAll, int index, int total) {
+    private static long countMatches(String content, String oldText, String newText, boolean replaceAll,
+                                     int index, int total) {
         int first = content.indexOf(oldText);
         if (first < 0) {
             throw new DocumentEditRefusedException("no match for edit " + (index + 1) + " of " + total,
@@ -146,67 +154,115 @@ public class DocumentEditService {
         }
         if (!replaceAll) {
             if (content.indexOf(oldText, first + 1) >= 0) {
-                int count = Math.max(2, collect(content, oldText, first).length);
+                long count = Math.max(2, countFrom(content, oldText, first, Long.MAX_VALUE, 0, 0));
                 throw new DocumentEditRefusedException("edit " + (index + 1) + " of " + total + ": " + count
                         + " matches were found; include more surrounding text so it matches exactly once, or set"
-                        + " replaceAll to replace every match", index + 1, count);
+                        + " replaceAll to replace every match", index + 1, (int) count);
             }
-            return new int[] {first};
+            return 1;
         }
-        return collect(content, oldText, first);
-    }
-
-    private static int[] collect(String content, String oldText, int first) {
-        int[] found = new int[16];
-        int count = 0;
-        for (int at = first; at >= 0; at = content.indexOf(oldText, at + oldText.length())) {
-            if (count == found.length) {
-                found = Arrays.copyOf(found, count * 2);
-            }
-            found[count++] = at;
-        }
-        return Arrays.copyOf(found, count);
-    }
-
-    private static String replace(String content, int oldLength, String newText, int[] matches) {
-        StringBuilder out = new StringBuilder(
-                Math.max(16, content.length() + matches.length * (newText.length() - oldLength)));
-        int from = 0;
-        for (int at : matches) {
-            out.append(content, from, at).append(newText);
-            from = at + oldLength;
-        }
-        return out.append(content, from, content.length()).toString();
+        return countFrom(content, oldText, first, DocumentService.MAX_CONTENT_BYTES, content.length(),
+                (long) newText.length() - oldText.length());
     }
 
     /**
-     * Moves the remembered changed regions through one edit (every match shifts what lies after it by the length
-     * difference; a region touching a match grows to cover the replacement) and adds the first replacements,
-     * keeping at most {@link #MAX_SPANS} regions, the earliest in the text.
+     * Counts non-overlapping matches from {@code first}. When a {@code length} is given the predicted result
+     * length is {@code length + count * delta} in {@code long}, and the count throws once it passes {@code cap}; the
+     * cap is on characters, which is never more than the UTF-8 bytes the PUT caps, so no document legal under the
+     * PUT is refused here, and the exact byte check still runs after the edits.
      */
-    private static List<int[]> moveSpans(List<int[]> spans, int[] matches, int oldLength, int newLength) {
-        int delta = newLength - oldLength;
-        List<int[]> next = new ArrayList<>(spans.size() + Math.min(matches.length, MAX_SPANS));
-        for (int[] span : spans) {
-            int start = span[0];
-            int end = span[1];
-            int firstTouching = firstIndex(matches, m -> m + oldLength > start);
-            int firstAfter = firstIndex(matches, m -> m >= end);
-            if (firstTouching >= firstAfter) {
-                next.add(new int[] {start + firstTouching * delta, end + firstTouching * delta});
+    private static long countFrom(String content, String oldText, int first, long cap, long length, long delta) {
+        long count = 0;
+        for (int at = first; at >= 0; at = content.indexOf(oldText, at + oldText.length())) {
+            count++;
+            if (length > 0 && delta > 0 && length + count * delta > cap) {
+                throw tooLarge();
+            }
+        }
+        return count;
+    }
+
+    private static FileTooLargeException tooLarge() {
+        return new FileTooLargeException("File exceeds maximum allowed size of 50 MB");
+    }
+
+    private record Replaced(String content, List<int[]> spans) { }
+
+    /**
+     * Builds the result once, in a builder of exactly its length, replacing the first {@code count} matches
+     * left to right, and moves the remembered changed regions through the edit. The predicted length is checked
+     * against the cap in {@code long} arithmetic before the builder is allocated.
+     */
+    private static Replaced replace(String content, String oldText, String newText, long count, List<int[]> spans) {
+        long delta = (long) newText.length() - oldText.length();
+        long predicted = content.length() + count * delta;
+        if (predicted > DocumentService.MAX_CONTENT_BYTES) {
+            throw tooLarge();
+        }
+        StringBuilder out = new StringBuilder((int) Math.max(16, predicted));
+        int oldLength = oldText.length();
+        int n = spans.size();
+        int[] before = new int[n]; // matches lying wholly before the span
+        int[] upTo = new int[n];   // matches starting before the span's end
+        int[] firstTouching = new int[n];
+        int[] lastTouching = new int[n];
+        int pastStart = 0;
+        int pastEnd = 0;
+        int[] firstAt = new int[MAX_SPANS];
+        int from = 0;
+        int previous = -1;
+        int k = 0;
+        for (int at = content.indexOf(oldText); at >= 0 && k < count;
+             at = content.indexOf(oldText, at + oldLength)) {
+            while (pastStart < n && at + oldLength > spans.get(pastStart)[0]) {
+                before[pastStart] = k;
+                firstTouching[pastStart++] = at;
+            }
+            while (pastEnd < n && at >= spans.get(pastEnd)[1]) {
+                upTo[pastEnd] = k;
+                lastTouching[pastEnd++] = previous;
+            }
+            if (k < MAX_SPANS) {
+                firstAt[k] = at;
+            }
+            out.append(content, from, at).append(newText);
+            from = at + oldLength;
+            previous = at;
+            k++;
+        }
+        out.append(content, from, content.length());
+        for (; pastStart < n; pastStart++) {
+            before[pastStart] = k;
+            firstTouching[pastStart] = -1;
+        }
+        for (; pastEnd < n; pastEnd++) {
+            upTo[pastEnd] = k;
+            lastTouching[pastEnd] = previous;
+        }
+
+        List<int[]> next = new ArrayList<>(n + Math.min(k, MAX_SPANS));
+        for (int j = 0; j < n; j++) {
+            int start = spans.get(j)[0];
+            int end = spans.get(j)[1];
+            if (before[j] >= upTo[j]) {
+                next.add(new int[] {(int) (start + before[j] * delta), (int) (end + before[j] * delta)});
             } else {
-                int newStart = Math.min(start, matches[firstTouching]) + firstTouching * delta;
-                int newEnd = Math.max(end, matches[firstAfter - 1] + oldLength) + firstAfter * delta;
+                int newStart = (int) (Math.min(start, firstTouching[j]) + before[j] * delta);
+                int newEnd = (int) (Math.max(end, lastTouching[j] + oldLength) + upTo[j] * delta);
                 next.add(new int[] {newStart, newEnd});
             }
         }
-        for (int k = 0; k < Math.min(matches.length, MAX_SPANS); k++) {
-            int at = matches[k] + k * delta;
-            next.add(new int[] {at, at + newLength});
+        for (int j = 0; j < Math.min(k, MAX_SPANS); j++) {
+            int at = (int) (firstAt[j] + j * delta);
+            next.add(new int[] {at, at + newText.length()});
         }
-        next.sort(Comparator.<int[]>comparingInt(a -> a[0]).thenComparingInt(a -> a[1]));
+        return new Replaced(out.toString(), mergeSpans(next));
+    }
+
+    private static List<int[]> mergeSpans(List<int[]> spans) {
+        spans.sort(Comparator.<int[]>comparingInt(a -> a[0]).thenComparingInt(a -> a[1]));
         List<int[]> merged = new ArrayList<>();
-        for (int[] span : next) {
+        for (int[] span : spans) {
             int[] last = merged.isEmpty() ? null : merged.get(merged.size() - 1);
             if (last != null && span[0] <= last[1]) {
                 last[1] = Math.max(last[1], span[1]);
@@ -215,20 +271,6 @@ public class DocumentEditService {
             }
         }
         return merged;
-    }
-
-    private static int firstIndex(int[] sorted, java.util.function.IntPredicate test) {
-        int lo = 0;
-        int hi = sorted.length;
-        while (lo < hi) {
-            int mid = (lo + hi) >>> 1;
-            if (test.test(sorted[mid])) {
-                hi = mid;
-            } else {
-                lo = mid + 1;
-            }
-        }
-        return lo;
     }
 
     /** At least one line break, every {@code \n} preceded by {@code \r}, no {@code \r} not followed by {@code \n}. */

@@ -439,6 +439,89 @@ class DocumentEditMatchingTest extends AbstractE2ETest {
         }
     }
 
+    private static final String TOO_LARGE = "File exceeds maximum allowed size of 50 MB";
+
+    /** A tiny request whose result would pass the 50 MB cap is refused before the result is built, like a PUT. */
+    @Test
+    void aReplaceAllThatWouldGrowTheDocumentPastTheCapIs413BeforeAnythingIsBuilt() {
+        String content = "a".repeat(1_000_000);
+        seed("grow.md", content);
+        var before = snapshot("grow.md");
+        String hash = DocumentContent.sha256Hex(content);
+
+        long start = System.nanoTime();
+        var refused = patch("grow.md", Map.of("baseContentHash", hash, "edits", List.of(
+                Map.of("oldText", "a", "newText", "b".repeat(100), "replaceAll", true))));
+        long ms = (System.nanoTime() - start) / 1_000_000;
+
+        assertThat(refused.getStatusCode().value()).isEqualTo(413);
+        assertThat(refused.getBody().get("detail")).isEqualTo(TOO_LARGE);
+        assertThat(ms).as("the refusal does not build the result").isLessThan(3_000);
+        assertThat(snapshot("grow.md")).isEqualTo(before);
+
+        var follow = patch("grow.md", Map.of("baseContentHash", hash, "edits", List.of(e("aaaa", "b".repeat(2)))));
+        assertThat(follow.getStatusCode().value()).as("an ambiguous text, but the server is healthy").isEqualTo(422);
+        var ok = patch("grow.md", Map.of("baseContentHash", hash, "edits", List.of(
+                Map.of("oldText", "aa", "newText", "b", "replaceAll", true))));
+        assertThat(ok.getStatusCode()).isEqualTo(HttpStatus.OK);
+    }
+
+    /** 1,000,000 matches x 2,999 extra characters does not fit an int: the check must use long arithmetic. */
+    @Test
+    void aGrowthWhoseIntProductOverflowsIsStillRefused() {
+        String content = "a".repeat(1_000_000);
+        seed("overflow.md", content);
+        var before = snapshot("overflow.md");
+        var refused = patch("overflow.md", Map.of("baseContentHash", DocumentContent.sha256Hex(content), "edits",
+                List.of(Map.of("oldText", "a", "newText", "b".repeat(3000), "replaceAll", true))));
+        assertThat(refused.getStatusCode().value()).isEqualTo(413);
+        assertThat(refused.getBody().get("detail")).isEqualTo(TOO_LARGE);
+        assertThat(snapshot("overflow.md")).isEqualTo(before);
+    }
+
+    @Test
+    void aBatchWhoseSecondEditWouldExceedTheCapIsRefusedAndNothingIsSaved() {
+        String content = "z" + "a".repeat(1_000_000);
+        seed("batchgrow.md", content);
+        var before = snapshot("batchgrow.md");
+        var refused = batch("batchgrow.md", DocumentContent.sha256Hex(content), List.of(
+                e("z", "y"), Map.of("oldText", "a", "newText", "b".repeat(100), "replaceAll", true)));
+        assertThat(refused.getStatusCode().value()).isEqualTo(413);
+        assertThat(refused.getBody().get("detail")).isEqualTo(TOO_LARGE);
+        assertThat(snapshot("batchgrow.md")).isEqualTo(before);
+    }
+
+    @Test
+    void aGrowthThatEndsJustUnderTheCapStillWorks() {
+        String content = "a".repeat(100_000);
+        seed("near.md", content);
+        var ok = patch("near.md", Map.of("baseContentHash", DocumentContent.sha256Hex(content), "edits", List.of(
+                Map.of("oldText", "a", "newText", "b".repeat(500), "replaceAll", true))));
+        assertThat(ok.getStatusCode()).isEqualTo(HttpStatus.OK);
+        assertThat(ok.getBody()).containsEntry("replacements", 100_000);
+        assertThat(jdbc.queryForObject("SELECT length(content) FROM documents WHERE work_item_id = ? AND filename = ?",
+                Integer.class, workItemId, "near.md")).isEqualTo(50_000_000);
+    }
+
+    @Test
+    void textsThatAreOnlyDifferentBeforeCrlfConversionAreTheSameEditAndRefused() {
+        String content = "a\r\nb\r\nc";
+        seed("same.md", content);
+        var before = snapshot("same.md");
+        String hash = DocumentContent.sha256Hex(content);
+
+        var single = edit("same.md", hash, "a\nb", "a\r\nb");
+        var inBatch = batch("same.md", hash, List.of(e("c", "d"), e("a\r\nb", "a\nb")));
+
+        for (var r : List.of(single, inBatch)) {
+            assertThat(r.getStatusCode()).isEqualTo(HttpStatus.UNPROCESSABLE_CONTENT);
+        }
+        assertThat(single.getBody()).containsEntry("editIndex", 1);
+        assertThat(single.getBody().get("detail")).isEqualTo("edit 1 of 1: oldText and newText are the same");
+        assertThat(inBatch.getBody()).containsEntry("editIndex", 2);
+        assertThat(snapshot("same.md")).isEqualTo(before);
+    }
+
     // ---------------------------------------------------------------------------------------------------
 
     @SuppressWarnings("rawtypes")
