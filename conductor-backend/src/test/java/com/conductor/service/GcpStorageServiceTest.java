@@ -63,6 +63,33 @@ class GcpStorageServiceTest {
     }
 
     @Test
+    void uploadIfAbsent_createsWithTheDoesNotExistPrecondition() {
+        gcpStorageService.uploadIfAbsent("proj/issues/wi/doc/abc", "x".getBytes(), "text/markdown");
+
+        verify(storage).create(any(BlobInfo.class), any(byte[].class), eq(Storage.BlobTargetOption.doesNotExist()));
+    }
+
+    @Test
+    void uploadIfAbsent_anExistingObjectIsSuccessBecauseItsNameIsItsHash() {
+        when(storage.create(any(BlobInfo.class), any(byte[].class), any(Storage.BlobTargetOption[].class)))
+                .thenThrow(new com.google.cloud.storage.StorageException(412, "Precondition Failed"));
+
+        assertThatCode(() -> gcpStorageService.uploadIfAbsent("proj/issues/wi/doc/abc", "x".getBytes(), "text/markdown"))
+                .doesNotThrowAnyException();
+        verify(storage, times(1)).create(any(BlobInfo.class), any(byte[].class), any(Storage.BlobTargetOption[].class));
+    }
+
+    @Test
+    void uploadIfAbsent_otherFailuresPropagateWithoutALocalRetryLoop() {
+        when(storage.create(any(BlobInfo.class), any(byte[].class), any(Storage.BlobTargetOption[].class)))
+                .thenThrow(new com.google.cloud.storage.StorageException(503, "unavailable"));
+
+        assertThatThrownBy(() -> gcpStorageService.uploadIfAbsent("p", "x".getBytes(), "text/markdown"))
+                .isInstanceOf(com.google.cloud.storage.StorageException.class);
+        verify(storage, times(1)).create(any(BlobInfo.class), any(byte[].class), any(Storage.BlobTargetOption[].class));
+    }
+
+    @Test
     void upload_htmlSetsContentDispositionAttachment() {
         gcpStorageService.upload("proj/issues/wi/doc/prd.html", "<p>hi</p>".getBytes(), "text/html");
 

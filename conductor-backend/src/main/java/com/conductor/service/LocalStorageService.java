@@ -45,6 +45,20 @@ public class LocalStorageService implements StorageService {
     }
 
     @Override
+    public void uploadIfAbsent(String gcsPath, byte[] content, String contentType) {
+        Path target = resolveWithinStorageRoot(gcsPath);
+        try {
+            Files.createDirectories(target.getParent());
+            Files.write(target, content, java.nio.file.StandardOpenOption.CREATE_NEW,
+                    java.nio.file.StandardOpenOption.WRITE);
+        } catch (java.nio.file.FileAlreadyExistsException exists) {
+            // Same name, same content: nothing to write.
+        } catch (IOException e) {
+            throw new RuntimeException("Local storage upload failed: " + gcsPath, e);
+        }
+    }
+
+    @Override
     public byte[] download(String gcsPath) {
         Path target = resolveWithinStorageRoot(gcsPath);
         try {

@@ -68,7 +68,7 @@ class CommentSuggestionsE2ETest extends AbstractE2ETest {
     }
 
     private String wiContent() {
-        return jdbc.queryForObject("SELECT content FROM documents WHERE id = ?", String.class, docId);
+        return com.conductor.support.StoredDocuments.text(jdbc, "id = ?", docId);
     }
 
     private String pdContent() {
@@ -279,7 +279,7 @@ class CommentSuggestionsE2ETest extends AbstractE2ETest {
         Map<String, Object> sug = suggest(target, anchor("scope: small", "Budget & ", ""), "scope: large & clear", admin,
                 HttpStatus.CREATED);
         decide(sug.get("id"), "ACCEPT", admin, HttpStatus.OK);
-        assertThat(jdbc.queryForObject("SELECT content FROM documents WHERE id = ?", String.class, htmlId))
+        assertThat(com.conductor.support.StoredDocuments.text(jdbc, "id = ?", htmlId))
                 .isEqualTo("<p>Launch is <i>soon</i>.</p><p>Budget &amp; scope: large &amp; clear</p>");
     }
 

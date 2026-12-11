@@ -50,6 +50,7 @@ import java.util.ArrayList;
 import java.util.Collection;
 import java.util.HashMap;
 import java.util.List;
+import java.util.function.Supplier;
 import java.util.Map;
 import java.util.regex.Pattern;
 
@@ -88,6 +89,7 @@ public class CommentService {
     private final CommentSignals commentSignals;
     private final CommentAgentRequestService agentRequestService;
     private final PlatformTransactionManager transactionManager;
+    private final DocumentContentReader documentContentReader;
 
     public CommentService(
             CommentRepository commentRepository,
@@ -124,6 +126,7 @@ public class CommentService {
         this.commentSignals = commentSignals;
         this.agentRequestService = agentRequestService;
         this.transactionManager = transactionManager;
+        this.documentContentReader = new DocumentContentReader(storageService);
     }
 
     // ---------------------------------------------------------------------------------------------
@@ -180,7 +183,8 @@ public class CommentService {
         Document document = null;
         boolean html = false;
         String currentHash = null;
-        String sourceText;
+        // Read on first use: a whole-document comment, or an anchor that carries its own context, never needs it.
+        Supplier<String> sourceText;
         boolean htmlSource = false;
         String contentType = "text/markdown";
 
@@ -197,13 +201,14 @@ public class CommentService {
                 htmlSource = html;
                 contentType = document.getContentType();
                 currentHash = document.getContentHash();
-                sourceText = document.getContent();
+                Document source = document;
+                sourceText = memoized(() -> documentContentReader.read(source));
                 comment.setWorkItem(workItem);
                 comment.setDocument(document);
             }
             case CommentTarget.ProjectDoc t -> {
                 ProjectDoc doc = findProjectDocInProject(projectId, t.docId());
-                sourceText = doc.getContent();
+                sourceText = doc::getContent;
                 comment.setProjectDoc(doc);
             }
         }
@@ -242,7 +247,7 @@ public class CommentService {
         }
 
         if (!legacyRules && anchor != null && anchor.prefix() == null && anchor.suffix() == null) {
-            anchor = withContext(anchor, sourceText, contentType);
+            anchor = withContext(anchor, sourceText.get(), contentType);
         }
 
         if (suggestedText != null) {
@@ -250,7 +255,7 @@ public class CommentService {
                 throw new BusinessException("A suggested edit needs a text selection (anchor)");
             }
             SourceQuoteLocator.Result located = SourceQuoteLocator.locate(
-                    sourceText, htmlSource, anchor.exact(), anchor.prefix(), anchor.suffix());
+                    sourceText.get(), htmlSource, anchor.exact(), anchor.prefix(), anchor.suffix());
             if (!located.found()) {
                 throw new UnprocessableEntityException(located.reason());
             }
@@ -271,7 +276,7 @@ public class CommentService {
             comment.setQuotedText(anchor.exact());
         } else if (lineNumber != null) {
             comment.setLineNumber(lineNumber);
-            comment.setQuotedText(extractLine(sourceText, lineNumber));
+            comment.setQuotedText(extractLine(sourceText.get(), lineNumber));
         } else {
             comment.setQuotedText("");
         }
@@ -322,9 +327,7 @@ public class CommentService {
     }
 
     String extractLineFromDocument(Document document, int lineNumber) {
-        // The text is already on the row (written alongside the stored object), so there is no
-        // storage round trip to find one line.
-        return extractLine(document.getContent(), lineNumber);
+        return extractLine(documentContentReader.read(document), lineNumber);
     }
 
     private static String extractLine(String content, int lineNumber) {
@@ -479,8 +482,9 @@ public class CommentService {
                 }
                 Document d = documentRepository.findByIdAndWorkItemId(t.documentId(), t.workItemId())
                         .orElseThrow(() -> new EntityNotFoundException("Document not found in Work Item"));
-                yield new SourceRef(d.getContent(), DocumentContent.isHtml(d),
-                        d.getContentHash() != null ? d.getContentHash() : DocumentContent.sha256Hex(d.getContent()));
+                String text = documentContentReader.read(d);
+                yield new SourceRef(text, DocumentContent.isHtml(d),
+                        d.getContentHash() != null ? d.getContentHash() : DocumentContent.sha256Hex(text));
             }
             case CommentTarget.ProjectDoc t -> {
                 ProjectDoc d = findProjectDocInProject(projectId, t.docId());
@@ -972,6 +976,19 @@ public class CommentService {
      * the way the browser would, by finding the text in the document's current visible text. The first occurrence
      * wins when it appears more than once. A 400 when the text is not in the document at all.
      */
+    private static <T> Supplier<T> memoized(Supplier<T> source) {
+        Object[] box = new Object[1];
+        boolean[] done = new boolean[1];
+        return () -> {
+            if (!done[0]) {
+                box[0] = source.get();
+                done[0] = true;
+            }
+            @SuppressWarnings("unchecked") T value = (T) box[0];
+            return value;
+        };
+    }
+
     private static CommentAnchor withContext(CommentAnchor anchor, String sourceText, String contentType) {
         String text = TextProjection.project(sourceText == null ? "" : sourceText, contentType);
         QuoteMatcher.Match match = QuoteMatcher.find(text, anchor.exact(), null, null);

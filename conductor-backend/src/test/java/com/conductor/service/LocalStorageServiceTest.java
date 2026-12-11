@@ -34,6 +34,34 @@ class LocalStorageServiceTest {
     }
 
     @Test
+    void uploadIfAbsentWritesANewObject() throws IOException {
+        localStorageService.uploadIfAbsent("proj/issues/i/d/abc", "v1".getBytes(), "text/markdown");
+
+        assertThat(Files.readString(tempDir.resolve("proj/issues/i/d/abc"))).isEqualTo("v1");
+    }
+
+    @Test
+    void uploadIfAbsentOfTheSameContentSucceedsWithoutRewriting() throws IOException {
+        Path object = tempDir.resolve("proj/issues/i/d/abc");
+        localStorageService.uploadIfAbsent("proj/issues/i/d/abc", "v1".getBytes(), "text/markdown");
+        Files.setLastModifiedTime(object, java.nio.file.attribute.FileTime.fromMillis(1_000_000L));
+
+        localStorageService.uploadIfAbsent("proj/issues/i/d/abc", "v1".getBytes(), "text/markdown");
+
+        assertThat(Files.getLastModifiedTime(object).toMillis()).isEqualTo(1_000_000L);
+        assertThat(Files.readString(object)).isEqualTo("v1");
+    }
+
+    @Test
+    void uploadIfAbsentRefusesToOverwriteAnExistingObject() throws IOException {
+        localStorageService.uploadIfAbsent("proj/issues/i/d/abc", "v1".getBytes(), "text/markdown");
+
+        localStorageService.uploadIfAbsent("proj/issues/i/d/abc", "different".getBytes(), "text/markdown");
+
+        assertThat(Files.readString(tempDir.resolve("proj/issues/i/d/abc"))).isEqualTo("v1");
+    }
+
+    @Test
     void uploadRejectsPathEscapingStorageRoot() {
         assertThatThrownBy(() -> localStorageService.upload("../evil.txt", "pwned".getBytes(), "text/plain"))
                 .isInstanceOf(SecurityException.class);

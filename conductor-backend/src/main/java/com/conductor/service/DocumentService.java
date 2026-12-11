@@ -18,18 +18,29 @@ import jakarta.persistence.EntityManager;
 import jakarta.persistence.EntityNotFoundException;
 import jakarta.persistence.PersistenceContext;
 import jakarta.persistence.PersistenceException;
-import org.springframework.dao.DataIntegrityViolationException;
+import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.beans.factory.annotation.Value;
+import org.springframework.dao.DataIntegrityViolationException;
 import org.springframework.stereotype.Service;
+import org.springframework.transaction.PlatformTransactionManager;
+import org.springframework.transaction.TransactionDefinition;
 import org.springframework.transaction.annotation.Transactional;
+import org.springframework.transaction.support.TransactionSynchronization;
+import org.springframework.transaction.support.TransactionSynchronizationManager;
+import org.springframework.transaction.support.TransactionTemplate;
 
 import java.nio.charset.StandardCharsets;
 import java.time.OffsetDateTime;
 import java.time.ZoneOffset;
 import java.time.temporal.ChronoUnit;
 import java.util.List;
+import java.util.Objects;
+import java.util.Optional;
 import java.util.Set;
 import java.util.UUID;
+import java.util.concurrent.atomic.AtomicBoolean;
+import java.util.function.Predicate;
+import java.util.function.Supplier;
 import java.util.function.UnaryOperator;
 
 @Service
@@ -41,6 +52,9 @@ public class DocumentService {
 
     private static final Set<String> TEXT_CONTENT_TYPES = Set.of("text/markdown", "text/plain", "text/html");
 
+    private static final String NO_LONGER_EXISTS = "This document no longer exists. Create it without "
+            + "baseContentHash, or read the Work Item's documents first.";
+
     private final DocumentRepository documentRepository;
     private final WorkItemRepository workItemRepository;
     private final StorageService gcpStorageService;
@@ -48,6 +62,12 @@ public class DocumentService {
     private final ProjectSecurityService projectSecurityService;
     private final CommentAnchorService commentAnchorService;
     private final int signedUrlExpiryMinutes;
+    private final DocumentContentReader contentReader;
+
+    /** Wraps one short database step; null only in plain unit tests, where the step simply runs. */
+    private final TransactionTemplate tx;
+    private final TransactionTemplate readTx;
+    private final TransactionTemplate newTx;
 
     /**
      * Re-reads a row after locking it. The locking query returns the instance this transaction already holds
@@ -57,13 +77,28 @@ public class DocumentService {
     @PersistenceContext
     private EntityManager entityManager;
 
+    /** For plain unit tests: no transaction manager, so each database step just runs. */
     public DocumentService(DocumentRepository documentRepository,
                            WorkItemRepository workItemRepository,
                            StorageService gcpStorageService,
                            CommentRepository commentRepository,
                            ProjectSecurityService projectSecurityService,
                            CommentAnchorService commentAnchorService,
-                           @Value("${gcp.signed-url.expiry-minutes:15}") int signedUrlExpiryMinutes) {
+                           int signedUrlExpiryMinutes) {
+        this(documentRepository, workItemRepository, gcpStorageService, commentRepository, projectSecurityService,
+                commentAnchorService, signedUrlExpiryMinutes, new DocumentContentReader(gcpStorageService), null);
+    }
+
+    @Autowired
+    public DocumentService(DocumentRepository documentRepository,
+                           WorkItemRepository workItemRepository,
+                           StorageService gcpStorageService,
+                           CommentRepository commentRepository,
+                           ProjectSecurityService projectSecurityService,
+                           CommentAnchorService commentAnchorService,
+                           @Value("${gcp.signed-url.expiry-minutes:15}") int signedUrlExpiryMinutes,
+                           DocumentContentReader contentReader,
+                           PlatformTransactionManager transactionManager) {
         this.documentRepository = documentRepository;
         this.workItemRepository = workItemRepository;
         this.gcpStorageService = gcpStorageService;
@@ -71,35 +106,44 @@ public class DocumentService {
         this.projectSecurityService = projectSecurityService;
         this.commentAnchorService = commentAnchorService;
         this.signedUrlExpiryMinutes = signedUrlExpiryMinutes;
+        this.contentReader = contentReader;
+        if (transactionManager == null) {
+            this.tx = null;
+            this.readTx = null;
+            this.newTx = null;
+        } else {
+            this.tx = new TransactionTemplate(transactionManager);
+            this.readTx = new TransactionTemplate(transactionManager);
+            this.readTx.setReadOnly(true);
+            this.newTx = new TransactionTemplate(transactionManager);
+            this.newTx.setPropagationBehavior(TransactionDefinition.PROPAGATION_REQUIRES_NEW);
+        }
     }
 
-    @Transactional
+    // ---------------------------------------------------------------------------------------------
+    // Where a version lives
+    //
+    // Every save writes its content to a new object {projectId}/issues/{workItemId}/{documentId}/{contentHash}
+    // and the row then points at it (storage_path), with content left null. An object is never overwritten, so a
+    // reader never sees half a write, and an upload that is never committed harms nothing. No storage call is
+    // made inside a database transaction that holds a row lock: the lock is taken only for the short commit step.
+    // ---------------------------------------------------------------------------------------------
+
     public DocumentView createDocument(String projectId, String workItemId, String filename, String content,
                                        String contentType) {
         WorkItem workItem = findWorkItemInProject(projectId, workItemId);
         projectSecurityService.requireProjectEditor(projectId);
+        checkSize(content);
 
-        if (content != null) {
-            byte[] contentBytes = content.getBytes(StandardCharsets.UTF_8);
-            if (contentBytes.length > MAX_CONTENT_BYTES) {
-                throw new FileTooLargeException("File exceeds maximum allowed size of 50 MB");
-            }
-        }
-
-        String documentId = UUID.randomUUID().toString();
         String resolvedContentType = contentType != null ? contentType : "text/markdown";
-        Document document = newDocument(workItem, documentId, filename, content, resolvedContentType);
-        if (content != null && !isStoredInRow(resolvedContentType)) {
-            uploadToGcs(document.getStoragePath(), content.getBytes(StandardCharsets.UTF_8), resolvedContentType);
-        }
-        documentRepository.save(document);
-        return toDocumentView(document);
+        Document saved = insertNew(projectId, workItem, filename, content, resolvedContentType);
+        return toDocumentView(saved, workItemId, content);
     }
 
     @Transactional(readOnly = true)
     public List<DocumentView> listDocuments(String projectId, String workItemId) {
         findWorkItemInProject(projectId, workItemId);
-        // Summaries only: documents.content can be large and the list never displays it.
+        // Summaries only: the list never reads document content (no row text, no download).
         return documentRepository.findSummariesByWorkItemId(workItemId).stream()
                 .map(d -> new DocumentView(d.getId(), d.getWorkItemId(), d.getFilename(), d.getContentType(),
                         d.getCreatedAt(), null, d.getStoragePath(), null, null, d.getUpdatedAt(),
@@ -107,97 +151,98 @@ public class DocumentService {
                 .toList();
     }
 
-    @Transactional(readOnly = true)
     public DocumentView getDocument(String projectId, String workItemId, String docId) {
         findWorkItemInProject(projectId, workItemId);
-        Document document = documentRepository.findByIdAndWorkItemId(docId, workItemId)
-                .orElseThrow(() -> new EntityNotFoundException("Document not found"));
-        return toEnrichedDocumentView(document);
+        Loaded loaded = load(() -> documentRepository.findByIdAndWorkItemId(docId, workItemId),
+                d -> TEXT_CONTENT_TYPES.contains(d.getContentType()));
+        return toEnrichedDocumentView(loaded.document(), workItemId, loaded.content());
     }
 
-    @Transactional
     public DocumentWriteResult upsertDocumentByFilename(String projectId, String workItemId, String filename,
                                                         String content, String requestContentType) {
         return upsertDocumentByFilename(projectId, workItemId, filename, content, requestContentType, null);
     }
 
     /**
-     * Upsert by filename, in one short transaction: lock the row, check the base hash, write the row, flush, and
-     * answer from the entity. A text document lives only in its database row; nothing slow runs while the lock is
-     * held. Creating needs no hash. Overwriting needs the current one: none is a 428, a different one a 409
-     * carrying the current hash, even if the new content equals the current content. A hash for a document that
-     * does not exist is a 409 too: the caller believes it is overwriting something that is gone.
+     * Upsert by filename. Creating needs no hash. Overwriting needs the current one: none is a 428, a different
+     * one a 409 carrying the current hash, even if the new content equals the current content. A hash for a
+     * document that does not exist is a 409 too: the caller believes it is overwriting something that is gone.
+     * Identical content (same hash and type) writes nothing.
+     *
+     * <p>Order: read the row (no lock) and refuse a stale caller cheaply; upload the content to its hash-named
+     * object; then one short transaction locks the row, checks again, and points the row at the new object.
      */
-    @Transactional
     public DocumentWriteResult upsertDocumentByFilename(String projectId, String workItemId, String filename,
                                                         String content, String requestContentType,
                                                         String baseContentHash) {
         WorkItem workItem = findWorkItemInProject(projectId, workItemId);
         projectSecurityService.requireProjectEditor(projectId);
         String contentType = requestContentType != null ? requestContentType : "text/markdown";
+        checkSize(content);
 
-        if (content != null) {
-            byte[] contentBytes = content.getBytes(StandardCharsets.UTF_8);
-            if (contentBytes.length > MAX_CONTENT_BYTES) {
-                throw new FileTooLargeException("File exceeds maximum allowed size of 50 MB");
-            }
+        Document seen = inReadTx(() -> documentRepository.findByWorkItemIdAndFilename(workItemId, filename))
+                .orElse(null);
+        if (seen == null) {
+            return create(projectId, workItem, filename, content, contentType, baseContentHash);
         }
-
-        // Locked, so a concurrent write to the same document waits and the hash below is the current one.
-        return documentRepository.findForUpdateByWorkItemIdAndFilename(workItemId, filename)
-                .map(existing -> overwrite(projectId, workItemId, existing, content, contentType, baseContentHash))
-                .orElseGet(() -> create(projectId, workItem, filename, content, contentType, baseContentHash));
-    }
-
-    private DocumentWriteResult overwrite(String projectId, String workItemId, Document existing, String content,
-                                          String contentType, String baseContentHash) {
-        String currentHash = requireCurrentHash(existing, baseContentHash);
-        return save(projectId, workItemId, existing, currentHash, content, contentType);
+        requireBase(Seen.of(seen).hash(), baseContentHash);
+        return saveOver(projectId, workItemId, filename, seen, baseContentHash, content, contentType, false);
     }
 
     /**
-     * Applies an edit to the document's text and saves it, in one transaction, through the same checks and save as
-     * an overwrite. The row is locked and re-read first, the base hash is checked against that locked row, and
-     * {@code edit} is called with the text of that same row: the edit is computed from content whose hash is
-     * {@code baseContentHash}, and a concurrent writer waits for this commit, so no save can slip in between the
-     * read and the write. A missing document is a 404; an edit never creates one. Whatever {@code edit} throws
-     * rolls the transaction back, so a refused edit saves nothing.
+     * Applies an edit to the document's text and saves it through the same checks and save as an overwrite. The
+     * row is read without a lock and the base hash checked (a stale caller learns nothing, so no download), the
+     * current text is downloaded outside any transaction and {@code edit} runs on it in memory, the result is
+     * uploaded, and the short commit step re-checks that the document is still the version the edit was
+     * computed from. A missing document is a 404; an edit never creates one. Whatever {@code edit} throws saves
+     * nothing.
      *
      * <p>{@code checkRequest} validates the request itself (limits, shape of the edits). It runs after the access
-     * checks, so a caller who may not edit never learns anything from it, and before the row lock, so an
-     * over-limit request never holds the lock.
+     * checks, so a caller who may not edit never learns anything from it, and before anything is read.
      */
-    @Transactional
     public DocumentWriteResult editDocumentByFilename(String projectId, String workItemId, String filename,
                                                       String baseContentHash, Runnable checkRequest,
                                                       UnaryOperator<String> edit) {
         findWorkItemInProject(projectId, workItemId);
         projectSecurityService.requireProjectEditor(projectId);
         checkRequest.run();
-        Document existing = documentRepository.findForUpdateByWorkItemIdAndFilename(workItemId, filename)
-                .orElseThrow(() -> new EntityNotFoundException("Document not found"));
-        String currentHash = requireCurrentHash(existing, baseContentHash);
-        if (existing.getContent() == null) {
-            throw new UnprocessableEntityException("This document has no text to edit.");
+
+        Document seen = null;
+        String text = null;
+        for (int attempt = 0; text == null; attempt++) {
+            seen = inReadTx(() -> documentRepository.findByWorkItemIdAndFilename(workItemId, filename))
+                    .orElseThrow(() -> new EntityNotFoundException("Document not found"));
+            requireBase(Seen.of(seen).hash(), baseContentHash);
+            try {
+                text = contentReader.read(seen);
+            } catch (DocumentContentMissingException replaced) {
+                // A newer version committed and its writer removed this object after we read the row: look again.
+                if (attempt > 0) {
+                    throw replaced;
+                }
+                continue;
+            }
+            if (text == null) {
+                throw new UnprocessableEntityException("This document has no text to edit.");
+            }
         }
-        // Must run on the row read under the lock, after the hash check above: never on content read earlier.
-        // A stale base is refused, not rebased, so this is the only text an edit is ever applied to.
-        String edited = edit.apply(existing.getContent());
-        if (edited.getBytes(StandardCharsets.UTF_8).length > MAX_CONTENT_BYTES) {
-            throw new FileTooLargeException("File exceeds maximum allowed size of 50 MB");
-        }
-        String contentType = existing.getContentType() != null ? existing.getContentType() : "text/markdown";
-        return save(projectId, workItemId, existing, currentHash, edited, contentType);
+        String edited = edit.apply(text);
+        checkSize(edited);
+        String contentType = seen.getContentType() != null ? seen.getContentType() : "text/markdown";
+        return saveOver(projectId, workItemId, filename, seen, baseContentHash, edited, contentType, true);
     }
 
-    /** Re-reads the locked row and returns its current hash; a missing base hash is a 428, a different one a 409. */
-    private String requireCurrentHash(Document existing, String baseContentHash) {
-        if (entityManager != null) {
-            entityManager.refresh(existing);
+    /** What a save saw when it read the row: enough to know the version it started from. */
+    private record Seen(String id, String hash, String storagePath) {
+        static Seen of(Document row) {
+            String hash = row.getContentHash() != null ? row.getContentHash()
+                    : DocumentContent.sha256Hex(row.getContent());
+            return new Seen(row.getId(), hash, row.getStoragePath());
         }
-        String currentHash = existing.getContentHash() != null
-                ? existing.getContentHash()
-                : DocumentContent.sha256Hex(existing.getContent());
+    }
+
+    /** A missing base hash is a 428, a different one a 409 carrying the current hash. */
+    private static void requireBase(String currentHash, String baseContentHash) {
         if (baseContentHash == null || baseContentHash.isBlank()) {
             throw new DocumentBaseHashRequiredException();
         }
@@ -205,54 +250,66 @@ public class DocumentService {
             throw new DocumentConflictException(
                     "Document changed since you read it — read it again before writing.", currentHash);
         }
-        return currentHash;
     }
 
-    private DocumentWriteResult save(String projectId, String workItemId, Document existing, String currentHash,
-                                     String content, String contentType) {
+    /**
+     * Saves {@code content} over the version {@code seenRow} was read at (its base hash already checked). The
+     * values the commit step compares against are copied first: in a caller's transaction the row is the same
+     * instance the commit step refreshes. {@code isEdit}: a row that vanished before the commit is a 404, not a 409.
+     */
+    private DocumentWriteResult saveOver(String projectId, String workItemId, String filename, Document seenRow,
+                                         String baseContentHash, String content, String contentType,
+                                         boolean isEdit) {
+        Seen seen = Seen.of(seenRow);
         String newHash = DocumentContent.sha256Hex(content);
-        if (newHash != null && newHash.equals(currentHash) && contentType.equals(existing.getContentType())) {
-            return resultOf(existing, false);
+        if (newHash != null && newHash.equals(seen.hash()) && contentType.equals(seenRow.getContentType())) {
+            return resultOf(seenRow, false);
         }
 
-        if (isStoredInRow(contentType)) {
-            dropLegacyStorageObject(existing);
-        } else if (content != null) {
-            String path = existing.getStoragePath() != null
-                    ? existing.getStoragePath()
-                    : buildGcsPath(projectId, workItemId, existing.getId(), existing.getFilename());
-            uploadToGcs(path, content.getBytes(StandardCharsets.UTF_8), contentType);
-            existing.setStoragePath(path);
+        String newPath = content == null ? null : objectPath(projectId, workItemId, seen.id(), newHash);
+        if (newPath != null) {
+            uploadToGcs(newPath, content.getBytes(StandardCharsets.UTF_8), contentType);
         }
-        existing.setContent(content);
-        existing.setContentHash(newHash);
-        existing.setContentType(contentType);
-        documentRepository.save(existing);
-        flush();
-        // After the save: each open comment moves with its text, or is orphaned (CommentAnchorService).
-        if (content != null) {
-            commentAnchorService.reanchor(
-                    new CommentTarget.WorkItemDocument(workItemId, existing.getId()),
-                    content, existing.getContentHash(), contentType);
-        }
-        return resultOf(existing, false);
+        VersionCleanup cleanup = new VersionCleanup(seen.id(), seen.storagePath(), newPath);
+        // In a transaction of our own the lock query reads the row fresh; only a caller's transaction may hold a stale copy.
+        boolean inCallersTransaction = TransactionSynchronizationManager.isActualTransactionActive();
+        return commit(cleanup, () -> {
+            Document locked = documentRepository.findForUpdateByWorkItemIdAndFilename(workItemId, filename)
+                    .orElseThrow(() -> isEdit
+                            ? new EntityNotFoundException("Document not found") // an edit never creates one
+                            : new DocumentConflictException(NO_LONGER_EXISTS, null));
+            if (inCallersTransaction) {
+                refresh(locked);
+            }
+            String lockedHash = Seen.of(locked).hash();
+            requireBase(lockedHash, baseContentHash);
+            if (!locked.getId().equals(seen.id()) || !Objects.equals(locked.getStoragePath(), seen.storagePath())) {
+                throw new DocumentConflictException(
+                        "Document changed since you read it — read it again before writing.", lockedHash);
+            }
+            locked.setStoragePath(newPath);
+            locked.setContent(null);
+            locked.setContentHash(newHash);
+            locked.setContentType(contentType);
+            documentRepository.save(locked);
+            flush();
+            // After the save: each open comment moves with its text, or is orphaned (CommentAnchorService).
+            if (content != null) {
+                commentAnchorService.reanchor(
+                        new CommentTarget.WorkItemDocument(workItemId, locked.getId()),
+                        content, locked.getContentHash(), contentType);
+            }
+            return resultOf(locked, false);
+        });
     }
 
     private DocumentWriteResult create(String projectId, WorkItem workItem, String filename, String content,
                                        String contentType, String baseContentHash) {
         if (baseContentHash != null && !baseContentHash.isBlank()) {
-            throw new DocumentConflictException(
-                    "This document no longer exists. Create it without baseContentHash, or read the Work Item's "
-                            + "documents first.", null);
+            throw new DocumentConflictException(NO_LONGER_EXISTS, null);
         }
-        String documentId = UUID.randomUUID().toString();
-        Document document = newDocument(workItem, documentId, filename, content, contentType);
-        if (!isStoredInRow(contentType) && content != null) {
-            uploadToGcs(document.getStoragePath(), content.getBytes(StandardCharsets.UTF_8), contentType);
-        }
-        documentRepository.save(document);
         try {
-            flush();
+            return resultOf(insertNew(projectId, workItem, filename, content, contentType), true);
         } catch (PersistenceException | DataIntegrityViolationException raced) {
             // No row existed to lock, so a concurrent create of this filename won the unique constraint.
             // shortcut: the winner's hash is not read (this transaction is aborted); read it in a new one if callers need it.
@@ -260,48 +317,151 @@ public class DocumentService {
                     "Another request created this document first. Read it, then send its contentHash as "
                             + "baseContentHash.", null);
         }
-        return resultOf(document, true);
     }
 
-    private Document newDocument(WorkItem workItem, String documentId, String filename, String content,
-                                 String contentType) {
+    /**
+     * Uploads the content to the new document's object, then inserts the row in one short transaction. If the
+     * insert fails (a concurrent create of the same filename) the object, which carries this attempt's own
+     * document id, is removed.
+     */
+    private Document insertNew(String projectId, WorkItem workItem, String filename, String content,
+                               String contentType) {
+        String documentId = UUID.randomUUID().toString();
+        String hash = DocumentContent.sha256Hex(content);
+        String path = content == null ? null : objectPath(projectId, workItem.getId(), documentId, hash);
+        if (path != null) {
+            uploadToGcs(path, content.getBytes(StandardCharsets.UTF_8), contentType);
+        }
         Document document = new Document();
         document.setId(documentId);
         document.setWorkItem(workItem);
         document.setFilename(filename);
-        document.setContent(content);
-        document.setContentHash(DocumentContent.sha256Hex(content));
+        document.setContentHash(hash);
         document.setContentType(contentType);
-        if (!isStoredInRow(contentType)) {
-            document.setStoragePath(buildGcsPath(workItem.getProject().getId(), workItem.getId(), documentId,
-                    filename));
-        }
-        return document;
+        document.setStoragePath(path);
+        return commit(new VersionCleanup(documentId, null, path), () -> {
+            Document saved = documentRepository.save(document);
+            flush();
+            return saved;
+        });
     }
 
     /**
-     * Text is stored in the row alone. Other types still upload (and are also written to the row): the web app
-     * opens a document that is neither markdown nor HTML through its storage URL, so dropping their storage needs
-     * a viewer change first.
-     */
-    private static boolean isStoredInRow(String contentType) {
-        return TEXT_CONTENT_TYPES.contains(contentType);
+     * shortcut: cleanup is best effort, so an object can be orphaned (a crash between upload and commit, a failed
+     * delete after commit, a delete that lost to a failing bucket); nothing sweeps them yet. Upgrade to a Cloud
+     * Scheduler sweep of objects no row points at when orphaned objects are found in the bucket or storage cost
+     * grows. Recovery of an overwritten version relies on the bucket's soft-delete retention.
+     *
+     * Where the current database step ran: after a real commit the old object goes, after a rollback the new one. */
+    private final class VersionCleanup {
+        private final String documentId;
+        private final String previousPath;
+        private final String newPath;
+
+        VersionCleanup(String documentId, String previousPath, String newPath) {
+            this.documentId = documentId;
+            this.previousPath = previousPath;
+            this.newPath = newPath;
+        }
+
+        void committed() {
+            if (previousPath != null && !previousPath.equals(newPath)) {
+                deleteQuietly(previousPath);
+            }
+        }
+
+        /**
+         * The save did not commit. The new object goes unless the row points at it: another writer of identical
+         * content shares its name (the name is the content hash), and removing it would break that writer's row.
+         * shortcut: a same-content writer that uploaded but has not committed yet can still lose its object to this
+         * check-then-delete; upgrade to object generation preconditions if such races show up in the logs.
+         */
+        void failed() {
+            if (newPath == null) {
+                return;
+            }
+            try {
+                String current = newTx == null
+                        ? documentRepository.findStoragePathById(documentId)
+                        : newTx.execute(s -> documentRepository.findStoragePathById(documentId));
+                if (newPath.equals(current)) {
+                    return;
+                }
+            } catch (RuntimeException e) {
+                LOG.warn("Could not check whether {} is referenced; leaving it in storage: {}", newPath, e.toString());
+                return;
+            }
+            deleteQuietly(newPath);
+        }
     }
 
-    /** Clears a pre-change text document's storage reference; the stale object goes after commit, best-effort. */
-    private void dropLegacyStorageObject(Document document) {
-        String legacyPath = document.getStoragePath();
-        if (legacyPath == null) {
-            return;
+    /**
+     * Runs the database step in one short transaction (or inside the caller's, when there is one) and settles the
+     * storage objects when it ends: committed, the previous object is deleted; rolled back, the new one is.
+     */
+    private <T> T commit(VersionCleanup cleanup, Supplier<T> step) {
+        if (tx == null) {
+            T result;
+            try {
+                result = step.get();
+            } catch (RuntimeException e) {
+                cleanup.failed();
+                throw e;
+            }
+            cleanup.committed();
+            return result;
         }
-        document.setStoragePath(null);
-        AfterCommitStorageCleanup.deleteAfterCommit(
-                gcpStorageService, List.of(legacyPath), LOG);
+        AtomicBoolean registered = new AtomicBoolean();
+        try {
+            return tx.execute(status -> {
+                TransactionSynchronizationManager.registerSynchronization(new TransactionSynchronization() {
+                    @Override
+                    public void afterCompletion(int outcome) {
+                        if (outcome == STATUS_COMMITTED) {
+                            cleanup.committed();
+                        } else {
+                            cleanup.failed();
+                        }
+                    }
+                });
+                registered.set(true);
+                return step.get();
+            });
+        } catch (RuntimeException e) {
+            if (!registered.get()) {
+                cleanup.failed();
+            }
+            throw e;
+        }
+    }
+
+    private <T> T inReadTx(Supplier<T> step) {
+        return readTx == null ? step.get() : readTx.execute(status -> step.get());
+    }
+
+    private void refresh(Document locked) {
+        if (entityManager != null) {
+            entityManager.refresh(locked);
+        }
     }
 
     private void flush() {
         if (entityManager != null) {
             entityManager.flush();
+        }
+    }
+
+    private static void checkSize(String content) {
+        if (content != null && content.getBytes(StandardCharsets.UTF_8).length > MAX_CONTENT_BYTES) {
+            throw new FileTooLargeException("File exceeds maximum allowed size of 50 MB");
+        }
+    }
+
+    private void deleteQuietly(String path) {
+        try {
+            gcpStorageService.delete(path);
+        } catch (RuntimeException e) {
+            LOG.warn("Could not delete storage object {}: {}", path, e.toString());
         }
     }
 
@@ -319,15 +479,40 @@ public class DocumentService {
         return time == null ? null : time.withOffsetSameInstant(ZoneOffset.UTC);
     }
 
-    @Transactional(readOnly = true)
     public DocumentView getDocumentByFilename(String projectId, String workItemId, String filename) {
         findWorkItemInProject(projectId, workItemId);
-        Document document = documentRepository.findByWorkItemIdAndFilename(workItemId, filename)
-                .orElseThrow(() -> new EntityNotFoundException("Document not found"));
-        return toDocumentView(document);
+        Loaded loaded = load(() -> documentRepository.findByWorkItemIdAndFilename(workItemId, filename), d -> true);
+        return toDocumentView(loaded.document(), workItemId, loaded.content());
     }
 
-    /** Deletes by id, or by filename when no document has that id: both arrive on the same URL. */
+    private record Loaded(Document document, String content) {}
+
+    /**
+     * Reads the row in a short transaction, then downloads its text outside any transaction ({@code wantsText}
+     * says whether this read needs it). If the object has gone because a newer version was committed in between,
+     * the row is read once more and that version is downloaded; a version that is still missing is an error.
+     */
+    private Loaded load(Supplier<Optional<Document>> row, Predicate<Document> wantsText) {
+        Document document = inReadTx(row).orElseThrow(() -> new EntityNotFoundException("Document not found"));
+        if (!wantsText.test(document)) {
+            return new Loaded(document, null);
+        }
+        try {
+            return new Loaded(document, contentReader.read(document));
+        } catch (DocumentContentMissingException replaced) {
+            Document again = inReadTx(row).orElseThrow(() -> new EntityNotFoundException("Document not found"));
+            if (Objects.equals(again.getStoragePath(), document.getStoragePath())) {
+                throw replaced;
+            }
+            return new Loaded(again, contentReader.read(again));
+        }
+    }
+
+    /**
+     * Deletes by id, or by filename when no document has that id: both arrive on the same URL. The row goes
+     * first; its current object (a hash-named one, or the mutable path of a document saved before storage became
+     * the only copy) is removed after the commit, best effort.
+     */
     @Transactional
     public void deleteDocument(String projectId, String workItemId, String docIdOrFilename) {
         findWorkItemInProject(projectId, workItemId);
@@ -338,20 +523,20 @@ public class DocumentService {
         String storagePath = document.getStoragePath();
         documentRepository.delete(document);
         if (storagePath != null) {
-            gcpStorageService.delete(storagePath);
+            AfterCommitStorageCleanup.deleteAfterCommit(gcpStorageService, List.of(storagePath), LOG);
         }
     }
 
     private void uploadToGcs(String gcsPath, byte[] contentBytes, String contentType) {
         try {
-            gcpStorageService.upload(gcsPath, contentBytes, contentType);
+            gcpStorageService.uploadIfAbsent(gcsPath, contentBytes, contentType);
         } catch (Exception e) {
             throw new StorageUploadException("Storage upload failed — try again", e);
         }
     }
 
-    private String buildGcsPath(String projectId, String workItemId, String documentId, String filename) {
-        return projectId + "/issues/" + workItemId + "/" + documentId + "/" + filename;
+    private static String objectPath(String projectId, String workItemId, String documentId, String contentHash) {
+        return projectId + "/issues/" + workItemId + "/" + documentId + "/" + contentHash;
     }
 
     /**
@@ -364,22 +549,24 @@ public class DocumentService {
         } catch (ForbiddenException e) {
             throw new EntityNotFoundException("Work Item not found");
         }
-        WorkItem workItem = workItemRepository.findById(workItemId)
-                .orElseThrow(() -> new EntityNotFoundException("Work Item not found"));
-        if (!workItem.getProject().getId().equals(projectId)) {
-            throw new EntityNotFoundException("Work Item not found");
-        }
-        return workItem;
+        return inReadTx(() -> {
+            WorkItem workItem = workItemRepository.findById(workItemId)
+                    .orElseThrow(() -> new EntityNotFoundException("Work Item not found"));
+            if (!workItem.getProject().getId().equals(projectId)) {
+                throw new EntityNotFoundException("Work Item not found");
+            }
+            return workItem;
+        });
     }
 
-    private DocumentView toDocumentView(Document document) {
+    private DocumentView toDocumentView(Document document, String workItemId, String content) {
         return new DocumentView(
                 document.getId(),
-                document.getWorkItem().getId(),
+                workItemId,
                 document.getFilename(),
                 document.getContentType(),
                 document.getCreatedAt(),
-                document.getContent(),
+                content,
                 document.getStoragePath(),
                 null,
                 null,
@@ -387,28 +574,24 @@ public class DocumentService {
                 document.getContentHash());
     }
 
-    private DocumentView toEnrichedDocumentView(Document document) {
+    private DocumentView toEnrichedDocumentView(Document document, String workItemId, String content) {
         int expiryMinutes = signedUrlExpiryMinutes;
 
         String storageUrl = null;
         OffsetDateTime storageUrlExpiresAt = null;
-        // A text document is read from its row; a legacy storage object (never re-saved) is stale and unread.
+        // A text document is read inline; only other types get a link, which points at their current object.
         if (document.getStoragePath() != null && !TEXT_CONTENT_TYPES.contains(document.getContentType())) {
             storageUrl = gcpStorageService.generateSignedUrl(document.getStoragePath(), expiryMinutes);
             storageUrlExpiresAt = OffsetDateTime.now().plus(expiryMinutes, ChronoUnit.MINUTES);
         }
 
-        String inlineContent = TEXT_CONTENT_TYPES.contains(document.getContentType())
-                ? document.getContent()
-                : null;
-
         return new DocumentView(
                 document.getId(),
-                document.getWorkItem().getId(),
+                workItemId,
                 document.getFilename(),
                 document.getContentType(),
                 document.getCreatedAt(),
-                inlineContent,
+                content,
                 document.getStoragePath(),
                 storageUrl,
                 storageUrlExpiresAt,

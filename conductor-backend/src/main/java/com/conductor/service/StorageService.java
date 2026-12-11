@@ -5,6 +5,13 @@ public interface StorageService {
     byte[] download(String gcsPath);
 
     /**
+     * Writes an object only if none exists at the path (GCS {@code ifGenerationMatch=0}), and never overwrites.
+     * For content-addressed objects, where the name is the content hash: an object already there holds identical
+     * content by construction, so that counts as success. Retrying is safe.
+     */
+    void uploadIfAbsent(String gcsPath, byte[] content, String contentType);
+
+    /**
      * Server-side copy of one object to another path, without the bytes passing through this process —
      * used to move a Creative render frame into a Post's own asset prefix on attach (COND-24 T3), so the
      * two can be deleted, retained and billed independently.

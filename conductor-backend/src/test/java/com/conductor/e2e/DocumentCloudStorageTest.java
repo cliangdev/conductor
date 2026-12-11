@@ -1,0 +1,445 @@
+package com.conductor.e2e;
+
+import com.conductor.service.DocumentContent;
+import com.conductor.service.DocumentService;
+import com.conductor.service.StorageService;
+import com.conductor.support.AbstractE2ETest;
+import org.junit.jupiter.api.BeforeEach;
+import org.junit.jupiter.api.Test;
+import org.springframework.beans.factory.annotation.Autowired;
+import org.springframework.beans.factory.annotation.Value;
+import org.springframework.http.HttpEntity;
+import org.springframework.http.HttpHeaders;
+import org.springframework.http.HttpMethod;
+import org.springframework.http.HttpStatus;
+import org.springframework.http.MediaType;
+import org.springframework.http.ResponseEntity;
+import org.springframework.jdbc.core.JdbcTemplate;
+import org.springframework.transaction.PlatformTransactionManager;
+import org.springframework.transaction.support.TransactionTemplate;
+
+import java.nio.charset.StandardCharsets;
+import java.nio.file.Files;
+import java.nio.file.Path;
+import java.nio.file.Paths;
+import java.util.List;
+import java.util.Map;
+import java.util.UUID;
+import java.util.concurrent.CompletableFuture;
+import java.util.concurrent.CountDownLatch;
+import java.util.concurrent.ExecutorService;
+import java.util.concurrent.Executors;
+import java.util.concurrent.Future;
+import java.util.concurrent.TimeUnit;
+
+import static org.assertj.core.api.Assertions.assertThat;
+
+/**
+ * COND-135: cloud storage is the only copy of a document's text. Every save writes a new object named by its
+ * content hash and leaves the row's {@code content} null; reads fetch the object; a document saved before this
+ * (text only in the row) is still readable and moves to storage on its next save. HTTP against real Postgres,
+ * with the {@code local} storage backend standing in for the bucket (objects are files under the storage root).
+ */
+class DocumentCloudStorageTest extends AbstractE2ETest {
+
+    @Autowired JdbcTemplate jdbc;
+    @Autowired StorageService storage;
+    @Autowired DocumentService documentService;
+    @Autowired PlatformTransactionManager transactionManager;
+    @Value("${local.storage.path}") String storageRoot;
+
+    HttpHeaders admin;
+    String projectId;
+    String workItemId;
+
+    @BeforeEach
+    void setUp() {
+        String tag = UUID.randomUUID().toString().substring(0, 8);
+        admin = login("admin-" + tag + "@doc-cloud.test");
+        projectId = (String) post("/api/v1/projects", Map.of("name", "Cloud " + tag, "description", "t")).get("id");
+        workItemId = (String) post("/api/v2/projects/" + projectId + "/work-items",
+                Map.of("title", "PRD", "type", "PRD", "workflow", "ENGINEERING")).get("id");
+    }
+
+    // ---- TP-127: every kind of save writes a hash-named object and nulls the row ----
+
+    @Test
+    void createWritesAHashNamedObjectAndLeavesTheRowEmpty() {
+        ResponseEntity<Map> created = rest.exchange(url(docsUrl()), HttpMethod.POST, new HttpEntity<>(
+                Map.of("filename", "a.md", "content", "# one", "contentType", "text/markdown"), admin), Map.class);
+        assertThat(created.getStatusCode()).isEqualTo(HttpStatus.CREATED);
+        assertStoredAs(id(created), "# one");
+    }
+
+    @Test
+    void anOverwriteMovesTheRowToTheNewObjectAndDeletesThePreviousOne() {
+        String id = put("spec.md", "v1", null);
+        String oldPath = pathOf(id);
+        assertThat(storage.objectSize(oldPath)).isPresent();
+
+        ResponseEntity<Map> second = putResponse("spec.md", "v2", DocumentContent.sha256Hex("v1"));
+        assertThat(second.getStatusCode()).isEqualTo(HttpStatus.OK);
+        assertStoredAs(id, "v2");
+        assertThat(pathOf(id)).isNotEqualTo(oldPath);
+        assertThat(storage.objectSize(oldPath)).as("previous version's object is deleted after commit").isEmpty();
+    }
+
+    @Test
+    void anEditSavesToANewObjectAndKeepsTheResponseShape() {
+        String id = put("spec.md", "March plan", null);
+        ResponseEntity<Map> edited = rest.exchange(url(docUrl("spec.md")), HttpMethod.PATCH, new HttpEntity<>(
+                Map.of("baseContentHash", DocumentContent.sha256Hex("March plan"),
+                        "edits", List.of(Map.of("oldText", "March", "newText", "April"))), admin), Map.class);
+        assertThat(edited.getStatusCode()).isEqualTo(HttpStatus.OK);
+        assertThat(edited.getBody().get("contentHash")).isEqualTo(DocumentContent.sha256Hex("April plan"));
+        assertThat(edited.getBody().get("replacements")).isEqualTo(1);
+        assertStoredAs(id, "April plan");
+    }
+
+    @Test
+    void anInAppAgentSaveWritesToStorageToo() {
+        String id = put("spec.md", "v1", null);
+        asMachine(() -> documentService.upsertDocumentByFilename(projectId, workItemId, "spec.md", "agent v2",
+                "text/markdown", DocumentContent.sha256Hex("v1")));
+        assertStoredAs(id, "agent v2");
+    }
+
+    @Test
+    void aHtmlAndANonTextDocumentUseTheSameScheme() {
+        String html = put("page.html", "<p>hi</p>", null, "text/html");
+        assertStoredAs(html, "<p>hi</p>");
+        String json = put("data.json", "{\"a\":1}", null, "application/json");
+        assertStoredAs(json, "{\"a\":1}");
+        ResponseEntity<Map> fetched = get(docsUrl() + "/" + json);
+        assertThat(fetched.getBody().get("storageUrl")).as("non-text keeps its signed link").isNotNull();
+        assertThat(fetched.getBody().get("storagePath")).isEqualTo(pathOf(json));
+        assertThat(get(docsUrl() + "/" + html).getBody().get("storageUrl")).as("text gets no link").isNull();
+    }
+
+    @Test
+    void anIdenticalSaveWritesNothing() {
+        String id = put("spec.md", "same", null);
+        String path = pathOf(id);
+        Object updatedAt = jdbc.queryForObject("SELECT updated_at FROM documents WHERE id = ?", Object.class, id);
+        assertThat(putResponse("spec.md", "same", DocumentContent.sha256Hex("same")).getStatusCode())
+                .isEqualTo(HttpStatus.OK);
+        assertThat(pathOf(id)).isEqualTo(path);
+        assertThat(storage.objectSize(path)).isPresent();
+        assertThat(jdbc.queryForObject("SELECT updated_at FROM documents WHERE id = ?", Object.class, id))
+                .isEqualTo(updatedAt);
+    }
+
+    @Test
+    void deletingADocumentDeletesItsObject() {
+        String id = put("spec.md", "bye", null);
+        String path = pathOf(id);
+        rest.exchange(url(docsUrl() + "/" + id), HttpMethod.DELETE, new HttpEntity<>(admin), Void.class);
+        assertThat(storage.objectSize(path)).isEmpty();
+    }
+
+    // ---- TP-128: reads return the stored content, shapes unchanged ----
+
+    @Test
+    void readsByIdByFilenameAndAgentReturnTheStoredContentWithTheUsualShape() {
+        String id = put("spec.md", "line one\nline two", null);
+        String hash = DocumentContent.sha256Hex("line one\nline two");
+
+        Map<?, ?> byId = get(docsUrl() + "/" + id).getBody();
+        assertThat(byId.get("content")).isEqualTo("line one\nline two");
+        assertThat(byId.get("contentHash")).isEqualTo(hash);
+        assertThat(byId.get("filename")).isEqualTo("spec.md");
+        assertThat(byId.get("contentType")).isEqualTo("text/markdown");
+
+        Map<?, ?> byName = get(byNameUrl("spec.md")).getBody();
+        assertThat(byName.get("content")).isEqualTo("line one\nline two");
+        assertThat(byName.get("id")).isEqualTo(id);
+
+        assertThat(asMachine(() -> documentService.getDocumentByFilename(projectId, workItemId, "spec.md")).content())
+                .isEqualTo("line one\nline two");
+
+        // The list never downloads and carries no content.
+        List<Map<String, Object>> list = rest.exchange(url(docsUrl()), HttpMethod.GET, new HttpEntity<>(admin),
+                List.class).getBody();
+        assertThat(list).hasSize(1);
+        assertThat(list.get(0)).doesNotContainKey("content");
+    }
+
+    @Test
+    void aLineCommentQuotesTheStoredLine() {
+        String id = put("spec.md", "line one\nline two", null);
+        ResponseEntity<Map> comment = rest.exchange(url("/api/v2/projects/" + projectId + "/work-items/"
+                + workItemId + "/comments"), HttpMethod.POST, new HttpEntity<>(
+                Map.of("documentId", id, "content", "why?", "lineNumber", 2), admin), Map.class);
+        assertThat(comment.getStatusCode()).isEqualTo(HttpStatus.CREATED);
+        assertThat(jdbc.queryForObject("SELECT quoted_text FROM comments WHERE id = ?", String.class,
+                comment.getBody().get("id"))).isEqualTo("line two");
+    }
+
+    @Test
+    void anObjectThatDoesNotMatchTheRowHashIsNeverServed() throws Exception {
+        String id = put("spec.md", "genuine", null);
+        Files.writeString(Paths.get(storageRoot, pathOf(id)), "tampered");
+        ResponseEntity<String> read = rest.exchange(url(byNameUrl("spec.md")), HttpMethod.GET,
+                new HttpEntity<>(admin), String.class);
+        assertThat(read.getStatusCode().is5xxServerError()).isTrue();
+        assertThat(read.getBody()).doesNotContain("tampered").doesNotContain("genuine");
+    }
+
+    @Test
+    void aMissingObjectWithNoRowTextIsAServerErrorNotAnEmptyDocument() {
+        String id = put("spec.md", "genuine", null);
+        storage.delete(pathOf(id));
+        ResponseEntity<String> read = rest.exchange(url(byNameUrl("spec.md")), HttpMethod.GET,
+                new HttpEntity<>(admin), String.class);
+        assertThat(read.getStatusCode().is5xxServerError()).isTrue();
+    }
+
+    // ---- TP-129: failures leave the previous version current ----
+
+    @Test
+    void aFailingUploadChangesNothing() throws Exception {
+        String id = put("spec.md", "v1", null);
+        String commentId = commentOn(id);
+        String before = pathOf(id);
+        Path versionDir = Paths.get(storageRoot, before).getParent();
+        assertThat(versionDir.toFile().setWritable(false)).isTrue();
+        try {
+            ResponseEntity<String> failed = rest.exchange(url(docUrl("spec.md")), HttpMethod.PUT,
+                    new HttpEntity<>(Map.of("content", "v2", "contentType", "text/markdown",
+                            "baseContentHash", DocumentContent.sha256Hex("v1")), admin), String.class);
+            assertThat(failed.getStatusCode().is5xxServerError()).isTrue();
+        } finally {
+            versionDir.toFile().setWritable(true);
+        }
+        assertThat(pathOf(id)).isEqualTo(before);
+        assertThat(jdbc.queryForObject("SELECT content_hash FROM documents WHERE id = ?", String.class, id))
+                .isEqualTo(DocumentContent.sha256Hex("v1"));
+        assertThat(new String(storage.download(before), StandardCharsets.UTF_8)).isEqualTo("v1");
+        assertThat(jdbc.queryForObject("SELECT document_hash FROM comments WHERE id = ?", String.class, commentId))
+                .isEqualTo(DocumentContent.sha256Hex("v1"));
+        assertThat(get(byNameUrl("spec.md")).getBody().get("content")).isEqualTo("v1");
+    }
+
+    @Test
+    void aWriterThatLosesAfterUploadingLeavesThePreviousVersionCurrentAndRemovesItsObject() throws Exception {
+        String id = put("spec.md", "v1", null);
+        String winnerHash = DocumentContent.sha256Hex("winner");
+        String winnerPath = objectPathFor(id, "winner");
+        String loserPath = objectPathFor(id, "loser");
+
+        ExecutorService pool = Executors.newFixedThreadPool(2);
+        CountDownLatch holding = new CountDownLatch(1);
+        CountDownLatch release = new CountDownLatch(1);
+        try {
+            // A "winner" holds the row lock, so the HTTP save uploads and then waits at its commit step.
+            Future<?> winner = pool.submit(() -> new TransactionTemplate(transactionManager).executeWithoutResult(s -> {
+                jdbc.queryForObject("SELECT id FROM documents WHERE id = ? FOR UPDATE", String.class, id);
+                holding.countDown();
+                await(release);
+                storage.uploadIfAbsent(winnerPath, "winner".getBytes(StandardCharsets.UTF_8), "text/markdown");
+                jdbc.update("UPDATE documents SET content_hash = ?, storage_path = ? WHERE id = ?",
+                        winnerHash, winnerPath, id);
+            }));
+            assertThat(holding.await(10, TimeUnit.SECONDS)).isTrue();
+            Future<ResponseEntity<Map>> loser = pool.submit(() -> putResponse("spec.md", "loser",
+                    DocumentContent.sha256Hex("v1")));
+            long deadline = System.currentTimeMillis() + 10_000;
+            while (storage.objectSize(loserPath).isEmpty() && System.currentTimeMillis() < deadline) {
+                Thread.sleep(20);
+            }
+            assertThat(storage.objectSize(loserPath)).as("the loser uploaded before waiting at the lock").isPresent();
+            release.countDown();
+            winner.get(10, TimeUnit.SECONDS);
+
+            ResponseEntity<Map> refused = loser.get(20, TimeUnit.SECONDS);
+            assertThat(refused.getStatusCode()).isEqualTo(HttpStatus.CONFLICT);
+            assertThat(refused.getBody().get("currentContentHash")).isEqualTo(winnerHash);
+        } finally {
+            release.countDown();
+            pool.shutdownNow();
+        }
+        assertThat(storage.objectSize(loserPath)).as("the loser's object is cleaned up").isEmpty();
+        assertThat(pathOf(id)).isEqualTo(winnerPath);
+        assertThat(new String(storage.download(winnerPath), StandardCharsets.UTF_8)).isEqualTo("winner");
+    }
+
+    @Test
+    void twoEditsWithTheSameBaseOneWinsTheOtherGets409AndTheWinnersObjectIsCurrent() throws Exception {
+        String id = put("spec.md", "one two", null);
+        String base = DocumentContent.sha256Hex("one two");
+        ExecutorService pool = Executors.newFixedThreadPool(2);
+        CountDownLatch go = new CountDownLatch(1);
+        try {
+            List<CompletableFuture<ResponseEntity<Map>>> calls = List.of("A", "B").stream()
+                    .map(tag -> CompletableFuture.supplyAsync(() -> {
+                        await(go);
+                        return rest.exchange(url(docUrl("spec.md")), HttpMethod.PATCH, new HttpEntity<>(
+                                Map.of("baseContentHash", base, "edits",
+                                        List.of(Map.of("oldText", "one", "newText", tag))), admin), Map.class);
+                    }, pool)).toList();
+            go.countDown();
+            List<HttpStatus> statuses = calls.stream()
+                    .map(f -> HttpStatus.valueOf(f.join().getStatusCode().value())).toList();
+            assertThat(statuses).containsExactlyInAnyOrder(HttpStatus.OK, HttpStatus.CONFLICT);
+        } finally {
+            pool.shutdownNow();
+        }
+        String current = (String) get(byNameUrl("spec.md")).getBody().get("content");
+        assertThat(current).isIn("A two", "B two");
+        assertStoredAs(id, current);
+        assertThat(storage.objectSize(objectPathFor(id, current.equals("A two") ? "B two" : "A two")))
+                .as("the loser's object is gone").isEmpty();
+    }
+
+    // ---- TP-130: a document saved before this change ----
+
+    @Test
+    void aLegacyRowWithTextAndNoObjectIsReadableAndMovesToStorageOnItsNextSave() {
+        String id = put("spec.md", "seed", null);
+        storage.delete(pathOf(id));
+        String legacy = "legacy text";
+        jdbc.update("UPDATE documents SET content = ?, content_hash = ?, storage_path = NULL WHERE id = ?",
+                legacy, DocumentContent.sha256Hex(legacy), id);
+
+        Map<?, ?> read = get(byNameUrl("spec.md")).getBody();
+        assertThat(read.get("content")).isEqualTo(legacy);
+        assertThat(read.get("contentHash")).isEqualTo(DocumentContent.sha256Hex(legacy));
+
+        assertThat(putResponse("spec.md", "after", DocumentContent.sha256Hex(legacy)).getStatusCode())
+                .isEqualTo(HttpStatus.OK);
+        assertStoredAs(id, "after");
+    }
+
+    @Test
+    void aLegacyEditMovesToStorageAndTheStaleMutableObjectIsRemoved() {
+        String id = put("spec.md", "seed", null);
+        String mutable = projectId + "/issues/" + workItemId + "/" + id + "/spec.md";
+        storage.upload(mutable, "stale".getBytes(StandardCharsets.UTF_8), "text/markdown");
+        storage.delete(pathOf(id));
+        jdbc.update("UPDATE documents SET content = 'March plan', content_hash = ?, storage_path = ? WHERE id = ?",
+                DocumentContent.sha256Hex("March plan"), mutable, id);
+
+        ResponseEntity<Map> edited = rest.exchange(url(docUrl("spec.md")), HttpMethod.PATCH, new HttpEntity<>(
+                Map.of("baseContentHash", DocumentContent.sha256Hex("March plan"),
+                        "edits", List.of(Map.of("oldText", "March", "newText", "April"))), admin), Map.class);
+        assertThat(edited.getStatusCode()).isEqualTo(HttpStatus.OK);
+        assertStoredAs(id, "April plan");
+        assertThat(storage.objectSize(mutable)).isEmpty();
+    }
+
+    // ---- write-once objects ----
+
+    @Test
+    void uploadIfAbsentNeverOverwritesAnExistingObject() throws Exception {
+        String path = projectId + "/issues/" + workItemId + "/doc/" + UUID.randomUUID();
+        storage.uploadIfAbsent(path, "first".getBytes(StandardCharsets.UTF_8), "text/markdown");
+        storage.uploadIfAbsent(path, "second".getBytes(StandardCharsets.UTF_8), "text/markdown");
+        assertThat(new String(storage.download(path), StandardCharsets.UTF_8)).isEqualTo("first");
+    }
+
+    // ---------------------------------------------------------------------------------------------------
+
+    private void assertStoredAs(String id, String content) {
+        String hash = DocumentContent.sha256Hex(content);
+        Map<String, Object> row = jdbc.queryForMap(
+                "SELECT content, content_hash, storage_path FROM documents WHERE id = ?", id);
+        assertThat(row.get("content")).as("the row holds no text").isNull();
+        assertThat(row.get("content_hash")).isEqualTo(hash);
+        assertThat(row.get("storage_path")).isEqualTo(objectPathFor(id, content));
+        assertThat(new String(storage.download((String) row.get("storage_path")), StandardCharsets.UTF_8))
+                .isEqualTo(content);
+    }
+
+    private String objectPathFor(String documentId, String content) {
+        return projectId + "/issues/" + workItemId + "/" + documentId + "/" + DocumentContent.sha256Hex(content);
+    }
+
+    private String pathOf(String documentId) {
+        return jdbc.queryForObject("SELECT storage_path FROM documents WHERE id = ?", String.class, documentId);
+    }
+
+    private String commentOn(String documentId) {
+        ResponseEntity<Map> c = rest.exchange(url("/api/v2/projects/" + projectId + "/work-items/" + workItemId
+                + "/comments"), HttpMethod.POST, new HttpEntity<>(
+                Map.of("documentId", documentId, "content", "note", "lineNumber", 1), admin), Map.class);
+        assertThat(c.getStatusCode()).isEqualTo(HttpStatus.CREATED);
+        return (String) c.getBody().get("id");
+    }
+
+    private <T> T asMachine(java.util.function.Supplier<T> call) {
+        var ctx = new org.springframework.security.core.context.SecurityContextImpl();
+        ctx.setAuthentication(new com.conductor.security.WorkflowRunAuthenticationToken(projectId, "run-1"));
+        org.springframework.security.core.context.SecurityContextHolder.setContext(ctx);
+        try {
+            return call.get();
+        } finally {
+            org.springframework.security.core.context.SecurityContextHolder.clearContext();
+        }
+    }
+
+    private String put(String filename, String content, String base) {
+        return put(filename, content, base, "text/markdown");
+    }
+
+    private String put(String filename, String content, String base, String type) {
+        ResponseEntity<Map> r = rest.exchange(url(docUrl(filename)), HttpMethod.PUT, new HttpEntity<>(
+                base == null ? Map.of("content", content, "contentType", type)
+                        : Map.of("content", content, "contentType", type, "baseContentHash", base), admin), Map.class);
+        assertThat(r.getStatusCode()).as(String.valueOf(r.getBody())).isEqualTo(HttpStatus.CREATED);
+        return id(r);
+    }
+
+    private ResponseEntity<Map> putResponse(String filename, String content, String base) {
+        return rest.exchange(url(docUrl(filename)), HttpMethod.PUT, new HttpEntity<>(
+                Map.of("content", content, "contentType", "text/markdown", "baseContentHash", base), admin),
+                Map.class);
+    }
+
+    private ResponseEntity<Map> get(String path) {
+        ResponseEntity<Map> r = rest.exchange(url(path.startsWith("/api") ? path : path), HttpMethod.GET,
+                new HttpEntity<>(admin), Map.class);
+        assertThat(r.getStatusCode()).isEqualTo(HttpStatus.OK);
+        return r;
+    }
+
+    private static String id(ResponseEntity<Map> r) {
+        return (String) r.getBody().get("id");
+    }
+
+    private String docsUrl() {
+        return "/api/v2/projects/" + projectId + "/work-items/" + workItemId + "/documents";
+    }
+
+    private String byNameUrl(String filename) {
+        return docsUrl() + "/by-filename/" + filename;
+    }
+
+    private String docUrl(String filename) {
+        return docsUrl() + "/" + filename;
+    }
+
+    private static void await(CountDownLatch latch) {
+        try {
+            latch.await(30, TimeUnit.SECONDS);
+        } catch (InterruptedException e) {
+            Thread.currentThread().interrupt();
+        }
+    }
+
+    @SuppressWarnings("unchecked")
+    private Map<String, Object> post(String path, Map<String, Object> body) {
+        var resp = rest.exchange(url(path), HttpMethod.POST, new HttpEntity<>(body, admin), Map.class);
+        assertThat(resp.getStatusCode()).as(String.valueOf(resp.getBody())).isEqualTo(HttpStatus.CREATED);
+        return resp.getBody();
+    }
+
+    private HttpHeaders login(String email) {
+        var login = rest.postForEntity(url("/api/v1/auth/local"), Map.of("email", email, "password", "conductor"),
+                Map.class);
+        assertThat(login.getStatusCode()).isEqualTo(HttpStatus.OK);
+        HttpHeaders headers = new HttpHeaders();
+        headers.setBearerAuth((String) login.getBody().get("accessToken"));
+        headers.setContentType(MediaType.APPLICATION_JSON);
+        return headers;
+    }
+}

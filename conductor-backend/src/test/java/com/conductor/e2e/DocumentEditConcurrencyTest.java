@@ -261,8 +261,7 @@ class DocumentEditConcurrencyTest extends AbstractE2ETest {
     }
 
     private String stored() {
-        return jdbc.queryForObject("SELECT content FROM documents WHERE work_item_id = ? AND filename = ?",
-                String.class, workItemId, NAME);
+        return com.conductor.support.StoredDocuments.text(jdbc, "work_item_id = ? AND filename = ?", workItemId, NAME);
     }
 
     private List<Map<String, Object>> snapshot() {

@@ -22,6 +22,7 @@ import java.util.Comparator;
 import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.stream.IntStream;
 import java.util.Optional;
 
 /**
@@ -74,13 +75,28 @@ public class WorkItemSnapshotService {
     private final AssetRepository assetRepository;
     private final ReviewRepository reviewRepository;
     private final UserRepository userRepository;
+    private final DocumentContentReader documentContentReader;
 
+    /** For plain unit tests: documents that still hold their text in the row need no storage. */
     public WorkItemSnapshotService(WorkItemRepository workItemRepository,
                                    DocumentRepository documentRepository,
                                    CommentRepository commentRepository,
                                    AssetRepository assetRepository,
                                    ReviewRepository reviewRepository,
                                    UserRepository userRepository) {
+        this(workItemRepository, documentRepository, commentRepository, assetRepository, reviewRepository,
+                userRepository, new DocumentContentReader(null));
+    }
+
+    @org.springframework.beans.factory.annotation.Autowired
+    public WorkItemSnapshotService(WorkItemRepository workItemRepository,
+                                   DocumentRepository documentRepository,
+                                   CommentRepository commentRepository,
+                                   AssetRepository assetRepository,
+                                   ReviewRepository reviewRepository,
+                                   UserRepository userRepository,
+                                   DocumentContentReader documentContentReader) {
+        this.documentContentReader = documentContentReader;
         this.workItemRepository = workItemRepository;
         this.documentRepository = documentRepository;
         this.commentRepository = commentRepository;
@@ -113,6 +129,8 @@ public class WorkItemSnapshotService {
 
     private WorkItemSnapshot assemble(WorkItem workItem) {
         List<Document> documents = documentRepository.findByWorkItemId(workItem.getId());
+        // One download per document that has no text in its row, all at once.
+        List<String> texts = documentContentReader.readAll(documents);
         List<Comment> comments = commentRepository.findAllByWorkItemIdWithAuthorAndDocument(workItem.getId());
         List<Asset> assets = assetRepository.findAllByWorkItemId(workItem.getId());
         List<Review> reviews = reviewRepository.findAllByWorkItemId(workItem.getId());
@@ -134,7 +152,8 @@ public class WorkItemSnapshotService {
                 assignee != null ? displayName(assignee) : null,
                 workItem.getCreatedAt(),
                 workItem.getUpdatedAt(),
-                documents.stream().map(this::toDoc).sorted(DOC_ORDER).toList(),
+                IntStream.range(0, documents.size()).mapToObj(i -> toDoc(documents.get(i), texts.get(i)))
+                        .sorted(DOC_ORDER).toList(),
                 comments.stream().map(this::toNote).sorted(NOTE_ORDER).toList(),
                 assets.stream().map(this::toArtifact).sorted(ARTIFACT_ORDER).toList(),
                 reviews.stream().map(r -> toVerdict(r, reviewerNames)).sorted(VERDICT_ORDER).toList());
@@ -159,8 +178,8 @@ public class WorkItemSnapshotService {
         return names;
     }
 
-    private WorkItemSnapshot.Doc toDoc(Document document) {
-        String content = document.getContent();
+    private WorkItemSnapshot.Doc toDoc(Document document, String text) {
+        String content = text;
         boolean truncated = false;
         if (content != null) {
             String truncatedContent = truncate(content);
