@@ -104,7 +104,6 @@ public class WorkItemDocumentsController implements WorkItemDocumentsApi {
     private static DocumentSummaryResponse toV2Summary(DocumentView v) {
         return new DocumentSummaryResponse(v.id(), v.workItemId(), v.filename(), v.contentType(), v.createdAt())
                 .contentHash(v.contentHash())
-                .storagePath(v.storagePath())
                 .updatedAt(v.updatedAt());
     }
 
@@ -118,7 +117,6 @@ public class WorkItemDocumentsController implements WorkItemDocumentsApi {
                 v.createdAt())
                 .content(v.content())
                 .contentHash(v.contentHash())
-                .storagePath(v.storagePath())
                 .storageUrl(v.storageUrl())
                 .storageUrlExpiresAt(v.storageUrlExpiresAt())
                 .updatedAt(v.updatedAt());

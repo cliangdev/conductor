@@ -145,6 +145,28 @@ class DocumentServiceTest {
     }
 
     @Test
+    void anObjectIsLabelledFromAServerListNotByTheClientsContentType() {
+        assertThat(DocumentService.storedContentType("text/markdown")).isEqualTo("text/markdown");
+        assertThat(DocumentService.storedContentType("Text/HTML; charset=utf-8")).isEqualTo("text/html");
+        assertThat(DocumentService.storedContentType("application/json")).isEqualTo("application/json");
+        assertThat(DocumentService.storedContentType("image/svg+xml")).isEqualTo("application/octet-stream");
+        assertThat(DocumentService.storedContentType("application/xhtml+xml")).isEqualTo("application/octet-stream");
+        assertThat(DocumentService.storedContentType(null)).isEqualTo("application/octet-stream");
+    }
+
+    @Test
+    void anSvgDocumentIsUploadedAsOctetStream() {
+        when(workItemRepository.findById("issue-1")).thenReturn(Optional.of(testIssue));
+        when(documentRepository.save(any(Document.class))).thenAnswer(i -> i.getArgument(0));
+
+        DocumentView view = documentService.createDocument("proj-1", "issue-1", "x.svg", "<svg onload=alert(1)/>",
+                "image/svg+xml");
+
+        verify(gcpStorageService).uploadIfAbsent(anyString(), any(byte[].class), eq("application/octet-stream"));
+        assertThat(view.contentType()).as("the row keeps what the client said").isEqualTo("image/svg+xml");
+    }
+
+    @Test
     void createDocumentForABinaryTypeUploadsToGcsBeforeSavingToDb() {
         when(workItemRepository.findById("issue-1")).thenReturn(Optional.of(testIssue));
         when(documentRepository.save(any(Document.class))).thenAnswer(invocation -> {

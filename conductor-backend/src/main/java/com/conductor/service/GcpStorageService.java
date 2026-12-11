@@ -70,7 +70,8 @@ public class GcpStorageService implements StorageService {
     public void uploadIfAbsent(String gcsPath, byte[] content, String contentType) {
         long startNanos = System.nanoTime();
         try {
-            storage.create(blobInfo(gcsPath, contentType).build(), content,
+            // A document object is never rendered from the bucket's origin: it is always a download.
+            storage.create(blobInfo(gcsPath, contentType).setContentDisposition("attachment").build(), content,
                     Storage.BlobTargetOption.doesNotExist());
         } catch (com.google.cloud.storage.StorageException e) {
             if (e.getCode() != 412) {

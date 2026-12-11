@@ -112,7 +112,7 @@ class DocumentCloudStorageTest extends AbstractE2ETest {
         assertStoredAs(json, "{\"a\":1}");
         ResponseEntity<Map> fetched = get(docsUrl() + "/" + json);
         assertThat(fetched.getBody().get("storageUrl")).as("non-text keeps its signed link").isNotNull();
-        assertThat(fetched.getBody().get("storagePath")).isEqualTo(pathOf(json));
+        assertThat(fetched.getBody()).as("the bucket path is internal").doesNotContainKey("storagePath");
         assertThat(get(docsUrl() + "/" + html).getBody().get("storageUrl")).as("text gets no link").isNull();
     }
 
@@ -135,6 +135,66 @@ class DocumentCloudStorageTest extends AbstractE2ETest {
         String path = pathOf(id);
         rest.exchange(url(docsUrl() + "/" + id), HttpMethod.DELETE, new HttpEntity<>(admin), Void.class);
         assertThat(storage.objectSize(path)).isEmpty();
+    }
+
+    // ---- security: names, labels, deletes ----
+
+    @Test
+    void anObjectNameNeverContainsAnyPartOfTheFilename() {
+        for (String hostile : List.of("../../x", "a/b\\c")) {
+            ResponseEntity<Map> created = rest.exchange(url(docsUrl()), HttpMethod.POST, new HttpEntity<>(
+                    Map.of("filename", hostile, "content", "payload " + hostile, "contentType", "text/markdown"),
+                    admin), Map.class);
+            assertThat(created.getStatusCode()).isEqualTo(HttpStatus.CREATED);
+            String id = id(created);
+            assertThat(pathOf(id)).isEqualTo(projectId + "/issues/" + workItemId + "/" + id + "/"
+                    + DocumentContent.sha256Hex("payload " + hostile));
+            assertThat(Paths.get(storageRoot, pathOf(id))).exists();
+        }
+    }
+
+    @Test
+    void deletingADocumentRemovesItsObjectOnlyAfterTheCommit() {
+        String id = put("spec.md", "bye", null);
+        String path = pathOf(id);
+        boolean[] stillThereInside = new boolean[1];
+        asMachine(() -> {
+            new TransactionTemplate(transactionManager).executeWithoutResult(s -> {
+                documentService.deleteDocument(projectId, workItemId, id);
+                stillThereInside[0] = storage.objectSize(path).isPresent();
+            });
+            return null;
+        });
+        assertThat(stillThereInside[0]).as("object still there before the commit").isTrue();
+        assertThat(storage.objectSize(path)).as("object gone after the commit").isEmpty();
+    }
+
+    @Test
+    void aRolledBackDeleteLeavesTheObject() {
+        String id = put("spec.md", "keep", null);
+        String path = pathOf(id);
+        asMachine(() -> {
+            new TransactionTemplate(transactionManager).executeWithoutResult(s -> {
+                documentService.deleteDocument(projectId, workItemId, id);
+                s.setRollbackOnly();
+            });
+            return null;
+        });
+        assertThat(storage.objectSize(path)).isPresent();
+        assertThat(get(byNameUrl("spec.md")).getBody().get("content")).isEqualTo("keep");
+    }
+
+    @Test
+    void deletingAWorkItemRemovesItsDocumentsObjects() {
+        String a = put("a.md", "alpha", null);
+        String b = put("b.md", "beta", null);
+        String pa = pathOf(a);
+        String pb = pathOf(b);
+        ResponseEntity<Void> deleted = rest.exchange(url("/api/v2/projects/" + projectId + "/work-items/"
+                + workItemId), HttpMethod.DELETE, new HttpEntity<>(admin), Void.class);
+        assertThat(deleted.getStatusCode().is2xxSuccessful()).isTrue();
+        assertThat(storage.objectSize(pa)).isEmpty();
+        assertThat(storage.objectSize(pb)).isEmpty();
     }
 
     // ---- TP-128: reads return the stored content, shapes unchanged ----
@@ -161,7 +221,7 @@ class DocumentCloudStorageTest extends AbstractE2ETest {
         List<Map<String, Object>> list = rest.exchange(url(docsUrl()), HttpMethod.GET, new HttpEntity<>(admin),
                 List.class).getBody();
         assertThat(list).hasSize(1);
-        assertThat(list.get(0)).doesNotContainKey("content");
+        assertThat(list.get(0)).doesNotContainKey("content").doesNotContainKey("storagePath");
     }
 
     @Test

@@ -52,6 +52,10 @@ public class DocumentService {
 
     private static final Set<String> TEXT_CONTENT_TYPES = Set.of("text/markdown", "text/plain", "text/html");
 
+    /** What an object may be labelled in storage; anything else is stored as application/octet-stream. */
+    private static final Set<String> STORED_CONTENT_TYPES = Set.of("text/markdown", "text/plain", "text/html",
+            "text/csv", "application/json", "application/pdf");
+
     private static final String NO_LONGER_EXISTS = "This document no longer exists. Create it without "
             + "baseContentHash, or read the Work Item's documents first.";
 
@@ -527,9 +531,18 @@ public class DocumentService {
         }
     }
 
+    /**
+     * The label the object carries in storage, chosen from a server list: a document's own content type is
+     * client-supplied, and an {@code image/svg+xml} or similar label would let the bucket serve it as a page.
+     */
+    static String storedContentType(String contentType) {
+        String base = contentType == null ? "" : contentType.split(";", 2)[0].trim().toLowerCase(java.util.Locale.ROOT);
+        return STORED_CONTENT_TYPES.contains(base) ? base : "application/octet-stream";
+    }
+
     private void uploadToGcs(String gcsPath, byte[] contentBytes, String contentType) {
         try {
-            gcpStorageService.uploadIfAbsent(gcsPath, contentBytes, contentType);
+            gcpStorageService.uploadIfAbsent(gcsPath, contentBytes, storedContentType(contentType));
         } catch (Exception e) {
             throw new StorageUploadException("Storage upload failed — try again", e);
         }

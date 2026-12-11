@@ -46,6 +46,10 @@ public interface DocumentRepository extends JpaRepository<Document, String> {
     @Query("select d.storagePath from Document d where d.id = :id")
     String findStoragePathById(@Param("id") String id);
 
+    /** Every object a Work Item's documents point at; read before the rows are deleted so the objects can follow. */
+    @Query("select d.storagePath from Document d where d.workItem.id = :workItemId and d.storagePath is not null")
+    List<String> findStoragePathsByWorkItemId(@Param("workItemId") String workItemId);
+
     Optional<Document> findByWorkItemIdAndFilename(String workItemId, String filename);
 
     /**

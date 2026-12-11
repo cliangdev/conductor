@@ -70,6 +70,16 @@ class GcpStorageServiceTest {
     }
 
     @Test
+    void uploadIfAbsent_everyDocumentObjectIsADownloadNotAPage() {
+        gcpStorageService.uploadIfAbsent("proj/issues/wi/doc/abc", "<svg/>".getBytes(), "application/octet-stream");
+
+        ArgumentCaptor<BlobInfo> captor = ArgumentCaptor.forClass(BlobInfo.class);
+        verify(storage).create(captor.capture(), any(byte[].class), eq(Storage.BlobTargetOption.doesNotExist()));
+        assertThat(captor.getValue().getContentDisposition()).isEqualTo("attachment");
+        assertThat(captor.getValue().getContentType()).isEqualTo("application/octet-stream");
+    }
+
+    @Test
     void uploadIfAbsent_anExistingObjectIsSuccessBecauseItsNameIsItsHash() {
         when(storage.create(any(BlobInfo.class), any(byte[].class), any(Storage.BlobTargetOption[].class)))
                 .thenThrow(new com.google.cloud.storage.StorageException(412, "Precondition Failed"));

@@ -108,7 +108,7 @@ public class LocalStorageService implements StorageService {
     @Override
     public void delete(String gcsPath) {
         try {
-            Path target = storagePath.resolve(gcsPath);
+            Path target = resolveWithinStorageRoot(gcsPath);
             Files.deleteIfExists(target);
         } catch (IOException e) {
             // Propagate per the interface contract — a missing file is success (deleteIfExists),

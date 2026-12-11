@@ -62,6 +62,19 @@ class LocalStorageServiceTest {
     }
 
     @Test
+    void deleteRejectsPathEscapingStorageRoot() throws IOException {
+        Path outside = tempDir.getParent().resolve("outside-" + System.nanoTime() + ".txt");
+        Files.writeString(outside, "keep me");
+        try {
+            assertThatThrownBy(() -> localStorageService.delete("../" + outside.getFileName()))
+                    .isInstanceOf(SecurityException.class);
+            assertThat(outside).exists();
+        } finally {
+            Files.deleteIfExists(outside);
+        }
+    }
+
+    @Test
     void uploadRejectsPathEscapingStorageRoot() {
         assertThatThrownBy(() -> localStorageService.upload("../evil.txt", "pwned".getBytes(), "text/plain"))
                 .isInstanceOf(SecurityException.class);
