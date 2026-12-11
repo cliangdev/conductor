@@ -5,6 +5,13 @@ import org.apache.hc.client5.http.config.ConnectionConfig;
 import org.apache.hc.client5.http.impl.classic.CloseableHttpClient;
 import org.apache.hc.client5.http.impl.classic.HttpClients;
 import org.apache.hc.client5.http.impl.io.PoolingHttpClientConnectionManagerBuilder;
+import org.apache.hc.core5.http.ClassicHttpResponse;
+import org.apache.hc.core5.io.CloseMode;
+import org.apache.hc.core5.io.ModalCloseable;
+import org.apache.hc.core5.http.ContentType;
+import org.apache.hc.core5.http.HttpEntity;
+import org.apache.hc.core5.http.io.entity.StringEntity;
+import org.apache.hc.core5.http.io.support.ClassicRequestBuilder;
 import org.apache.hc.core5.util.Timeout;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.http.client.HttpComponentsClientHttpRequestFactory;
@@ -12,6 +19,9 @@ import org.springframework.stereotype.Component;
 import org.springframework.web.client.RestTemplate;
 
 import java.io.IOException;
+import java.io.InputStream;
+import java.nio.charset.StandardCharsets;
+import java.util.Map;
 import java.net.InetAddress;
 import java.net.URI;
 import java.net.UnknownHostException;
@@ -84,6 +94,46 @@ public class GuardedHttp {
 
         public RestTemplate restTemplate() {
             return restTemplate;
+        }
+
+        /** A response whose body was read only up to a limit; {@code truncated} when more was on offer. */
+        public record BoundedResponse(int status, String body, boolean truncated) {}
+
+        /**
+         * Sends one request and reads at most {@code maxBodyBytes} of the response. Past that the connection
+         * is closed without draining the rest, so a server streaming gigabytes costs the backend about the
+         * limit, not the whole body. Any status (including 3xx and 4xx/5xx) comes back as a response.
+         */
+        public BoundedResponse send(String method, URI uri, Map<String, String> headers, String body,
+                                    int maxBodyBytes) throws IOException {
+            ClassicRequestBuilder request = ClassicRequestBuilder.create(method).setUri(uri);
+            headers.forEach(request::addHeader);
+            if (body != null) {
+                request.setEntity(new StringEntity(body, ContentType.TEXT_PLAIN.withCharset(StandardCharsets.UTF_8)));
+            }
+            ClassicHttpResponse response = http.executeOpen(null, request.build(), null);
+            boolean aborted = false;
+            try {
+                int status = response.getCode();
+                HttpEntity entity = response.getEntity();
+                if (entity == null) {
+                    return new BoundedResponse(status, null, false);
+                }
+                // The stream is deliberately not closed here: closing a chunked or sized entity stream reads
+                // the remainder so the connection can be reused, which is exactly what must not happen.
+                InputStream in = entity.getContent();
+                byte[] bytes = in.readNBytes(maxBodyBytes);
+                boolean truncated = bytes.length == maxBodyBytes && in.read() != -1;
+                if (truncated && response instanceof ModalCloseable abortable) {
+                    abortable.close(CloseMode.IMMEDIATE);
+                    aborted = true;
+                }
+                return new BoundedResponse(status, new String(bytes, StandardCharsets.UTF_8), truncated);
+            } finally {
+                if (!aborted) {
+                    response.close();
+                }
+            }
         }
 
         @Override

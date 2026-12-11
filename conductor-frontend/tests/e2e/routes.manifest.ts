@@ -30,6 +30,7 @@ export interface RouteEntry {
 const P = '/app/projects/[projectId]'
 
 export const ROUTE_MANIFEST: RouteEntry[] = [
+  { route: '/app/integrations/github/callback', skip: 'GitHub redirect target: needs the query GitHub sends, and posts to the API on load' },
   { route: '/app/projects' },
   { route: '/app/projects/new' },
   { route: P },

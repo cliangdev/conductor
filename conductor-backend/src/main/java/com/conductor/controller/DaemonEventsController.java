@@ -42,7 +42,7 @@ public class DaemonEventsController implements DaemonApi {
 
     @Override
     public ResponseEntity<DaemonEventsResponse> getDaemonEvents(String projectId) {
-        projectSecurityService.requireProjectAccess(projectId);
+        projectSecurityService.requireProjectEditor(projectId);
         List<DaemonEventDto> events = daemonEventService.getDaemonEvents(projectId);
         DaemonEventsResponse response = new DaemonEventsResponse();
         response.setEvents(events);
@@ -51,7 +51,7 @@ public class DaemonEventsController implements DaemonApi {
 
     @Override
     public ResponseEntity<Void> ackDaemonEvents(String projectId, AckDaemonEventsRequest ackDaemonEventsRequest) {
-        projectSecurityService.requireProjectAccess(projectId);
+        projectSecurityService.requireProjectEditor(projectId);
         daemonEventService.acknowledgeEvents(projectId, ackDaemonEventsRequest.getEventIds());
         return ResponseEntity.noContent().build();
     }

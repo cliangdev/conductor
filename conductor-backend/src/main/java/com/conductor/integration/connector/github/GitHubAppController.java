@@ -4,8 +4,11 @@ import com.conductor.entity.Connection;
 import com.conductor.entity.IntegrationOAuthState;
 import com.conductor.entity.User;
 import com.conductor.exception.BusinessException;
+import com.conductor.exception.CodedException;
 import com.conductor.generated.api.GithubApi;
 import com.conductor.generated.model.BindGithubPatRequest;
+import com.conductor.generated.model.CompleteGithubInstallationRequest;
+import com.conductor.generated.model.CompleteGithubInstallationResponse;
 import com.conductor.generated.model.ConnectionResponse;
 import com.conductor.generated.model.GithubInstallUrlResponse;
 import com.conductor.generated.model.GithubRepositoriesResponse;
@@ -28,6 +31,7 @@ import org.springframework.security.access.AccessDeniedException;
 import org.springframework.security.core.context.SecurityContextHolder;
 import org.springframework.web.bind.annotation.RestController;
 import org.springframework.web.server.ResponseStatusException;
+import org.springframework.web.util.UriComponentsBuilder;
 
 import java.net.URI;
 import java.security.SecureRandom;
@@ -56,6 +60,7 @@ public class GitHubAppController implements GithubApi {
 
     private static final Logger log = LoggerFactory.getLogger(GitHubAppController.class);
     private static final String CONNECTOR_ID = "github";
+    static final String CALLBACK_ROUTE = "/app/integrations/github/callback";
 
     private final GitHubAppService gitHubAppService;
     private final ConnectionService connectionService;
@@ -159,82 +164,115 @@ public class GitHubAppController implements GithubApi {
     }
 
     /**
-     * GitHub's Setup-URL redirect target (public). Trust model:
-     * <ul>
-     *   <li>The single-use, short-TTL, random {@code state} is the CSRF binding to (projectId, connectedBy).
-     *       The GitHub App setup-URL flow cannot know the GitHub account before the install completes, so the
-     *       state row — created by an authenticated ADMIN/CREATOR in {@link #startGithubInstallation} — is the
-     *       only thing that ties this anonymous browser redirect back to a project + actor.</li>
-     *   <li>{@code installation_id} is only a claim in the query string; {@code getInstallation} proves the id
-     *       exists, not that this browser owns it, and installation ids are sequential. Two checks stand
-     *       between the claim and a connection: (1) when the app's OAuth client is configured, GitHub's
-     *       {@code code} is exchanged for the installing user's token and the id must be in that user's
-     *       {@code /user/installations}; (2) an id already bound to a different project is refused.</li>
-     * </ul>
-     * Hardening: the state row is consumed (deleted) before the external GitHub call, so it can never be
-     * replayed even if anything downstream fails; a failed {@code getInstallation} redirects the user
-     * gracefully back to the app instead of surfacing a raw 500.
+     * The legacy, anonymous Setup-URL target. It cannot tell who is completing the install, so it never binds:
+     * it forwards the browser, query intact, to the frontend callback route, which POSTs to
+     * {@link #completeGithubInstallation} with the signed-in user's token.
      */
     @Override
     public ResponseEntity<Void> handleGithubSetupCallback(String installationId, String setupAction, String state,
                                                           String code) {
-        Optional<IntegrationOAuthState> stateRow = state != null
-                ? stateRepository.findById(state) : Optional.empty();
-        if (stateRow.isEmpty() || stateRow.get().getExpiresAt().isBefore(OffsetDateTime.now())
-                || installationId == null || installationId.isBlank()) {
-            // Invalid/expired state, or no installation yet (e.g. setup_action=request): bounce to the app.
-            stateRow.ifPresent(r -> stateRepository.deleteById(r.getState()));
-            return redirect(frontendUrl + "/app");
+        UriComponentsBuilder target = UriComponentsBuilder.fromUriString(frontendUrl + CALLBACK_ROUTE);
+        if (installationId != null) target.queryParam("installation_id", installationId);
+        if (setupAction != null) target.queryParam("setup_action", setupAction);
+        if (state != null) target.queryParam("state", state);
+        if (code != null) target.queryParam("code", code);
+        return redirect(target.build().encode().toUriString());
+    }
+
+    /**
+     * Finishes an install for the signed-in user. Trust model:
+     * <ul>
+     *   <li>{@code state} (random, single-use, 10 minutes) was created by {@link #startGithubInstallation} and
+     *       records the Conductor user who started it. Only that same user may complete it, and they must
+     *       still be an Admin or Editor of the state's project. Without this, an attacker could hand a victim
+     *       a GitHub install link carrying the attacker's state and receive the victim's installation.</li>
+     *   <li>{@code installationId} is only a claim. GitHub's {@code code} is exchanged for the installing
+     *       user's token and the id must be in that user's {@code /user/installations}. This check is
+     *       mandatory: without the app's OAuth client configured, no new installation is bound.</li>
+     *   <li>An installation already connected to a different project is refused.</li>
+     * </ul>
+     */
+    @Override
+    public ResponseEntity<CompleteGithubInstallationResponse> completeGithubInstallation(
+            CompleteGithubInstallationRequest request) {
+        User user = currentUser();
+        String installationId = request.getInstallationId();
+        String state = request.getState();
+        String code = request.getCode();
+
+        IntegrationOAuthState row = stateRepository.findById(state).orElse(null);
+        if (row == null || row.getExpiresAt().isBefore(OffsetDateTime.now())
+                || !CONNECTOR_ID.equals(row.getConnectorId())) {
+            if (row != null) stateRepository.deleteById(row.getState());
+            throw new CodedException(HttpStatus.BAD_REQUEST, "github_state_expired",
+                    "This GitHub connection attempt has expired. Start the connection again from Conductor.");
         }
+        String projectId = row.getProjectId();
+        String startedBy = row.getConfigJson() != null ? asString(row.getConfigJson().get("connectedBy")) : null;
+        if (!user.getId().equals(startedBy)) {
+            // The state is left alone: the person it belongs to can still finish their own attempt.
+            log.warn("GitHub install: state started by another user was presented by {} (project {})",
+                    user.getId(), projectId);
+            throw new CodedException(HttpStatus.FORBIDDEN, "github_state_other_user",
+                    "This GitHub connection was started by someone else. Start it again from Conductor.");
+        }
+        if (!projectSecurityService.isEditor(projectId, user.getId())) {
+            throw new CodedException(HttpStatus.FORBIDDEN, "github_not_editor",
+                    "You need the Editor or Admin role in this workspace to connect GitHub.");
+        }
+        stateRepository.deleteById(row.getState());
 
-        IntegrationOAuthState s = stateRow.get();
-        String projectId = s.getProjectId();
-        String connectedBy = s.getConfigJson() != null
-                ? String.valueOf(s.getConfigJson().getOrDefault("connectedBy", null)) : null;
+        List<Connection> holders = connectionRepository
+                .findByConnectorIdAndConfigValue(CONNECTOR_ID, "installationId", installationId);
+        boolean alreadyOurs = holders.stream().anyMatch(c -> c.getProjectId().equals(projectId));
 
-        // Consume the single-use state up front: once we've read what we need, delete it so it can never be
-        // replayed — regardless of whether the GitHub call below succeeds or throws.
-        stateRepository.deleteById(s.getState());
-
-        String integrationsPage = frontendUrl + "/app/projects/" + projectId + "/integrations/github";
-
-        if (gitHubAppService.isUserAuthorizationConfigured()) {
+        if (!gitHubAppService.isUserAuthorizationConfigured()) {
+            if (!alreadyOurs) {
+                log.warn("GitHub install: refusing new installation {} for project {}: GITHUB_APP_CLIENT_ID/SECRET "
+                        + "are not configured", installationId, projectId);
+                throw new CodedException(HttpStatus.SERVICE_UNAVAILABLE, "github_app_not_configured",
+                        "GitHub connections are switched off on this server until its GitHub App is set up to "
+                                + "verify who owns an installation. Ask the server's owner.");
+            }
+        } else {
             if (code == null || code.isBlank()) {
-                log.warn("GitHub setup callback: no authorization code for installation {} (project {}); refusing",
-                        installationId, projectId);
-                return redirect(integrationsPage + "?error=github_authorization_required");
+                throw new CodedException(HttpStatus.BAD_REQUEST, "github_authorization_required",
+                        "GitHub App user authorization is not enabled, so GitHub did not say who you are. Turn on "
+                                + "\"Request user authorization (OAuth) during installation\" in the GitHub App "
+                                + "settings, then connect again.");
             }
             try {
                 if (!gitHubAppService.userInstallationIds(code).contains(installationId)) {
-                    log.warn("GitHub setup callback: installer does not own installation {} (project {}); refusing",
-                            installationId, projectId);
-                    return redirect(integrationsPage + "?error=github_installation_not_yours");
+                    log.warn("GitHub install: user {} does not own installation {} (project {})",
+                            user.getId(), installationId, projectId);
+                    throw new CodedException(HttpStatus.FORBIDDEN, "github_installation_not_yours",
+                            "Your GitHub account does not have access to that installation.");
                 }
+            } catch (CodedException e) {
+                throw e;
             } catch (RuntimeException e) {
-                log.warn("GitHub setup callback: authorization check failed for installation {} (project {}) - {}",
+                log.warn("GitHub install: authorization check failed for installation {} (project {}) - {}",
                         installationId, projectId, e.getMessage());
-                return redirect(integrationsPage + "?error=github_authorization_failed");
+                throw new CodedException(HttpStatus.BAD_REQUEST, "github_authorization_failed",
+                        "GitHub did not accept the authorization. Start the connection again.");
             }
         }
 
-        boolean boundElsewhere = connectionRepository
-                .findByConnectorIdAndConfigValue(CONNECTOR_ID, "installationId", installationId).stream()
-                .anyMatch(c -> !c.getProjectId().equals(projectId));
-        if (boundElsewhere) {
-            log.warn("GitHub setup callback: installation {} is already connected to another project; refusing "
-                    + "(requested by project {})", installationId, projectId);
-            return redirect(integrationsPage + "?error=github_installation_in_use");
+        if (holders.stream().anyMatch(c -> !c.getProjectId().equals(projectId))) {
+            log.warn("GitHub install: installation {} already connected to another project (requested by {})",
+                    installationId, projectId);
+            throw new CodedException(HttpStatus.CONFLICT, "github_installation_in_use",
+                    "That GitHub installation is already connected to another workspace.");
         }
 
         GitHubAppService.InstallationInfo info;
         try {
             info = gitHubAppService.getInstallation(installationId);
         } catch (RuntimeException e) {
-            // A live GitHub API hiccup must not 500 the user's browser. State is already consumed; just
-            // redirect back to the project's integrations page so they can retry the install.
-            log.warn("GitHub setup callback: getInstallation({}) failed for project {} — {}",
+            log.warn("GitHub install: getInstallation({}) failed for project {} - {}",
                     installationId, projectId, e.getMessage());
-            return redirect(integrationsPage);
+            throw new CodedException(HttpStatus.BAD_GATEWAY, "github_unavailable",
+                    "GitHub could not be reached. Try again in a moment.");
         }
 
         Map<String, Object> config = new HashMap<>();
@@ -243,22 +281,17 @@ public class GitHubAppController implements GithubApi {
         config.put("installationHtmlUrl", info.htmlUrl());
         config.put("repositorySelection", info.repositorySelection());
 
-        Optional<Connection> existing = connectionRepository
-                .findByConnectorIdAndConfigValue(CONNECTOR_ID, "installationId", installationId).stream()
-                .filter(c -> c.getProjectId().equals(projectId))
-                .findFirst();
-
+        Optional<Connection> existing = holders.stream().filter(c -> c.getProjectId().equals(projectId)).findFirst();
         if (existing.isPresent()) {
-            Connection conn = existing.get();
-            connectionService.updateLabel(conn, info.accountLogin());
-            connectionService.updateConfig(conn, config);
+            connectionService.updateLabel(existing.get(), info.accountLogin());
+            connectionService.updateConfig(existing.get(), config);
         } else {
             Connection conn = connectionService.create(
-                    projectId, CONNECTOR_ID, AuthType.APP, info.accountLogin(), connectedBy);
+                    projectId, CONNECTOR_ID, AuthType.APP, info.accountLogin(), user.getId());
             connectionService.updateConfig(conn, config);
         }
-
-        return redirect(integrationsPage);
+        return ResponseEntity.ok(new CompleteGithubInstallationResponse()
+                .projectId(projectId).accountLogin(info.accountLogin()));
     }
 
     /** Repos the installation can access (read-only sub-resource; granting is done on GitHub). */
