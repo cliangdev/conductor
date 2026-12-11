@@ -4,6 +4,7 @@ import com.conductor.service.DocumentContent;
 import com.conductor.service.DocumentService;
 import com.conductor.service.StorageService;
 import com.conductor.support.AbstractE2ETest;
+import com.conductor.support.StorageTransactionProbe;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
@@ -44,6 +45,7 @@ class DocumentCloudStorageTest extends AbstractE2ETest {
 
     @Autowired JdbcTemplate jdbc;
     @Autowired StorageService storage;
+    @Autowired org.springframework.context.ApplicationContext context;
     @Autowired DocumentService documentService;
     @Autowired PlatformTransactionManager transactionManager;
     @Value("${local.storage.path}") String storageRoot;
@@ -72,7 +74,7 @@ class DocumentCloudStorageTest extends AbstractE2ETest {
     }
 
     @Test
-    void anOverwriteMovesTheRowToTheNewObjectAndDeletesThePreviousOne() {
+    void anOverwriteMovesTheRowToTheNewObjectAndKeepsTheEarlierVersionInStorage() {
         String id = put("spec.md", "v1", null);
         String oldPath = pathOf(id);
         assertThat(storage.objectSize(oldPath)).isPresent();
@@ -81,7 +83,8 @@ class DocumentCloudStorageTest extends AbstractE2ETest {
         assertThat(second.getStatusCode()).isEqualTo(HttpStatus.OK);
         assertStoredAs(id, "v2");
         assertThat(pathOf(id)).isNotEqualTo(oldPath);
-        assertThat(storage.objectSize(oldPath)).as("previous version's object is deleted after commit").isEmpty();
+        assertThat(storage.objectSize(oldPath))
+                .as("an earlier version is never deleted by a save: a concurrent revert may point at it").isPresent();
     }
 
     @Test
@@ -195,6 +198,67 @@ class DocumentCloudStorageTest extends AbstractE2ETest {
         assertThat(deleted.getStatusCode().is2xxSuccessful()).isTrue();
         assertThat(storage.objectSize(pa)).isEmpty();
         assertThat(storage.objectSize(pb)).isEmpty();
+    }
+
+    // ---- a revert races the save that replaced the version it returns to ----
+
+    @Test
+    void aRevertToTheVersionJustReplacedIsStillReadableWhenTheOtherWritersCommitFirst() throws Exception {
+        String id = put("spec.md", "X", null);
+        String pathX = pathOf(id);
+        // W1 replaces X with Y and commits.
+        assertThat(putResponse("spec.md", "Y", DocumentContent.sha256Hex("X")).getStatusCode())
+                .isEqualTo(HttpStatus.OK);
+
+        ExecutorService pool = Executors.newFixedThreadPool(2);
+        CountDownLatch holding = new CountDownLatch(1);
+        CountDownLatch release = new CountDownLatch(1);
+        try {
+            // Hold the row lock so W2 (revert to X, based on Y) uploads, finds X already there, and waits to commit.
+            Future<?> lockHolder = pool.submit(() -> new TransactionTemplate(transactionManager)
+                    .executeWithoutResult(s -> {
+                        jdbc.queryForObject("SELECT id FROM documents WHERE id = ? FOR UPDATE", String.class, id);
+                        holding.countDown();
+                        await(release);
+                    }));
+            assertThat(holding.await(10, TimeUnit.SECONDS)).isTrue();
+            Future<ResponseEntity<Map>> revert = pool.submit(() -> putResponse("spec.md", "X",
+                    DocumentContent.sha256Hex("Y")));
+            Thread.sleep(500);
+            assertThat(storage.objectSize(pathX))
+                    .as("W1's commit did not delete the version W2 is about to point at").isPresent();
+            release.countDown();
+            lockHolder.get(10, TimeUnit.SECONDS);
+            assertThat(revert.get(20, TimeUnit.SECONDS).getStatusCode()).isEqualTo(HttpStatus.OK);
+        } finally {
+            release.countDown();
+            pool.shutdownNow();
+        }
+        assertThat(pathOf(id)).isEqualTo(pathX);
+        assertThat(get(byNameUrl("spec.md")).getBody().get("content")).isEqualTo("X");
+    }
+
+    // ---- no storage I/O while a database transaction is open ----
+
+    @Test
+    void createOverwriteAndEditDoNoStorageCallsInsideATransaction() {
+        try (StorageTransactionProbe probe = StorageTransactionProbe.install(context)) {
+            ResponseEntity<Map> created = rest.exchange(url(docsUrl()), HttpMethod.POST, new HttpEntity<>(
+                    Map.of("filename", "a.md", "content", "one two", "contentType", "text/markdown"), admin),
+                    Map.class);
+            assertThat(created.getStatusCode()).isEqualTo(HttpStatus.CREATED);
+            put("spec.md", "alpha beta", null);
+            assertThat(putResponse("spec.md", "alpha gamma", DocumentContent.sha256Hex("alpha beta"))
+                    .getStatusCode()).isEqualTo(HttpStatus.OK);
+            assertThat(rest.exchange(url(docUrl("spec.md")), HttpMethod.PATCH, new HttpEntity<>(
+                    Map.of("baseContentHash", DocumentContent.sha256Hex("alpha gamma"),
+                            "edits", List.of(Map.of("oldText", "gamma", "newText", "delta"))), admin), Map.class)
+                    .getStatusCode()).isEqualTo(HttpStatus.OK);
+            assertThat(get(byNameUrl("spec.md")).getBody().get("content")).isEqualTo("alpha delta");
+
+            assertThat(probe.calls()).as("the paths were exercised").hasSizeGreaterThanOrEqualTo(6);
+            assertThat(probe.callsInsideATransaction()).isEmpty();
+        }
     }
 
     // ---- TP-128: reads return the stored content, shapes unchanged ----

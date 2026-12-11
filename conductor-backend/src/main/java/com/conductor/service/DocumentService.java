@@ -179,6 +179,19 @@ public class DocumentService {
     public DocumentWriteResult upsertDocumentByFilename(String projectId, String workItemId, String filename,
                                                         String content, String requestContentType,
                                                         String baseContentHash) {
+        return upsertDocumentByFilename(projectId, workItemId, filename, content, requestContentType,
+                baseContentHash, null);
+    }
+
+    /**
+     * As above, and {@code withinCommit} runs inside the short commit transaction, after the base hash has been
+     * re-checked and before the row is switched to the new version: whatever it writes commits or rolls back
+     * together with the swap. Accepting a suggestion resolves its comment this way. It runs for a no-op save too,
+     * and never for a save that is refused.
+     */
+    public DocumentWriteResult upsertDocumentByFilename(String projectId, String workItemId, String filename,
+                                                        String content, String requestContentType,
+                                                        String baseContentHash, Runnable withinCommit) {
         WorkItem workItem = findWorkItemInProject(projectId, workItemId);
         projectSecurityService.requireProjectEditor(projectId);
         String contentType = requestContentType != null ? requestContentType : "text/markdown";
@@ -190,7 +203,8 @@ public class DocumentService {
             return create(projectId, workItem, filename, content, contentType, baseContentHash);
         }
         requireBase(Seen.of(seen).hash(), baseContentHash);
-        return saveOver(projectId, workItemId, filename, seen, baseContentHash, content, contentType, false);
+        return saveOver(projectId, workItemId, filename, seen, baseContentHash, content, contentType, false,
+                withinCommit);
     }
 
     /**
@@ -233,7 +247,7 @@ public class DocumentService {
         String edited = edit.apply(text);
         checkSize(edited);
         String contentType = seen.getContentType() != null ? seen.getContentType() : "text/markdown";
-        return saveOver(projectId, workItemId, filename, seen, baseContentHash, edited, contentType, true);
+        return saveOver(projectId, workItemId, filename, seen, baseContentHash, edited, contentType, true, null);
     }
 
     /** What a save saw when it read the row: enough to know the version it started from. */
@@ -263,10 +277,16 @@ public class DocumentService {
      */
     private DocumentWriteResult saveOver(String projectId, String workItemId, String filename, Document seenRow,
                                          String baseContentHash, String content, String contentType,
-                                         boolean isEdit) {
+                                         boolean isEdit, Runnable withinCommit) {
         Seen seen = Seen.of(seenRow);
         String newHash = DocumentContent.sha256Hex(content);
         if (newHash != null && newHash.equals(seen.hash()) && contentType.equals(seenRow.getContentType())) {
+            if (withinCommit != null) {
+                inTx(() -> {
+                    withinCommit.run();
+                    return null;
+                });
+            }
             return resultOf(seenRow, false);
         }
 
@@ -274,7 +294,9 @@ public class DocumentService {
         if (newPath != null) {
             uploadToGcs(newPath, content.getBytes(StandardCharsets.UTF_8), contentType);
         }
-        VersionCleanup cleanup = new VersionCleanup(seen.id(), seen.storagePath(), newPath);
+        // A hash-named earlier version is never deleted by a save (see VersionCleanup); only a legacy mutable path is.
+        boolean previousIsLegacy = seen.storagePath() != null && !seen.storagePath().endsWith("/" + seen.hash());
+        VersionCleanup cleanup = new VersionCleanup(seen.id(), previousIsLegacy ? seen.storagePath() : null, newPath);
         // In a transaction of our own the lock query reads the row fresh; only a caller's transaction may hold a stale copy.
         boolean inCallersTransaction = TransactionSynchronizationManager.isActualTransactionActive();
         return commit(cleanup, () -> {
@@ -290,6 +312,9 @@ public class DocumentService {
             if (!locked.getId().equals(seen.id()) || !Objects.equals(locked.getStoragePath(), seen.storagePath())) {
                 throw new DocumentConflictException(
                         "Document changed since you read it — read it again before writing.", lockedHash);
+            }
+            if (withinCommit != null) {
+                withinCommit.run();
             }
             locked.setStoragePath(newPath);
             locked.setContent(null);
@@ -351,8 +376,15 @@ public class DocumentService {
     }
 
     /**
+     * An earlier hash-named version is deliberately kept. Its name is its content, so a concurrent writer that
+     * reverts to that content finds the object already there, skips the upload, and commits a row pointing at it;
+     * deleting it after this save's commit could remove it from under that row, and there is no way to order the
+     * delete against the other writer's commit without holding a lock across storage I/O. Immutable versions are
+     * left for the deferred sweep. Only a legacy mutable path (referenced by this row alone) is deleted after commit.
+     *
      * shortcut: cleanup is best effort, so an object can be orphaned (a crash between upload and commit, a failed
-     * delete after commit, a delete that lost to a failing bucket); nothing sweeps them yet. Upgrade to a Cloud
+     * delete after commit, a delete that lost to a failing bucket) and every replaced version stays until swept;
+     * nothing sweeps them yet. Upgrade to a Cloud
      * Scheduler sweep of objects no row points at when orphaned objects are found in the bucket or storage cost
      * grows. Recovery of an overwritten version relies on the bucket's soft-delete retention.
      *
@@ -437,6 +469,10 @@ public class DocumentService {
             }
             throw e;
         }
+    }
+
+    private <T> T inTx(Supplier<T> step) {
+        return tx == null ? step.get() : tx.execute(status -> step.get());
     }
 
     private <T> T inReadTx(Supplier<T> step) {

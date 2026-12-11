@@ -23,6 +23,9 @@ class CommentSuggestionsE2ETest extends AbstractE2ETest {
     private static final String MD = "# Plan\n\nShip in March.\n\nBudget is 10k.\n\nRepeat me. Repeat me.\n";
 
     @Autowired JdbcTemplate jdbc;
+    @Autowired org.springframework.context.ApplicationContext context;
+    @Autowired com.conductor.service.StorageService storage;
+    @Autowired org.springframework.transaction.PlatformTransactionManager txm;
 
     HttpHeaders admin;
     HttpHeaders agent;
@@ -89,6 +92,65 @@ class CommentSuggestionsE2ETest extends AbstractE2ETest {
 
     private Map<String, Object> decide(Object id, String decision, HttpHeaders as, HttpStatus expected) {
         return post(base() + "/" + id + "/suggestion-decision", Map.of("decision", decision), as, expected);
+    }
+
+    @Test
+    void acceptingASuggestionOnAWorkItemDocumentDoesNoStorageCallInsideATransaction() {
+        Map<String, Object> sug = suggest(wi(), anchor("Ship in March.", "Plan ", " Budget"), "Ship in April.", admin,
+                HttpStatus.CREATED);
+        try (var probe = com.conductor.support.StorageTransactionProbe.install(context)) {
+            decide(sug.get("id"), "ACCEPT", admin, HttpStatus.OK);
+
+            assertThat(probe.calls()).as("it downloaded the text and uploaded the new version").isNotEmpty();
+            assertThat(probe.callsInsideATransaction()).isEmpty();
+        }
+        assertThat(wiContent()).isEqualTo(MD.replace("Ship in March.", "Ship in April."));
+        assertThat(jdbc.queryForObject("SELECT suggestion_status FROM comments WHERE id = ?", String.class,
+                sug.get("id"))).isEqualTo("ACCEPTED");
+        assertThat(jdbc.queryForObject("SELECT resolved_at IS NOT NULL FROM comments WHERE id = ?", Boolean.class,
+                sug.get("id"))).isTrue();
+    }
+
+    @Test
+    void aSuggestionWhoseDocumentChangedAfterTheDownloadIsRefusedAndStaysPending() throws Exception {
+        Map<String, Object> sug = suggest(wi(), anchor("Ship in March.", "Plan ", " Budget"), "Ship in April.", admin,
+                HttpStatus.CREATED);
+        // A concurrent writer commits after our read but before the swap: the base hash check refuses, nothing resolves.
+        try (var probe = com.conductor.support.StorageTransactionProbe.install(context)) {
+            String other = MD + "\nAppended.";
+            java.util.concurrent.CountDownLatch holding = new java.util.concurrent.CountDownLatch(1);
+            java.util.concurrent.CountDownLatch release = new java.util.concurrent.CountDownLatch(1);
+            var pool = java.util.concurrent.Executors.newFixedThreadPool(2);
+            try {
+                var lock = pool.submit(() -> new org.springframework.transaction.support.TransactionTemplate(txm)
+                        .executeWithoutResult(s -> {
+                            jdbc.queryForObject("SELECT id FROM documents WHERE id = ? FOR UPDATE", String.class, docId);
+                            holding.countDown();
+                            try { release.await(30, java.util.concurrent.TimeUnit.SECONDS); }
+                            catch (InterruptedException e) { Thread.currentThread().interrupt(); }
+                            String path = projectId + "/issues/" + workItemId + "/" + docId + "/"
+                                    + com.conductor.service.DocumentContent.sha256Hex(other);
+                            storage.uploadIfAbsent(path, other.getBytes(java.nio.charset.StandardCharsets.UTF_8),
+                                    "text/markdown");
+                            jdbc.update("UPDATE documents SET content_hash = ?, storage_path = ? WHERE id = ?",
+                                    com.conductor.service.DocumentContent.sha256Hex(other), path, docId);
+                        }));
+                holding.await(10, java.util.concurrent.TimeUnit.SECONDS);
+                var accept = pool.submit(() -> decide(sug.get("id"), "ACCEPT", admin, HttpStatus.CONFLICT));
+                while (probe.calls().stream().noneMatch(c -> c.startsWith("uploadIfAbsent"))) {
+                    Thread.sleep(20);
+                }
+                release.countDown();
+                lock.get(10, java.util.concurrent.TimeUnit.SECONDS);
+                accept.get(20, java.util.concurrent.TimeUnit.SECONDS);
+            } finally {
+                release.countDown();
+                pool.shutdownNow();
+            }
+        }
+        assertThat(jdbc.queryForObject("SELECT suggestion_status FROM comments WHERE id = ?", String.class,
+                sug.get("id"))).isEqualTo("PENDING");
+        assertThat(wiContent()).endsWith("Appended.").contains("Ship in March.");
     }
 
     @Test

@@ -43,6 +43,7 @@ import org.springframework.stereotype.Service;
 import com.conductor.tx.AfterTransaction;
 import org.springframework.transaction.PlatformTransactionManager;
 import org.springframework.transaction.annotation.Transactional;
+import org.springframework.transaction.support.TransactionTemplate;
 
 import java.time.Instant;
 import java.time.OffsetDateTime;
@@ -415,15 +416,54 @@ public class CommentService {
      * Accepts or rejects a pending suggestion. People only: a machine actor may propose an edit but never decide
      * one. Accepting re-finds the quote in the document as it is now (409 when it is no longer in exactly one
      * place), saves the replacement through the document's normal save path (so other comments are re-anchored
-     * and a project doc gets a version), then resolves the thread. All in one transaction.
+     * and a project doc gets a version), then resolves the thread.
+     *
+     * <p>For a Work Item document the storage work (download, edit in memory, upload of the new version) runs with
+     * no transaction open. One short transaction then re-checks the document's base hash, resolves the comment and
+     * switches the document to the new version, so a refused or failed save leaves the suggestion pending. A project
+     * doc has no storage object and a rejection touches no document; both stay in one transaction.
      */
-    @Transactional
     public CommentWithRepliesView decideSuggestion(String projectId, String commentId, boolean accept,
                                                    ProjectActor actor) {
         if (actor.user() == null) {
             throw new ForbiddenException("Only people can accept or reject a suggested edit");
         }
-        Comment comment = findComment(projectId, commentId, actor);
+        DocumentSuggestion onDocument = inReadTx(() -> {
+            Comment comment = findComment(projectId, commentId, actor);
+            requireDecidable(projectId, comment, accept, actor);
+            return comment.getDocument() == null ? null : new DocumentSuggestion(
+                    comment.getWorkItem().getId(), comment.getDocument().getId(), comment.getDocument().getFilename(),
+                    comment.getDocument().getContentType(), comment.getAnchorExact(), comment.getAnchorPrefix(),
+                    comment.getAnchorSuffix(), comment.getSuggestedText());
+        });
+        if (!accept || onDocument == null) {
+            return new TransactionTemplate(transactionManager).execute(status -> {
+                Comment comment = markDecided(projectId, commentId, accept, actor);
+                if (accept) {
+                    applyToProjectDoc(projectId, comment, actor);
+                }
+                return viewOf(comment);
+            });
+        }
+
+        SourceRef source = sourceOf(projectId,
+                new CommentTarget.WorkItemDocument(onDocument.workItemId(), onDocument.documentId()));
+        SourceQuoteLocator.Result r = SourceQuoteLocator.locate(source.text(), source.html(),
+                onDocument.exact(), onDocument.prefix(), onDocument.suffix());
+        if (!r.found()) {
+            throw new ConflictException("The text changed since this was suggested");
+        }
+        String updated = SourceQuoteLocator.apply(source.text(), r, onDocument.suggestedText(), source.html());
+        // Resolved inside the document's commit step, before the save re-anchors: this comment's quote is about to go.
+        documentService.upsertDocumentByFilename(projectId, onDocument.workItemId(), onDocument.filename(), updated,
+                onDocument.contentType(), source.hash(), () -> markDecided(projectId, commentId, true, actor));
+        return inReadTx(() -> viewOf(findComment(projectId, commentId, actor)));
+    }
+
+    private record DocumentSuggestion(String workItemId, String documentId, String filename, String contentType,
+                                      String exact, String prefix, String suffix, String suggestedText) {}
+
+    private void requireDecidable(String projectId, Comment comment, boolean accept, ProjectActor actor) {
         if (accept && !projectSecurityService.isEditor(projectId, actor.userId())) {
             // Accepting edits the document, so it takes the permission editing it does (same message as the save).
             throw new ForbiddenException("Requires the Editor role (or Admin)");
@@ -435,6 +475,12 @@ public class CommentService {
             throw new ConflictException("This suggestion was already "
                     + comment.getSuggestionStatus().toLowerCase(java.util.Locale.ROOT));
         }
+    }
+
+    /** Re-reads the comment in the current transaction, re-checks it is still pending, and records the decision. */
+    private Comment markDecided(String projectId, String commentId, boolean accept, ProjectActor actor) {
+        Comment comment = findComment(projectId, commentId, actor);
+        requireDecidable(projectId, comment, accept, actor);
         // Resolved first: the save below re-anchors only unresolved comments, and this one's quote is about to go.
         if (comment.getResolvedAt() == null) {
             applyResolved(comment, true, actor);
@@ -443,31 +489,24 @@ public class CommentService {
         comment.setSuggestionDecidedBy(actor.user());
         comment.setSuggestionDecidedByLabel(null);
         comment.setSuggestionDecidedAt(OffsetDateTime.now());
-        commentRepository.save(comment);
-        if (accept) {
-            applySuggestion(projectId, comment, actor);
-        }
-        return viewOf(comment);
+        return commentRepository.save(comment);
     }
 
-    private void applySuggestion(String projectId, Comment comment, ProjectActor actor) {
-        CommentTarget target = comment.getDocument() != null
-                ? new CommentTarget.WorkItemDocument(comment.getWorkItem().getId(), comment.getDocument().getId())
-                : new CommentTarget.ProjectDoc(comment.getProjectDoc().getId());
-        SourceRef source = sourceOf(projectId, target);
+    private void applyToProjectDoc(String projectId, Comment comment, ProjectActor actor) {
+        SourceRef source = sourceOf(projectId, new CommentTarget.ProjectDoc(comment.getProjectDoc().getId()));
         SourceQuoteLocator.Result r = SourceQuoteLocator.locate(source.text(), source.html(),
                 comment.getAnchorExact(), comment.getAnchorPrefix(), comment.getAnchorSuffix());
         if (!r.found()) {
             throw new ConflictException("The text changed since this was suggested");
         }
         String updated = SourceQuoteLocator.apply(source.text(), r, comment.getSuggestedText(), source.html());
-        if (comment.getDocument() != null) {
-            Document doc = comment.getDocument();
-            documentService.upsertDocumentByFilename(projectId, comment.getWorkItem().getId(), doc.getFilename(),
-                    updated, doc.getContentType(), source.hash());
-        } else {
-            projectDocService.updateDoc(projectId, comment.getProjectDoc().getId(), updated, actor, source.hash());
-        }
+        projectDocService.updateDoc(projectId, comment.getProjectDoc().getId(), updated, actor, source.hash());
+    }
+
+    private <T> T inReadTx(java.util.function.Supplier<T> step) {
+        TransactionTemplate template = new TransactionTemplate(transactionManager);
+        template.setReadOnly(true);
+        return template.execute(status -> step.get());
     }
 
     private record SourceRef(String text, boolean html, String hash) {}
@@ -476,12 +515,15 @@ public class CommentService {
     private SourceRef sourceOf(String projectId, CommentTarget target) {
         return switch (target) {
             case CommentTarget.WorkItemDocument t -> {
-                findWorkItemInProject(projectId, t.workItemId());
                 if (t.documentId() == null) {
                     throw new BusinessException("documentId is required");
                 }
-                Document d = documentRepository.findByIdAndWorkItemId(t.documentId(), t.workItemId())
-                        .orElseThrow(() -> new EntityNotFoundException("Document not found in Work Item"));
+                // The lookup is its own short read; the download below runs with no transaction of ours open.
+                Document d = inReadTx(() -> {
+                    findWorkItemInProject(projectId, t.workItemId());
+                    return documentRepository.findByIdAndWorkItemId(t.documentId(), t.workItemId())
+                            .orElseThrow(() -> new EntityNotFoundException("Document not found in Work Item"));
+                });
                 String text = documentContentReader.read(d);
                 yield new SourceRef(text, DocumentContent.isHtml(d),
                         d.getContentHash() != null ? d.getContentHash() : DocumentContent.sha256Hex(text));
