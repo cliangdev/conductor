@@ -108,13 +108,9 @@ defaults the same way and returns compact rows, so an agent sees PRDs, not three
 | Health | `GET|POST /work-items/{id}/health-updates` (`{health, note, draft}`), `POST …/health-updates/{updateId}/confirm` | `draft_health_update` (drafts only; a person confirms in the web app) |
 | Plans / Roadmap | `GET /api/v2/projects/{id}/delivery-overview` | none (web only) |
 
-## `tasks.json` compatibility
+## Task list
 
-`/conductor:implement` historically wrote `.conductor/issues/{id}/tasks.json`, which the CLI daemon mirrors
-into `work_items.work_item_tasks`. That path still works unchanged. Once a PRD has child Work Items,
-`tasks.json` becomes a **mirror generated from the tree** (`schema_version: 3`, each task carrying its
-`workItemId`); the implement command prefers children when `childCount > 0` and the web app prefers the
-server rollup over the legacy checklist in the same case.
+`/conductor:implement` saves the task list with `set_work_item_tasks` and reads it back with `get_work_item_tasks`. Cloud storage holds the only copy; see [work-item-documents.md](work-item-documents.md). Once a PRD has child Work Items, the task list is generated from the tree (`schema_version: 3`, each task carrying its `workItemId`); the implement command prefers children when `childCount > 0` and the web app prefers the server rollup over the legacy checklist in the same case.
 
 Since `/conductor:breakdown` writes a brief into each task's description (covers, desired behaviour, key
 interfaces, verify commands, file hints, contract), the brief is the source of truth for a task.

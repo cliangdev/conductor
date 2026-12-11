@@ -81,7 +81,7 @@ The same content rules as the markdown PRD, expressed with attributes. `conducto
 
 1. The Artifact tool reads the page. For someone else's artifact it returns only a summary, so the command stops and asks for the `.html` file. Declared runtime capabilities (live data, Claude calls) trigger a warning: they will not work in Conductor.
 2. A page that already meets the contract is kept verbatim, apart from setting `conductor:issue-id`. Otherwise the user chooses: convert it to the PRD contract (content and styling kept), attach it as-is as a supporting document of a new or existing Work Item, or cancel.
-3. A PRD is saved with the usual sequence: `create_work_item`, `scaffold_document({filename: "prd.html"})`, Write, transition to IN_REVIEW.
+3. A PRD is saved with the usual sequence: `create_work_item`, `write_document` with the template path as `filename: "prd.html"`, `edit_document` for later changes, transition to IN_REVIEW.
 
 claude.ai artifact comments are not synced; once imported, review happens on the Work Item.
 

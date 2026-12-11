@@ -410,7 +410,7 @@
     },
     {
       "name": "write_document",
-      "description": "Create or update a Work Item document by filename with full content (upsert). Works headlessly — supersedes scaffold_document+Write for new documents. baseContentHash (from read_document) is required to overwrite an existing document and refuses the write if it changed since.",
+      "description": "Create or update a Work Item document by filename with full content (upsert). Works headlessly — replaces the deprecated scaffold_document+Write for new documents. baseContentHash (from read_document) is required to overwrite an existing document and refuses the write if it changed since.",
       "category": "documents",
       "requiredParams": [
         "issueId",

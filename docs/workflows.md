@@ -588,7 +588,7 @@ jobs:
             Return JSON: {"summary": "...", "document_title": "..."}
           inputs: { gsc.json: "${{ needs.collect.outputs.data }}" }
           conductor_mcp: true
-          allowed_tools: "Read,Glob,mcp__conductor__scaffold_document,mcp__conductor__record_asset"
+          allowed_tools: "Read,Glob,mcp__conductor__write_document,mcp__conductor__record_asset"
           max_turns: 30
           timeout_minutes: 20
           output_schema:
@@ -602,8 +602,8 @@ jobs:
 |-------|---------|-------------|
 | `prompt` | — | The instruction given to Claude Code (required). Interpolated — may reference `${{ steps.* }}` / `${{ needs.* }}`. |
 | `inputs` | — | Map of `filename: content` written to `/conductor/inputs/` before Claude Code starts, so the prompt can tell it to read them. Values are interpolated; each must be a scalar (string/number/boolean), not a nested object. |
-| `conductor_mcp` | `false` | When `true`, wires up the Conductor MCP server (`npx @cliangdev/conductor mcp`) so the prompt can call Conductor tools (e.g. `scaffold_document`, `record_asset`). Requires an `allowed_tools` entry for each MCP tool you want it to use. No setup required: on `runs-on: cloud-run` and named runtime targets, the backend mints a short-lived, run-scoped token (a JWT, claim `type: "mcp"`, TTL matching the project's run-token TTL) and injects it as `CONDUCTOR_API_KEY` for the container's MCP server; on `self-hosted`, unchanged, the daemon injects its own locally-configured API key. Project API keys (**Settings → API Keys**) remain a feature for external automations (CLI, CI, scripts) — they're no longer involved in workflow MCP auth. |
-| `allowed_tools` | — | Comma-separated allowlist passed to `--allowedTools` (e.g. `"Read,Glob,mcp__conductor__scaffold_document"`). Omit to use Claude Code's own defaults. |
+| `conductor_mcp` | `false` | When `true`, wires up the Conductor MCP server (`npx @cliangdev/conductor mcp`) so the prompt can call Conductor tools (e.g. `write_document`, `record_asset`). Requires an `allowed_tools` entry for each MCP tool you want it to use. No setup required: on `runs-on: cloud-run` and named runtime targets, the backend mints a short-lived, run-scoped token (a JWT, claim `type: "mcp"`, TTL matching the project's run-token TTL) and injects it as `CONDUCTOR_API_KEY` for the container's MCP server; on `self-hosted`, unchanged, the daemon injects its own locally-configured API key. Project API keys (**Settings → API Keys**) remain a feature for external automations (CLI, CI, scripts) — they're no longer involved in workflow MCP auth. |
+| `allowed_tools` | — | Comma-separated allowlist passed to `--allowedTools` (e.g. `"Read,Glob,mcp__conductor__write_document"`). Omit to use Claude Code's own defaults. |
 | `max_turns` | — | Maximum agent turns (positive integer) before Claude Code stops itself, passed to `--max-turns`. |
 | `timeout_minutes` | `30` | Hard wall-clock timeout for the whole step (integer, 1–120). Enforced inside the container (SIGTERM, then SIGKILL) — the step fails with `CLAUDE_TIMEOUT` if exceeded. |
 | `output_schema` | — | JSON Schema requesting a structured JSON answer, passed to `--json-schema`. |
@@ -1575,7 +1575,7 @@ Cost: Cloud Scheduler gives 3 jobs free per billing account, then about $0.10 pe
 
 ### Running the daemon
 
-Self-hosted workflow execution is handled by the same **conductor daemon** used for file sync. If you've already run `conductor init`, just start the daemon:
+Self-hosted workflow execution is handled by the **conductor daemon**. If you've already run `conductor init`, just start the daemon:
 
 ```bash
 conductor start

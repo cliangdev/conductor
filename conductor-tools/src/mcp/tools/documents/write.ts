@@ -7,7 +7,7 @@ import { contentTypeFor } from '../../../lib/content-type.js'
 
 export const definition = {
   name: 'write_document',
-  description: 'Create or update a Work Item document by filename with full content or an uploaded file path (upsert). Works headlessly (workflow containers) — supersedes scaffold_document+Write for new documents. Overwriting an existing document requires baseContentHash (from read_document); creating one does not. For a small change prefer edit_document. Returns {documentId, contentHash, created}; keep contentHash as the next baseContentHash.',
+  description: 'Create or update a Work Item document by filename with full content or an uploaded file path (upsert). Works headlessly (workflow containers) — replaces the deprecated scaffold_document+Write for new documents. Overwriting an existing document requires baseContentHash (from read_document); creating one does not. For a small change prefer edit_document. Returns {documentId, contentHash, created}; keep contentHash as the next baseContentHash.',
   inputSchema: {
     type: 'object',
     properties: {

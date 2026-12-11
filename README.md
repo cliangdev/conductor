@@ -28,7 +28,7 @@ flowchart LR
     Agent["AI agent<br/>(Claude Code)"]
 
     subgraph Local["Developer machine"]
-        Tools["@cliangdev/conductor<br/>CLI + MCP server + sync daemon"]
+        Tools["@cliangdev/conductor<br/>CLI + MCP server + workflow runner"]
     end
 
     subgraph Cloud["Conductor"]
@@ -104,6 +104,7 @@ CLI + MCP for agent use: see the [conductor-tools README](conductor-tools/README
 
 | Doc | What it covers |
 |---|---|
+| [docs/work-item-documents.md](docs/work-item-documents.md) | Work Item documents: cloud storage holds the only copy, the read/write/edit tools |
 | [docs/workflows.md](docs/workflows.md) | Workflow YAML, triggers, step types, execution modes, self-hosted runners |
 | [docs/knowledge.md](docs/knowledge.md) | Knowledge Center: ingestion, wiki model, librarian workflows |
 | [docs/conversations.md](docs/conversations.md) | Conversations & the CEO agent: addressable agents, REST API, Discord `/ask` setup |
