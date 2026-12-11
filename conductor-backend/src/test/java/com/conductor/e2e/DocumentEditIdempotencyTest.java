@@ -135,6 +135,63 @@ class DocumentEditIdempotencyTest extends AbstractE2ETest {
                 documentId)).isEqualTo(1);
     }
 
+    /**
+     * A committed version is never deleted by a save. Sequence: B (a duplicate) reads the row and stops before its
+     * upload; A commits object X; C commits object Y; B then takes the lock, finds A's key and replays. B's rolled
+     * back save must not remove X, even though the row now points at Y.
+     */
+    @Test
+    @SuppressWarnings("rawtypes")
+    void aReplayedDuplicateNeverDeletesTheVersionTheFirstCallCommitted() throws Exception {
+        String key = newKey();
+        String afterA = V0.replace("March", "April");
+        java.nio.file.Path x = java.nio.file.Paths.get(System.getProperty("java.io.tmpdir"), "conductor-test-storage",
+                projectId + "/issues/" + workItemId + "/" + documentId + "/" + DocumentContent.sha256Hex(afterA));
+        var documentService = org.springframework.test.util.AopTestUtils.<com.conductor.service.DocumentService>getUltimateTargetObject(
+                context.getBean(com.conductor.service.DocumentService.class));
+        com.conductor.service.StorageService real = (com.conductor.service.StorageService)
+                org.springframework.test.util.ReflectionTestUtils.getField(documentService, "gcpStorageService");
+        CountDownLatch blocked = new CountDownLatch(1);
+        CountDownLatch go = new CountDownLatch(1);
+        java.util.concurrent.atomic.AtomicBoolean first = new java.util.concurrent.atomic.AtomicBoolean(true);
+        com.conductor.service.StorageService gated = (com.conductor.service.StorageService) java.lang.reflect.Proxy
+                .newProxyInstance(com.conductor.service.StorageService.class.getClassLoader(),
+                        new Class<?>[] {com.conductor.service.StorageService.class}, (proxy, method, args) -> {
+                            if (method.getName().equals("uploadIfAbsent") && first.getAndSet(false)) {
+                                blocked.countDown();
+                                waitFor(go);
+                            }
+                            try {
+                                return method.invoke(real, args);
+                            } catch (java.lang.reflect.InvocationTargetException e) {
+                                throw e.getCause();
+                            }
+                        });
+        ExecutorService pool = Executors.newSingleThreadExecutor();
+        org.springframework.test.util.ReflectionTestUtils.setField(documentService, "gcpStorageService", gated);
+        try {
+            Future<ResponseEntity<Map>> b = pool.submit(() -> patch(admin, h0, key, e("March", "April")));
+            assertThat(blocked.await(30, TimeUnit.SECONDS)).isTrue();
+
+            ResponseEntity<Map> a = patch(admin, h0, key, e("March", "April")); // commits X
+            assertThat(a.getStatusCode()).isEqualTo(HttpStatus.OK);
+            ResponseEntity<Map> c = patch(admin, (String) a.getBody().get("contentHash"), newKey(),
+                    e("Intro", "Opening")); // commits Y
+            assertThat(c.getStatusCode()).isEqualTo(HttpStatus.OK);
+            assertThat(x).exists();
+
+            go.countDown();
+            ResponseEntity<Map> replay = b.get(60, TimeUnit.SECONDS);
+            assertThat(replay.getStatusCode()).isEqualTo(HttpStatus.OK);
+            assertThat(replay.getBody()).isEqualTo(a.getBody());
+        } finally {
+            go.countDown();
+            pool.shutdownNow();
+            org.springframework.test.util.ReflectionTestUtils.setField(documentService, "gcpStorageService", real);
+        }
+        assertThat(x).as("the version A committed is still in storage").exists();
+    }
+
     /** TP-30 */
     @Test
     @SuppressWarnings("rawtypes")

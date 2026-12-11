@@ -115,6 +115,16 @@ describe('edit_document', () => {
     expect(vi.mocked(apiPost)).not.toHaveBeenCalled()
   })
 
+  it('says the edit may or may not have been saved when the last attempt is still a 503', async () => {
+    mockedPatch.mockRejectedValue(apiError(503, 'Service Unavailable'))
+    const attempt = editDocument({ issueId, filename: 'prd.md', baseContentHash: 'h1', edits }, config, noWait)
+    await expect(attempt).rejects.toThrow(/may or may not have been saved/i)
+    await expect(attempt).rejects.toThrow(/read_document/)
+    expect(mockedPatch).toHaveBeenCalledTimes(3)
+    const keys = new Set(mockedPatch.mock.calls.map((c) => (c[1] as { idempotencyKey: string }).idempotencyKey))
+    expect(keys.size).toBe(1)
+  })
+
   it('TP-32 makes a key for each call and sends it as idempotencyKey', async () => {
     await editDocument({ issueId, filename: 'prd.md', baseContentHash: 'h1', edits }, config)
     await editDocument({ issueId, filename: 'prd.md', baseContentHash: 'h2', edits }, config)

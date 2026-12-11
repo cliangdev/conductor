@@ -101,7 +101,7 @@ export async function editDocument(
       }
       const clear = editConflictAsClearError(err, params.filename, params.baseContentHash)
       if (clear !== err) throw clear
-      if (typeof (err as { status?: unknown })?.status !== 'number') {
+      if (outcomeUnknown(err)) {
         throw new Error(
           `Could not reach Conductor after ${attempt} tries, so the edit may or may not have been saved. ` +
             `Read the document again with read_document and check before redoing it. (${err instanceof Error ? err.message : String(err)})`

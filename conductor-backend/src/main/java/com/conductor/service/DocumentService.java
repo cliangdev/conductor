@@ -423,7 +423,12 @@ public class DocumentService {
                 refresh(locked);
             }
             if (underLock != null) {
-                underLock.accept(locked); // before the hash check: a duplicate of a committed edit replays, not 409s
+                try {
+                    underLock.accept(locked); // before the hash check: a duplicate of a committed edit replays, not 409s
+                } catch (EditReplayed replay) {
+                    cleanup.replayed();
+                    throw replay;
+                }
             }
             String lockedHash = Seen.of(locked).hash();
             requireBase(lockedHash, baseContentHash);
@@ -513,6 +518,7 @@ public class DocumentService {
         private final String documentId;
         private final String previousPath;
         private final String newPath;
+        private volatile boolean replayed;
 
         VersionCleanup(String documentId, String previousPath, String newPath) {
             this.documentId = documentId;
@@ -532,8 +538,17 @@ public class DocumentService {
          * shortcut: a same-content writer that uploaded but has not committed yet can still lose its object to this
          * check-then-delete; upgrade to object generation preconditions if such races show up in the logs.
          */
+        /**
+         * The save was not applied because an earlier call with the same key already committed. That call owns the
+         * object this one uploaded (same content, same name) and a later save may have moved the row on, so the
+         * "is it still referenced" check below cannot be trusted: leave storage alone.
+         */
+        void replayed() {
+            replayed = true;
+        }
+
         void failed() {
-            if (newPath == null) {
+            if (newPath == null || replayed) {
                 return;
             }
             try {
