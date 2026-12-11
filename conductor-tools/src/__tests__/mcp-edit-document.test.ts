@@ -15,7 +15,8 @@ import { editDocument, BASE_HASH_REQUIRED_MESSAGE } from '../mcp/tools/documents
 import * as read from '../mcp/tools/documents/read.js'
 import * as write from '../mcp/tools/documents/write.js'
 import { DOCUMENT_HANDLERS, DOCUMENT_TOOLS, findDocumentHandler } from '../mcp/tools/documents/index.js'
-import { apiPatch } from '../mcp/api.js'
+import { apiPatch, apiGet } from '../mcp/api.js'
+import { conflictAsClearError } from '../mcp/tools/doc-conflict.js'
 import type { Config } from '../mcp/config.js'
 
 const mockedPatch = vi.mocked(apiPatch)
@@ -58,10 +59,37 @@ describe('edit_document', () => {
     expect(d.length).toBeLessThan(900)
   })
 
-  it('maps a 409 to the clear re-read error', async () => {
+  it('TP-27 turns a 409 into the changed-since-you-read-it sentence with the filename and both hashes', async () => {
+    const base = 'a'.repeat(64)
+    const current = 'b'.repeat(64)
+    mockedPatch.mockRejectedValue(
+      Object.assign(new Error('Document changed since you read it — read it again before writing.'), {
+        status: 409,
+        currentContentHash: current,
+      })
+    )
+    await expect(editDocument({ issueId, filename: 'prd.html', baseContentHash: base, edits }, config)).rejects.toThrow(
+      new Error(`prd.html changed since you read it (you read ${base}, it is now ${current}). Read it again and redo the edit.`)
+    )
+    expect(mockedPatch).toHaveBeenCalledTimes(1)
+    expect(vi.mocked(apiGet)).not.toHaveBeenCalled()
+  })
+
+  it('TP-27 a 409 without a current hash never says undefined and still tells the agent to read again', async () => {
     mockedPatch.mockRejectedValue(apiError(409, 'Document changed since you read it'))
-    await expect(editDocument({ issueId, filename: 'prd.md', baseContentHash: 'old', edits }, config)).rejects.toThrow(
-      /changed since you read it — read it again/
+    const err = await editDocument({ issueId, filename: 'prd.html', baseContentHash: 'old', edits }, config).catch(
+      (e: Error) => e
+    )
+    expect((err as Error).message).toBe(
+      'prd.html changed since you read it (you read old; it may since have been deleted or recreated). Read it again and redo the edit.'
+    )
+    expect((err as Error).message).not.toMatch(/undefined/)
+  })
+
+  it('TP-27 write_document keeps its own 409 wording', async () => {
+    mockedPatch.mockRejectedValue(apiError(409, 'x'))
+    expect(conflictAsClearError(apiError(409, 'x'))).toEqual(
+      new Error('Document changed since you read it — read it again, redo your edit on the new content, then write once more.')
     )
   })
 

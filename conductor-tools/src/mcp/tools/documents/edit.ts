@@ -1,6 +1,6 @@
 import { Config } from '../../config.js'
 import { apiPatch } from '../../api.js'
-import { conflictAsClearError } from '../doc-conflict.js'
+import { editConflictAsClearError } from '../doc-conflict.js'
 
 export const definition = {
   name: 'edit_document',
@@ -65,7 +65,7 @@ export async function editDocument(
     )
     return { contentHash: data['contentHash'], replacements: data['replacements'], changes: data['changes'] }
   } catch (err) {
-    const clear = conflictAsClearError(err)
+    const clear = editConflictAsClearError(err, params.filename, params.baseContentHash)
     if (clear !== err) throw clear
     if (typeof (err as { status?: unknown })?.status !== 'number') {
       throw new Error(`Could not reach Conductor, so nothing was saved. Try the edit again. (${err instanceof Error ? err.message : String(err)})`)

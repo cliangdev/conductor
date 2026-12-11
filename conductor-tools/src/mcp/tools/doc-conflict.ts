@@ -11,3 +11,17 @@ export function conflictAsClearError(err: unknown): unknown {
   }
   return err
 }
+
+/**
+ * `edit_document`'s 409, with the filename and both hashes so the agent can see what moved. The server sends no
+ * current hash when the document was deleted or a create raced, so then the message says so instead of naming one.
+ */
+export function editConflictAsClearError(err: unknown, filename: string, baseContentHash: string): unknown {
+  if (!(err instanceof Error) || (err as { status?: number }).status !== 409) return err
+  const current = (err as { currentContentHash?: unknown }).currentContentHash
+  const what =
+    typeof current === 'string' && current
+      ? `you read ${baseContentHash}, it is now ${current}`
+      : `you read ${baseContentHash}; it may since have been deleted or recreated`
+  return new Error(`${filename} changed since you read it (${what}). Read it again and redo the edit.`)
+}

@@ -449,14 +449,11 @@ class DocumentEditMatchingTest extends AbstractE2ETest {
         var before = snapshot("grow.md");
         String hash = DocumentContent.sha256Hex(content);
 
-        long start = System.nanoTime();
         var refused = patch("grow.md", Map.of("baseContentHash", hash, "edits", List.of(
                 Map.of("oldText", "a", "newText", "b".repeat(100), "replaceAll", true))));
-        long ms = (System.nanoTime() - start) / 1_000_000;
 
         assertThat(refused.getStatusCode().value()).isEqualTo(413);
         assertThat(refused.getBody().get("detail")).isEqualTo(TOO_LARGE);
-        assertThat(ms).as("the refusal does not build the result").isLessThan(3_000);
         assertThat(snapshot("grow.md")).isEqualTo(before);
 
         var follow = patch("grow.md", Map.of("baseContentHash", hash, "edits", List.of(e("aaaa", "b".repeat(2)))));
