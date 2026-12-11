@@ -153,7 +153,7 @@ This is a proposal only. Nothing is created until Step 6.
 ## Step 5 — Critic Review and Granularity
 
 1. **Critic.** Spawn the `conductor-critic` subagent (`subagent_type: "conductor-critic"`) with:
-   - the PRD's Work Item id (`prdIssueId`: {issueId}) and its filename (`prdFilename`), and the filename `test-plan.md` on the same Work Item;
+   - the PRD's Work Item id (`prdIssueId`: {issueId}), its filename (`prdFilename`), and `test-plan.md` on the same Work Item;
    - the AC list;
    - the appetite (from `get_work_item`, or "none");
    - the proposed tasks: for each one, its title, the AC ids it covers, its `blockedBy`, the layers it touches, and its file hints;
@@ -205,7 +205,7 @@ Priority follows the highest feature tier the task covers (a P0 feature gives `P
 After each call, check for a `warning` field. If present, surface it and pause:
 
 > ⚠️ Create failed (queued): {warning}
-> The change is in the local offline queue, not in Conductor yet, and a queued Work Item's id is a placeholder you can't use in other calls. The Conductor MCP server replays its own queue when it next starts (restart Claude Code or reload its MCP servers once Conductor is reachable); `conductor start` does not drain it. Check the Work Items in the UI before continuing.
+> The change is in the local offline queue, not in Conductor yet, and a queued Work Item's id is a placeholder you can't use in other calls. It is sent when the Conductor MCP server next starts (restart Claude Code or reload its MCP servers once Conductor is reachable), or by the runner if `conductor start` is running. Until then Conductor still shows the old state. Check the Work Items in the UI before continuing.
 
 Use AskUserQuestion with **Continue anyway** / **Abort**.
 

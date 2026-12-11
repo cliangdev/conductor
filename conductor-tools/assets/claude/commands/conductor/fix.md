@@ -102,7 +102,7 @@ transitions (unexpected state, or a Workflow with no reopen edge), use AskUserQu
 
 After calling `transition_work_item`, check the response for a `warning` field. If present:
 > ⚠️ Status update failed (queued): {warning}
-> The change is in the local offline queue, not in Conductor yet. The Conductor MCP server replays its own queue when it next starts (restart Claude Code or reload its MCP servers once Conductor is reachable); `conductor start` does not drain it. Check the status in the UI before continuing.
+> The change is in the local offline queue, not in Conductor yet. It is sent when the Conductor MCP server next starts (restart Claude Code or reload its MCP servers once Conductor is reachable), or by the runner if `conductor start` is running. Until then Conductor still shows the old state. Check the status in the UI before continuing.
 
 Use AskUserQuestion with options: **Continue anyway** / **Abort**.
 
@@ -285,7 +285,7 @@ transition_work_item({issueId, toStatus: "CODE_REVIEW"})
 Check the response for a `warning` field:
 - If present:
   > ⚠️ Status update to CODE_REVIEW failed (queued): {warning}
-  > The change is in the local offline queue, not in Conductor yet. The Conductor MCP server replays its own queue when it next starts (restart Claude Code or reload its MCP servers once Conductor is reachable); `conductor start` does not drain it. Check the status in the UI, or set it there.
+  > The change is in the local offline queue, not in Conductor yet. It is sent when the Conductor MCP server next starts (restart Claude Code or reload its MCP servers once Conductor is reachable), or by the runner if `conductor start` is running. Until then Conductor still shows the old state. Check the status in the UI, or set it there.
 - Otherwise print: `✓ Issue {displayId} moved back to CODE_REVIEW`
 
 ---

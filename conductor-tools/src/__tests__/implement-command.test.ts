@@ -71,9 +71,9 @@ describe('/conductor:implement command', () => {
     expect(templates).toMatch(/PRD filename: \{prdFilename\}/)
     expect(templates).toContain('Test plan: `test-plan.md` on the same Work Item')
     const verifier = md.split('### 5c. Verifier')[1]!.split('### 5d.')[0]!
-    expect(verifier).toContain('`prdIssueId`')
+    expect(verifier).toContain('Context block')
     const reviewer = md.split('### 5d. Reviewer')[1]!.split('### 5e.')[0]!
-    expect(reviewer).toContain('`prdIssueId`')
+    expect(reviewer).toContain('Context block')
     expect(reviewer).toContain('`prdFilename`')
     expect(reviewer).toContain('`test-plan.md`')
     const branch = md.split('## Step 6')[1]!.split('2. **Catch up.**')[0]!
@@ -86,14 +86,14 @@ describe('/conductor:implement command', () => {
     expect(md).toContain('edit_document({issueId, filename: "test-plan.md", baseContentHash')
     expect(md).toMatch(/hash from your last read or last edit/)
     expect(md).toMatch(/409.*read.*again.*redo only/s)
-    expect(md).not.toMatch(/write_document\(\{issueId, filename: "test-plan\.md"[^)]*\}\)[^.]*over/)
-    expect(md).not.toMatch(/Result cell in `testPlanPath`/)
+    expect(md).not.toContain('testPlanPath')
     expect(md).toContain('Never write the whole plan back with `write_document`')
   })
 
   it('warns about a queued change with what is true now', () => {
     expect(md).not.toContain('drain the sync queue')
-    expect(md).toContain('replays its own queue')
+    expect(md).not.toContain('does not drain it')
+    expect(md).toContain('or by the runner if `conductor start` is running')
   })
 })
 

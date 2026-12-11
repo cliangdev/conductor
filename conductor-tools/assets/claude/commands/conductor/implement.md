@@ -21,12 +21,13 @@ Conductor must be reachable and the project linked, because the test plan's resu
 ## Ground rules
 
 - **Never work in the user's checkout.** All work happens in worktrees you create. Never stash, commit or reset the user's own working tree.
+- **Context block.** Every prompt to a coder, verifier or reviewer, whether a first spawn, a fresh replacement, a resume, a re-run or a `fix`-mode review, carries: `prdIssueId` ({issueId}), `prdFilename`, `test-plan.md` on that Work Item (read-only for them), the worktree path and branch, and for a task its `workItemId` and `sessionKey`. Never a path to an issue document. The agent's own Inputs section lists the rest.
 - **The repo's `CLAUDE.md` decides** the worktree location, build and gate commands, rules for heavy jobs, commit and PR conventions, and whether PR CI runs. Read it in Step 4. Where it is silent, use the defaults here.
 - **Never merge the PR, push to the default branch, or use `--no-verify`.** You stop at CODE_REVIEW; a person approves and merges.
 - **Every `transition_work_item` response may carry a `warning`** (sync queued). Surface it:
 
   > ⚠️ Status update failed (queued): {warning}
-  > The change is in the local offline queue, not in Conductor yet. The Conductor MCP server replays its own queue when it next starts (restart Claude Code or reload its MCP servers once Conductor is reachable); `conductor start` does not drain it. Check the status in the UI before continuing.
+  > The change is in the local offline queue, not in Conductor yet. It is sent when the Conductor MCP server next starts (restart Claude Code or reload its MCP servers once Conductor is reachable), or by the runner if `conductor start` is running. Until then Conductor still shows the old state. Check the status in the UI before continuing.
 
   Then ask **Continue anyway** / **Abort**.
 
@@ -184,7 +185,7 @@ Spawn `conductor-verifier` with:
 - the coder worktree path, `workItemId` and `sessionKey`;
 - the criteria;
 - the task's test cases (or, for tasks made before test plans existed, the brief's Verify commands or `test_plan`);
-- `prdIssueId` ({issueId}) and `test-plan.md`, for a case whose How or layer is unclear.
+- the Context block.
 
 It runs every case there, records evidence on the criteria with `mark_criterion_met`, and returns a result per case. It doesn't mark the session DONE; only a merge does (5f). Record each result in the case's Result cell as Step 2 says (`edit_document`). Any case the coder added for a surface the plan missed gets a new row first.
 
@@ -192,7 +193,7 @@ It runs every case there, records evidence on the criteria with `mark_criterion_
 
 Spawn `conductor-reviewer` with:
 - `mode: "task"`, the coder worktree, base `{base}` and head `feat/{displayId}--{task displayId}`;
-- the brief and criteria; `prdIssueId` ({issueId}) and `prdFilename`; and the task's test cases, with `test-plan.md` on the same Work Item;
+- the brief and criteria, the task's test cases, and the Context block (`prdIssueId`, `prdFilename`, `test-plan.md`);
 - the coder's concerns.
 
 Turn on its security axis when the PRD has a Security & privacy section; it also decides from the diff. Its last line is a JSON verdict.
@@ -202,9 +203,9 @@ Turn on its security axis when the PRD has a Security & privacy section; it also
 Run a fix round when the verifier left an `auto` criterion unmet or a case failing, or the reviewer's verdict is `FIX`. A round:
 1. Send the open Critical and Important findings verbatim, plus the unmet criteria and failing cases with the verifier's evidence.
    - Rounds 1–3: resume the same coder with `SendMessage`.
-   - Rounds 4–5: spawn a fresh `conductor-coder` with `model: "opus"` (a more capable model) in the same worktree. Give it the brief, the criteria and the open findings.
-2. Re-run the verifier.
-3. Re-run the reviewer with `mode: "fix"`. Base is the head it last reviewed, head is the new tip, and pass the previous findings.
+   - Rounds 4–5: spawn a fresh `conductor-coder` with `model: "opus"` (a more capable model) in the same worktree. Give it the brief, the criteria, the open findings and the Context block.
+2. Re-run the verifier (Context block as in 5c).
+3. Re-run the reviewer with `mode: "fix"`. Base is the head it last reviewed, head is the new tip, and pass the previous findings and the Context block.
 
 Rules:
 - **Minor findings never enter the loop.** They go to the ledger and the PR.
@@ -222,7 +223,7 @@ When every `auto` criterion is met, every case the task owns passes (manual case
    git -C <integration worktree> merge --no-ff feat/{displayId}--{task displayId} -m "Merge {task displayId}: {title}"
    ```
 
-   - **On a conflict:** `git -C <integration worktree> merge --abort`. Spawn a fresh `conductor-coder` in the task's worktree to rebase its branch onto `feat/{displayId}`, resolve the conflicts, keep its tests green and report. The resolution is new code, so re-run the verifier and a `fix`-mode review (base: the head before the rebase) before merging again. If the rebase fails, treat the task as BLOCKED.
+   - **On a conflict:** `git -C <integration worktree> merge --abort`. Spawn a fresh `conductor-coder` in the task's worktree to rebase its branch onto `feat/{displayId}`, resolve the conflicts, keep its tests green and report (Context block in its prompt). The resolution is new code, so re-run the verifier and a `fix`-mode review (base: the head before the rebase) before merging again. If the rebase fails, treat the task as BLOCKED.
 2. In the integration worktree, run a quick compile or typecheck, then the merged task's own cases and the regression cases for the surfaces it changed **whose owning task has already merged**. A regression case owned by a task still in progress may test a file that doesn't exist yet; it runs at the gate. This catches tasks that break each other before the end. If anything fails, **undo the merge** and run a fix round on the task:
    - Branch not pushed yet (the usual case): `git -C <integration worktree> reset --hard HEAD~1`. The task's commits stay unmerged, so the next merge brings all of them.
    - Branch already pushed (an earlier run opened the PR): `git -C <integration worktree> revert -m 1 HEAD`, and note the revert's hash. Before merging the task again, revert the revert (`git -C <integration worktree> revert --no-edit <revert hash>`). Otherwise git treats the task's original commits as merged and brings only the fix.
@@ -245,28 +246,28 @@ Re-query the ready queue after each merge, and start newly unblocked tasks as sl
 1. **Whole-branch review.** Spawn `conductor-reviewer` with:
    - `mode: "branch"`, the integration worktree;
    - base `$(git merge-base origin/<default> feat/{displayId})`, head `feat/{displayId}`;
-   - the PRD's `issueId` (`prdIssueId`), `prdFilename`, and `test-plan.md` on the same Work Item.
+   - the PRD's `issueId` (`prdIssueId`), `prdFilename`, and `test-plan.md` on the same Work Item (the Context block, without a task `workItemId`).
 
    This review always looks at security, and compares the whole diff with the test plan's surfaces: a changed surface with no case, or a case with no test, is a finding. Add a row to the test plan (`edit_document`, Step 2) for every missing case before the fix wave writes its test.
    - **One fix wave** for its Critical and Important findings:
      1. Create a fix worktree from the integration tip, as in 5a, named `--branch-fix`.
-     2. Run one coder on all the findings, then a `fix`-mode review.
+     2. Run one coder on all the findings, then a `fix`-mode review (both prompts carry the Context block).
      3. Merge it as in 5f.
    - Whatever is still open goes under Known gaps.
    - **A confirmed critical or high security finding that is still open blocks the PR.** Stop, report it to the user, and leave the integration worktree in place.
 2. **Catch up.** Bring in the latest default branch before the gate, so the gate checks exactly what gets pushed. `git -C <integration worktree> fetch origin`. If `origin/<default>` moved:
    - Branch not pushed yet: rebase `feat/{displayId}` onto it in the integration worktree.
    - Branch already pushed: merge `origin/<default>` into it instead, so the push needs no force.
-   - **On a conflict:** spawn a fresh `conductor-coder` in the integration worktree to finish the rebase or merge, keeping the intent of both sides, then run a `fix`-mode review of the files it resolved.
+   - **On a conflict:** spawn a fresh `conductor-coder` in the integration worktree to finish the rebase or merge, keeping the intent of both sides (Context block in its prompt), then run a `fix`-mode review of the files it resolved.
 3. **Local gate.** In the integration worktree, run CLAUDE.md's full local gate (for example `make verify`, `npm run gate`), through its heavy-job wrapper if it names one. Then run every regression and non-functional case not yet run on this tip.
    - If CLAUDE.md names none, run the full test suite plus lint and typecheck for the stack.
-   - **Red:** one fix wave on the failures (a coder in a fix worktree, then a review and a merge), then re-run the gate. Still red: stop, report the failing output, and don't push.
+   - **Red:** one fix wave on the failures (a coder in a fix worktree, then a review and a merge; every prompt carries the Context block), then re-run the gate. Still red: stop, report the failing output, and don't push.
 4. **End-to-end journeys.** Journey cases are owned by `branch`: they run here, once, against the running app, together with any other case owned by `branch`.
-   1. **Missing specs.** When a journey's How names a spec file that doesn't exist yet, write the missing specs first: one coder in a fix worktree writes all of them, then a review and a merge as in 5f. This doesn't count as the journey fix wave.
+   1. **Missing specs.** When a journey's How names a spec file that doesn't exist yet, write the missing specs first: one coder in a fix worktree writes all of them (Context block in its prompt), then a review and a merge as in 5f. This doesn't count as the journey fix wave.
    2. Start the app or stack the way CLAUDE.md documents (its dev stack, a simulator or emulator build, a local server), through its heavy-job wrapper and with its rules for long-running processes.
    3. Run each case's How: its end-to-end suite, or drive the browser or simulator through the steps when the case says so. Record each result in the test plan (`edit_document`, Step 2), with a screenshot or log path as evidence where the tool gives one.
    4. Stop everything you started.
-   - **A journey fails:** one fix wave, as for the gate. Then re-run the local gate (the fix may break something else) and the failing journeys. Still failing: list them under Known gaps.
+   - **A journey fails:** one fix wave, as for the gate (Context block in every prompt). Then re-run the local gate (the fix may break something else) and the failing journeys. Still failing: list them under Known gaps.
    - **The app can't run here** (CLAUDE.md documents no way to run it, or it won't start): mark the journeys `not run: {reason}`, list them under Known gaps and continue. Never mark a journey `pass` without driving it.
 
 ---
@@ -310,11 +311,11 @@ Re-query the ready queue after each merge, and start newly unblocked tasks as sl
    record_asset({issueId, type: "github_pr", kind: "link", ref: <pr_url>, label: "Pull Request", done: true})
    ```
 
-2. **Decision log.** Save `decisions.md` on the PRD. `read_document({issueId, filename: "decisions.md"})` first. Not found: `write_document({issueId, filename: "decisions.md", content})`, no hash. It exists (an earlier run): keep it, because it is a record, and add this run's entries under a new `## Run {date}` heading with `edit_document` (`oldText` the document's last line, `newText` that line plus the new section, `baseContentHash` the hash you read). Never overwrite it.
+2. **Decision log.** Save `decisions.md` on the PRD. `read_document({issueId, filename: "decisions.md"})` first. Not found: `write_document({issueId, filename: "decisions.md", content})`, no hash. It exists (an earlier run): keep it, because it is a record, and add this run's entries under a new `## Run {date}` heading with `edit_document` and the `contentHash` you read. The anchor: `oldText` is the document's last few lines, `newText` those lines plus the new section. `oldText` must match exactly once, so take more lines until it is unique, and widen it on a 422 (nothing was saved). If the read was `partial: true`, read on with `offset` until you have the end. `retro.md` uses the same anchor rule. Never `write_document` over either.
    - Record only decisions that pass all three tests: hard to reverse, surprising without context, and the result of a real trade-off.
    - One short paragraph each: the decision, the options considered, and why.
    - Skip the file when nothing qualifies.
-3. **Retro.** Save `retro.md` the same way (`write_document({issueId, filename: "retro.md", content})` when it is not found; an earlier run's retro is kept and this run's is added under `## Run {date}`). Keep it short, with these sections:
+3. **Retro.** Save `retro.md` the same way (`write_document({issueId, filename: "retro.md", content})` when it is not found; otherwise this run's is added under `## Run {date}` by `edit_document`, as above). Keep it short, with these sections:
    - **What slowed us**: navigation dead ends, missing context in briefs, flaky commands.
    - **Mistakes that repeated**: for each one, propose a deterministic check (a lint rule, a test or a hook) rather than a prose rule.
    - **Brief or PRD gaps**: what breakdown or the PRD should have said.

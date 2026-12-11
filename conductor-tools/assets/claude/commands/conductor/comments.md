@@ -53,7 +53,7 @@ When two threads touch the same passage, reconcile them in one edit rather than 
 
 Make **one** `edit_document` call per document that has at least one Edit, carrying one `{oldText, newText}` per thread (up to 50, applied in order, all or nothing). Never send the whole document back.
 
-- Work Item document: `edit_document({issueId, filename, baseContentHash, edits})` with the `contentHash` you read. Each `oldText` is a short, exact quote of the stored text, long enough to match exactly once (set `replaceAll` only when the comment asks for every occurrence). The reply's `contentHash` is the base for any further edit.
+- Work Item document: `edit_document({issueId, filename, baseContentHash, edits})` with the `contentHash` you read. Take each `oldText` from the stored source you read, not the comment's rendered quote (a quote that spans `<strong>` or `<a>` won't match the HTML), and widen it from the surrounding text until it matches exactly once (`replaceAll` only when the comment asks for every occurrence). Edits apply in order and are matched against the result of the earlier ones, so reconcile threads that touch the same text first. The reply's `contentHash` is the base for any further edit.
 - Project doc: `write_project_doc` with `path`, the full revised `content` and `baseContentHash` (project docs have no edit tool).
 
 On a 409 (the document changed since you read it) nothing was saved: read the document again and redo only your edits on the new content (a thread may no longer apply). On a 422 the reply names the edit that did not match: nothing was saved, so fix that `oldText` (it must be the stored text, ignoring the line numbers of a ranged read) and call again. Do not edit without `baseContentHash`.
