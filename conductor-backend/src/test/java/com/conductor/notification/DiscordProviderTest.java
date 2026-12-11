@@ -16,6 +16,7 @@ import org.springframework.web.client.HttpServerErrorException;
 import org.springframework.web.client.RestTemplate;
 
 import java.util.HashMap;
+import java.util.List;
 import java.util.Map;
 
 import static org.assertj.core.api.Assertions.assertThat;
@@ -874,5 +875,47 @@ class DiscordProviderTest {
         String result = discordProvider.format(NotificationMessage.of(EventType.MARKETING_ALERT, PROJECT_ID, meta));
 
         assertThat(result).contains("He said \\\"no\\\"\\nsecond line");
+    }
+
+    @Test
+    void aLineShowsItsCommentCountAndTheLatestComment() {
+        RollupLine l = new RollupLine("w1", "MAIN-12", "Paid-launch scope", "PRD", "IN_REVIEW", "In Review",
+                "in_progress", "https://app/x", null, 0, false, null, null, 2, "Bryan: Type: missing case [x]");
+
+        assertThat(DiscordProvider.lineText(l, false)).isEqualTo(
+                "[MAIN-12](https://app/x) Paid-launch scope \u00b7 2 comments \u00b7 Bryan: Type: missing case (x)");
+    }
+
+    @Test
+    void docCommentLinesSitUnderADocsHeadingAfterTheWorkItems() {
+        RollupLine prd = new RollupLine("w1", "MAIN-1", "Scope", "PRD", "IN_REVIEW", "In Review", "in_progress",
+                "https://app/w1", null, 1, false, null, null, 1, "Bryan: a");
+        RollupLine doc = new RollupLine("doc:d1", null, "Runbook", "Doc", null, null, null,
+                "https://app/docs/d1", null, 0, false, null, null, 3, "Bryan: b");
+
+        String body = DiscordProvider.rollupBody(List.of(doc, prd));
+
+        assertThat(body).isEqualTo("**In Review**\n[MAIN-1](https://app/w1) Scope \u00b7 1 comment \u00b7 Bryan: a\n\n"
+                + "**Docs**\n[Runbook](https://app/docs/d1) \u00b7 3 comments \u00b7 Bryan: b");
+    }
+
+    @Test
+    void aOneItemRollupIsTitledByItsNoun() {
+        RollupLine prd = new RollupLine("w1", "MAIN-1", "Scope", "PRD", "IN_REVIEW", "In Review", "in_progress",
+                "https://app/w1", null, 0, false, null, null, 2, "Bryan: a");
+
+        assertThat(discordProvider.buildRollupPayload(List.of(prd))).contains("\"title\":\"PRD updated\"");
+    }
+
+    @Test
+    void rowsStoredBeforeCommentsRolledUpReadAsHavingNone() throws Exception {
+        String legacy = "{\"workItemId\":\"w1\",\"displayId\":\"RE-1\",\"title\":\"T\",\"noun\":\"Post\","
+                + "\"status\":\"S\",\"statusLabel\":\"S\",\"category\":\"open\",\"link\":\"l\","
+                + "\"verdictNote\":null,\"seq\":0,\"moved\":true,\"prUrl\":null,\"assigneeName\":null}";
+
+        RollupLine l = new com.fasterxml.jackson.databind.ObjectMapper().readValue(legacy, RollupLine.class);
+
+        assertThat(l.comments()).isZero();
+        assertThat(l.lastComment()).isNull();
     }
 }

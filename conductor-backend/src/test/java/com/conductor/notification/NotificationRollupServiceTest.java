@@ -711,13 +711,166 @@ class NotificationRollupServiceTest {
     }
 
     @Test
-    void commentsAndBlockedOrManualEventsAreNeverRolledUp() {
-        for (EventType type : new EventType[]{EventType.COMMENT_ADDED, EventType.COMMENT_REPLY,
+    void mentionsAndBlockedOrManualEventsAreNeverRolledUp() {
+        for (EventType type : new EventType[]{EventType.COMMENT_MENTIONED,
                 EventType.AUTO_TRANSITION_BLOCKED, EventType.POST_AWAITING_MANUAL, EventType.WORKFLOW_RUN_FAILED}) {
             assertThat(rollup(NotificationMessage.of(type, PROJECT_ID, Map.of("workItemId", "1"))))
                     .as(type.name()).isFalse();
         }
         verify(repository, never()).lockChannel(anyString());
+    }
+
+    private NotificationMessage comment(String itemId, String author, String excerpt) {
+        Map<String, String> m = new HashMap<>();
+        m.put("workItemId", itemId);
+        m.put("workItemTitle", "Title " + itemId);
+        m.put("noun", "PRD");
+        m.put("displayId", "MAIN-" + itemId);
+        m.put("status", "IN_REVIEW");
+        m.put("statusLabel", "In Review");
+        m.put("statusCategory", "in_progress");
+        m.put("commentAuthor", author);
+        m.put("excerpt", excerpt);
+        return NotificationMessage.of(EventType.COMMENT_ADDED, PROJECT_ID, m);
+    }
+
+    private NotificationMessage docComment(String docId, String excerpt) {
+        return NotificationMessage.of(EventType.DOC_COMMENT_ADDED, PROJECT_ID, Map.of(
+                "docId", docId, "docTitle", "Doc " + docId, "commentAuthor", "Bryan", "excerpt", excerpt,
+                "link", "http://f/app/projects/p/docs/" + docId + "?comment=c1"));
+    }
+
+    private void enableComments() {
+        config.getEnabledEventTypes().addAll(List.of("COMMENT_ADDED", "COMMENT_REPLY", "DOC_COMMENT_ADDED",
+                "DOC_COMMENT_REPLY"));
+    }
+
+    @Test
+    void commentsRollUpWhenGrouped() {
+        for (EventType type : new EventType[]{EventType.COMMENT_ADDED, EventType.COMMENT_REPLY,
+                EventType.DOC_COMMENT_ADDED, EventType.DOC_COMMENT_REPLY}) {
+            assertThat(NotificationRollupService.appliesTo(config, NotificationMessage.of(type, PROJECT_ID, Map.of())))
+                    .as(type.name()).isTrue();
+        }
+        assertThat(NotificationRollupService.appliesTo(config,
+                NotificationMessage.of(EventType.COMMENT_MENTIONED, PROJECT_ID, Map.of()))).isFalse();
+    }
+
+    @Test
+    void aFirstCommentPostsTheUsualCardAndStartsTheItemsCount() {
+        enableComments();
+        when(repository.findById(CONFIG_ID)).thenReturn(Optional.empty());
+        when(discord.format(any())).thenReturn("SINGLE");
+        when(discord.postReturningId(WEBHOOK, "SINGLE")).thenReturn(posted("m-1"));
+
+        assertThat(rollup(comment("1", "Bryan", "Type: scope. All PRDs."))).isTrue();
+
+        ArgumentCaptor<NotificationRollup> saved = ArgumentCaptor.forClass(NotificationRollup.class);
+        verify(repository).save(saved.capture());
+        RollupLine l = saved.getValue().getLines().get("1");
+        assertThat(l.comments()).isEqualTo(1);
+        assertThat(l.lastComment()).isEqualTo("Bryan: Type: scope. All PRDs.");
+        assertThat(l.statusLabel()).isEqualTo("In Review");
+        assertThat(l.moved()).isFalse();
+    }
+
+    @Test
+    void tenCommentsAcrossFivePrdsEditOneMessage() {
+        enableComments();
+        NotificationRollup r = row(OffsetDateTime.now().minusMinutes(1));
+        when(repository.findById(CONFIG_ID)).thenReturn(Optional.of(r));
+        when(discord.format(any())).thenReturn("SINGLE");
+        when(discord.postReturningId(WEBHOOK, "SINGLE")).thenReturn(posted("msg-1"));
+        when(discord.buildRollupPayload(any())).thenReturn("ROLLUP");
+        when(discord.editMessage(eq(WEBHOOK), eq("msg-1"), anyString())).thenReturn(DiscordProvider.EditOutcome.OK);
+        r.setLines(new HashMap<>());
+        r.setUpdatedAt(OffsetDateTime.now().minusDays(1)); // stale: the first comment posts fresh
+
+        for (int i = 0; i < 10; i++) {
+            assertThat(rollup(comment(String.valueOf(i % 5), "Bryan", "note " + i))).isTrue();
+        }
+
+        verify(discord, times(1)).postReturningId(anyString(), anyString());
+        verify(discord, times(9)).editMessage(eq(WEBHOOK), eq("msg-1"), anyString());
+        assertThat(r.getLines()).containsOnlyKeys("0", "1", "2", "3", "4");
+        assertThat(r.getLines().get("3").comments()).isEqualTo(2);
+        assertThat(r.getLines().get("3").lastComment()).isEqualTo("Bryan: note 8");
+    }
+
+    @Test
+    void aSecondCommentOnTheOnlyItemShowsTheWholeLineNotJustTheLatestComment() {
+        enableComments();
+        RollupLine first = new RollupLine("1", "MAIN-1", "Title 1", "PRD", "IN_REVIEW", "In Review",
+                "in_progress", "l", null, 0, false, null, null, 1, "Bryan: first");
+        NotificationRollup r = row(OffsetDateTime.now().minusMinutes(1), first);
+        when(repository.findById(CONFIG_ID)).thenReturn(Optional.of(r));
+        when(discord.buildRollupPayload(any())).thenReturn("ROLLUP");
+        when(discord.editMessage(WEBHOOK, "msg-1", "ROLLUP")).thenReturn(DiscordProvider.EditOutcome.OK);
+
+        assertThat(rollup(comment("1", "Bryan", "second"))).isTrue();
+
+        verify(discord, never()).format(any());
+        assertThat(r.getLines().get("1").comments()).isEqualTo(2);
+    }
+
+    @Test
+    void aCommentKeepsTheStatusAndVerdictTheLineAlreadyHad() {
+        enableComments();
+        RollupLine approved = new RollupLine("1", "MAIN-1", "Title 1", "PRD", "APPROVED", "Approved",
+                "terminal", "l", "approved by Ann", 0, true);
+        NotificationRollup r = row(OffsetDateTime.now().minusMinutes(1), approved);
+        when(repository.findById(CONFIG_ID)).thenReturn(Optional.of(r));
+        when(discord.buildRollupPayload(any())).thenReturn("ROLLUP");
+        when(discord.editMessage(WEBHOOK, "msg-1", "ROLLUP")).thenReturn(DiscordProvider.EditOutcome.OK);
+
+        assertThat(rollup(comment("1", "Bryan", "nice"))).isTrue();
+
+        RollupLine l = r.getLines().get("1");
+        assertThat(l.status()).isEqualTo("APPROVED");
+        assertThat(l.moved()).isTrue();
+        assertThat(l.verdictNote()).isEqualTo("approved by Ann");
+        assertThat(l.comments()).isEqualTo(1);
+    }
+
+    @Test
+    void aDocCommentGetsALineKeyedByTheDoc() {
+        enableComments();
+        when(repository.findById(CONFIG_ID)).thenReturn(Optional.empty());
+        when(discord.projectDocLink(PROJECT_ID, "d1")).thenReturn("http://f/docs/d1");
+        when(discord.format(any())).thenReturn("SINGLE");
+        when(discord.postReturningId(WEBHOOK, "SINGLE")).thenReturn(posted("m-1"));
+
+        assertThat(rollup(docComment("d1", "hello"))).isTrue();
+
+        ArgumentCaptor<NotificationRollup> saved = ArgumentCaptor.forClass(NotificationRollup.class);
+        verify(repository).save(saved.capture());
+        RollupLine l = saved.getValue().getLines().get("doc:d1");
+        assertThat(l.title()).isEqualTo("Doc d1");
+        assertThat(l.link()).isEqualTo("http://f/docs/d1");
+        assertThat(l.comments()).isEqualTo(1);
+    }
+
+    @Test
+    void aCommentWithNeitherAWorkItemNorADocGoesOutPlainly() {
+        enableComments();
+        assertThat(rollup(NotificationMessage.of(EventType.DOC_COMMENT_ADDED, PROJECT_ID,
+                Map.of("commentAuthor", "Bryan")))).isFalse();
+        verify(repository, never()).lockChannel(anyString());
+    }
+
+    @Test
+    void theCommentNoteIsOneShortLine() {
+        String longText = "word ".repeat(40).strip() + "...";
+        String note = NotificationRollupService.commentNote(Map.of("commentAuthor", "Bryan",
+                "excerpt", "line one\nline two"));
+        assertThat(note).isEqualTo("Bryan: line one line two");
+
+        String cut = NotificationRollupService.commentNote(Map.of("commentAuthor", "Bryan", "excerpt", longText));
+        assertThat(cut).startsWith("Bryan: word word").endsWith("\u2026");
+        assertThat(cut.length()).isLessThanOrEqualTo("Bryan: ".length() + RollupLine.MAX_COMMENT_CHARS);
+
+        assertThat(NotificationRollupService.commentNote(Map.of("excerpt", "short...")))
+                .isEqualTo("short\u2026");
     }
 
     @Test

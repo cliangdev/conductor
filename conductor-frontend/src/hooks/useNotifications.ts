@@ -44,6 +44,10 @@ export const ROLLED_UP_EVENT_TYPES = [
   'WORK_ITEM_STATUS_CHANGED',
   'REVIEW_SUBMITTED',
   'REVIEWER_ASSIGNED',
+  'COMMENT_ADDED',
+  'COMMENT_REPLY',
+  'DOC_COMMENT_ADDED',
+  'DOC_COMMENT_REPLY',
 ]
 
 export function groupWindowLabel(minutes: number): string {

@@ -81,6 +81,14 @@ public class CommentSignals {
         return frontendUrl + "/app/projects/" + projectId + "/docs/" + docId + "?comment=" + commentId;
     }
 
+    /**
+     * Adds the item's noun, area, display id and current status to a Work Item comment's payload (see
+     * {@link WorkItemWorkflowService#stampRollupContext}). Never throws.
+     */
+    public void stampItemContext(Map<String, Object> payload, WorkItem workItem) {
+        workItemWorkflowService.stampRollupContext(payload, workItem.getProject().getId(), workItem);
+    }
+
     /** {@code conductor.project_doc.comment_added} or {@code comment_replied}. */
     public void projectDocComment(String type, Comment comment, String content, ProjectActor actor) {
         ProjectDoc doc = comment.getProjectDoc();

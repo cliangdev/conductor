@@ -15,6 +15,9 @@ package com.conductor.notification;
  *                    statement about it (a line opened by a review event only knows where the item stands)
  * @param prUrl       the pull request link from the latest status change that carried one
  * @param assigneeName the assignee's name from the latest status change that carried one (plain text)
+ * @param comments    how many comments and replies this message has seen on the item (0 for rows stored before
+ *                    comments rolled up)
+ * @param lastComment the latest of them, as {@code Author: excerpt} (one line, already shortened); null when none
  */
 public record RollupLine(
         String workItemId,
@@ -29,41 +32,54 @@ public record RollupLine(
         long seq,
         boolean moved,
         String prUrl,
-        String assigneeName) {
+        String assigneeName,
+        int comments,
+        String lastComment) {
+
+    /** Longest comment excerpt kept on a line, so a burst of comments still fits Discord's embed cap. */
+    static final int MAX_COMMENT_CHARS = 90;
+
+    /** Rows stored before comments rolled up read as having none. */
+    public RollupLine(String workItemId, String displayId, String title, String noun, String status,
+                      String statusLabel, String category, String link, String verdictNote, long seq,
+                      boolean moved, String prUrl, String assigneeName) {
+        this(workItemId, displayId, title, noun, status, statusLabel, category, link, verdictNote, seq, moved,
+                prUrl, assigneeName, 0, null);
+    }
 
     /** Rows stored before {@code prUrl}/{@code assigneeName} existed read as having neither. */
     public RollupLine(String workItemId, String displayId, String title, String noun, String status,
                       String statusLabel, String category, String link, String verdictNote, long seq,
                       boolean moved) {
         this(workItemId, displayId, title, noun, status, statusLabel, category, link, verdictNote, seq, moved,
-                null, null);
+                null, null, 0, null);
     }
 
     /** Rows stored before {@code moved} existed, and tests, read as "not moved". */
     public RollupLine(String workItemId, String displayId, String title, String noun, String status,
                       String statusLabel, String category, String link, String verdictNote, long seq) {
         this(workItemId, displayId, title, noun, status, statusLabel, category, link, verdictNote, seq, false,
-                null, null);
+                null, null, 0, null);
     }
 
     RollupLine withVerdictNote(String note) {
         return new RollupLine(workItemId, displayId, title, noun, status, statusLabel, category, link, note, seq,
-                moved, prUrl, assigneeName);
+                moved, prUrl, assigneeName, comments, lastComment);
     }
 
     RollupLine withState(String newStatus, String newLabel, String newCategory) {
         return new RollupLine(workItemId, displayId, title, noun, newStatus, newLabel, newCategory, link,
-                verdictNote, seq, true, prUrl, assigneeName);
+                verdictNote, seq, true, prUrl, assigneeName, comments, lastComment);
     }
 
     RollupLine withTitle(String newTitle) {
         return new RollupLine(workItemId, displayId, newTitle, noun, status, statusLabel, category, link,
-                verdictNote, seq, moved, prUrl, assigneeName);
+                verdictNote, seq, moved, prUrl, assigneeName, comments, lastComment);
     }
 
     RollupLine withSeq(long newSeq) {
         return new RollupLine(workItemId, displayId, title, noun, status, statusLabel, category, link,
-                verdictNote, newSeq, moved, prUrl, assigneeName);
+                verdictNote, newSeq, moved, prUrl, assigneeName, comments, lastComment);
     }
 
     /** Keeps the latest non-blank value of each; a blank one never erases what an earlier event knew. */
@@ -71,6 +87,13 @@ public record RollupLine(
         return new RollupLine(workItemId, displayId, title, noun, status, statusLabel, category, link,
                 verdictNote, seq, moved,
                 newPrUrl == null || newPrUrl.isBlank() ? prUrl : newPrUrl,
-                newAssigneeName == null || newAssigneeName.isBlank() ? assigneeName : newAssigneeName);
+                newAssigneeName == null || newAssigneeName.isBlank() ? assigneeName : newAssigneeName,
+                comments, lastComment);
+    }
+
+    /** One more comment or reply on the item; {@code note} ({@code Author: excerpt}) becomes the latest. */
+    RollupLine withComment(String note) {
+        return new RollupLine(workItemId, displayId, title, noun, status, statusLabel, category, link,
+                verdictNote, seq, moved, prUrl, assigneeName, comments + 1, note);
     }
 }
