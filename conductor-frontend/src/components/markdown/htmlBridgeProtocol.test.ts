@@ -1,5 +1,7 @@
 import { describe, it, expect, vi, afterEach } from 'vitest'
-import { buildThemeMessage, openFrameLink, parseBridgeMessage, safeLinkUrl } from './htmlBridgeProtocol'
+import {
+  buildThemeMessage, isFreshLinkGesture, LINK_CLICK_WINDOW_MS, MAX_BRIDGE_ITEMS, openFrameLink, parseBridgeMessage, safeLinkUrl,
+} from './htmlBridgeProtocol'
 
 const msg = (data: Record<string, unknown>) => ({ source: 'conductor-bridge', ...data })
 
@@ -108,5 +110,46 @@ describe('theme message', () => {
       expect(buildThemeMessage(bad, 'red')).toBeNull()
       expect(buildThemeMessage('red', bad)).toBeNull()
     }
+  })
+})
+
+describe('COND-136 openLink only counts right after a real click in the frame (TP-136)', () => {
+  const now = 1_000_000
+
+  it('keeps the click time the bridge sent, and drops a time that is not a number', () => {
+    expect(parseBridgeMessage(msg({ type: 'openLink', href: 'https://example.com', at: now }))).toEqual({
+      type: 'openLink', href: 'https://example.com', at: now,
+    })
+    expect(parseBridgeMessage(msg({ type: 'openLink', href: 'https://example.com', at: 'now' }))).toEqual({
+      type: 'openLink', href: 'https://example.com',
+    })
+  })
+
+  it('is honoured within a second of a click while the browser reports user activation', () => {
+    expect(isFreshLinkGesture({ at: now - 10 }, now, true)).toBe(true)
+    expect(isFreshLinkGesture({ at: now - LINK_CLICK_WINDOW_MS }, now, true)).toBe(true)
+  })
+
+  it('is ignored without user activation, however fresh the message says it is', () => {
+    expect(isFreshLinkGesture({ at: now }, now, false)).toBe(false)
+  })
+
+  it('is ignored when the click was more than a second ago, is in the future, or is missing', () => {
+    expect(isFreshLinkGesture({ at: now - LINK_CLICK_WINDOW_MS - 1 }, now, true)).toBe(false)
+    expect(isFreshLinkGesture({ at: now + 5_000 }, now, true)).toBe(false)
+    expect(isFreshLinkGesture({}, now, true)).toBe(false)
+    expect(isFreshLinkGesture({ at: Number.NaN }, now, true)).toBe(false)
+  })
+})
+
+describe('COND-136 the anchored and layout lists are capped', () => {
+  it('accepts exactly the cap and rejects one more', () => {
+    const results = (n: number) => Array.from({ length: n }, (_, i) => ({ id: `c${i}`, found: true, top: i }))
+    const tops = (n: number) => Array.from({ length: n }, (_, i) => ({ id: `c${i}`, top: i }))
+    expect(MAX_BRIDGE_ITEMS).toBe(1000)
+    expect(parseBridgeMessage(msg({ type: 'anchored', results: results(1000) }))).not.toBeNull()
+    expect(parseBridgeMessage(msg({ type: 'anchored', results: results(1001) }))).toBeNull()
+    expect(parseBridgeMessage(msg({ type: 'layout', scrollY: 0, viewportH: 1, tops: tops(1000) }))).not.toBeNull()
+    expect(parseBridgeMessage(msg({ type: 'layout', scrollY: 0, viewportH: 1, tops: tops(1001) }))).toBeNull()
   })
 })

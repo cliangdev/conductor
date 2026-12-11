@@ -36,7 +36,8 @@ export type BridgeMessage =
   | { type: 'layout'; scrollY: number; viewportH: number; tops: LayoutTop[] }
   | { type: 'key'; key: 'j' | 'k' | 'Escape' }
   | { type: 'open'; id: string }
-  | { type: 'openLink'; href: string }
+  /** `at` is the time (ms since epoch) of the click the bridge saw; see {@link isFreshLinkGesture}. */
+  | { type: 'openLink'; href: string; at?: number }
 
 /** An anchor sent to the frame to find and highlight. */
 export interface FrameAnchor {
@@ -46,6 +47,8 @@ export interface FrameAnchor {
   suffix?: string
 }
 
+/** Most anchors or layout rows one message may carry; more is a page trying to flood the app, so it is dropped. */
+export const MAX_BRIDGE_ITEMS = 1000
 const MAX_HREF = 2048
 const MAX_EXACT = 2000
 const MAX_CONTEXT = 64
@@ -83,10 +86,12 @@ export function parseBridgeMessage(data: unknown): BridgeMessage | null {
       return typeof data.id === 'string' && data.id ? { type: 'open', id: data.id } : null
     case 'openLink':
       return typeof data.href === 'string' && data.href.length > 0 && data.href.length <= MAX_HREF
-        ? { type: 'openLink', href: data.href }
+        ? isNum(data.at)
+          ? { type: 'openLink', href: data.href, at: data.at }
+          : { type: 'openLink', href: data.href }
         : null
     case 'anchored': {
-      if (!Array.isArray(data.results)) return null
+      if (!Array.isArray(data.results) || data.results.length > MAX_BRIDGE_ITEMS) return null
       const results: AnchorResult[] = []
       for (const r of data.results) {
         if (!isRecord(r) || typeof r.id !== 'string' || typeof r.found !== 'boolean') return null
@@ -97,7 +102,7 @@ export function parseBridgeMessage(data: unknown): BridgeMessage | null {
     case 'key':
       return data.key === 'j' || data.key === 'k' || data.key === 'Escape' ? { type: 'key', key: data.key } : null
     case 'layout': {
-      if (!isNum(data.scrollY) || !isNum(data.viewportH) || !Array.isArray(data.tops)) return null
+      if (!isNum(data.scrollY) || !isNum(data.viewportH) || !Array.isArray(data.tops) || data.tops.length > MAX_BRIDGE_ITEMS) return null
       const tops: LayoutTop[] = []
       for (const t of data.tops) {
         if (!isRecord(t) || typeof t.id !== 'string' || !isNum(t.top)) return null
@@ -161,6 +166,29 @@ export function safeLinkUrl(href: string): URL | null {
     return null
   }
   return LINK_PROTOCOLS.has(url.protocol) ? url : null
+}
+
+/** How long after a click in the frame an `openLink` still counts. */
+export const LINK_CLICK_WINDOW_MS = 1000
+
+/**
+ * Whether an `openLink` may open anything. Two things must hold. (1) The browser says the user has just acted:
+ * `navigator.userActivation.isActive`. A real click inside the sandboxed frame also activates this parent
+ * page, and nothing in the frame can fake that (a synthetic click or a posted message does not set it); a
+ * browser without the API fails closed. (2) The message names a click time within {@link LINK_CLICK_WINDOW_MS}
+ * of now, which keeps the honest path to about a second. (2) is only as honest as the frame's script: the page
+ * can forge the time, so its limit is the browser's activation window (about five seconds): a hostile page can
+ * open a link once, right after the user clicked anywhere in it, never on load or on its own timer.
+ */
+export function isFreshLinkGesture(msg: { at?: number }, now: number, userActive: boolean): boolean {
+  if (!userActive || typeof msg.at !== 'number' || !Number.isFinite(msg.at)) return false
+  const age = now - msg.at
+  return age >= 0 && age <= LINK_CLICK_WINDOW_MS
+}
+
+/** True while the browser reports a real user action in this page or a frame inside it. */
+export function userActivationIsActive(): boolean {
+  return (navigator as Navigator & { userActivation?: { isActive: boolean } }).userActivation?.isActive === true
 }
 
 /**
