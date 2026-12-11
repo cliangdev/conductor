@@ -105,6 +105,15 @@ public class GlobalExceptionHandler {
         return problem;
     }
 
+    @ExceptionHandler(CodedException.class)
+    public ProblemDetail handleCodedException(CodedException e) {
+        ProblemDetail problem = ProblemDetail.forStatus(e.status());
+        problem.setType(URI.create("about:blank"));
+        problem.setDetail(e.getMessage());
+        problem.setProperty("code", e.code());
+        return problem;
+    }
+
     @ExceptionHandler(ConflictException.class)
     public ProblemDetail handleConflictException(ConflictException e) {
         ProblemDetail problem = ProblemDetail.forStatus(HttpStatus.CONFLICT);

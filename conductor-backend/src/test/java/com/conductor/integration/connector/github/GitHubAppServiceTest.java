@@ -65,6 +65,39 @@ class GitHubAppServiceTest {
     }
 
     @Test
+    void userInstallationIds_exchangesTheCodeThenListsTheUsersInstallations() {
+        GitHubAppService withOAuth = new GitHubAppService(restTemplate, new ObjectMapper(), "12345", "conductor",
+                "pem", "Iv1.client", "s3cret");
+        assertThat(withOAuth.isUserAuthorizationConfigured()).isTrue();
+        assertThat(service.isUserAuthorizationConfigured()).isFalse();
+        when(restTemplate.exchange(eq("https://github.com/login/oauth/access_token"), eq(HttpMethod.POST),
+                argThat((HttpEntity<?> e) -> e.getBody().toString().contains("\"code\":\"abc\"")
+                        && e.getBody().toString().contains("\"client_id\":\"Iv1.client\"")
+                        && e.getBody().toString().contains("\"client_secret\":\"s3cret\"")),
+                eq(String.class)))
+                .thenReturn(ResponseEntity.ok("{\"access_token\":\"ghu_user\"}"));
+        when(restTemplate.exchange(eq("https://api.github.com/user/installations?per_page=100&page=1"),
+                eq(HttpMethod.GET),
+                argThat((HttpEntity<?> e) -> "Bearer ghu_user".equals(e.getHeaders().getFirst("Authorization"))),
+                eq(String.class)))
+                .thenReturn(ResponseEntity.ok("{\"installations\":[{\"id\":11},{\"id\":22}]}"));
+
+        assertThat(withOAuth.userInstallationIds("abc")).containsExactlyInAnyOrder("11", "22");
+    }
+
+    @Test
+    void userInstallationIds_failsWhenGitHubRejectsTheCode() {
+        GitHubAppService withOAuth = new GitHubAppService(restTemplate, new ObjectMapper(), "12345", "conductor",
+                "pem", "Iv1.client", "s3cret");
+        when(restTemplate.exchange(eq("https://github.com/login/oauth/access_token"), eq(HttpMethod.POST),
+                any(HttpEntity.class), eq(String.class)))
+                .thenReturn(ResponseEntity.ok("{\"error\":\"bad_verification_code\"}"));
+
+        assertThatThrownBy(() -> withOAuth.userInstallationIds("stale"))
+                .hasMessageContaining("bad_verification_code");
+    }
+
+    @Test
     void isConfigured_trueWhenAllPresent() {
         assertThat(service.isConfigured()).isTrue();
     }
