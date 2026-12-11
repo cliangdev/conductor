@@ -7,7 +7,7 @@ How documents attached to a Work Item (`prd.html`, `prd.md`, specs, reports) are
 - Conductor holds the only copy. There is no local mirror: nothing is written to `.conductor/issues/` and no file watcher runs.
 - Each saved version is an immutable object in cloud storage, named by its SHA-256 hash, under `{projectId}/issues/{workItemId}/{documentId}/`. The database row holds metadata only: filename, type, hash, and a pointer to the current version.
 - Reads verify the hash, so a damaged object is an error, never silently wrong text.
-- Documents saved before this change are still read from the database row and move to storage on their next save. A backfill job (`document-storage-backfill`) moves the rest.
+- A document saved before this change is read from its database row and moves to storage on its next save.
 - Deleting a document or a Work Item removes all its stored versions. Earlier versions stay in storage until then; there is no history UI yet.
 - The `contentHash` the tools return is the SHA-256 of the current text. It is the version's identity.
 
@@ -54,7 +54,7 @@ Wording comes from `DocumentService`, `DocumentEditService`, `GlobalExceptionHan
 | 428 | "This document already exists. Read it first, then send its contentHash as baseContentHash." No base hash on an existing document. | Call `read_document`, pass its `contentHash` as `baseContentHash`. |
 | 409 | Stale base: the document changed since you read it. The body carries `currentContentHash`. It has none when the document was deleted or a create raced ("no longer exists", "Another request created this document first"). | Read again, redo the edit on the new text, resend. Deleted: create it without a base hash. |
 | 422 | `edit_document` refused; nothing saved. Body may carry `editIndex` and `matchCount`. Causes: no match ("no match for edit N of M", with the closest text near it); several matches ("N matches were found"), including overlapping ones; `oldText` empty; `oldText` equal to `newText`; no edits or more than 50; invalid Unicode; a binary document with no text to edit; an idempotency key reused with different edits. | Re-read, then use more surrounding text in `oldText` so it matches once, or set `replaceAll`. Fix the named edit. Use a fresh key for different edits. |
-| 413 | Over 1 MB of edit text in one request, or a result over 50 MB. | Send fewer or smaller edits; split the work across calls. |
+| 413 | Too large: more than 1 MB (1,048,576 bytes) of old plus new text in one `edit_document` request; an edit whose result would pass 50 MB (52,428,800 characters); or a `write_document` over 50 MB (52,428,800 bytes). | Send fewer or smaller edits, or split the work across calls. |
 | 404 | Document or Work Item not found, or the Work Item is in another project, or the id is wrong. A `read_document` 404 does not prove the document is missing. | Check the Work Item id and filename with `get_work_item`. |
 | 403 | You have no edit rights on the project. | Ask for a role that can edit. |
 | 503 | Storage upload failed ("Storage upload failed — try again"). Nothing saved. | Retry. |
