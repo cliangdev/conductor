@@ -56,7 +56,7 @@ src/main/resources/
 └── db/migration/V*.sql        # Flyway migrations (PostgreSQL)
 ```
 
-**Auth**: Firebase (Google or email/password; email must be verified) → app JWT (HTTP-only cookie). API key auth also supported for CLI.
+**Auth**: Firebase (Google or email/password; email must be verified) → app JWT (kept by the frontend in `localStorage` plus a JS-set cookie, see `AuthContext.tsx`). API key auth also supported for CLI.
 
 **Key env vars**: `FIREBASE_PROJECT_ID`, `FIREBASE_SERVICE_ACCOUNT_KEY`, `JWT_SECRET`, `DATABASE_URL`, `RESEND_API_KEY`, `GCP_STORAGE_BUCKET_NAME`, `GCP_SERVICE_ACCOUNT_KEY`, `FRONTEND_URL`. `GCP_CLOUDRUN_PROJECT_ID`/`GCP_CLOUDRUN_REGION`/`GCP_CLOUDRUN_CLAUDE_JOB_NAME` configure the builtin `claude-code` Cloud Run target — optional once a project designates its own runtime target (Settings → AI Providers → Runtime), see [`docs/workflows.md`](docs/workflows.md#cloud-run).
 
@@ -98,12 +98,12 @@ src/
 ```
 src/
 ├── commands/    # CLI commands: mcp, start, stop, status, dashboard, login, logout, init, config, doctor, lint
-├── daemon/      # watcher.ts — chokidar file watcher, 500ms debounce
+├── daemon/      # workflow runner (self-hosted jobs, web renders) + queued MCP call replay
 ├── lib/         # API client, config loader
 └── mcp/         # MCP server (stdio): work items, documents, project docs, workflows, comments, integrations
 ```
 
-Local files at `~/.conductor/{projectId}/issues/**`. Offline queue at `~/.conductor/sync-queue.json`.
+Documents live only in Conductor; nothing syncs to local files. Queued MCP calls: `~/.conductor/sync-queue.json`.
 
 **Build**: `npm run build` · **Test**: `npx vitest` · **Config**: `~/.conductor/config.json`
 
@@ -166,6 +166,7 @@ See `scripts/gcloud-alias-example.sh` for a persistent shell alias.
 
 ## Key Docs
 
+- [`docs/work-item-documents.md`](docs/work-item-documents.md) — Work Item documents: storage model, `read_document`/`write_document`/`edit_document`, base hashes, every error code and its fix, idempotency, read cap, when to run `init`/`start`.
 - [`docs/api-guidelines.md`](docs/api-guidelines.md) — OpenAPI-first workflow, external vs internal API split, REST conventions. **Read before creating or updating any API.**
 - [`docs/workflows.md`](docs/workflows.md) — Workflow YAML format, trigger types, step types, execution modes, self-hosted runner setup.
 - [`docs/knowledge.md`](docs/knowledge.md) — Knowledge Center: ingestion envelope, wiki page model, librarian workflows.

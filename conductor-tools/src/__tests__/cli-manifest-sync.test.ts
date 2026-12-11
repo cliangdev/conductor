@@ -48,3 +48,41 @@ describe('cli-manifest.json mcpTools sync', () => {
     ).toEqual([])
   })
 })
+
+describe('Settings -> CLI init and start text (P0-11)', () => {
+  const manifestPath = path.join(__dirname, '..', '..', 'assets', 'cli-manifest.json')
+  const manifest = JSON.parse(fs.readFileSync(manifestPath, 'utf8')) as {
+    commands: { name: string; description: string }[]
+    mcpTools: { name: string; description: string }[]
+  }
+  const command = (n: string) => manifest.commands.find((c) => c.name === n)?.description ?? ''
+  const tool = (n: string) => manifest.mcpTools.find((t) => t.name === n)?.description ?? ''
+  const page = fs.readFileSync(
+    path.join(__dirname, '..', '..', '..', 'conductor-frontend', 'src', 'app', 'app', 'projects', '[projectId]', 'settings', 'cli', 'page.tsx'),
+    'utf8'
+  )
+
+  it('describes init and start as the P0-11 table does', () => {
+    expect(command('init')).toBe(
+      'Set up this repo: log in if needed, pick or create the project, write .mcp.json, and install the /conductor:* commands, skills and agents'
+    )
+    expect(command('start')).toMatch(/workflow runner/)
+    expect(command('start')).toMatch(/self-hosted workflow jobs and web renders/)
+    for (const n of ['init', 'start', 'stop', 'status']) {
+      expect(command(n)).not.toMatch(/daemon|watch|sync/i)
+    }
+  })
+
+  it('marks scaffold_document deprecated and describes the document tools', () => {
+    expect(tool('scaffold_document')).toMatch(/^Deprecated/)
+    expect(tool('edit_document')).toContain('baseContentHash')
+    expect(tool('set_work_item_tasks')).toBeTruthy()
+    expect(tool('get_work_item_tasks')).toBeTruthy()
+  })
+
+  it('the Settings page no longer says init starts a sync daemon', () => {
+    expect(page).not.toMatch(/sync daemon/i)
+    expect(page).toContain('conductor start')
+    expect(page).toContain('self-hosted')
+  })
+})
