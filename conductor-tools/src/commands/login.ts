@@ -4,6 +4,7 @@ import chalk from 'chalk'
 import ora from 'ora'
 import { readConfig, writeConfig, type Config } from '../lib/config.js'
 import { findAvailablePort, waitForOAuthCallback } from '../lib/oauth-server.js'
+import { newLoginState, buildLoginUrl } from '../lib/login-state.js'
 
 const CONDUCTOR_API_URL =
   process.env['CONDUCTOR_API_URL'] ?? 'https://conductor-backend-199707291514.us-central1.run.app'
@@ -243,10 +244,11 @@ Examples:
       try {
         const { default: open } = await import('open')
         const frontendUrl = resolveFrontendUrl()
-        const loginUrl = `${frontendUrl}/auth/cli-login?port=${port}`
+        const state = newLoginState()
+        const loginUrl = buildLoginUrl(frontendUrl, port, state)
         await open(loginUrl)
 
-        const payload = await waitForOAuthCallback(port, spinner)
+        const payload = await waitForOAuthCallback(port, spinner, state)
         const config = buildRefreshedConfig(readConfig(), {
           apiKey: payload.apiKey,
           email: payload.email,
