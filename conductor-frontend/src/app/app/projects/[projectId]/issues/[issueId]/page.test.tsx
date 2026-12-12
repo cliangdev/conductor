@@ -63,6 +63,18 @@ describe('legacy /issues/[issueId] redirect', () => {
     expect(calls[0]).toBe('/api/v2/projects/proj-1/work-items/uuid-1')
   })
 
+  it('carries the query through, so a ?doc= or ?comment= link still opens its tab', async () => {
+    window.history.replaceState(null, '', '/app/projects/proj-1/issues/uuid-1?doc=design.md&comment=c1')
+    try {
+      render(<LegacyIssueRedirectPage />)
+      await waitFor(() =>
+        expect(replace).toHaveBeenCalledWith('/app/projects/proj-1/engineering/issues/COND-22?doc=design.md&comment=c1'),
+      )
+    } finally {
+      window.history.replaceState(null, '', '/')
+    }
+  })
+
   it('shows an error when the Work Item cannot be resolved', async () => {
     apiGetBehavior = () => Promise.reject(new Error('404'))
     render(<LegacyIssueRedirectPage />)

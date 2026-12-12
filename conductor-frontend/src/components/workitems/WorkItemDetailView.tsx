@@ -53,6 +53,7 @@ import { Clock, FileX2, Minimize2, MoreHorizontal } from 'lucide-react'
 import { WorkItemDocumentHistory } from '@/components/versions/WorkItemDocumentHistory'
 import { CommentableDocument } from '@/components/comments/CommentableDocument'
 import { useCommentDeepLink } from '@/components/comments/useCommentDeepLink'
+import { readTabLink, resolveLinkedDoc, writeTabLink, type TabLink } from '@/components/workitems/tabLink'
 import { ReviewBar, ReviewSubmitError } from '@/components/reviews/ReviewBar'
 import { StatusBadge } from '@/components/ui/status-badge'
 import { CommentableHtmlDocument } from '@/components/markdown/CommentableHtmlDocument'
@@ -430,6 +431,11 @@ export function WorkItemDetailView({
   const [allMembers, setAllMembers] = useState<Member[]>(() => (getMembersCacheEntry(projectId) as Member[] | undefined) ?? [])
   const [selectedDocId, setSelectedDocId] = useState<string | null>(null)
   const [activeTab, setActiveTab] = useState<string>('')
+  // The tab the address bar asked for on arrival (`?doc=` / `?tab=`), so a shared link opens that tab.
+  const initialLinkRef = useRef<TabLink | null>(null)
+  if (initialLinkRef.current === null && typeof window !== 'undefined') {
+    initialLinkRef.current = readTabLink(window.location.search)
+  }
   const [comments, setComments] = useState<Comment[]>([])
   // Only the item and its reviewers gate the page. Everything else fills in per section as it lands.
   const [loading, setLoading] = useState(true)
@@ -489,6 +495,8 @@ export function WorkItemDetailView({
     })
     setSelectedDocId((prev) => {
       if (prev) return prev
+      const linked = resolveLinkedDoc(visible, initialLinkRef.current?.doc ?? null)
+      if (linked) return linked.id
       const preferred = visible.find(isPrdDocument) ?? docs.find(isMarkdown)
       return preferred?.id ?? docs[0]?.id ?? null
     })
@@ -669,10 +677,39 @@ export function WorkItemDetailView({
   }, [accessToken, fetchDocuments, fetchComments, fetchReviews, fetchAssets, fetchMemberRole])
 
   // Default the active tab to the initially-selected document, once — doesn't fight the user's own
-  // later tab clicks (activeTab is only empty before the first load).
+  // later tab clicks (activeTab is only empty before the first load). A `?tab=activity|plan` link opens
+  // that tab instead; Plan only on an item that has one, so it waits for the item to know.
   useEffect(() => {
-    if (!activeTab && selectedDocId) setActiveTab(selectedDocId)
-  }, [activeTab, selectedDocId])
+    if (activeTab) return
+    const linkedTab = initialLinkRef.current?.tab
+    if (linkedTab === 'activity') {
+      setActiveTab('activity')
+      return
+    }
+    if (linkedTab === 'plan') {
+      if (!issue) return
+      if ((issue.childCount ?? 0) > 0 || issue.type === 'PRD') {
+        setActiveTab('plan')
+        return
+      }
+    }
+    if (selectedDocId) setActiveTab(selectedDocId)
+  }, [activeTab, selectedDocId, issue])
+
+  // The open tab goes in the address bar (replaced, not pushed: Back still leaves the Work Item), so the
+  // URL can be shared. Not while documents load, so an unresolved `?doc=` is not overwritten. The Content
+  // tab has no link of its own, so it clears the parameters; the mobile Details tab names the document
+  // still selected under it, which is what the page shows again on a wider screen.
+  useEffect(() => {
+    if (documentsLoading || !activeTab) return
+    if (activeTab === 'activity' || activeTab === 'plan') {
+      writeTabLink({ tab: activeTab })
+      return
+    }
+    const docId = activeTab === 'details' ? selectedDocId : activeTab
+    const doc = documents.find((d) => d.id === docId)
+    writeTabLink(doc ? { doc: doc.filename } : null)
+  }, [activeTab, selectedDocId, documents, documentsLoading])
 
   const selectedDoc = documents.find((d) => d.id === selectedDocId) ?? null
   // History is open for one document; choosing another tab closes it.

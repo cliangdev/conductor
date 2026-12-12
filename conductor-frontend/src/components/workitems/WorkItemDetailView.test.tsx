@@ -297,6 +297,9 @@ function resetFixtures() {
   invalidateMembersCache('proj-1')
 }
 
+// The page writes the open tab into the address bar; every test starts from a clean URL.
+beforeEach(() => window.history.replaceState(null, '', '/app/projects/proj-1/engineering/issues/COND-42'))
+
 /** Selects `text` in the rendered document and drafts (in review mode) or posts a comment on it. */
 async function draftOnText(text: string, comment: string) {
   const md = screen.getByTestId('markdown')
@@ -1761,3 +1764,205 @@ describe('a Workflow that needs a reviewer other than the author', () => {
   })
 })
 
+describe('tab links: the open tab is in the address bar', () => {
+  const TWO_DOCS: MockDoc[] = [
+    { id: 'doc-1', filename: 'prd.md', contentType: 'text/markdown', content: 'line one\nline two' },
+    { id: 'doc-2', filename: 'design.md', contentType: 'text/markdown', content: 'design content here' },
+  ]
+  const arriveAt = (search: string) =>
+    window.history.replaceState(null, '', `/app/projects/proj-1/engineering/issues/COND-42${search}`)
+  const params = () => new URLSearchParams(window.location.search)
+
+  beforeEach(() => {
+    vi.clearAllMocks()
+    resetFixtures()
+    failMembers = false
+    failReviews = false
+    holdSecondary = false
+    getUrls.length = 0
+    DOCS = TWO_DOCS.map((d) => ({ ...d }))
+  })
+  afterEach(() => vi.restoreAllMocks())
+
+  it('names the default document once it opens (B1)', async () => {
+    await renderView()
+    await screen.findByText('line one', { exact: false })
+    await waitFor(() => expect(window.location.search).toBe('?doc=prd.md'))
+  })
+
+  it('follows tab clicks, replacing the URL rather than pushing history (B2–B4)', async () => {
+    const push = vi.spyOn(window.history, 'pushState')
+    await renderView()
+    await screen.findByText('line one', { exact: false })
+
+    await userEvent.click(screen.getByRole('tab', { name: /design\.md/ }))
+    await waitFor(() => expect(window.location.search).toBe('?doc=design.md'))
+
+    await userEvent.click(screen.getByRole('tab', { name: /activity/i }))
+    await waitFor(() => expect(window.location.search).toBe('?tab=activity'))
+
+    await userEvent.click(screen.getByRole('tab', { name: /^plan$/i }))
+    await waitFor(() => expect(window.location.search).toBe('?tab=plan'))
+
+    await userEvent.click(screen.getByRole('tab', { name: /^prd\.md/ }))
+    await waitFor(() => expect(window.location.search).toBe('?doc=prd.md'))
+
+    expect(push).not.toHaveBeenCalled()
+  })
+
+  it('opens the document a ?doc=<filename> link names (B5)', async () => {
+    arriveAt('?doc=design.md')
+    await renderView()
+    expect(await screen.findByText('design content here')).toBeInTheDocument()
+    expect(screen.getByRole('tab', { name: /design\.md/ })).toHaveAttribute('aria-selected', 'true')
+    expect(screen.queryByText('line one', { exact: false })).not.toBeInTheDocument()
+    expect(window.location.search).toBe('?doc=design.md')
+  })
+
+  it('opens a ?doc=<id> link (an older notification link) and rewrites it to the filename (B6)', async () => {
+    arriveAt('?doc=doc-2')
+    await renderView()
+    expect(await screen.findByText('design content here')).toBeInTheDocument()
+    await waitFor(() => expect(window.location.search).toBe('?doc=design.md'))
+  })
+
+  it('falls back to the PRD for a document that is not there, quietly (B7)', async () => {
+    arriveAt('?doc=missing.md')
+    await renderView()
+    expect(await screen.findByText('line one', { exact: false })).toBeInTheDocument()
+    await waitFor(() => expect(window.location.search).toBe('?doc=prd.md'))
+    expect(toastErrorSpy).not.toHaveBeenCalled()
+  })
+
+  it('does not open a binary document from a link, which would pop a window (B8)', async () => {
+    DOCS = [...DOCS, { id: 'doc-3', filename: 'spec.pdf', contentType: 'application/pdf' }]
+    const open = vi.spyOn(window, 'open').mockReturnValue(null)
+    arriveAt('?doc=spec.pdf')
+    await renderView()
+    expect(await screen.findByText('line one', { exact: false })).toBeInTheDocument()
+    await waitFor(() => expect(window.location.search).toBe('?doc=prd.md'))
+    expect(open).not.toHaveBeenCalled()
+  })
+
+  it('opens the Activity tab from ?tab=activity (B9)', async () => {
+    arriveAt('?tab=activity')
+    await renderView()
+    await waitFor(() => expect(screen.getByRole('tab', { name: /activity/i })).toHaveAttribute('aria-selected', 'true'))
+    expect(screen.queryByText('line one', { exact: false })).not.toBeInTheDocument()
+    expect(window.location.search).toBe('?tab=activity')
+  })
+
+  it('opens the Plan tab from ?tab=plan when the item has a plan', async () => {
+    arriveAt('?tab=plan')
+    await renderView()
+    await waitFor(() => expect(screen.getByRole('tab', { name: /^plan$/i })).toHaveAttribute('aria-selected', 'true'))
+    expect(window.location.search).toBe('?tab=plan')
+  })
+
+  it('ignores ?tab=plan on an item without a plan and opens the default document (B10)', async () => {
+    ISSUE = { ...ISSUE, type: 'TASK', childCount: 0 }
+    arriveAt('?tab=plan')
+    await renderView()
+    expect(screen.queryByRole('tab', { name: /^plan$/i })).not.toBeInTheDocument()
+    expect(await screen.findByText('line one', { exact: false })).toBeInTheDocument()
+    await waitFor(() => expect(window.location.search).toBe('?doc=prd.md'))
+  })
+
+  it('leaves an unresolved ?doc= alone while the documents load (B11)', async () => {
+    holdSecondary = true
+    arriveAt('?doc=design.md')
+    render(<WorkItemDetailView projectId="proj-1" workItemId="wi-1" slug="ENGINEERING" />)
+    await screen.findByText('My PRD')
+    await new Promise((r) => setTimeout(r, 20))
+    expect(window.location.search).toBe('?doc=design.md')
+  })
+
+  it('keeps unrelated parameters while switching tabs (B12)', async () => {
+    arriveAt('?doc=design.md&utm_source=slack')
+    await renderView()
+    await screen.findByText('design content here')
+    await userEvent.click(screen.getByRole('tab', { name: /activity/i }))
+    await waitFor(() => expect(params().get('tab')).toBe('activity'))
+    expect(params().get('utm_source')).toBe('slack')
+    expect(params().has('doc')).toBe(false)
+  })
+
+  it('leaves the URL alone on the Details tab (B13)', async () => {
+    await renderView()
+    await screen.findByText('line one', { exact: false })
+    await waitFor(() => expect(window.location.search).toBe('?doc=prd.md'))
+    await userEvent.click(screen.getByRole('tab', { name: 'Details' }))
+    expect(window.location.search).toBe('?doc=prd.md')
+  })
+
+  it('keeps the document in the URL through full view (B14)', async () => {
+    await renderView()
+    await screen.findByText('line one', { exact: false })
+    await userEvent.click(screen.getByRole('button', { name: 'Full view' }))
+    expect(screen.getByRole('dialog', { name: 'prd.md, full view' })).toBeInTheDocument()
+    expect(window.location.search).toBe('?doc=prd.md')
+    await userEvent.keyboard('{Escape}')
+    expect(window.location.search).toBe('?doc=prd.md')
+  })
+
+  it('names a newly uploaded document (B15)', async () => {
+    await renderView()
+    await screen.findByText('line one', { exact: false })
+    fireEvent.change(await screen.findByTestId('document-upload-input'), {
+      target: { files: [new File(['# notes'], 'notes.md')] },
+    })
+    expect(await screen.findByRole('tab', { name: 'notes.md' })).toHaveAttribute('aria-selected', 'true')
+    await waitFor(() => expect(window.location.search).toBe('?doc=notes.md'))
+  })
+
+  it('names the selected document on Details, not a tab left over from before', async () => {
+    await renderView()
+    await screen.findByText('line one', { exact: false })
+    await userEvent.click(screen.getByRole('tab', { name: /design\.md/ }))
+    await userEvent.click(screen.getByRole('tab', { name: /activity/i }))
+    await waitFor(() => expect(window.location.search).toBe('?tab=activity'))
+    await userEvent.click(screen.getByRole('tab', { name: 'Details' }))
+    await waitFor(() => expect(window.location.search).toBe('?doc=design.md'))
+  })
+
+  it('clears ?tab= when an item with no documents goes back to its Content tab', async () => {
+    DOCS = []
+    ISSUE = { ...ISSUE, type: 'TASK', childCount: 0 }
+    await renderView()
+    await userEvent.click(await screen.findByRole('tab', { name: /activity/i }))
+    await waitFor(() => expect(window.location.search).toBe('?tab=activity'))
+    await userEvent.click(screen.getByRole('tab', { name: 'PRD' }))
+    await waitFor(() => expect(window.location.search).toBe(''))
+  })
+
+  it('writes nothing for an item with no documents (B16)', async () => {
+    DOCS = []
+    ISSUE = { ...ISSUE, type: 'TASK', childCount: 0 }
+    await renderView()
+    await screen.findByRole('tab', { name: 'PRD' })
+    expect(window.location.search).toBe('')
+  })
+
+  it('opens the document from a comment notification and leaves the filename in the URL (C3)', async () => {
+    COMMENTS = [{
+      id: 'c1', documentId: 'doc-2', authorId: 'user-2', authorName: 'Cara Creator', content: 'look here',
+      lineNumber: 1, createdAt: '2026-07-02T00:00:00Z', replies: [],
+    }]
+    arriveAt('?comment=c1&doc=doc-2')
+    await renderView()
+    expect(await screen.findByText('design content here')).toBeInTheDocument()
+    expect(screen.getByRole('tab', { name: /design\.md/ })).toHaveAttribute('aria-selected', 'true')
+    await waitFor(() => expect(params().get('doc')).toBe('design.md'))
+  })
+
+  it('opens the document a comment is on when the link has no ?doc= (C4)', async () => {
+    COMMENTS = [{
+      id: 'c1', documentId: 'doc-2', authorId: 'user-2', authorName: 'Cara Creator', content: 'look here',
+      lineNumber: 1, createdAt: '2026-07-02T00:00:00Z', replies: [],
+    }]
+    arriveAt('?comment=c1')
+    await renderView()
+    expect(await screen.findByText('design content here')).toBeInTheDocument()
+    await waitFor(() => expect(params().get('doc')).toBe('design.md'))
+  })
+})
