@@ -1,0 +1,7 @@
+# Compose override for TP-204: moves the backend JVM's clock zone so the in-app `trash-purge` cron (04:07, system zone)
+# fires a couple of minutes after the backend starts. TP204_TZ is a custom id like GMT-12:39, computed by the spec.
+# Only the zone changes: the purge cutoff and every stored time are absolute instants.
+services:
+  backend:
+    environment:
+      JAVA_TOOL_OPTIONS: "-Duser.timezone=${TP204_TZ:-UTC}"
