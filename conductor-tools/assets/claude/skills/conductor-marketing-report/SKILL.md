@@ -81,7 +81,8 @@ An action whose evidence is a rate on under 20 people is "collect more data", no
 - Name lagging or stale sources with their lag ("ad data complete through 2026-10-18").
 - Do not explain a cause you have no data for. "Because of the new icon" needs evidence; "the drop sits
   between X and Y" does not.
-- Plain language, short sentences, no jargon without the glossary entry.
+- Follow Part B of `conductor-plain-language` (load it with the Skill tool before your first message;
+  its Part A shapes the chat). No jargon without the glossary entry.
 - Money in the currency the payload gives; do not convert.
 
 ## Step 6 — Render
@@ -136,7 +137,7 @@ Use the person's wording for the verdict; propose, do not decide.
 
 ## Finish
 
-Give the person the path or link to the report and a three-line summary: the headline finding, the
-biggest funnel drop, and the first recommended action. Then make the offer to record the actions as
+Lead with the first recommended action (`conductor-plain-language` Part A): `Next: {action}`. Then
+the path or link to the report, the headline finding and the biggest funnel drop. Then make the offer to record the actions as
 Changes. Nothing is written to Conductor beyond benchmarks (which carry their source) unless the
 person says yes.

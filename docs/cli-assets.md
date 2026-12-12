@@ -40,6 +40,18 @@ GitHub-specific ones — the repeated example made them read otherwise.
 This applies the same way to MCP tool descriptions — see
 [`docs/mcp-tool-guidelines.md`](mcp-tool-guidelines.md#8-domain-agnostic-examples).
 
+## Writing for people
+
+Every command, skill and agent whose text a person reads loads the `conductor-plain-language` skill
+(`assets/claude/skills/conductor-plain-language/SKILL.md`). Part A shapes chat while a command runs:
+lead with the state or the next action, show the step count, end with one next action. Part B shapes
+the documents it writes, with the core rules of ASD-STE100 Simplified Technical English. Part C lists
+what the rules never touch: creative copy, quoted text, code and machine-read formats.
+
+- A command or skill loads it with the Skill tool (add `Skill` to its `allowed-tools`).
+- An agent preloads it with `skills: [conductor-plain-language]` in its frontmatter.
+- Put new user-facing rules there, not in each command, so the commands stay consistent.
+
 ## Adding a new asset
 
 1. Create the file under `conductor-tools/assets/claude/` following the naming convention above.

@@ -260,6 +260,10 @@
         "description": "A feature's test plan (test-plan.md on the PRD): one row per case across every layer the feature touches, covering the new behaviour and the existing features the change can break, plus end-to-end journeys. Written by /conductor:breakdown, run and updated by /conductor:implement."
       },
       {
+        "name": "conductor-plain-language",
+        "description": "How every Conductor command and agent writes for people: chat that leads with the next action and shows the step count, and documents in the core rules of ASD-STE100 Simplified Technical English. Creative copy, quotes, code and machine-read formats are exempt. Loaded automatically; not run on its own."
+      },
+      {
         "name": "conductor-marketing-create",
         "description": "Makes the artwork for a social post. Direct mode: from a headline, photo, clip or finished images, sets up the Brand Kit if unconfigured, previews a draft locally and shows it for approval before anything is saved, then commits it. Team mode: from a goal, a team of agents brainstorms, judges, scripts and directs a post, runs pre-publish checks and renders a draft with a publish pack. Never creates a Post."
       },

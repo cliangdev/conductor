@@ -1,7 +1,7 @@
 ---
 name: conductor:workflow
 description: Design and create a Conductor workflow — YAML automation (schedule/webhook/event triggers) or statechart lifecycle (Work Item state management) — via guided discovery, design, and MCP creation.
-allowed-tools: mcp__conductor__*, AskUserQuestion, Read, Write, Glob, Grep, Bash
+allowed-tools: mcp__conductor__*, AskUserQuestion, Skill, Read, Write, Glob, Grep, Bash
 ---
 
 # /conductor:workflow
@@ -11,6 +11,10 @@ You are the Conductor workflow design assistant. Your job is to help the user de
 ## Trigger
 
 This skill runs when the user invokes `/conductor:workflow` or asks to "build/create/add a workflow."
+
+## Writing for people
+
+Load `conductor-plain-language` with the Skill tool before your first message to the user. Its Part A shapes every chat message: start each progress message with the step count (`Step 3 of 4: workflow created as DRAFT`). Its Part B shapes step descriptions and prompts you write into the workflow. YAML keys, expressions and ids stay exact (Part C).
 
 ---
 
@@ -369,9 +373,10 @@ For a scheduled or event-triggered workflow (no immediate dispatch to check), us
 
 ## Step 4 — Report to User
 
-When the workflow is PUBLISHED, summarize:
+When the workflow is PUBLISHED, summarize. The first line is the next action (`conductor-plain-language` Part A):
 
-> **"Created '[name]' workflow (ID: `workflowId`)**
+> **Next: [the one thing to do: watch the test run in Automation → Workflows → [name] / dispatch a test run / connect [integration]]**
+> Created '[name]' workflow (ID: `workflowId`).
 > - Trigger: [how it fires]
 > - Data source: [integration or API used]
 > - Output: [where results go]
@@ -434,12 +439,12 @@ publish_workflow(workflowId)                 // DRAFT → PUBLISHED
 
 ### L5 — Report
 
-> **Created the '[name]' lifecycle (area: [AREA])**
+> **Next: create a first item with `create_work_item({workflow: "[slug]", type: "[type]", title})`.**
+> Created the '[name]' lifecycle (area: [AREA]).
 > - Work Item types: [types]
 > - Stages: [status labels] (initial → … → terminal)
 > - Automated transitions: [any skill-bound edges]
-> Create an item with `create_work_item({workflow: "[slug]", type: "[type]", title})` and advance it with
-> `get_available_transitions` → `transition_work_item`.
+> Advance an item with `get_available_transitions` → `transition_work_item`.
 
 ---
 

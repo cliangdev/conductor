@@ -450,7 +450,9 @@ any placement is fixed now, not shown.
 
 ## Final message
 
-Keep it short:
+Keep it short. The first line is the one next action (`conductor-plain-language` Part A), usually
+`Next: make the Post with /conductor:marketing publish` or, for `FILM`, `Next: film the shoot script
+in {shoot doc path}`. Then:
 
 - the decision summary: winner, one line on why, the runners-up;
 - the Creative display id (and the readiness gaps, if any) or the shoot doc path;
