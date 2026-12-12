@@ -173,6 +173,19 @@ class KnowledgeToolProviderTest {
     }
 
     @Test
+    void readKnowledgePagesHidesTheStoragePathWhenAPagesContentIsUnavailable() {
+        when(projectSettingsService.isKnowledgeEnabled(PROJECT_ID)).thenReturn(true);
+        when(pageService.getPages(eq(PROJECT_ID), anyList())).thenThrow(
+                new com.conductor.service.DocumentContentMissingException("pg-1", "proj-1/knowledge/pg-1/abc", null));
+
+        ToolResult result = provider.resolve(PROJECT_ID, "knowledge:read_knowledge_pages").orElseThrow()
+                .invoke(Map.of("paths", List.of("a.md")), new ToolInvocationContext(PROJECT_ID, "agent-1", "run-1"));
+
+        assertThat(result.ok()).isFalse();
+        assertThat(result.payload()).contains("temporarily unavailable").doesNotContain("proj-1/knowledge");
+    }
+
+    @Test
     void writeKnowledgePagesConflictResultMatchesMcpToolShapeExactly() throws Exception {
         when(projectSettingsService.isKnowledgeEnabled(PROJECT_ID)).thenReturn(true);
         List<KnowledgeConflictException.Conflict> conflicts = List.of(

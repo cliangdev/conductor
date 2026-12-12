@@ -191,7 +191,7 @@ public class KnowledgePageService {
         Map<String, Object> actorMap = toMap(actor);
         List<PageWriteResult> results = new ArrayList<>();
         for (Prepared p : prepared) {
-            results.add(p.delete() ? applyDelete(p, sourceIds, actorMap)
+            results.add(p.delete() ? applyDelete(p, sourceIds, actor, actorMap)
                     : applyUpsert(projectId, p, staged.get(p.path()), sourceIds, actor, actorMap));
         }
         markSources(projectId, sourceIds, skipped);
@@ -270,7 +270,13 @@ public class KnowledgePageService {
         return projectId + "/knowledge/" + pageId + "/" + hash;
     }
 
-    /** Deletes objects this call uploaded that no page or revision row ended up pointing at. */
+    /**
+     * Deletes objects this call uploaded that no page or revision row ended up pointing at.
+     * shortcut: the check-then-delete is not atomic. Two writers that stage identical content share one object
+     * name; if one's commit fails and deletes the object before the other commits a row pointing at it, the
+     * other's page is left with a missing object (reads fail with 503). Upgrade to object generation
+     * preconditions, or drop this cleanup for the sweep, if it shows up in the logs.
+     */
     private void discardUnreferenced(java.util.Collection<Staged> staged) {
         for (Staged s : staged) {
             String path = s.storagePath();
@@ -603,7 +609,7 @@ public class KnowledgePageService {
         return new PageWriteResult(p.path(), newVersion, hash);
     }
 
-    private PageWriteResult applyDelete(Prepared p, List<String> sourceIds, Map<String, Object> actorMap) {
+    private PageWriteResult applyDelete(Prepared p, List<String> sourceIds, Actor actor, Map<String, Object> actorMap) {
         KnowledgePage page = p.current();
         int newVersion = page.getVersion() + 1;
         page.setVersion(newVersion);
@@ -611,7 +617,7 @@ public class KnowledgePageService {
         page = pageRepository.save(page);
 
         saveRevision(page, newVersion, null, null, null, null, null, KnowledgePageRevision.ChangeKind.DELETE,
-                null, actorMap, sourceIds);
+                actor, actorMap, sourceIds);
 
         linkRepository.deleteByFromPageId(page.getId());
         linkRepository.unresolveLinksTo(page.getId());

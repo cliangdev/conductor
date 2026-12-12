@@ -85,6 +85,19 @@ class SearchIndexReconcilerTest extends AbstractNoneWebIntegrationTest {
     }
 
     @Test
+    void aWikiPageWithNoRowCopyKeepsItsIndexedBodyInsteadOfBeingReindexedWithoutIt() {
+        jdbc.update("INSERT INTO knowledge_pages (id, project_id, path, page_type, title, content_hash, storage_path) "
+                + "VALUES ('cold-pg', ?, 'cold.md', 'note', 'Cold', 'h', 'p/knowledge/cold-pg/h')", projectId);
+        writer.upsert(SearchIndexWriter.KIND_WIKI_PAGE, "cold-pg", projectId, "Cold", null, "narwhalsentinel text",
+                java.time.OffsetDateTime.now());
+        jdbc.update("UPDATE knowledge_pages SET updated_at = now() + interval '1 minute' WHERE id = 'cold-pg'");
+
+        reconciler.run();
+
+        assertThat(wikiSearch.search(projectId, "narwhalsentinel", null, null, null)).hasSize(1);
+    }
+
+    @Test
     void aSecondRunChangesNothingForRowsAlreadyCurrent() {
         docService.createDoc(projectId, null, "Current", "kakapo", ProjectActor.of(user));
         reconciler.run();

@@ -225,4 +225,16 @@ class KnowledgePageStorageTest extends AbstractNoneWebIntegrationTest {
         assertThat(pageRepository.findByProjectIdAndPath(projectId, "notes/fail.md")).isEmpty();
         assertThat(bucket.objects).isEmpty();
     }
+
+    @Test
+    void aPersonsDeleteIsRecordedAsTheirWebWriteNotAnAgents() {
+        Actor person = new Actor("user", "u1", null);
+        pageService.batchWrite(projectId, List.of(new PageWrite("notes/del.md", doc("D", "x"), null, false)), List.of(), person);
+        pageService.batchWrite(projectId, List.of(new PageWrite("notes/del.md", null, 1, true)), List.of(), person);
+
+        var row = jdbc.queryForMap("SELECT r.source, r.author_label FROM knowledge_page_revisions r JOIN knowledge_pages p "
+                + "ON p.id = r.page_id WHERE p.project_id = ? AND r.change_kind = 'DELETE'", projectId);
+        assertThat(row.get("source")).isEqualTo("web");
+        assertThat(row.get("author_label")).isEqualTo("user");
+    }
 }
