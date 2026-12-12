@@ -26,36 +26,42 @@ function setup(opts: { canName?: boolean; versions?: VersionSummary[]; rename?: 
       onClose={() => {}}
       namedFilter
       renameVersion={opts.canName === false ? undefined : rename}
-    >
-      <div>current</div>
-    </VersionHistoryPanel>,
+    />,
   )
   return { listVersions, rename }
 }
 
+const menu = async (n: number) => userEvent.click(await screen.findByRole('button', { name: `More actions for version ${n}` }))
+const names = () => screen.getByRole('combobox', { name: 'Show versions' })
+const listed = (n: number) => screen.queryByRole('button', { name: new RegExp(`^v${n} ·`) })
+
 describe('version names', () => {
   it('Named only lists the named version and hides unnamed ones', async () => {
     const { listVersions } = setup()
-    await screen.findByRole('button', { name: 'View version 9' })
+    await screen.findByRole('button', { name: /^v8 ·/ })
 
-    await userEvent.click(screen.getByRole('switch', { name: 'Named only' }))
+    await userEvent.selectOptions(names(), 'Named versions')
 
     expect(await screen.findByText('Approved for build')).toBeInTheDocument()
     expect(listVersions).toHaveBeenCalledWith(null, true)
-    expect(screen.getByRole('button', { name: 'View version 7' })).toBeInTheDocument()
-    expect(screen.queryByRole('button', { name: 'View version 8' })).not.toBeInTheDocument()
+    expect(listed(7)).toBeInTheDocument()
+    expect(listed(8)).not.toBeInTheDocument()
+
+    await userEvent.selectOptions(names(), 'All versions')
+    expect(await screen.findByRole('button', { name: /^v8 ·/ })).toBeInTheDocument()
   })
 
   it('shows an empty note when nothing is named', async () => {
     setup({ versions: [v(2), v(1)] })
-    await screen.findByRole('button', { name: 'View version 2' })
-    await userEvent.click(screen.getByRole('switch', { name: 'Named only' }))
+    await screen.findByRole('button', { name: /^v2 ·/ })
+    await userEvent.selectOptions(names(), 'Named versions')
     expect(await screen.findByText('No named versions')).toBeInTheDocument()
   })
 
   it('names a version through the dialog, saving the typed name', async () => {
     const { rename } = setup()
-    await userEvent.click(await screen.findByRole('button', { name: 'Name version 3' }))
+    await menu(3)
+    await userEvent.click(await screen.findByRole('menuitem', { name: 'Name version' }))
     const dialog = await screen.findByRole('dialog')
     await userEvent.type(within(dialog).getByLabelText('Name'), 'Ship it')
     await userEvent.click(within(dialog).getByRole('button', { name: 'Save' }))
@@ -66,7 +72,8 @@ describe('version names', () => {
 
   it('renames and clears an existing name', async () => {
     const { rename } = setup()
-    await userEvent.click(await screen.findByRole('button', { name: 'Rename version 7' }))
+    await menu(7)
+    await userEvent.click(await screen.findByRole('menuitem', { name: 'Rename version' }))
     const dialog = await screen.findByRole('dialog')
     const input = within(dialog).getByLabelText('Name')
     expect(input).toHaveValue('Approved for build')
@@ -79,7 +86,8 @@ describe('version names', () => {
 
   it('refuses a name over 100 characters after trimming without calling the server', async () => {
     const { rename } = setup()
-    await userEvent.click(await screen.findByRole('button', { name: 'Name version 3' }))
+    await menu(3)
+    await userEvent.click(await screen.findByRole('menuitem', { name: 'Name version' }))
     const dialog = await screen.findByRole('dialog')
     await userEvent.click(within(dialog).getByLabelText('Name'))
     await userEvent.paste('x'.repeat(101))
@@ -91,7 +99,8 @@ describe('version names', () => {
 
   it('shows a server refusal in the dialog and keeps the old name', async () => {
     setup({ rename: async () => { throw Object.assign(new Error('x'), { status: 422, detail: 'A version name is at most 100 characters.' }) } })
-    await userEvent.click(await screen.findByRole('button', { name: 'Rename version 7' }))
+    await menu(7)
+    await userEvent.click(await screen.findByRole('menuitem', { name: 'Rename version' }))
     const dialog = await screen.findByRole('dialog')
     await userEvent.click(within(dialog).getByRole('button', { name: 'Save' }))
     expect(await within(dialog).findByText(/at most 100/)).toBeInTheDocument()
@@ -99,9 +108,10 @@ describe('version names', () => {
 
   it('offers no naming to someone who may not edit', async () => {
     setup({ canName: false })
-    await screen.findByRole('button', { name: 'View version 3' })
-    expect(screen.queryByRole('button', { name: /Name version|Rename version/ })).not.toBeInTheDocument()
-    expect(screen.getByRole('switch', { name: 'Named only' })).toBeInTheDocument()
+    expect(await screen.findByRole('combobox', { name: 'Show versions' })).toBeInTheDocument()
+    await menu(3)
+    expect(await screen.findByRole('menuitem', { name: 'Compare with…' })).toBeInTheDocument()
+    expect(screen.queryByRole('menuitem', { name: /Name version|Rename version/ })).not.toBeInTheDocument()
   })
 
   it('shows markup in a name as literal text', async () => {
@@ -112,9 +122,7 @@ describe('version names', () => {
         readVersion={async (n) => ({ version: v(n), content: '' })}
         renderVersion={() => null}
         onClose={() => {}}
-      >
-        <div>current</div>
-      </VersionHistoryPanel>,
+      />,
     )
     expect(await screen.findByText(hostile)).toBeInTheDocument()
     expect(container.querySelector('b')).toBeNull()

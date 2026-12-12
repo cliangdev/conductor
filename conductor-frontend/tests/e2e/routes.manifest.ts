@@ -92,6 +92,14 @@ export const ROUTE_MANIFEST: RouteEntry[] = [
   { route: `${P}/workflows/lifecycle/[workflowId]/versions` },
 ]
 
+/**
+ * The same pages opened in another state, so the overflow check also sees them there. A variant's `route` must be in
+ * ROUTE_MANIFEST (that is what the completeness test keys on); `search` is appended after the route resolves.
+ */
+export const ROUTE_VARIANTS: { route: string; search: string; name: string }[] = [
+  { route: `${P}/[area]/[noun]/[displayId]`, search: '?doc=prd.md&version=6', name: 'Work Item document in history mode' },
+]
+
 export function resolveRoute(route: string): string {
   return route.replace(/\[(\w+)\]/g, (_, name: string) => {
     const id = FIXTURE_IDS[name]

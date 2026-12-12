@@ -2,7 +2,7 @@ import fs from 'node:fs'
 import os from 'node:os'
 import path from 'node:path'
 import { describe, expect, it } from 'vitest'
-import { pageRoutesOnDisk, ROUTE_MANIFEST } from './routes.manifest'
+import { pageRoutesOnDisk, ROUTE_MANIFEST, ROUTE_VARIANTS } from './routes.manifest'
 
 const APP_DIR = path.resolve(__dirname, '../../src/app/app')
 
@@ -33,6 +33,10 @@ describe('route manifest', () => {
   it('has no entries for pages that no longer exist', () => {
     const onDisk = pageRoutesOnDisk(APP_DIR, fs, path)
     expect(manifest.filter((r) => !onDisk.includes(r))).toEqual([])
+  })
+
+  it('opens every variant on a route the manifest lists', () => {
+    expect(ROUTE_VARIANTS.filter((v) => !manifest.includes(v.route))).toEqual([])
   })
 
   it('has no duplicate entries', () => {

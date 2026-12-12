@@ -8,7 +8,7 @@ import {
 } from '@/lib/document-versions-api'
 import { contentTypeFromFilename } from './compareGuard'
 import type { HistorySelection } from './historyLink'
-import { VersionHistoryPanel } from './VersionHistoryPanel'
+import { VersionHistoryPanel, type VersionHistoryPanelProps } from './VersionHistoryPanel'
 
 interface Props {
   projectId: string
@@ -24,13 +24,15 @@ interface Props {
   onSelectionChange?: (selection: HistorySelection | null) => void
   linkFor?: (selection: HistorySelection) => string
   onInitialApplied?: () => void
-  /** The current document, shown until a version is chosen. */
-  children: React.ReactNode
+  /** Inline changes (see VersionHistoryPanel); the diff renderer is the owner's to supply. */
+  renderChanges?: VersionHistoryPanelProps['renderChanges']
+  /** Sizing for history mode. */
+  className?: string
 }
 
 /** The shared history panel wired to a Work Item document: its version calls and its two viewers. */
 export function WorkItemDocumentHistory({
-  projectId, workItemId, filename, isHtml, token, onClose, restore, initialSelection, onSelectionChange, linkFor, onInitialApplied, children,
+  projectId, workItemId, filename, isHtml, token, onClose, restore, initialSelection, onSelectionChange, linkFor, onInitialApplied, renderChanges, className,
 }: Props) {
   const list = useCallback((cursor: string | null, namedOnly?: boolean) =>
     listWorkItemDocumentVersions(projectId, workItemId, filename, token, cursor, namedOnly),
@@ -61,8 +63,7 @@ export function WorkItemDocumentHistory({
     <VersionHistoryPanel listVersions={list} readVersion={read} renderVersion={render} onClose={onClose}
       contentType={contentTypeFromFilename(filename)}
       restore={restoreProps} namedFilter initialSelection={initialSelection}
-      onSelectionChange={onSelectionChange} linkFor={linkFor} onInitialApplied={onInitialApplied} renameVersion={restore ? rename : undefined}>
-      {children}
-    </VersionHistoryPanel>
+      onSelectionChange={onSelectionChange} linkFor={linkFor} onInitialApplied={onInitialApplied} renameVersion={restore ? rename : undefined}
+      renderChanges={renderChanges} className={className} />
   )
 }
