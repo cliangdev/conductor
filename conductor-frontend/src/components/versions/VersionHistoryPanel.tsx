@@ -293,7 +293,9 @@ export function VersionHistoryPanel({
     restore?.onDone()
   }
 
-  const restoreButton = (number: number, className = '') => restore && number !== currentNumber ? (
+  const unreadable = (number: number) => (viewing?.number === number && viewing.state === 'error')
+    || versions.some((x) => x.number === number && !!x.unavailableReason)
+  const restoreButton = (number: number, className = '') => restore && number !== currentNumber && !unreadable(number) ? (
     <Button size="sm" variant="outline" className={`h-7 px-2 text-xs ${className}`} onClick={() => setConfirming(number)}
       aria-label={`Restore version ${number}`}>
       <RotateCcw className="h-3.5 w-3.5 mr-1" />Restore
