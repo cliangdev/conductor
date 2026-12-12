@@ -11,17 +11,13 @@ import jakarta.persistence.PrePersist;
 import jakarta.persistence.PreUpdate;
 import jakarta.persistence.Transient;
 import jakarta.persistence.Table;
-import jakarta.persistence.UniqueConstraint;
 
 import java.time.OffsetDateTime;
 import java.util.UUID;
 
 @Entity
 @EntityListeners(com.conductor.search.SearchIndexEntityListener.class)
-@Table(
-    name = "documents",
-    uniqueConstraints = @UniqueConstraint(columnNames = {"work_item_id", "filename"})
-)
+@Table(name = "documents")
 public class Document {
 
     @Id
@@ -51,6 +47,21 @@ public class Document {
     /** Text for the search index listener when the row keeps no copy of it; never persisted. */
     @Transient
     private String searchText;
+
+    /**
+     * Set while the document is in the Workspace trash (COND-162); null for a live one. Every read path excludes a
+     * set one, and uniqueness of {@code (work_item_id, filename)} holds among live rows only.
+     */
+    @Column(name = "deleted_at")
+    private OffsetDateTime deletedAt;
+
+    /** Who trashed it; null when a machine actor did (see {@link #deletedByLabel}). */
+    @ManyToOne(fetch = FetchType.LAZY)
+    @JoinColumn(name = "deleted_by")
+    private User deletedBy;
+
+    @Column(name = "deleted_by_label", length = 255)
+    private String deletedByLabel;
 
     @Column(name = "created_at", nullable = false, updatable = false)
     private OffsetDateTime createdAt;
@@ -108,6 +119,15 @@ public class Document {
 
     public String getSearchText() { return searchText; }
     public void setSearchText(String searchText) { this.searchText = searchText; }
+
+    public OffsetDateTime getDeletedAt() { return deletedAt; }
+    public void setDeletedAt(OffsetDateTime deletedAt) { this.deletedAt = deletedAt; }
+
+    public User getDeletedBy() { return deletedBy; }
+    public void setDeletedBy(User deletedBy) { this.deletedBy = deletedBy; }
+
+    public String getDeletedByLabel() { return deletedByLabel; }
+    public void setDeletedByLabel(String deletedByLabel) { this.deletedByLabel = deletedByLabel; }
 
     public OffsetDateTime getCreatedAt() { return createdAt; }
     public void setCreatedAt(OffsetDateTime createdAt) { this.createdAt = createdAt; }

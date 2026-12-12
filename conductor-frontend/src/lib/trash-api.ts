@@ -1,12 +1,14 @@
 import { apiGet, apiPost } from '@/lib/api'
 
-/** One thing in the Workspace trash. `kind` says what it was; today only `project_doc`. */
+/** One thing in the Workspace trash. `kind` says what it was: `project_doc`, `work_item_document` or `wiki_page`. */
 export interface TrashItem {
   kind: string
   id: string
   name: string
-  /** Where it lived, e.g. `Docs/Specs`. */
+  /** Where it lived, e.g. `Docs/Specs`, `COND-12 / prd.md` or a wiki path. */
   location: string
+  /** An app path to where it belonged (its Work Item, the Knowledge Center); null for a Project Doc. */
+  link?: string | null
   /** `id` is null when an agent or key deleted it. */
   deletedBy?: { id?: string | null; name: string } | null
   deletedAt: string

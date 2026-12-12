@@ -31,6 +31,7 @@ import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.anyInt;
 import static org.mockito.ArgumentMatchers.anyString;
 import static org.mockito.ArgumentMatchers.eq;
+import static org.mockito.ArgumentMatchers.isNull;
 import static org.mockito.Mockito.doThrow;
 import static org.mockito.Mockito.verifyNoInteractions;
 import static org.mockito.Mockito.never;
@@ -216,7 +217,7 @@ class DocumentServiceTest {
         when(workItemRepository.findById("issue-1")).thenReturn(Optional.of(testIssue));
         // The save reads the row without a lock, then locks it for the short commit step: both see the same row.
         org.mockito.Mockito.lenient().when(documentRepository.findForUpdateByWorkItemIdAndFilename("issue-1", "spec.md")).thenReturn(Optional.of(testDocument));
-        org.mockito.Mockito.lenient().when(documentRepository.findByWorkItemIdAndFilename("issue-1", "spec.md")).thenReturn(Optional.of(testDocument));
+        org.mockito.Mockito.lenient().when(documentRepository.findByWorkItemIdAndFilenameAndDeletedAtIsNull("issue-1", "spec.md")).thenReturn(Optional.of(testDocument));
         when(documentRepository.save(any(Document.class))).thenReturn(testDocument);
 
         Comment staleComment = new Comment();
@@ -231,44 +232,55 @@ class DocumentServiceTest {
         verify(commentRepository).saveAll(any());
     }
 
-    @Test
-    void deleteDocumentRemovesRecord() {
-        when(workItemRepository.findById("issue-1")).thenReturn(Optional.of(testIssue));
-        when(documentRepository.findByIdAndWorkItemId("doc-1", "issue-1")).thenReturn(Optional.of(testDocument));
-
-        documentService.deleteDocument("proj-1", "issue-1", "doc-1");
-
-        verify(documentRepository).delete(testDocument);
+    private void stubEditor() {
+        when(projectSecurityService.requireProjectEditor("proj-1")).thenReturn(ProjectActor.agent("docs-bot"));
+        org.mockito.Mockito.lenient().when(documentRepository.trash(anyString(), any(), any(), any())).thenReturn(1);
     }
 
     @Test
-    void deleteDocumentRemovesEveryObjectUnderTheDocumentsFolder() {
+    void deleteDocumentMovesItToTheTrashAndDeletesNothing() {
+        stubEditor();
         when(workItemRepository.findById("issue-1")).thenReturn(Optional.of(testIssue));
-        when(documentRepository.findByIdAndWorkItemId("doc-1", "issue-1")).thenReturn(Optional.of(testDocument));
+        when(documentRepository.findByIdAndWorkItemIdAndDeletedAtIsNull("doc-1", "issue-1")).thenReturn(Optional.of(testDocument));
 
         documentService.deleteDocument("proj-1", "issue-1", "doc-1");
 
-        verify(gcpStorageService).deleteByPrefix("proj-1/issues/issue-1/doc-1/");
+        verify(documentRepository).trash(eq("doc-1"), any(), isNull(), eq("docs-bot"));
+        verify(documentRepository, never()).delete(any(Document.class));
     }
 
     @Test
-    void deletingATextDocumentSavedBeforeStorageWasDroppedStillDeletesItsLegacyObject() {
-        // TP-102: a markdown row that still carries its storage object is cleaned up with the row.
+    void deleteDocumentKeepsEveryObjectUnderTheDocumentsFolder() {
+        stubEditor();
+        when(workItemRepository.findById("issue-1")).thenReturn(Optional.of(testIssue));
+        when(documentRepository.findByIdAndWorkItemIdAndDeletedAtIsNull("doc-1", "issue-1")).thenReturn(Optional.of(testDocument));
+
+        documentService.deleteDocument("proj-1", "issue-1", "doc-1");
+
+        verify(gcpStorageService, never()).deleteByPrefix(anyString());
+        verify(gcpStorageService, never()).delete(anyString());
+    }
+
+    @Test
+    void deletingATextDocumentSavedBeforeStorageWasDroppedKeepsItsLegacyObjectToo() {
+        // TP-102 (COND-162: trashing deletes no object; deleting the Work Item does).
         testDocument.setContentType("text/markdown");
+        stubEditor();
         when(workItemRepository.findById("issue-1")).thenReturn(Optional.of(testIssue));
-        when(documentRepository.findByIdAndWorkItemId("doc-1", "issue-1")).thenReturn(Optional.of(testDocument));
+        when(documentRepository.findByIdAndWorkItemIdAndDeletedAtIsNull("doc-1", "issue-1")).thenReturn(Optional.of(testDocument));
 
         documentService.deleteDocument("proj-1", "issue-1", "doc-1");
 
-        verify(documentRepository).delete(testDocument);
-        verify(gcpStorageService).deleteByPrefix("proj-1/issues/issue-1/doc-1/");
+        verify(documentRepository).trash(eq("doc-1"), any(), any(), any());
+        verify(gcpStorageService, never()).deleteByPrefix(anyString());
     }
 
     @Test
     void deleteDocumentSkipsGcsDeleteWhenStoragePathIsNull() {
         testDocument.setStoragePath(null);
+        stubEditor();
         when(workItemRepository.findById("issue-1")).thenReturn(Optional.of(testIssue));
-        when(documentRepository.findByIdAndWorkItemId("doc-1", "issue-1")).thenReturn(Optional.of(testDocument));
+        when(documentRepository.findByIdAndWorkItemIdAndDeletedAtIsNull("doc-1", "issue-1")).thenReturn(Optional.of(testDocument));
 
         documentService.deleteDocument("proj-1", "issue-1", "doc-1");
 
@@ -278,7 +290,7 @@ class DocumentServiceTest {
     @Test
     void deleteDocumentThrows404WhenNotFound() {
         when(workItemRepository.findById("issue-1")).thenReturn(Optional.of(testIssue));
-        when(documentRepository.findByIdAndWorkItemId("nonexistent", "issue-1")).thenReturn(Optional.empty());
+        when(documentRepository.findByIdAndWorkItemIdAndDeletedAtIsNull("nonexistent", "issue-1")).thenReturn(Optional.empty());
 
         assertThatThrownBy(() -> documentService.deleteDocument("proj-1", "issue-1", "nonexistent"))
                 .isInstanceOf(EntityNotFoundException.class)
@@ -288,7 +300,7 @@ class DocumentServiceTest {
     @Test
     void getDocumentThrows404WhenNotFound() {
         when(workItemRepository.findById("issue-1")).thenReturn(Optional.of(testIssue));
-        when(documentRepository.findByIdAndWorkItemId("nonexistent", "issue-1")).thenReturn(Optional.empty());
+        when(documentRepository.findByIdAndWorkItemIdAndDeletedAtIsNull("nonexistent", "issue-1")).thenReturn(Optional.empty());
 
         assertThatThrownBy(() -> documentService.getDocument("proj-1", "issue-1", "nonexistent"))
                 .isInstanceOf(EntityNotFoundException.class)
@@ -313,7 +325,7 @@ class DocumentServiceTest {
     void getDocumentReturnsStorageUrlAndExpiresAtWhenStoragePathSet() {
         testDocument.setContentType("application/pdf");
         when(workItemRepository.findById("issue-1")).thenReturn(Optional.of(testIssue));
-        when(documentRepository.findByIdAndWorkItemId("doc-1", "issue-1")).thenReturn(Optional.of(testDocument));
+        when(documentRepository.findByIdAndWorkItemIdAndDeletedAtIsNull("doc-1", "issue-1")).thenReturn(Optional.of(testDocument));
         when(gcpStorageService.generateSignedUrl(eq("proj-1/issues/issue-1/doc-1/spec.md"), eq(15)))
                 .thenReturn("https://storage.googleapis.com/signed-url");
 
@@ -334,7 +346,7 @@ class DocumentServiceTest {
 
         // text/markdown — content should be populated
         when(workItemRepository.findById("issue-1")).thenReturn(Optional.of(testIssue));
-        when(documentRepository.findByIdAndWorkItemId("doc-1", "issue-1")).thenReturn(Optional.of(testDocument));
+        when(documentRepository.findByIdAndWorkItemIdAndDeletedAtIsNull("doc-1", "issue-1")).thenReturn(Optional.of(testDocument));
 
         DocumentView textResponse = documentService.getDocument("proj-1", "issue-1", "doc-1");
         assertThat(textResponse.content()).isEqualTo("# Original Content");
@@ -350,7 +362,7 @@ class DocumentServiceTest {
         imageDocument.setCreatedAt(OffsetDateTime.now());
         imageDocument.setUpdatedAt(OffsetDateTime.now());
 
-        when(documentRepository.findByIdAndWorkItemId("doc-2", "issue-1")).thenReturn(Optional.of(imageDocument));
+        when(documentRepository.findByIdAndWorkItemIdAndDeletedAtIsNull("doc-2", "issue-1")).thenReturn(Optional.of(imageDocument));
 
         DocumentView imageResponse = documentService.getDocument("proj-1", "issue-1", "doc-2");
         assertThat(imageResponse.content()).isNull();
@@ -363,7 +375,7 @@ class DocumentServiceTest {
         when(workItemRepository.findById("issue-1")).thenReturn(Optional.of(testIssue));
         // The save reads the row without a lock, then locks it for the short commit step: both see the same row.
         org.mockito.Mockito.lenient().when(documentRepository.findForUpdateByWorkItemIdAndFilename("issue-1", "new.md")).thenReturn(Optional.empty());
-        org.mockito.Mockito.lenient().when(documentRepository.findByWorkItemIdAndFilename("issue-1", "new.md")).thenReturn(Optional.empty());
+        org.mockito.Mockito.lenient().when(documentRepository.findByWorkItemIdAndFilenameAndDeletedAtIsNull("issue-1", "new.md")).thenReturn(Optional.empty());
         when(documentRepository.save(any(Document.class))).thenAnswer(invocation -> {
             Document d = invocation.getArgument(0);
             if (d.getCreatedAt() == null) d.setCreatedAt(OffsetDateTime.now());
@@ -382,7 +394,7 @@ class DocumentServiceTest {
         when(workItemRepository.findById("issue-1")).thenReturn(Optional.of(testIssue));
         // The save reads the row without a lock, then locks it for the short commit step: both see the same row.
         org.mockito.Mockito.lenient().when(documentRepository.findForUpdateByWorkItemIdAndFilename("issue-1", "spec.md")).thenReturn(Optional.of(testDocument));
-        org.mockito.Mockito.lenient().when(documentRepository.findByWorkItemIdAndFilename("issue-1", "spec.md")).thenReturn(Optional.of(testDocument));
+        org.mockito.Mockito.lenient().when(documentRepository.findByWorkItemIdAndFilenameAndDeletedAtIsNull("issue-1", "spec.md")).thenReturn(Optional.of(testDocument));
         when(documentRepository.save(any(Document.class))).thenReturn(testDocument);
 
         DocumentWriteResult result = documentService.upsertDocumentByFilename("proj-1", "issue-1", "spec.md", "# Updated Content", null, currentHash());
@@ -401,7 +413,7 @@ class DocumentServiceTest {
         when(workItemRepository.findById("issue-1")).thenReturn(Optional.of(testIssue));
         // The save reads the row without a lock, then locks it for the short commit step: both see the same row.
         org.mockito.Mockito.lenient().when(documentRepository.findForUpdateByWorkItemIdAndFilename("issue-1", "spec.md")).thenReturn(Optional.of(testDocument));
-        org.mockito.Mockito.lenient().when(documentRepository.findByWorkItemIdAndFilename("issue-1", "spec.md")).thenReturn(Optional.of(testDocument));
+        org.mockito.Mockito.lenient().when(documentRepository.findByWorkItemIdAndFilenameAndDeletedAtIsNull("issue-1", "spec.md")).thenReturn(Optional.of(testDocument));
         when(documentRepository.save(any(Document.class))).thenReturn(testDocument);
 
         DocumentWriteResult result = documentService.upsertDocumentByFilename("proj-1", "issue-1", "spec.md", "# Edited", null,
@@ -418,7 +430,7 @@ class DocumentServiceTest {
         when(workItemRepository.findById("issue-1")).thenReturn(Optional.of(testIssue));
         // The save reads the row without a lock, then locks it for the short commit step: both see the same row.
         org.mockito.Mockito.lenient().when(documentRepository.findForUpdateByWorkItemIdAndFilename("issue-1", "spec.md")).thenReturn(Optional.of(testDocument));
-        org.mockito.Mockito.lenient().when(documentRepository.findByWorkItemIdAndFilename("issue-1", "spec.md")).thenReturn(Optional.of(testDocument));
+        org.mockito.Mockito.lenient().when(documentRepository.findByWorkItemIdAndFilenameAndDeletedAtIsNull("issue-1", "spec.md")).thenReturn(Optional.of(testDocument));
 
         org.assertj.core.api.Assertions.assertThatThrownBy(() -> documentService.upsertDocumentByFilename(
                         "proj-1", "issue-1", "spec.md", "# Edited", null, DocumentContent.sha256Hex("something older")))
@@ -435,7 +447,7 @@ class DocumentServiceTest {
         when(workItemRepository.findById("issue-1")).thenReturn(Optional.of(testIssue));
         // The save reads the row without a lock, then locks it for the short commit step: both see the same row.
         org.mockito.Mockito.lenient().when(documentRepository.findForUpdateByWorkItemIdAndFilename("issue-1", "new.md")).thenReturn(Optional.empty());
-        org.mockito.Mockito.lenient().when(documentRepository.findByWorkItemIdAndFilename("issue-1", "new.md")).thenReturn(Optional.empty());
+        org.mockito.Mockito.lenient().when(documentRepository.findByWorkItemIdAndFilenameAndDeletedAtIsNull("issue-1", "new.md")).thenReturn(Optional.empty());
 
         assertThatThrownBy(() -> documentService.upsertDocumentByFilename("proj-1", "issue-1", "new.md", "# New", null, "abc"))
                 .isInstanceOfSatisfying(com.conductor.exception.DocumentConflictException.class,
@@ -448,7 +460,7 @@ class DocumentServiceTest {
         when(workItemRepository.findById("issue-1")).thenReturn(Optional.of(testIssue));
         // The save reads the row without a lock, then locks it for the short commit step: both see the same row.
         org.mockito.Mockito.lenient().when(documentRepository.findForUpdateByWorkItemIdAndFilename("issue-1", "new.json")).thenReturn(Optional.empty());
-        org.mockito.Mockito.lenient().when(documentRepository.findByWorkItemIdAndFilename("issue-1", "new.json")).thenReturn(Optional.empty());
+        org.mockito.Mockito.lenient().when(documentRepository.findByWorkItemIdAndFilenameAndDeletedAtIsNull("issue-1", "new.json")).thenReturn(Optional.empty());
         when(documentRepository.save(any(Document.class))).thenAnswer(invocation -> {
             Document d = invocation.getArgument(0);
             if (d.getCreatedAt() == null) d.setCreatedAt(OffsetDateTime.now());
@@ -468,7 +480,7 @@ class DocumentServiceTest {
         when(workItemRepository.findById("issue-1")).thenReturn(Optional.of(testIssue));
         // The save reads the row without a lock, then locks it for the short commit step: both see the same row.
         org.mockito.Mockito.lenient().when(documentRepository.findForUpdateByWorkItemIdAndFilename("issue-1", "new.md")).thenReturn(Optional.empty());
-        org.mockito.Mockito.lenient().when(documentRepository.findByWorkItemIdAndFilename("issue-1", "new.md")).thenReturn(Optional.empty());
+        org.mockito.Mockito.lenient().when(documentRepository.findByWorkItemIdAndFilenameAndDeletedAtIsNull("issue-1", "new.md")).thenReturn(Optional.empty());
         when(documentRepository.save(any(Document.class))).thenAnswer(i -> i.getArgument(0));
 
         DocumentWriteResult result = documentService.upsertDocumentByFilename("proj-1", "issue-1", "new.md", "hello", null);
@@ -489,7 +501,7 @@ class DocumentServiceTest {
         when(workItemRepository.findById("issue-1")).thenReturn(Optional.of(testIssue));
         // The save reads the row without a lock, then locks it for the short commit step: both see the same row.
         org.mockito.Mockito.lenient().when(documentRepository.findForUpdateByWorkItemIdAndFilename("issue-1", "spec.md")).thenReturn(Optional.of(testDocument));
-        org.mockito.Mockito.lenient().when(documentRepository.findByWorkItemIdAndFilename("issue-1", "spec.md")).thenReturn(Optional.of(testDocument));
+        org.mockito.Mockito.lenient().when(documentRepository.findByWorkItemIdAndFilenameAndDeletedAtIsNull("issue-1", "spec.md")).thenReturn(Optional.of(testDocument));
         when(documentRepository.save(any(Document.class))).thenReturn(testDocument);
 
         documentService.upsertDocumentByFilename("proj-1", "issue-1", "spec.md", "hello", null, currentHash());
@@ -503,7 +515,7 @@ class DocumentServiceTest {
     @Test
     void aSavedTextDocumentIsReturnedWithNoStorageUrlEvenWhenALegacyObjectRemains() {
         when(workItemRepository.findById("issue-1")).thenReturn(Optional.of(testIssue));
-        when(documentRepository.findByIdAndWorkItemId("doc-1", "issue-1")).thenReturn(Optional.of(testDocument));
+        when(documentRepository.findByIdAndWorkItemIdAndDeletedAtIsNull("doc-1", "issue-1")).thenReturn(Optional.of(testDocument));
 
         DocumentView view = documentService.getDocument("proj-1", "issue-1", "doc-1");
 
@@ -520,7 +532,7 @@ class DocumentServiceTest {
         when(workItemRepository.findById("issue-1")).thenReturn(Optional.of(testIssue));
         // The save reads the row without a lock, then locks it for the short commit step: both see the same row.
         org.mockito.Mockito.lenient().when(documentRepository.findForUpdateByWorkItemIdAndFilename("issue-1", "spec.md")).thenReturn(Optional.of(testDocument));
-        org.mockito.Mockito.lenient().when(documentRepository.findByWorkItemIdAndFilename("issue-1", "spec.md")).thenReturn(Optional.of(testDocument));
+        org.mockito.Mockito.lenient().when(documentRepository.findByWorkItemIdAndFilenameAndDeletedAtIsNull("issue-1", "spec.md")).thenReturn(Optional.of(testDocument));
 
         DocumentWriteResult result = documentService.upsertDocumentByFilename("proj-1", "issue-1", "spec.md",
                 "# Original Content", "text/markdown", DocumentContent.sha256Hex("# Original Content"));
@@ -539,7 +551,7 @@ class DocumentServiceTest {
         when(workItemRepository.findById("issue-1")).thenReturn(Optional.of(testIssue));
         // The save reads the row without a lock, then locks it for the short commit step: both see the same row.
         org.mockito.Mockito.lenient().when(documentRepository.findForUpdateByWorkItemIdAndFilename("issue-1", "spec.md")).thenReturn(Optional.of(testDocument));
-        org.mockito.Mockito.lenient().when(documentRepository.findByWorkItemIdAndFilename("issue-1", "spec.md")).thenReturn(Optional.of(testDocument));
+        org.mockito.Mockito.lenient().when(documentRepository.findByWorkItemIdAndFilenameAndDeletedAtIsNull("issue-1", "spec.md")).thenReturn(Optional.of(testDocument));
 
         assertThatThrownBy(() -> documentService.upsertDocumentByFilename("proj-1", "issue-1", "spec.md",
                 "# Original Content", "text/markdown", DocumentContent.sha256Hex("older")))
@@ -554,7 +566,7 @@ class DocumentServiceTest {
         when(workItemRepository.findById("issue-1")).thenReturn(Optional.of(testIssue));
         // The save reads the row without a lock, then locks it for the short commit step: both see the same row.
         org.mockito.Mockito.lenient().when(documentRepository.findForUpdateByWorkItemIdAndFilename("issue-1", "spec.md")).thenReturn(Optional.of(testDocument));
-        org.mockito.Mockito.lenient().when(documentRepository.findByWorkItemIdAndFilename("issue-1", "spec.md")).thenReturn(Optional.of(testDocument));
+        org.mockito.Mockito.lenient().when(documentRepository.findByWorkItemIdAndFilenameAndDeletedAtIsNull("issue-1", "spec.md")).thenReturn(Optional.of(testDocument));
 
         assertThatThrownBy(() -> documentService.upsertDocumentByFilename("proj-1", "issue-1", "spec.md",
                 "# Original Content", "text/markdown"))
@@ -567,7 +579,7 @@ class DocumentServiceTest {
         when(workItemRepository.findById("issue-1")).thenReturn(Optional.of(testIssue));
         // The save reads the row without a lock, then locks it for the short commit step: both see the same row.
         org.mockito.Mockito.lenient().when(documentRepository.findForUpdateByWorkItemIdAndFilename("issue-1", "spec.md")).thenReturn(Optional.of(testDocument));
-        org.mockito.Mockito.lenient().when(documentRepository.findByWorkItemIdAndFilename("issue-1", "spec.md")).thenReturn(Optional.of(testDocument));
+        org.mockito.Mockito.lenient().when(documentRepository.findByWorkItemIdAndFilenameAndDeletedAtIsNull("issue-1", "spec.md")).thenReturn(Optional.of(testDocument));
 
         assertThatThrownBy(() -> documentService.upsertDocumentByFilename("proj-1", "issue-1", "spec.md",
                 "# Changed", "text/markdown"))
@@ -581,7 +593,7 @@ class DocumentServiceTest {
         when(workItemRepository.findById("issue-1")).thenReturn(Optional.of(testIssue));
         // The save reads the row without a lock, then locks it for the short commit step: both see the same row.
         org.mockito.Mockito.lenient().when(documentRepository.findForUpdateByWorkItemIdAndFilename("issue-1", "spec.md")).thenReturn(Optional.of(testDocument));
-        org.mockito.Mockito.lenient().when(documentRepository.findByWorkItemIdAndFilename("issue-1", "spec.md")).thenReturn(Optional.of(testDocument));
+        org.mockito.Mockito.lenient().when(documentRepository.findByWorkItemIdAndFilenameAndDeletedAtIsNull("issue-1", "spec.md")).thenReturn(Optional.of(testDocument));
 
         assertThatThrownBy(() -> documentService.upsertDocumentByFilename("proj-1", "issue-1", "spec.md",
                 "# Changed", "text/markdown", DocumentContent.sha256Hex("older")))
@@ -595,7 +607,7 @@ class DocumentServiceTest {
         when(workItemRepository.findById("issue-1")).thenReturn(Optional.of(testIssue));
         // The save reads the row without a lock, then locks it for the short commit step: both see the same row.
         org.mockito.Mockito.lenient().when(documentRepository.findForUpdateByWorkItemIdAndFilename("issue-1", "spec.md")).thenReturn(Optional.of(testDocument));
-        org.mockito.Mockito.lenient().when(documentRepository.findByWorkItemIdAndFilename("issue-1", "spec.md")).thenReturn(Optional.of(testDocument));
+        org.mockito.Mockito.lenient().when(documentRepository.findByWorkItemIdAndFilenameAndDeletedAtIsNull("issue-1", "spec.md")).thenReturn(Optional.of(testDocument));
         when(documentRepository.save(any(Document.class))).thenReturn(testDocument);
 
         documentService.upsertDocumentByFilename("proj-1", "issue-1", "spec.md", "# Original Content", "text/plain", currentHash());
@@ -637,7 +649,7 @@ class DocumentServiceTest {
         when(workItemRepository.findById("issue-1")).thenReturn(Optional.of(testIssue));
         // The save reads the row without a lock, then locks it for the short commit step: both see the same row.
         org.mockito.Mockito.lenient().when(documentRepository.findForUpdateByWorkItemIdAndFilename("issue-1", "new.md")).thenReturn(Optional.empty());
-        org.mockito.Mockito.lenient().when(documentRepository.findByWorkItemIdAndFilename("issue-1", "new.md")).thenReturn(Optional.empty());
+        org.mockito.Mockito.lenient().when(documentRepository.findByWorkItemIdAndFilenameAndDeletedAtIsNull("issue-1", "new.md")).thenReturn(Optional.empty());
         when(documentRepository.save(any(Document.class))).thenAnswer(invocation -> invocation.getArgument(0));
 
         documentService.upsertDocumentByFilename("proj-1", "issue-1", "new.md", "hello", null);
@@ -653,7 +665,7 @@ class DocumentServiceTest {
         when(workItemRepository.findById("issue-1")).thenReturn(Optional.of(testIssue));
         // The save reads the row without a lock, then locks it for the short commit step: both see the same row.
         org.mockito.Mockito.lenient().when(documentRepository.findForUpdateByWorkItemIdAndFilename("issue-1", "spec.md")).thenReturn(Optional.of(testDocument));
-        org.mockito.Mockito.lenient().when(documentRepository.findByWorkItemIdAndFilename("issue-1", "spec.md")).thenReturn(Optional.of(testDocument));
+        org.mockito.Mockito.lenient().when(documentRepository.findByWorkItemIdAndFilenameAndDeletedAtIsNull("issue-1", "spec.md")).thenReturn(Optional.of(testDocument));
         when(documentRepository.save(any(Document.class))).thenReturn(testDocument);
 
         documentService.upsertDocumentByFilename("proj-1", "issue-1", "spec.md", "hello", null, currentHash());
@@ -666,7 +678,7 @@ class DocumentServiceTest {
         when(workItemRepository.findById("issue-1")).thenReturn(Optional.of(testIssue));
         // The save reads the row without a lock, then locks it for the short commit step: both see the same row.
         org.mockito.Mockito.lenient().when(documentRepository.findForUpdateByWorkItemIdAndFilename("issue-1", "prd.html")).thenReturn(Optional.empty());
-        org.mockito.Mockito.lenient().when(documentRepository.findByWorkItemIdAndFilename("issue-1", "prd.html")).thenReturn(Optional.empty());
+        org.mockito.Mockito.lenient().when(documentRepository.findByWorkItemIdAndFilenameAndDeletedAtIsNull("issue-1", "prd.html")).thenReturn(Optional.empty());
         when(documentRepository.save(any(Document.class))).thenAnswer(invocation -> invocation.getArgument(0));
 
         documentService.upsertDocumentByFilename("proj-1", "issue-1", "prd.html", "<p>hi</p>", "text/html");
@@ -680,7 +692,7 @@ class DocumentServiceTest {
         when(workItemRepository.findById("issue-1")).thenReturn(Optional.of(testIssue));
         // The save reads the row without a lock, then locks it for the short commit step: both see the same row.
         org.mockito.Mockito.lenient().when(documentRepository.findForUpdateByWorkItemIdAndFilename("issue-1", "spec.md")).thenReturn(Optional.of(testDocument));
-        org.mockito.Mockito.lenient().when(documentRepository.findByWorkItemIdAndFilename("issue-1", "spec.md")).thenReturn(Optional.of(testDocument));
+        org.mockito.Mockito.lenient().when(documentRepository.findByWorkItemIdAndFilenameAndDeletedAtIsNull("issue-1", "spec.md")).thenReturn(Optional.of(testDocument));
         when(documentRepository.save(any(Document.class))).thenReturn(testDocument);
 
         Comment anchored = new Comment();
@@ -706,7 +718,7 @@ class DocumentServiceTest {
         when(workItemRepository.findById("issue-1")).thenReturn(Optional.of(testIssue));
         // The save reads the row without a lock, then locks it for the short commit step: both see the same row.
         org.mockito.Mockito.lenient().when(documentRepository.findForUpdateByWorkItemIdAndFilename("issue-1", "spec.md")).thenReturn(Optional.of(testDocument));
-        org.mockito.Mockito.lenient().when(documentRepository.findByWorkItemIdAndFilename("issue-1", "spec.md")).thenReturn(Optional.of(testDocument));
+        org.mockito.Mockito.lenient().when(documentRepository.findByWorkItemIdAndFilenameAndDeletedAtIsNull("issue-1", "spec.md")).thenReturn(Optional.of(testDocument));
         when(documentRepository.save(any(Document.class))).thenReturn(testDocument);
         Comment line = new Comment();
         line.setLineNumber(1);
@@ -725,7 +737,7 @@ class DocumentServiceTest {
     void getDocumentReturnsTheContentHash() {
         testDocument.setContentHash("abc123");
         when(workItemRepository.findById("issue-1")).thenReturn(Optional.of(testIssue));
-        when(documentRepository.findByIdAndWorkItemId("doc-1", "issue-1")).thenReturn(Optional.of(testDocument));
+        when(documentRepository.findByIdAndWorkItemIdAndDeletedAtIsNull("doc-1", "issue-1")).thenReturn(Optional.of(testDocument));
 
         assertThat(documentService.getDocument("proj-1", "issue-1", "doc-1").contentHash()).isEqualTo("abc123");
     }
@@ -734,7 +746,7 @@ class DocumentServiceTest {
     void getDocumentByFilenameReturnsTheContentHash() {
         testDocument.setContentHash("abc123");
         when(workItemRepository.findById("issue-1")).thenReturn(Optional.of(testIssue));
-        when(documentRepository.findByWorkItemIdAndFilename("issue-1", "spec.md")).thenReturn(Optional.of(testDocument));
+        when(documentRepository.findByWorkItemIdAndFilenameAndDeletedAtIsNull("issue-1", "spec.md")).thenReturn(Optional.of(testDocument));
 
         assertThat(documentService.getDocumentByFilename("proj-1", "issue-1", "spec.md").contentHash())
                 .isEqualTo("abc123");
@@ -761,20 +773,21 @@ class DocumentServiceTest {
     // --- delete by filename tests ---
 
     @Test
-    void deleteByFilenameRemovesDocument() {
+    void deleteByFilenameTrashesTheDocument() {
+        stubEditor();
         when(workItemRepository.findById("issue-1")).thenReturn(Optional.of(testIssue));
-        when(documentRepository.findByWorkItemIdAndFilename("issue-1", "spec.md")).thenReturn(Optional.of(testDocument));
+        when(documentRepository.findByWorkItemIdAndFilenameAndDeletedAtIsNull("issue-1", "spec.md")).thenReturn(Optional.of(testDocument));
 
         documentService.deleteDocument("proj-1", "issue-1", "spec.md");
 
-        verify(documentRepository).delete(testDocument);
-        verify(gcpStorageService).deleteByPrefix("proj-1/issues/issue-1/doc-1/");
+        verify(documentRepository).trash(eq("doc-1"), any(), any(), any());
+        verify(gcpStorageService, never()).deleteByPrefix(anyString());
     }
 
     @Test
     void deleteByFilenameThrows404WhenNotFound() {
         when(workItemRepository.findById("issue-1")).thenReturn(Optional.of(testIssue));
-        when(documentRepository.findByWorkItemIdAndFilename("issue-1", "nonexistent.md")).thenReturn(Optional.empty());
+        when(documentRepository.findByWorkItemIdAndFilenameAndDeletedAtIsNull("issue-1", "nonexistent.md")).thenReturn(Optional.empty());
 
         assertThatThrownBy(() -> documentService.deleteDocument("proj-1", "issue-1", "nonexistent.md"))
                 .isInstanceOf(EntityNotFoundException.class)
@@ -794,7 +807,7 @@ class DocumentServiceTest {
         legacyDocument.setUpdatedAt(OffsetDateTime.now());
 
         when(workItemRepository.findById("issue-1")).thenReturn(Optional.of(testIssue));
-        when(documentRepository.findByIdAndWorkItemId("doc-3", "issue-1")).thenReturn(Optional.of(legacyDocument));
+        when(documentRepository.findByIdAndWorkItemIdAndDeletedAtIsNull("doc-3", "issue-1")).thenReturn(Optional.of(legacyDocument));
 
         DocumentView response = documentService.getDocument("proj-1", "issue-1", "doc-3");
 
@@ -823,7 +836,7 @@ class DocumentServiceTest {
         when(workItemRepository.findById("issue-1")).thenReturn(Optional.of(testIssue));
         org.mockito.Mockito.lenient().when(documentRepository.findForUpdateByWorkItemIdAndFilename("issue-1", "spec.md"))
                 .thenReturn(Optional.of(testDocument));
-        org.mockito.Mockito.lenient().when(documentRepository.findByWorkItemIdAndFilename("issue-1", "spec.md"))
+        org.mockito.Mockito.lenient().when(documentRepository.findByWorkItemIdAndFilenameAndDeletedAtIsNull("issue-1", "spec.md"))
                 .thenReturn(Optional.of(testDocument));
         org.mockito.Mockito.lenient().when(documentRepository.save(any(Document.class))).thenReturn(testDocument);
     }

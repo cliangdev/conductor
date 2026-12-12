@@ -169,8 +169,8 @@ class DocumentEditConcurrencyTest extends AbstractE2ETest {
                     });
             assertThat(results.get(0).getStatusCode()).isIn(HttpStatus.OK, HttpStatus.NOT_FOUND);
             assertThat(results.get(1).getStatusCode().is2xxSuccessful()).isTrue();
-            assertThat(jdbc.queryForObject("SELECT count(*) FROM documents WHERE work_item_id = ? AND filename = ?",
-                    Integer.class, workItemId, name)).isZero();
+            assertThat(jdbc.queryForObject("SELECT count(*) FROM documents WHERE work_item_id = ? AND filename = ? "
+                    + "AND deleted_at IS NULL", Integer.class, workItemId, name)).isZero();
         }
     }
 
@@ -261,7 +261,8 @@ class DocumentEditConcurrencyTest extends AbstractE2ETest {
     }
 
     private String stored() {
-        return com.conductor.support.StoredDocuments.text(jdbc, "work_item_id = ? AND filename = ?", workItemId, NAME);
+        return com.conductor.support.StoredDocuments.text(jdbc, "work_item_id = ? AND filename = ? AND deleted_at IS NULL",
+                workItemId, NAME);
     }
 
     private List<Map<String, Object>> snapshot() {

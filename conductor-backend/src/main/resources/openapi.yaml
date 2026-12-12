@@ -1239,8 +1239,7 @@ paths:
       summary: List the Workspace trash
       description: |
         Everything deleted from the Workspace that can still be restored, newest first. Kind-agnostic: each item names
-        its `kind` (`project_doc` today; Work Item documents and wiki pages follow). Any member may read it; a
-        non-member gets 404.
+        its `kind` (`project_doc`, `work_item_document`, `wiki_page`). Any member may read it; a non-member gets 404.
       operationId: listTrash
       security:
         - bearerAuth: []
@@ -1277,9 +1276,11 @@ paths:
         - trash
       summary: Restore an item from the trash
       description: |
-        Puts the item back where it was (at the Workspace root if its folder is gone). When its name is now taken it
-        comes back as "{name} (restored)", then "{name} (restored 2)" and so on. A restore is not a save: it adds no
-        version and leaves the content untouched. Requires the Editor role (or Admin); a member who may not edit gets
+        Puts the item back where it was (a Project Doc at the Workspace root if its folder is gone). When its name is now
+        taken it comes back as "{name} (restored)", then "{name} (restored 2)" and so on; a Work Item document keeps its
+        extension ("plan (restored).md") and a wiki page, whose path allows no spaces or brackets, comes back at
+        "{path}-restored.md", then "{path}-restored-2.md". A restore is not a save: it adds no version and leaves the
+        content untouched. Requires the Editor role (or Admin); a member who may not edit gets
         403 and a non-member 404.
       operationId: restoreFromTrash
       security:
@@ -6036,7 +6037,9 @@ paths:
         silently re-processed or a write silently lost. `writes` may be empty when `sourceIds`/`skipped`
         cover the batch, to settle sources with no page change. A source id must appear in at most one of
         `sourceIds`/`skipped` — both is a 400. The write's `actor`/origin provenance is derived
-        server-side from the caller's auth, never accepted from the client.
+        server-side from the caller's auth, never accepted from the client. A write with `delete: true`
+        moves the page to the Workspace trash (restorable for 30 days; a later write to its path makes a
+        new page) and needs the Editor role (or Admin) — a member who may not edit gets 403.
       operationId: batchWriteKnowledgePages
       security:
         - bearerAuth: []
@@ -6090,13 +6093,13 @@ paths:
       tags: [knowledge]
       summary: '"Not worth filing": delete a page and record why on its governing curation policy'
       description: >-
-        Soft-deletes the page at `path` and, in the same transaction, appends a dated rule recording
+        Moves the page at `path` to the Workspace trash (restorable for 30 days) and, in the same transaction, appends a dated rule recording
         `reason` to the `_curation.md` page that governs it (root, or the owning area's) -- the page the
         librarian reads before every batch, so the next similar source isn't refiled. One endpoint
         rather than two client-side `batch-write` calls because the two halves must not come apart: a
         deleted page with no recorded reason is one the librarian will cheerfully recreate from the next
-        similar source. Membership-gated (a member can already delete any page via `batch-write`;
-        admin-gating the reason-recording path would only push people toward the rawer one).
+        similar source. Needs the Editor role (or Admin), as a `delete` in `batch-write` does: a member
+        who may not edit gets 403.
       operationId: dismissKnowledgePage
       security:
         - bearerAuth: []
@@ -9140,14 +9143,18 @@ components:
       properties:
         kind:
           type: string
-          description: What it was (`project_doc`)
+          description: What it was (`project_doc`, `work_item_document`, `wiki_page`)
         id:
           type: string
         name:
           type: string
         location:
           type: string
-          description: Where it lived, for example `Docs/Specs`
+          description: Where it lived, for example `Docs/Specs`, `COND-12 / prd.md` or a wiki path
+        link:
+          type: string
+          nullable: true
+          description: An app path to where it belonged (the Work Item, or the Knowledge Center); null for a Project Doc
         deletedBy:
           $ref: "#/components/schemas/TrashActor"
         deletedAt:

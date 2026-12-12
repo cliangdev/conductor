@@ -165,7 +165,7 @@ class CommentServiceTest {
     void createCommentWithLineNumberSucceeds() {
         String docContent = "line one\nline two\nline three";
         when(workItemRepository.findById("issue-1")).thenReturn(Optional.of(workItem));
-        when(documentRepository.findByIdAndWorkItemId("doc-1", "issue-1")).thenReturn(Optional.of(document));
+        when(documentRepository.findByIdAndWorkItemIdAndDeletedAtIsNull("doc-1", "issue-1")).thenReturn(Optional.of(document));
         document.setContent(docContent);
         when(commentRepository.save(any(Comment.class))).thenAnswer(inv -> {
             Comment c = inv.getArgument(0);
@@ -186,7 +186,7 @@ class CommentServiceTest {
     void createCommentPersistsQuotedTextFromDocumentLine() {
         String docContent = "# Introduction\nThis is the summary\nMore details here";
         when(workItemRepository.findById("issue-1")).thenReturn(Optional.of(workItem));
-        when(documentRepository.findByIdAndWorkItemId("doc-1", "issue-1")).thenReturn(Optional.of(document));
+        when(documentRepository.findByIdAndWorkItemIdAndDeletedAtIsNull("doc-1", "issue-1")).thenReturn(Optional.of(document));
         document.setContent(docContent);
         when(commentRepository.save(any(Comment.class))).thenAnswer(inv -> {
             Comment c = inv.getArgument(0);
@@ -207,7 +207,7 @@ class CommentServiceTest {
     void createCommentQuotedTextFirstLine() {
         String docContent = "First line\nSecond line";
         when(workItemRepository.findById("issue-1")).thenReturn(Optional.of(workItem));
-        when(documentRepository.findByIdAndWorkItemId("doc-1", "issue-1")).thenReturn(Optional.of(document));
+        when(documentRepository.findByIdAndWorkItemIdAndDeletedAtIsNull("doc-1", "issue-1")).thenReturn(Optional.of(document));
         document.setContent(docContent);
         when(commentRepository.save(any(Comment.class))).thenAnswer(inv -> {
             Comment c = inv.getArgument(0);
@@ -228,7 +228,7 @@ class CommentServiceTest {
     void createCommentQuotedTextOutOfBoundsReturnsEmpty() {
         String docContent = "Only one line";
         when(workItemRepository.findById("issue-1")).thenReturn(Optional.of(workItem));
-        when(documentRepository.findByIdAndWorkItemId("doc-1", "issue-1")).thenReturn(Optional.of(document));
+        when(documentRepository.findByIdAndWorkItemIdAndDeletedAtIsNull("doc-1", "issue-1")).thenReturn(Optional.of(document));
         document.setContent(docContent);
         when(commentRepository.save(any(Comment.class))).thenAnswer(inv -> {
             Comment c = inv.getArgument(0);
@@ -249,7 +249,7 @@ class CommentServiceTest {
     void createCommentDocumentWithNoStoragePathReturnsEmptyQuotedText() {
         document.setStoragePath(null);
         when(workItemRepository.findById("issue-1")).thenReturn(Optional.of(workItem));
-        when(documentRepository.findByIdAndWorkItemId("doc-1", "issue-1")).thenReturn(Optional.of(document));
+        when(documentRepository.findByIdAndWorkItemIdAndDeletedAtIsNull("doc-1", "issue-1")).thenReturn(Optional.of(document));
         when(commentRepository.save(any(Comment.class))).thenAnswer(inv -> {
             Comment c = inv.getArgument(0);
             if (c.getId() == null) c.setId("new-comment-id");
@@ -275,13 +275,13 @@ class CommentServiceTest {
         document.setContentType("text/html");
         document.setContent(content);
         document.setContentHash(DocumentContent.sha256Hex(content));
-        when(documentRepository.findByIdAndWorkItemId("doc-1", "issue-1")).thenReturn(Optional.of(document));
+        when(documentRepository.findByIdAndWorkItemIdAndDeletedAtIsNull("doc-1", "issue-1")).thenReturn(Optional.of(document));
     }
 
     private void givenMarkdownDocument(String content) {
         document.setContent(content);
         document.setContentHash(DocumentContent.sha256Hex(content));
-        when(documentRepository.findByIdAndWorkItemId("doc-1", "issue-1")).thenReturn(Optional.of(document));
+        when(documentRepository.findByIdAndWorkItemIdAndDeletedAtIsNull("doc-1", "issue-1")).thenReturn(Optional.of(document));
     }
 
     private void givenSaveAssignsIds() {
@@ -418,7 +418,7 @@ class CommentServiceTest {
     @Test
     void createCommentOnDocumentWithoutHashLeavesDocumentHashNull() {
         document.setContent(null);
-        when(documentRepository.findByIdAndWorkItemId("doc-1", "issue-1")).thenReturn(Optional.of(document));
+        when(documentRepository.findByIdAndWorkItemIdAndDeletedAtIsNull("doc-1", "issue-1")).thenReturn(Optional.of(document));
         givenSaveAssignsIds();
 
         Comment created = commentService.createComment(
@@ -579,7 +579,7 @@ class CommentServiceTest {
     void createCommentWithADocumentHashButADocumentWithoutOneIsNotOutdated() {
         document.setContent(null);
         document.setContentHash(null);
-        when(documentRepository.findByIdAndWorkItemId("doc-1", "issue-1")).thenReturn(Optional.of(document));
+        when(documentRepository.findByIdAndWorkItemIdAndDeletedAtIsNull("doc-1", "issue-1")).thenReturn(Optional.of(document));
         givenSaveAssignsIds();
 
         CommentService.CommentResult result = commentService.createComment(
@@ -872,7 +872,7 @@ class CommentServiceTest {
         String longContent = "x".repeat(150);
         String docContent = "line one\nline two";
         when(workItemRepository.findById("issue-1")).thenReturn(Optional.of(workItem));
-        when(documentRepository.findByIdAndWorkItemId("doc-1", "issue-1")).thenReturn(Optional.of(document));
+        when(documentRepository.findByIdAndWorkItemIdAndDeletedAtIsNull("doc-1", "issue-1")).thenReturn(Optional.of(document));
         document.setContent(docContent);
         when(commentRepository.save(any(Comment.class))).thenAnswer(inv -> {
             Comment c = inv.getArgument(0);

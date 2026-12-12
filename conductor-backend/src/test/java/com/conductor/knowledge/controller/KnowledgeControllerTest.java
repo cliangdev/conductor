@@ -207,9 +207,10 @@ class KnowledgeControllerTest {
 
     @Test
     void dismiss_happyPath_returns200WithResponseBody() throws Exception {
-        when(projectMemberRepository.existsByProjectIdAndUserId(PROJECT_ID, "user-1")).thenReturn(true);
+        when(projectMemberRepository.findByProjectIdAndUserId(PROJECT_ID, "user-1"))
+                .thenReturn(Optional.of(memberWithRole(MemberRole.CREATOR)));
         when(pageService.dismissPage(eq(PROJECT_ID), eq("engineering/work-items/cx-14.md"), eq(1),
-                eq("Not worth filing."), anyString(), any()))
+                eq("Not worth filing."), anyString(), any(), any()))
                 .thenReturn(new KnowledgePageService.DismissResult(
                         "engineering/work-items/cx-14.md", 2, "engineering/_curation.md", 3));
 
@@ -230,8 +231,9 @@ class KnowledgeControllerTest {
 
     @Test
     void dismiss_blankReason_returns400() throws Exception {
-        when(projectMemberRepository.existsByProjectIdAndUserId(PROJECT_ID, "user-1")).thenReturn(true);
-        when(pageService.dismissPage(eq(PROJECT_ID), anyString(), any(), anyString(), anyString(), any()))
+        when(projectMemberRepository.findByProjectIdAndUserId(PROJECT_ID, "user-1"))
+                .thenReturn(Optional.of(memberWithRole(MemberRole.CREATOR)));
+        when(pageService.dismissPage(eq(PROJECT_ID), anyString(), any(), anyString(), anyString(), any(), any()))
                 .thenThrow(new com.conductor.exception.BusinessException("dismiss requires a non-blank reason"));
 
         String body = """
@@ -262,8 +264,9 @@ class KnowledgeControllerTest {
 
     @Test
     void dismiss_unknownPath_returns404() throws Exception {
-        when(projectMemberRepository.existsByProjectIdAndUserId(PROJECT_ID, "user-1")).thenReturn(true);
-        when(pageService.dismissPage(eq(PROJECT_ID), anyString(), any(), anyString(), anyString(), any()))
+        when(projectMemberRepository.findByProjectIdAndUserId(PROJECT_ID, "user-1"))
+                .thenReturn(Optional.of(memberWithRole(MemberRole.CREATOR)));
+        when(pageService.dismissPage(eq(PROJECT_ID), anyString(), any(), anyString(), anyString(), any(), any()))
                 .thenThrow(new jakarta.persistence.EntityNotFoundException(
                         "No live knowledge page at path: notes/missing.md"));
 
@@ -280,8 +283,9 @@ class KnowledgeControllerTest {
 
     @Test
     void dismiss_conflict_returns409WithConflictsArray() throws Exception {
-        when(projectMemberRepository.existsByProjectIdAndUserId(PROJECT_ID, "user-1")).thenReturn(true);
-        when(pageService.dismissPage(eq(PROJECT_ID), anyString(), any(), anyString(), anyString(), any()))
+        when(projectMemberRepository.findByProjectIdAndUserId(PROJECT_ID, "user-1"))
+                .thenReturn(Optional.of(memberWithRole(MemberRole.CREATOR)));
+        when(pageService.dismissPage(eq(PROJECT_ID), anyString(), any(), anyString(), anyString(), any(), any()))
                 .thenThrow(new KnowledgeConflictException(
                         "This page changed since you opened it — reload and try again.",
                         List.of(new KnowledgeConflictException.Conflict("notes/a.md", 3, "---\ntype: note\n---\n\nold"))));

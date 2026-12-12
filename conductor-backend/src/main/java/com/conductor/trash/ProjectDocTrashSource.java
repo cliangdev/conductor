@@ -43,8 +43,8 @@ public class ProjectDocTrashSource implements TrashSource {
         OffsetDateTime now = OffsetDateTime.now();
         return trashed.stream().map(doc -> {
             User by = doc.getDeletedBy();
-            return new TrashItem(KIND, doc.getId(), doc.getTitle(), locationOf(doc, paths),
-                    by == null ? null : by.getId(), deletedByName(doc),
+            return new TrashItem(KIND, doc.getId(), doc.getTitle(), locationOf(doc, paths), null,
+                    by == null ? null : by.getId(), TrashActors.name(by, doc.getDeletedByLabel()),
                     doc.getDeletedAt(), TrashService.daysLeft(doc.getDeletedAt(), now));
         }).toList();
     }
@@ -53,17 +53,6 @@ public class ProjectDocTrashSource implements TrashSource {
     public TrashRestored restore(String projectId, String id) {
         ProjectDoc doc = docs.restoreDoc(projectId, id);
         return new TrashRestored(KIND, doc.getId(), doc.getTitle(), locationOf(doc, folderPaths(projectId)));
-    }
-
-    private static String deletedByName(ProjectDoc doc) {
-        User by = doc.getDeletedBy();
-        if (by == null) {
-            return doc.getDeletedByLabel() != null ? doc.getDeletedByLabel() : "Unknown";
-        }
-        if (by.getDisplayName() != null && !by.getDisplayName().isBlank()) {
-            return by.getDisplayName();
-        }
-        return by.getName() != null && !by.getName().isBlank() ? by.getName() : by.getEmail();
     }
 
     private static String locationOf(ProjectDoc doc, Map<String, String> paths) {

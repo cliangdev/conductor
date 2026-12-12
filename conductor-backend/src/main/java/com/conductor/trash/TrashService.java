@@ -31,7 +31,7 @@ public class TrashService {
                 .toList();
     }
 
-    @Transactional
+    /** Not transactional: a source reads stored text before it opens the short transaction of its own write. */
     public TrashRestored restore(String projectId, String kind, String id) {
         return sources.stream()
                 .filter(source -> source.kind().equals(kind))

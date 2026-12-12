@@ -49,7 +49,11 @@ public class TrashController implements TrashApi {
         }
     }
 
-    /** A non-member gets the 404, a member who may not edit the 403. */
+    /**
+     * A non-member gets the 404, a member who may not edit the 403. One check for every kind: Project Docs, Work Item
+     * documents and wiki pages are all deleted (and restored) by an Editor, which is {@code requireProjectEditor}. A kind
+     * with a different rule would move this check into its {@code TrashSource}.
+     */
     private void requireEditor(String projectId) {
         try {
             projectSecurityService.requireProjectEditor(projectId);
@@ -61,7 +65,7 @@ public class TrashController implements TrashApi {
 
     private static com.conductor.generated.model.TrashItem toResponse(TrashItem item) {
         return new com.conductor.generated.model.TrashItem()
-                .kind(item.kind()).id(item.id()).name(item.name()).location(item.location())
+                .kind(item.kind()).id(item.id()).name(item.name()).location(item.location()).link(item.link())
                 .deletedBy(new TrashActor().id(item.deletedById()).name(item.deletedByName()))
                 .deletedAt(item.deletedAt()).daysLeft(item.daysLeft());
     }
