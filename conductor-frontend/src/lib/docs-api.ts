@@ -1,4 +1,5 @@
 import { apiGet, apiPost, apiPut, apiPatch, apiDelete } from '@/lib/api'
+import type { RestoreResult, VersionContent, VersionSummary } from '@/lib/document-versions-api'
 
 export interface DocFolder {
   id: string
@@ -24,17 +25,6 @@ export interface ProjectDoc extends ProjectDocSummary {
   content: string | null
   /** SHA-256 of the stored content; sent with a comment so the server can tell which version it was written on. */
   contentHash?: string
-}
-
-export interface DocVersion {
-  id: string
-  docId: string
-  versionNumber: number
-  /** Null when an agent authored this — authorName still carries a byline. */
-  authorId: string | null
-  authorName: string
-  createdAt: string
-  content?: string
 }
 
 export function getFolders(projectId: string, token: string): Promise<DocFolder[]> {
@@ -128,34 +118,77 @@ export function deleteDoc(projectId: string, docId: string, token: string): Prom
   return apiDelete(`/api/v1/projects/${projectId}/docs/${docId}`, token)
 }
 
-export function listVersions(
-  projectId: string,
-  docId: string,
-  token: string,
-): Promise<DocVersion[]> {
-  return apiGet<DocVersion[]>(`/api/v1/projects/${projectId}/docs/${docId}/versions`, token)
+/** A version as the Project Doc endpoints return it: addressed by `id`, numbered by `versionNumber`. */
+interface DocVersionRow {
+  id: string
+  versionNumber: number
+  authorId?: string | null
+  authorName: string
+  contentHash?: string | null
+  sizeBytes?: number | null
+  source?: VersionSummary['source']
+  name?: string | null
+  restoredFrom?: number | null
+  createdAt: string
 }
 
-export function getDocVersion(
-  projectId: string,
-  docId: string,
-  versionId: string,
-  token: string,
-): Promise<DocVersion> {
-  return apiGet<DocVersion>(`/api/v1/projects/${projectId}/docs/${docId}/versions/${versionId}`, token)
+/** A version summary plus the id the Project Doc endpoints address it by. */
+export type DocVersionSummary = VersionSummary & { id: string }
+
+function toSummary(row: DocVersionRow): DocVersionSummary {
+  return {
+    id: row.id,
+    number: row.versionNumber,
+    contentHash: row.contentHash,
+    sizeBytes: row.sizeBytes,
+    author: { userId: row.authorId, label: row.authorName },
+    source: row.source ?? 'web',
+    name: row.name,
+    restoredFrom: row.restoredFrom,
+    createdAt: row.createdAt,
+  }
 }
 
-export function restoreVersion(
-  projectId: string,
-  docId: string,
-  versionId: string,
-  token: string,
-): Promise<ProjectDoc> {
-  return apiPost<ProjectDoc>(
-    `/api/v1/projects/${projectId}/docs/${docId}/versions/${versionId}/restore`,
-    {},
+const versionsPath = (projectId: string, docId: string) =>
+  `/api/v1/projects/${projectId}/docs/${docId}/versions`
+
+/** One page of a doc's versions, newest first. `limit` is always sent: without paging parameters the server returns a bare array. */
+export async function listDocVersionPage(
+  projectId: string, docId: string, token: string, cursor?: string | null, namedOnly = false,
+): Promise<{ versions: DocVersionSummary[]; nextCursor?: string | null }> {
+  const query = `?limit=50${namedOnly ? '&named=true' : ''}${cursor ? `&cursor=${encodeURIComponent(cursor)}` : ''}`
+  const page = await apiGet<{ versions: DocVersionRow[]; nextCursor?: string | null }>(
+    `${versionsPath(projectId, docId)}${query}`, token)
+  return { versions: page.versions.map(toSummary), nextCursor: page.nextCursor }
+}
+
+/** The whole text of one version, raw. */
+export async function readDocVersion(
+  projectId: string, docId: string, versionId: string, token: string,
+): Promise<VersionContent> {
+  const row = await apiGet<DocVersionRow & { content?: string | null }>(
+    `${versionsPath(projectId, docId)}/${versionId}`, token)
+  return { version: toSummary(row), content: row.content ?? '' }
+}
+
+/** Saves an old version as a new one against `baseContentHash`; a stale hash is a 409. */
+export async function restoreDocVersion(
+  projectId: string, docId: string, versionId: string, baseContentHash: string, token: string,
+): Promise<RestoreResult> {
+  const res = await apiPost<{ alreadyCurrent: boolean; version?: DocVersionRow | null }>(
+    `${versionsPath(projectId, docId)}/${versionId}/restore`,
+    { baseContentHash },
     token,
+    { 'X-Conductor-Client': 'web' },
   )
+  return { alreadyCurrent: res.alreadyCurrent, version: res.version ? toSummary(res.version) : null }
+}
+
+/** Names, renames or clears (empty name) a version. */
+export async function nameDocVersion(
+  projectId: string, docId: string, versionId: string, name: string, token: string,
+): Promise<DocVersionSummary> {
+  return toSummary(await apiPut<DocVersionRow>(`${versionsPath(projectId, docId)}/${versionId}/name`, { name }, token))
 }
 
 export interface DocSearchResult {

@@ -13,7 +13,6 @@ vi.mock('@/contexts/PermissionsContext', () => ({
 }))
 vi.mock('@/lib/perf', () => ({ markPageReady: () => {} }))
 vi.mock('@/components/ui/toast', () => ({ toastError: vi.fn() }))
-vi.mock('@/components/docs/DocHistoryPanel', () => ({ DocHistoryPanel: () => null }))
 // The viewer is where comments take the hash from: show what it was given and let the test tick boxes.
 vi.mock('@/components/docs/DocViewer', () => ({
   DocViewer: ({
