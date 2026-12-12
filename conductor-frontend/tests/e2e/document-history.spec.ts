@@ -157,11 +157,10 @@ test.describe('TP-200 document history journey', () => {
     await panel.getByRole('button', { name: 'Restore version 1' }).click()
     await expect(page.getByText('It becomes version 5.')).toBeVisible()
     await page.getByRole('button', { name: 'Restore', exact: true }).click()
-    await expect(panel.getByRole('button', { name: /4 saves/ })).toBeVisible({ timeout: 15000 })
+    await expect(page.getByText('five minutes')).toBeVisible({ timeout: 15000 })
     await expandGroups(panel)
+    await expect(panel.getByRole('button', { name: 'View version 5' })).toBeVisible({ timeout: 15000 })
     await expect(panel.getByText('Restored from version 1')).toBeVisible()
-    await expect(panel.getByRole('button', { name: 'View version 5' })).toBeVisible()
-    await expect(page.getByText('five minutes')).toBeVisible()
     await expect(page.getByText('three minutes')).toHaveCount(0)
     for (const n of [1, 2, 3, 4]) await expect(panel.getByRole('button', { name: `View version ${n}` })).toBeVisible()
     await page.screenshot({ path: test.info().outputPath('tp200-6-restored.png') })
@@ -196,9 +195,15 @@ try { r.topLocation = String(top.location.href) } catch (e) { r.topLocation = 'E
 document.getElementById('out').textContent = JSON.stringify(r)
 </script></body></html>`
 
-  test('scripts in both compared versions get nothing; the session is unchanged', async ({ page, request }) => {
+  test('scripts in both compared versions get nothing; the session is unchanged', async ({ page, request, context, baseURL }) => {
     const t = await token(page)
     const ids = await createWorkItem(request, t, 'TP-27')
+
+    // Canaries planted before the page loads, so a frame that could reach the parent would have seen them.
+    await context.addCookies([{ name: 'cond138_canary', value: 'parent-secret', url: baseURL! }])
+    await page.addInitScript(() => {
+      if (window === window.top) localStorage.setItem('cond138_canary', 'parent-secret')
+    })
     const first = await saveAsWeb(request, t, ids, 'prd.html', PROBE('Version one'), 'text/html')
     await saveAsWeb(request, t, ids, 'prd.html', PROBE('Version two'), 'text/html', first.contentHash)
 
@@ -207,13 +212,13 @@ document.getElementById('out').textContent = JSON.stringify(r)
     const rendered = page.getByTestId('rendered-compare')
     await expect(rendered).toBeVisible()
 
-    // Canaries in the parent that a same-origin frame could read or change.
-    const before = await page.evaluate(() => {
-      document.cookie = 'cond138_canary=parent-secret; path=/'
-      localStorage.setItem('cond138_canary', 'parent-secret')
-      return { cookie: document.cookie, token: localStorage.getItem('access_token'), canary: localStorage.getItem('cond138_canary') }
-    })
+    // What the parent holds now; a same-origin frame could read or change all of it.
+    const before = await page.evaluate(() => ({
+      cookie: document.cookie, token: localStorage.getItem('access_token'), canary: localStorage.getItem('cond138_canary'),
+    }))
     expect(before.token).toBe(t)
+    expect(before.cookie).toContain('cond138_canary=parent-secret')
+    expect(before.canary).toBe('parent-secret')
 
     const frames = rendered.locator('iframe')
     await expect(frames).toHaveCount(2)

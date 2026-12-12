@@ -4,7 +4,7 @@
 // Env: BACKEND (default http://localhost:8090), JOURNEY_EMAIL (login, default dev@example.com), JOURNEY_HOME (temp HOME; default under os.tmpdir()).
 // Needs `npm run build` first and the docker compose stack up. Touches only the temp HOME, never ~/.conductor.
 import assert from 'node:assert/strict'
-import { mkdtempSync, writeFileSync } from 'node:fs'
+import { mkdtempSync, realpathSync, writeFileSync } from 'node:fs'
 import os from 'node:os'
 import path from 'node:path'
 import { McpClient, writeTempHome } from './mcp-stdio-client.mjs'
@@ -22,16 +22,35 @@ async function api(method, url, token, body) {
   return res.json()
 }
 
+/** The temp HOME must sit under a temp root, never at or above the real home, so a real ~/.conductor is never overwritten. */
+function assertTempHome(home) {
+  const resolved = path.resolve(home)
+  const real = (p) => { try { return realpathSync(p) } catch { return path.resolve(p) } }
+  const roots = [os.tmpdir(), '/private/tmp', '/tmp'].flatMap((r) => [path.resolve(r), real(r)])
+  const homedirs = [os.homedir(), real(os.homedir())]
+  const candidates = [resolved, real(resolved)]
+  const underTemp = candidates.every((c) => roots.some((r) => c !== r && c.startsWith(r + path.sep)))
+  if (!underTemp || candidates.some((c) => homedirs.includes(c))) {
+    throw new Error(`Refusing to run: JOURNEY_HOME (${home}) must be a directory under a temp root (${os.tmpdir()} or /private/tmp), never the real home.`)
+  }
+}
+
 async function bootstrap(label) {
+  const home = process.env.JOURNEY_HOME ?? mkdtempSync(path.join(os.tmpdir(), 'home-journeys-'))
+  assertTempHome(home)
   const { accessToken } = await api('POST', '/api/v1/auth/local', null, { email: EMAIL, password: 'conductor' })
   const project = await api('POST', '/api/v1/projects', accessToken, { name: `${label} ${Date.now()}`, description: 'COND-138 journey' })
   const issue = await api('POST', `/api/v2/projects/${project.id}/work-items`, accessToken, { workflow: 'ENGINEERING', type: 'PRD', title: `${label} PRD` })
   const key = await api('POST', '/api/v1/api-keys', accessToken, { label: `journey ${Date.now()}` })
-  const home = process.env.JOURNEY_HOME ?? mkdtempSync(path.join(os.tmpdir(), 'home-journeys-'))
   writeTempHome(home, { apiUrl: BACKEND, apiKey: key.key, projectId: project.id, projectName: project.name })
   const mcp = new McpClient(home)
   await mcp.init()
-  return { accessToken, project, issue, mcp, home }
+  /** Stops the MCP server and deletes the API key this run created. */
+  const cleanup = async () => {
+    mcp.close()
+    await fetch(`${BACKEND}/api/v1/api-keys/${key.id}`, { method: 'DELETE', headers: { Authorization: `Bearer ${accessToken}` } })
+  }
+  return { project, issue, mcp, home, cleanup }
 }
 
 const V1 = '# Plan\n\n## Goals\n\nShip onboarding in five minutes.\n\n## Metrics\n\nRetention matters.\n'
@@ -50,7 +69,7 @@ async function saveThree(mcp, issueId) {
 }
 
 async function tp201() {
-  const { issue, mcp } = await bootstrap('TP-201')
+  const { issue, mcp, cleanup } = await bootstrap('TP-201')
   const issueId = issue.id
   const filename = 'prd.md'
   try {
@@ -96,18 +115,18 @@ async function tp201() {
     console.log('TP-201 PASS')
     console.log(JSON.stringify({ versions: numbers, staleError: stale.text.slice(0, 160), restore: restored.json.newVersion }))
   } finally {
-    mcp.close()
+    await cleanup()
   }
 }
 
 async function seed(outFile) {
-  const { accessToken, project, issue, mcp } = await bootstrap('TP-200')
+  const { project, issue, mcp, cleanup } = await bootstrap('TP-200')
   try {
     await saveThree(mcp, issue.id)
-    writeFileSync(outFile, JSON.stringify({ projectId: project.id, issueId: issue.id, displayId: issue.displayId, token: accessToken }))
+    writeFileSync(outFile, JSON.stringify({ projectId: project.id, issueId: issue.id, displayId: issue.displayId }))
     console.log(`seeded ${outFile}`)
   } finally {
-    mcp.close()
+    await cleanup()
   }
 }
 
