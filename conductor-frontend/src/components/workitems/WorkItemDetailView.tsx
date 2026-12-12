@@ -1786,7 +1786,7 @@ export function WorkItemDetailView({
           <div
             id="wi-tabpanel-main"
             role="tabpanel"
-            aria-labelledby={tabButtonId(contentTabId)}
+            {...(historyMode ? { 'aria-label': 'Document history' } : { 'aria-labelledby': tabButtonId(contentTabId) })}
             className={cn('flex-1 min-w-0', activeTab === 'details' ? 'hidden lg:block' : 'block')}
           >
             <div className={cn('mx-auto space-y-6', documentShown ? 'max-w-none' : 'max-w-[45rem]')}>
@@ -2037,7 +2037,7 @@ export function WorkItemDetailView({
             <div
               id="wi-fullview-panel"
               role="tabpanel"
-              aria-labelledby={fullViewTabId(selectedDoc!.id)}
+              {...(historyMode ? { 'aria-label': 'Document history' } : { 'aria-labelledby': fullViewTabId(selectedDoc!.id) })}
               className={cn('flex-1 overflow-y-auto', historyMode ? 'min-h-0' : 'px-4 md:px-8 py-6')}
             >
               {mainContent}

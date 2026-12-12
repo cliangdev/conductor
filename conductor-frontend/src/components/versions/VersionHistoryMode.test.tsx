@@ -193,6 +193,13 @@ describe('when the document is newer than the newest listed version', () => {
     expect(await items()).toEqual(['Restore this version', 'Compare with current', 'Compare with…'])
   })
 
+  it('compares the newest version with the nearest older one, never with itself', async () => {
+    setup({ listVersions: async () => ({ versions: hashed }), restore })
+    await menu(3)
+    await userEvent.click(await screen.findByRole('menuitem', { name: 'Compare with current' }))
+    expect(await screen.findByRole('heading', { level: 2, name: 'Comparing v2 → v3' })).toBeInTheDocument()
+  })
+
   it('marks the version whose hash is the document\'s as Current', async () => {
     setup({ listVersions: async () => ({ versions: hashed }), restore: { ...restore, currentHash: 'hash3' } })
     const list = within(await screen.findByRole('complementary', { name: 'Version history' }))

@@ -73,3 +73,24 @@ describe('changes strip', () => {
     expect(screen.getByText('First version')).toBeInTheDocument()
   })
 })
+
+describe('version reads are cached', () => {
+  it('reads each version once while stepping back and forth with Show changes on', async () => {
+    const list = [ver(3), ver(2), ver(1)]
+    const reads: number[] = []
+    const counting = async (n: number): Promise<VersionContent> => { reads.push(n); return { version: list.find((x) => x.number === n)!, content: `body ${n}` } }
+    render(
+      <VersionHistoryPanel listVersions={async () => ({ versions: list })} readVersion={counting} onClose={() => {}}
+        contentType="text/markdown" renderVersion={(r) => <div>{r.content}</div>}
+        renderChanges={(_p, c, ctl) => <Probe count={1} active={ctl.activeChange} onCount={ctl.onCount} key={c.version.number} />} />,
+    )
+    await screen.findByText(/Changes from v2 · 1 edit/)
+    await userEvent.click(await screen.findByRole('button', { name: /^v2 ·/ }))
+    await screen.findByText(/Changes from v1 · 1 edit/)
+    await userEvent.click(await screen.findByRole('button', { name: /^v3 ·/ }))
+    await screen.findByText(/Changes from v2 · 1 edit/)
+    await userEvent.click(await screen.findByRole('button', { name: /^v2 ·/ }))
+    await screen.findByText(/Changes from v1 · 1 edit/)
+    expect([...reads].sort()).toEqual([1, 2, 3])
+  })
+})
