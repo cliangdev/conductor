@@ -26,26 +26,37 @@ export function legacyLineNote(lineNumber: number | undefined): ReactNode {
 interface Props {
   /** The cards: comments about the document as a whole, and the ones whose text can't be found. */
   children?: ReactNode
+  /** How many cards there are, shown beside the heading. */
+  count?: number
   /** Adds a comment with no anchor. Omit to hide the "Comment on whole document" button. */
   onCreate?: (content: string) => Promise<void> | void
   className?: string
 }
 
-/** The top of the rail: comments about the document as a whole, and a way to add one. */
-export function WholeDocumentSection({ children, onCreate, className }: Props) {
+/**
+ * The top of the comment list: comments about the document as a whole, and a way to add one. It flows
+ * in the list's own scroll, with no scroll box of its own.
+ */
+export function WholeDocumentSection({ children, count, onCreate, className }: Props) {
   const [composing, setComposing] = useState(false)
   const empty = !children || (Array.isArray(children) && children.length === 0)
 
   return (
     <section aria-label="Whole document" className={className}>
       <div className="mb-2 flex items-center justify-between gap-2">
-        <h3 className="text-[11.5px] font-semibold uppercase tracking-[0.06em] text-muted-foreground">
-          Whole document
+        <h3 className="whitespace-nowrap text-[11.5px] font-semibold uppercase tracking-[0.06em] text-muted-foreground">
+          Whole document{count ? ` · ${count}` : ''}
         </h3>
         {onCreate && !composing && (
-          <Button variant="ghost" size="sm" className="h-7 px-2 text-xs" onClick={() => setComposing(true)}>
+          <Button
+            variant="ghost"
+            size="sm"
+            className="h-7 shrink-0 px-2 text-xs"
+            aria-label="Comment on whole document"
+            onClick={() => setComposing(true)}
+          >
             <MessageSquarePlusIcon className="mr-1.5 h-3.5 w-3.5" />
-            Comment on whole document
+            Comment
           </Button>
         )}
       </div>
