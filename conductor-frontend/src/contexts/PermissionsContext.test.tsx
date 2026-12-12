@@ -1,9 +1,12 @@
 import { render, screen, waitFor } from '@testing-library/react'
 import { describe, expect, it, vi, beforeEach } from 'vitest'
 
-vi.mock('@/contexts/AuthContext', () => ({
-  useAuth: () => ({ accessToken: 'test-token', user: { id: 'u-1', email: 'me@example.com' } }),
-}))
+const auth: { accessToken: string | null; loading: boolean; user: { id: string; email: string } | null } = {
+  accessToken: 'test-token',
+  loading: false,
+  user: { id: 'u-1', email: 'me@example.com' },
+}
+vi.mock('@/contexts/AuthContext', () => ({ useAuth: () => auth }))
 
 import { PermissionsProvider, useCan, usePermissions } from './PermissionsContext'
 import { invalidateMembersCache } from '@/lib/workflows'
@@ -27,6 +30,9 @@ function Probe() {
 const fetchMock = vi.fn()
 
 beforeEach(() => {
+  auth.accessToken = 'test-token'
+  auth.loading = false
+  auth.user = { id: 'u-1', email: 'me@example.com' }
   invalidateMembersCache(PROJECT)
   localStorage.clear()
   fetchMock.mockReset()
@@ -126,5 +132,27 @@ describe('PermissionsProvider', () => {
     await waitFor(() => expect(screen.getByTestId('role').textContent).toBe('REVIEWER'))
     expect(screen.getByTestId('edit').textContent).toBe('false')
     expect(screen.getByTestId('review').textContent).toBe('true')
+  })
+
+  it('stays loading while the session is still being restored, then resolves the role', async () => {
+    auth.accessToken = null
+    auth.loading = true
+    auth.user = null
+    serverSays('CREATOR')
+    const ui = () => (
+      <PermissionsProvider projectId={PROJECT}>
+        <Probe />
+      </PermissionsProvider>
+    )
+    const view = render(ui())
+    expect(screen.getByTestId('loading').textContent).toBe('true')
+
+    auth.accessToken = 'test-token'
+    auth.loading = false
+    auth.user = { id: 'u-1', email: 'me@example.com' }
+    view.rerender(ui())
+
+    await waitFor(() => expect(screen.getByTestId('role').textContent).toBe('CREATOR'))
+    expect(screen.getByTestId('loading').textContent).toBe('false')
   })
 })
