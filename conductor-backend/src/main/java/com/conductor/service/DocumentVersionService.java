@@ -85,13 +85,26 @@ public class DocumentVersionService {
         List<DocumentVersion> rows = versionRepository.findPage(documentId, before, PageRequest.of(0, size + 1));
         boolean more = rows.size() > size;
         List<DocumentVersion> page = more ? rows.subList(0, size) : rows;
+        List<Summary> summaries = summariesOf(page);
+        String next = more ? String.valueOf(page.get(page.size() - 1).getVersionNumber()) : null;
+        return new Page(summaries, next);
+    }
+
+    /** One version with the storage object its text lives in. */
+    public record Located(Summary summary, String storagePath) { }
+
+    /** One version by number, or empty. */
+    public java.util.Optional<Located> find(String documentId, int number) {
+        return versionRepository.findByDocumentIdAndVersionNumber(documentId, number)
+                .map(v -> new Located(summariesOf(List.of(v)).get(0), v.getStoragePath()));
+    }
+
+    private List<Summary> summariesOf(List<DocumentVersion> page) {
         Map<String, String> names = namesOf(page);
-        List<Summary> summaries = page.stream().map(v -> new Summary(v.getVersionNumber(), v.getContentHash(),
+        return page.stream().map(v -> new Summary(v.getVersionNumber(), v.getContentHash(),
                 v.getSizeBytes(), v.getAuthorId(),
                 v.getAuthorId() != null ? names.getOrDefault(v.getAuthorId(), "Unknown") : v.getAuthorLabel(),
                 v.getSource(), v.getName(), v.getRestoredFrom(), v.getCreatedAt())).toList();
-        String next = more ? String.valueOf(page.get(page.size() - 1).getVersionNumber()) : null;
-        return new Page(summaries, next);
     }
 
     private Map<String, String> namesOf(List<DocumentVersion> versions) {

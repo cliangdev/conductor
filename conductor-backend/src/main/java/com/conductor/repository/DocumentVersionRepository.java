@@ -8,6 +8,7 @@ import org.springframework.data.jpa.repository.Query;
 import org.springframework.data.repository.query.Param;
 
 import java.util.List;
+import java.util.Optional;
 
 public interface DocumentVersionRepository extends JpaRepository<DocumentVersion, String> {
 
@@ -35,4 +36,6 @@ public interface DocumentVersionRepository extends JpaRepository<DocumentVersion
             + "order by v.versionNumber desc")
     List<DocumentVersion> findPage(@Param("documentId") String documentId, @Param("before") int before,
                                    Pageable page);
+
+    Optional<DocumentVersion> findByDocumentIdAndVersionNumber(String documentId, int versionNumber);
 }
