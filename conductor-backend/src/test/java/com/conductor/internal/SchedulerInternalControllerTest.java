@@ -69,6 +69,17 @@ class SchedulerInternalControllerTest {
     }
 
     @Test
+    void documentStorageBackfill_runsWithTheSchedulerToken() throws Exception {
+        when(verifier.verify("good")).thenReturn(Optional.of("s@x.com"));
+        when(runner.run("document-storage-backfill")).thenReturn(new RunResult(TickOutcome.RAN, 7));
+        mockMvc.perform(post("/internal/v1/scheduler/jobs/document-storage-backfill")
+                        .header("Authorization", "Bearer good"))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.job").value("document-storage-backfill"))
+                .andExpect(jsonPath("$.outcome").value("RAN"));
+    }
+
+    @Test
     void ran_is200WithOutcome() throws Exception {
         when(verifier.verify("good")).thenReturn(Optional.of("s@x.com"));
         when(runner.run("workflow-schedule-poll")).thenReturn(new RunResult(TickOutcome.RAN, 12));

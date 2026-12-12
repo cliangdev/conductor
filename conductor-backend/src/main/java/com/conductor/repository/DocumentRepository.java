@@ -71,4 +71,27 @@ public interface DocumentRepository extends JpaRepository<Document, String> {
     List<Object[]> findForEdit(@Param("projectId") String projectId, @Param("workItemId") String workItemId,
                                @Param("filename") String filename, @Param("userId") String userId,
                                @Param("idempotencyKey") String idempotencyKey);
+
+    /** The row locked until the transaction ends; the storage backfill re-checks it under this lock. */
+    @Lock(LockModeType.PESSIMISTIC_WRITE)
+    @Query("select d from Document d where d.id = :id")
+    Optional<Document> findForUpdateById(@Param("id") String id);
+
+    /** Ids of rows still holding their text, in random order so a row that keeps failing cannot starve the rest. */
+    @Query(value = """
+            select d.id from documents d where d.content is not null order by random() limit :limit""",
+            nativeQuery = true)
+    List<String> findBackfillCandidateIds(@Param("limit") int limit);
+
+    @Query(value = """
+            select d.id from documents d join work_items w on w.id = d.work_item_id
+            where d.content is not null and w.project_id = :projectId order by random() limit :limit""",
+            nativeQuery = true)
+    List<String> findBackfillCandidateIdsInProject(@Param("projectId") String projectId, @Param("limit") int limit);
+
+    @Query("select count(d) from Document d where d.content is not null")
+    long countHoldingText();
+
+    @Query("select count(d) from Document d where d.content is not null and d.workItem.project.id = :projectId")
+    long countHoldingTextInProject(@Param("projectId") String projectId);
 }

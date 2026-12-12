@@ -459,7 +459,7 @@ public class DocumentService {
             uploadToGcs(newPath, content.getBytes(StandardCharsets.UTF_8), contentType);
         }
         // A hash-named earlier version is never deleted by a save (see VersionCleanup); only a legacy mutable path is.
-        boolean previousIsLegacy = seen.storagePath() != null && !seen.storagePath().endsWith("/" + seen.hash());
+        boolean previousIsLegacy = isLegacyStoragePath(seen.storagePath(), seen.hash());
         VersionCleanup cleanup = new VersionCleanup(seen.id(), previousIsLegacy ? seen.storagePath() : null, newPath);
         // In a transaction of our own the lock query reads the row fresh; only a caller's transaction may hold a stale copy.
         boolean inCallersTransaction = TransactionSynchronizationManager.isActualTransactionActive();
@@ -789,7 +789,12 @@ public class DocumentService {
         return projectId + "/issues/" + workItemId + "/" + documentId + "/";
     }
 
-    private static String objectPath(String projectId, String workItemId, String documentId, String contentHash) {
+    /** True for a storage path that is not the hash-named object of {@code hash}: a mutable pre-COND-135 object. */
+    static boolean isLegacyStoragePath(String storagePath, String hash) {
+        return storagePath != null && !storagePath.endsWith("/" + hash);
+    }
+
+    static String objectPath(String projectId, String workItemId, String documentId, String contentHash) {
         return documentFolder(projectId, workItemId, documentId) + contentHash;
     }
 
