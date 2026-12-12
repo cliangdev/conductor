@@ -22,6 +22,12 @@ public interface KnowledgePageRepository extends JpaRepository<KnowledgePage, St
     @Query("SELECT p FROM KnowledgePage p WHERE p.projectId = :projectId AND p.path = :path AND p.deletedAt IS NULL")
     Optional<KnowledgePage> findByProjectIdAndPath(@Param("projectId") String projectId, @Param("path") String path);
 
+    /**
+     * Whether any row holds the path: live, a tombstone from before the trash existed, or trashed. The "already seeded"
+     * guard of the provisioners, so a trashed schema or curation page is not recreated as an empty skeleton.
+     */
+    boolean existsByProjectIdAndPath(String projectId, String path);
+
     /** The Workspace trash: a project's trashed pages, newest first. */
     @Query("SELECT p FROM KnowledgePage p WHERE p.projectId = :projectId AND p.deletedAt IS NOT NULL ORDER BY p.deletedAt DESC")
     List<KnowledgePage> findTrashedByProjectId(@Param("projectId") String projectId);

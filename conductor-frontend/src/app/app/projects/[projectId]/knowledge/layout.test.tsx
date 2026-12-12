@@ -72,6 +72,12 @@ describe('KnowledgeLayout rail', () => {
     expect(homeButton).not.toHaveAttribute('aria-current')
   })
 
+  it('links to the Workspace trash', async () => {
+    render(<KnowledgeLayout>content</KnowledgeLayout>)
+    fireEvent.click(await screen.findByRole('button', { name: /trash/i }))
+    expect(push).toHaveBeenCalledWith('/app/projects/proj-1/trash')
+  })
+
   it('navigates to the Activity page on click', async () => {
     render(<KnowledgeLayout>content</KnowledgeLayout>)
     const activityButton = await screen.findByRole('button', { name: /activity/i })

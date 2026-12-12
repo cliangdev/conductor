@@ -73,8 +73,8 @@ public class WorkItemDocumentTrashSource implements TrashSource {
                                 + rs.getString("id") + "/")),
                 cutoff, limit);
         return purger.purgeBatch(KIND, batch,
-                id -> count("SELECT count(*) FROM documents WHERE id = ? AND deleted_at IS NOT NULL AND deleted_at <= ?",
-                        id, cutoff) > 0,
+                id -> locked("SELECT 1 FROM documents WHERE id = ? AND deleted_at IS NOT NULL AND deleted_at <= ? FOR UPDATE",
+                        id, cutoff),
                 id -> {
                     // Versions, edit keys, comments and their replies go with the row (ON DELETE CASCADE).
                     boolean deleted = jdbc.update(
@@ -96,10 +96,11 @@ public class WorkItemDocumentTrashSource implements TrashSource {
                         rs.getString("project_id") + "/issues/" + rs.getString("work_item_id") + "/"
                                 + rs.getString("id") + "/")),
                 id, projectId).stream().findFirst();
-        String inProject = "SELECT count(*) FROM documents d JOIN work_items w ON w.id = d.work_item_id "
-                + "WHERE d.id = ? AND w.project_id = ? AND d.deleted_at IS NOT NULL";
+        // FOR UPDATE OF d: Postgres cannot also lock the joined work item, which a purge must not block.
+        String inProject = "SELECT 1 FROM documents d JOIN work_items w ON w.id = d.work_item_id "
+                + "WHERE d.id = ? AND w.project_id = ? AND d.deleted_at IS NOT NULL FOR UPDATE OF d";
         purger.purgeNow(KIND, id, item,
-                docId -> count(inProject, docId, projectId) > 0,
+                docId -> locked(inProject, docId, projectId),
                 docId -> {
                     boolean deleted = jdbc.update("DELETE FROM documents WHERE id = ? AND deleted_at IS NOT NULL "
                             + "AND work_item_id IN (SELECT id FROM work_items WHERE project_id = ?)", docId, projectId) == 1;
@@ -108,6 +109,11 @@ public class WorkItemDocumentTrashSource implements TrashSource {
                     }
                     return deleted;
                 });
+    }
+
+    /** Locks the matching row until the purge's transaction ends; false when nothing matches. */
+    private boolean locked(String sql, Object... args) {
+        return !jdbc.queryForList(sql, Integer.class, args).isEmpty();
     }
 
     private long count(String sql, Object... args) {

@@ -359,7 +359,7 @@ public class KnowledgeDomainService {
     }
 
     private void seedSkeletonSchemaPageIfAbsent(String projectId, KnowledgeDomain domain) {
-        if (pageRepository.findByProjectIdAndPath(projectId, domain.getSchemaPagePath()).isPresent()) {
+        if (pageRepository.existsByProjectIdAndPath(projectId, domain.getSchemaPagePath())) {
             return;
         }
         String content = KnowledgeDomainTemplates.render(readResource(SKELETON_RESOURCE), domain);
@@ -375,7 +375,7 @@ public class KnowledgeDomainService {
      *  absent, same as the schema counterpart: this is a human-owned page, never overwritten. */
     private void seedSkeletonCurationPageIfAbsent(String projectId, KnowledgeDomain domain) {
         String path = KnowledgeCurationPaths.forDomain(domain);
-        if (pageRepository.findByProjectIdAndPath(projectId, path).isPresent()) {
+        if (pageRepository.existsByProjectIdAndPath(projectId, path)) {
             return;
         }
         String content = KnowledgeDomainTemplates.render(readResource(CURATION_SKELETON_RESOURCE), domain);

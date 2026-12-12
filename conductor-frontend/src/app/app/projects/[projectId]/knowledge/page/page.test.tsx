@@ -270,7 +270,11 @@ describe('Knowledge page view', () => {
       fireEvent.click(screen.getByRole('button', { name: /^move to trash$/i }))
 
       await waitFor(() => expect(push).toHaveBeenCalledWith('/app/projects/proj-1/knowledge'))
-      expect(showToast).toHaveBeenCalledWith(expect.stringContaining('engineering/_curation.md'))
+      expect(showToast).toHaveBeenCalledWith(
+        expect.stringContaining('engineering/_curation.md'),
+        'success',
+        { label: 'View trash', href: '/app/projects/proj-1/trash' },
+      )
     })
 
     it('on failure, toasts the error and leaves the page rendered', async () => {

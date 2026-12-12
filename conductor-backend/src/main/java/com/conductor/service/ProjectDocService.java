@@ -541,13 +541,15 @@ public class ProjectDocService {
      */
     @Transactional
     public void deleteDoc(String projectId, String docId, ProjectActor actor) {
-        ProjectDoc doc = getDoc(projectId, docId);
-        doc.setDeletedAt(OffsetDateTime.now());
-        doc.setDeletedBy(actor.user());
+        getDoc(projectId, docId);
         // A key's name labels what it deleted, as it labels what it saved (see recordVersion).
         String keyName = projectSecurityService.credentialName();
-        doc.setDeletedByLabel(keyName != null ? keyName : actor.label());
-        projectDocRepository.save(doc);
+        // An UPDATE of the three trash columns alone: saving the loaded entity would revert a concurrent edit.
+        int trashed = projectDocRepository.trash(docId, OffsetDateTime.now(), actor.user(),
+                keyName != null ? keyName : actor.label());
+        if (trashed == 0) {
+            throw new EntityNotFoundException("Document not found: " + docId);
+        }
     }
 
     /** A project's trashed docs, newest first. */
@@ -567,7 +569,9 @@ public class ProjectDocService {
                 .filter(d -> d.getProject().getId().equals(projectId))
                 .orElseThrow(() -> new EntityNotFoundException("Not in the trash: " + docId));
         // Concurrent restores are idempotent: the entity is already managed, so lockById does not refresh it.
-        projectDocRepository.lockById(docId);
+        // The lock comes first: a purge holding it deletes the row, and then there is nothing to restore.
+        projectDocRepository.lockById(docId)
+                .orElseThrow(() -> new EntityNotFoundException("Not in the trash: " + docId));
 
         String folderId = doc.getFolder() != null ? doc.getFolder().getId() : null;
         doc.setTitle(freeTitle(projectId, folderId, doc.getTitle(), docId));

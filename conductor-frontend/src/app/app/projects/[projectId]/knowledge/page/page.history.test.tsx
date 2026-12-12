@@ -132,6 +132,15 @@ describe('Wiki page History', () => {
     expect(screen.getByRole('button', { name: 'View version 3' })).toBeInTheDocument()
   })
 
+  it('labels a head revision that deleted a live page "Deleted, then restored from the trash", with no actions', async () => {
+    revisions = [rev(8, 60, 'Ada', { authorId: 'u2', changeKind: 'DELETE' }), rev(3, 0, 'Cy', { authorId: 'u3' })]
+    await openHistory()
+    expect(await screen.findByText('Deleted, then restored from the trash')).toBeInTheDocument()
+    expect(screen.queryByText('Deleted the page')).not.toBeInTheDocument()
+    expect(screen.queryByRole('button', { name: 'View version 8' })).not.toBeInTheDocument()
+    expect(screen.queryByRole('button', { name: 'Restore version 8' })).not.toBeInTheDocument()
+  })
+
   it('a 409 on restore shows the conflict prompt', async () => {
     http.apiPost.mockRejectedValue({ status: 409, detail: 'changed' })
     await openHistory()

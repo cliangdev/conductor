@@ -2,19 +2,27 @@
 
 import * as React from 'react'
 import { createContext, useCallback, useContext, useState } from 'react'
+import Link from 'next/link'
 import { XIcon } from 'lucide-react'
 import { cn } from '@/lib/utils'
 
 type ToastVariant = 'success' | 'error'
 
+/** A link shown beside the message, for the one place a toast can take you next (e.g. "View trash"). */
+export interface ToastAction {
+  label: string
+  href: string
+}
+
 interface Toast {
   id: number
   message: string
   variant: ToastVariant
+  action?: ToastAction
 }
 
 interface ToastContextValue {
-  showToast: (message: string, variant?: ToastVariant) => void
+  showToast: (message: string, variant?: ToastVariant, action?: ToastAction) => void
 }
 
 const ToastContext = createContext<ToastContextValue | null>(null)
@@ -27,7 +35,7 @@ export function useToast(): ToastContextValue {
 
 // Module-level dispatcher so non-component code (e.g. a catch block deep in a
 // lib function) can raise a toast without threading useToast() through props.
-let dispatch: ((message: string, variant?: ToastVariant) => void) | null = null
+let dispatch: ((message: string, variant?: ToastVariant, action?: ToastAction) => void) | null = null
 
 /** Convenience for `catch` blocks: `.catch((e) => toastError(apiErrorMessage(e)))`. */
 export function toastError(message: string): void {
@@ -43,9 +51,9 @@ let nextId = 0
 export function ToastProvider({ children }: { children: React.ReactNode }) {
   const [toasts, setToasts] = useState<Toast[]>([])
 
-  const showToast = useCallback((message: string, variant: ToastVariant = 'success') => {
+  const showToast = useCallback((message: string, variant: ToastVariant = 'success', action?: ToastAction) => {
     const id = ++nextId
-    setToasts((prev) => [...prev, { id, message, variant }])
+    setToasts((prev) => [...prev, { id, message, variant, action }])
     setTimeout(() => {
       setToasts((prev) => prev.filter((t) => t.id !== id))
     }, 4000)
@@ -78,6 +86,15 @@ export function ToastProvider({ children }: { children: React.ReactNode }) {
             )}
           >
             <span>{toast.message}</span>
+            {toast.action && (
+              <Link
+                href={toast.action.href}
+                onClick={() => dismiss(toast.id)}
+                className="font-medium underline underline-offset-2 hover:opacity-90"
+              >
+                {toast.action.label}
+              </Link>
+            )}
             <button
               onClick={() => dismiss(toast.id)}
               className="opacity-80 hover:opacity-100"

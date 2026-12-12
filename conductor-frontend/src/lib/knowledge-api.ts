@@ -324,7 +324,12 @@ export async function listKnowledgeRevisionPage(
   const query = `?path=${encodeURIComponent(path)}&limit=50${namedOnly ? '&named=true' : ''}${cursor ? `&cursor=${encodeURIComponent(cursor)}` : ''}`
   const page = await apiGet<{ revisions: KnowledgePageRevisionView[]; nextCursor?: string | null }>(
     `${revisionsPath(projectId)}${query}`, token)
-  return { versions: page.revisions.map(toSummary), nextCursor: page.nextCursor }
+  const versions = page.revisions.map(toSummary)
+  // History is only opened on a live page, so a DELETE at its head means the page was restored from the trash.
+  if (!cursor && !namedOnly && page.revisions[0]?.changeKind === 'DELETE') {
+    versions[0] = { ...versions[0], unavailableReason: 'Deleted, then restored from the trash' }
+  }
+  return { versions, nextCursor: page.nextCursor }
 }
 
 /** The whole text of one revision (no offset or limit), frontmatter included. */

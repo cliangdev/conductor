@@ -139,7 +139,10 @@ function KnowledgePageContent() {
         { path: page.path, baseVersion: page.version, reason },
         accessToken,
       )
-      showToast(`Moved to the trash — rule added to ${result.curationPagePath}`)
+      showToast(`Moved to the trash — rule added to ${result.curationPagePath}`, 'success', {
+        label: 'View trash',
+        href: `/app/projects/${projectId}/trash`,
+      })
       // Navigate away rather than re-rendering in place: the page this view was showing no longer
       // exists, so staying here would flash a not-found state.
       router.push(`/app/projects/${projectId}/knowledge`)

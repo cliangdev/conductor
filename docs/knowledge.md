@@ -297,7 +297,7 @@ changed.
 - **Revisions + provenance.** Every create/update/delete writes a full-content `knowledge_page_revisions`
   row (`CREATE`/`UPDATE`/`DELETE`) with an `Actor` (`kind`, `id`, `workflowRunId`) and, if the write's
   `sourceIds` were supplied, a `knowledge_revision_sources` link per source — so "what fed this edit" is
-  queryable independent of the optional `sources` frontmatter field.
+  queryable independent of the optional `sources` frontmatter field. A `DELETE` revision is not the end of a page: the page goes to the [Workspace trash](work-item-documents.md#trash-cond-161-cond-162-cond-163), and restoring it from there (within 30 days) makes it live again with its history, the DELETE revision still the newest; History then labels it "Deleted, then restored from the trash".
 - **Link graph.** On every write, outgoing Markdown links (`[text](/dir/page.md)` or relative) are
   re-extracted from the body into `knowledge_links`, resolved against live pages where possible. A link to a
   page that doesn't exist yet is stored dangling and **re-resolved automatically** the moment that path is
@@ -345,7 +345,7 @@ convention is stable, and a column would need backfilling, keeping in sync on ev
 mirroring into `KnowledgeDomainDto`/`list_knowledge_domains` for no gain.
 
 **The feedback loop.** [**Not worth filing**](#frontend-surfaces) on a page (`POST /pages/dismiss`)
-deletes it *and* appends a dated, attributed rule to the governing `_curation.md`, in one transaction:
+moves it to the [trash](work-item-documents.md#trash-cond-161-cond-162-cond-163) (restorable for 30 days) *and* appends a dated, attributed rule to the governing `_curation.md`, in one transaction:
 
 ```markdown
 ## Do-not-file rules
@@ -674,8 +674,8 @@ are `ProjectScopedPrincipal` — see [`docs/workflows.md`](workflows.md)):
 | `PATCH` | `/domains/{slug}` | Update a domain's metadata, owning agent, or state. ADMIN-only. Approving (`state: ACTIVE`) from SUGGESTED also seeds a skeleton schema page and a skeleton `_curation.md` if absent. |
 | `POST` | `/domains/{slug}/specialist` | Create (or reassign) the `knowledge-<slug>` specialist agent and assign it as owning agent. ADMIN-only, idempotent, no body. |
 | `POST` | `/pages/batch-write` | Atomic create/update/delete batch, plus source settlement via `sourceIds` (→ `PROCESSED`) and `skipped` (→ `SKIPPED` with a reason). `200` on success; `400` if a source id appears in both lists or a skip reason is blank; `409` with a `conflicts` extension on a concurrency race; `422` on malformed frontmatter. |
-| `POST` | `/pages/dismiss` | **Not worth filing**: soft-deletes a page a human judged shouldn't exist *and* appends the reason as a dated rule on the governing `_curation.md`, in one transaction — see [Curation](#curation). `{path, baseVersion, reason}`, reason required. Membership-gated (a member can already delete a page via `batch-write`; admin-gating the reason-recording path would only push people to the rawer one). `409` on a stale `baseVersion` — the page changed since it was opened. |
-| `GET` | `/pages?paths=` | Multi-get full page content by comma-separated paths. Unknown/deleted paths silently omitted. |
+| `POST` | `/pages/dismiss` | **Not worth filing**: moves to the trash a page a human judged shouldn't exist *and* appends the reason as a dated rule on the governing `_curation.md`, in one transaction — see [Curation](#curation). `{path, baseVersion, reason}`, reason required. Editor role for a person (the same as deleting a page via `batch-write`; gating the reason-recording path higher would only push people to the rawer one). `409` on a stale `baseVersion` — the page changed since it was opened. |
+| `GET` | `/pages?paths=` | Multi-get full page content by comma-separated paths. Unknown, deleted or trashed paths silently omitted. |
 | `GET` | `/index` | The generated virtual `index.md`. |
 | `GET` | `/search?q=` | Full-text search; optional `type`, `pathPrefix`, `limit` (default 20). |
 | `GET` | `/revisions?path=` | Revision history for one page, newest first, metadata only: `version`, `changeKind`, `source`, `author` (byline) and `authorId`, `contentHash`, `sizeBytes`, `name`, `restoredFrom`, actor and source refs. No paging parameter: every revision as a bare array (CLI 0.71 and the web rely on it). `limit`, `cursor` or `named=true`: a `{revisions, nextCursor}` page. A row from before history fields reads `source: migration`. |
