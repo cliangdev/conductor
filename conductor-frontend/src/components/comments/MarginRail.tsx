@@ -49,7 +49,7 @@ export function MarginRail({ items, activeId, offset = 0, gap = RAIL_GAP, fadeTo
     const { items, activeId, offset, fadeTop, gap } = latest.current
     // `offset` is where the rail's top edge falls in the document's coordinates.
     const measured = items.map((i) => ({ id: i.id, top: i.top, height: heights.current.get(i.id) ?? 0 }))
-    const { positions } = layoutRail(holdAtEdge(measured, offset), activeId, gap)
+    const { positions } = layoutRail(holdAtEdge(measured, offset, activeId), activeId, gap)
     for (const [id, el] of elements.current) {
       const y = positions[id]
       if (y === undefined) continue

@@ -103,4 +103,22 @@ describe('holdAtEdge', () => {
     expect(holdAtEdge([card(99)], 200)[0].top).toBe(199)
     expect(holdAtEdge([card(0)], 200)[0].top).toBe(100)
   })
+
+  it('never puts the focused card above the edge, however far above its highlight is', () => {
+    // A highlight above a tall rail header at scrollTop 0 can never be scrolled down to the edge.
+    expect(holdAtEdge([card(50)], 350, 'a')[0].top).toBe(350)
+    expect(holdAtEdge([card(50)], 350)[0].top).toBe(150)
+  })
+
+  it('keeps document order for cards of different heights', () => {
+    const items = [
+      { id: 'a', top: 350, height: 100 }, // held at 400
+      { id: 'b', top: 360, height: 20 }, // would scroll away to 380, above a
+    ]
+    const held = holdAtEdge(items, 400)
+    expect(held[0].top).toBe(400)
+    expect(held[1].top).toBeGreaterThanOrEqual(held[0].top)
+    const { positions } = layoutRail(held, null)
+    expect(positions.a).toBeLessThan(positions.b)
+  })
 })

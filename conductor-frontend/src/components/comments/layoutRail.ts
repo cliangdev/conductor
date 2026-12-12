@@ -56,16 +56,31 @@ export function layoutRail(
 }
 
 /**
- * Holds cards whose highlight has scrolled above the rail's top `edge` at that edge, like a sticky
- * header, for as far as the card is tall; after that the card scrolls away with its highlight. A card
- * is then never cut off by the edge while its highlight is near it (nor one whose highlight sits above
- * a tall rail header and can never scroll down to it), and it leaves without a jump: at `top =
- * edge - height` both rules give `edge`.
+ * Keeps cards from being cut off by the rail's top `edge` (the rail can start well below the top of the
+ * document, under its header and the Whole document list).
+ *
+ * - The focused card never goes above the edge, so stepping to a thread always shows it, even one whose
+ *   highlight sits above a tall rail header and can never be scrolled down to it.
+ * - Any other card whose highlight has scrolled above the edge is held at the edge, like a sticky header,
+ *   until its highlight is one card-height above it; over the next card-height it scrolls out of view.
+ *   Both rules give `edge` at `top = edge - height`, so it leaves without a jump. (It stays at least partly
+ *   in view for two card-heights of scrolling, and the cards below clear it meanwhile.)
+ * - The new tops never cross: in document order each is at least the one before, so cards of different
+ *   heights cannot swap places near the edge.
  */
-export function holdAtEdge(items: RailLayoutItem[], edge: number): RailLayoutItem[] {
-  return items.map((i) => {
-    if (i.top >= edge) return i
-    const top = i.top >= edge - i.height ? edge : i.top + i.height
-    return top === i.top ? i : { ...i, top }
-  })
+export function holdAtEdge(items: RailLayoutItem[], edge: number, activeId: string | null = null): RailLayoutItem[] {
+  const order = items.map((item, index) => ({ item, index })).sort((a, b) => a.item.top - b.item.top)
+  const out: RailLayoutItem[] = new Array(items.length)
+  let floor = -Infinity
+  for (const { item, index } of order) {
+    let top = item.top
+    if (top < edge) {
+      if (item.id === activeId || top >= edge - item.height) top = edge
+      else top = top + item.height
+    }
+    top = Math.max(top, floor)
+    floor = top
+    out[index] = top === item.top ? item : { ...item, top }
+  }
+  return out
 }
