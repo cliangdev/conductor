@@ -15,12 +15,12 @@ import java.util.List;
  * (a deleted Creative's render frame objects) and {@link CreativePhotoService} (a deleted photo's own
  * object).
  */
-final class AfterCommitStorageCleanup {
+public final class AfterCommitStorageCleanup {
 
     private AfterCommitStorageCleanup() {
     }
 
-    static void deleteAfterCommit(StorageService storageService, List<String> gcsPaths, Logger log) {
+    public static void deleteAfterCommit(StorageService storageService, List<String> gcsPaths, Logger log) {
         if (gcsPaths.isEmpty()) {
             return;
         }
@@ -33,6 +33,35 @@ final class AfterCommitStorageCleanup {
             });
         } else {
             deleteSafely(storageService, gcsPaths, log);
+        }
+    }
+
+    /**
+     * As {@link #deleteAfterCommit}, for folders: every object under each prefix goes once the transaction has
+     * committed, best effort. A rollback leaves them all.
+     */
+    public static void deletePrefixesAfterCommit(StorageService storageService, List<String> prefixes, Logger log) {
+        if (prefixes.isEmpty()) {
+            return;
+        }
+        Runnable delete = () -> {
+            for (String prefix : prefixes) {
+                try {
+                    storageService.deleteByPrefix(prefix);
+                } catch (RuntimeException e) {
+                    log.warn("Could not delete storage objects under {}: {}", prefix, e.toString());
+                }
+            }
+        };
+        if (TransactionSynchronizationManager.isSynchronizationActive()) {
+            TransactionSynchronizationManager.registerSynchronization(new TransactionSynchronization() {
+                @Override
+                public void afterCommit() {
+                    delete.run();
+                }
+            });
+        } else {
+            delete.run();
         }
     }
 

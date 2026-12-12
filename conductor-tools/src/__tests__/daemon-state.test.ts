@@ -79,7 +79,7 @@ describe('writeDaemonState', () => {
     expect(mockFs.writeFileSync).toHaveBeenCalledWith(
       STATE_FILE,
       JSON.stringify(validState, null, 2),
-      'utf8'
+      { encoding: 'utf8', mode: 0o600 }
     )
   })
 
@@ -90,7 +90,7 @@ describe('writeDaemonState', () => {
     const { writeDaemonState } = await import('../daemon/state.js')
     writeDaemonState(validState)
 
-    expect(mockFs.mkdirSync).toHaveBeenCalledWith(CONDUCTOR_DIR, { recursive: true })
+    expect(mockFs.mkdirSync).toHaveBeenCalledWith(CONDUCTOR_DIR, { recursive: true, mode: 0o700 })
   })
 
   it('serializes activeRuns correctly', async () => {

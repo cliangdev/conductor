@@ -2,29 +2,20 @@ import { describe, it, expect } from 'vitest'
 import * as fs from 'fs'
 import * as path from 'path'
 import { fileURLToPath } from 'url'
+import { TOOLS } from '../mcp/index.js'
 
 const __filename = fileURLToPath(import.meta.url)
 const __dirname = path.dirname(__filename)
 
 /**
- * Parses the live tool registry (src/mcp/index.ts) and diffs it against
+ * Reads the live exported tool registry (TOOLS in src/mcp/index.ts) and diffs it against
  * assets/cli-manifest.json's mcpTools[] in both directions, so a rename or
  * addition in the registry can't silently drift from the published manifest
  * (which drives the Settings -> CLI reference page).
  */
 function getRegisteredToolNames(): string[] {
-  const srcPath = path.join(__dirname, '..', 'mcp', 'index.ts')
-  const src = fs.readFileSync(srcPath, 'utf8')
-
-  // The registry is the TOOLS array: each entry is { name: '<tool_name>', ... }.
-  // Extract just that array's source so we don't accidentally match unrelated
-  // string literals elsewhere in the file.
-  const arrayMatch = src.match(/const TOOLS = \[([\s\S]*?)\n\]\n/)
-  if (!arrayMatch) throw new Error('Could not find TOOLS array in mcp/index.ts')
-  const arraySrc = arrayMatch[1]!
-
-  const names = [...arraySrc.matchAll(/name:\s*'([a-z_]+)'/g)].map((m) => m[1]!)
-  if (names.length === 0) throw new Error('Parsed zero tool names out of TOOLS array — regex likely stale')
+  const names = TOOLS.map((t) => t.name)
+  if (names.length === 0) throw new Error('The exported TOOLS registry is empty')
   return names
 }
 
@@ -55,5 +46,43 @@ describe('cli-manifest.json mcpTools sync', () => {
       stale,
       `assets/cli-manifest.json mcpTools[] references tool names no longer registered in src/mcp/index.ts:\n${stale.map((n) => `  - ${n}`).join('\n')}`
     ).toEqual([])
+  })
+})
+
+describe('Settings -> CLI init and start text (P0-11)', () => {
+  const manifestPath = path.join(__dirname, '..', '..', 'assets', 'cli-manifest.json')
+  const manifest = JSON.parse(fs.readFileSync(manifestPath, 'utf8')) as {
+    commands: { name: string; description: string }[]
+    mcpTools: { name: string; description: string }[]
+  }
+  const command = (n: string) => manifest.commands.find((c) => c.name === n)?.description ?? ''
+  const tool = (n: string) => manifest.mcpTools.find((t) => t.name === n)?.description ?? ''
+  const page = fs.readFileSync(
+    path.join(__dirname, '..', '..', '..', 'conductor-frontend', 'src', 'app', 'app', 'projects', '[projectId]', 'settings', 'cli', 'page.tsx'),
+    'utf8'
+  )
+
+  it('describes init and start as the P0-11 table does', () => {
+    expect(command('init')).toBe(
+      'Set up this repo: log in if needed, pick or create the project, write .mcp.json, and install the /conductor:* commands, skills and agents'
+    )
+    expect(command('start')).toMatch(/workflow runner/)
+    expect(command('start')).toMatch(/self-hosted workflow jobs and web renders/)
+    for (const n of ['init', 'start', 'stop', 'status']) {
+      expect(command(n)).not.toMatch(/daemon|watch|sync/i)
+    }
+  })
+
+  it('marks scaffold_document deprecated and describes the document tools', () => {
+    expect(tool('scaffold_document')).toMatch(/^Deprecated/)
+    expect(tool('edit_document')).toContain('baseContentHash')
+    expect(tool('set_work_item_tasks')).toBeTruthy()
+    expect(tool('get_work_item_tasks')).toBeTruthy()
+  })
+
+  it('the Settings page no longer says init starts a sync daemon', () => {
+    expect(page).not.toMatch(/sync daemon/i)
+    expect(page).toContain('conductor start')
+    expect(page).toContain('self-hosted')
   })
 })

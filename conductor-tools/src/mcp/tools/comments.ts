@@ -210,26 +210,4 @@ export async function respondToComment(
   return result
 }
 
-/**
- * Reads a Work Item document's content and `contentHash` — pass the hash back as `baseContentHash` to
- * write_document so a write made over someone else's edit is refused instead of silently winning.
- */
-export async function readDocument(
-  params: { issueId: string; filename: string },
-  config: Config
-): Promise<Record<string, unknown>> {
-  const row = await findDocument(params.issueId, params.filename, config)
-  const doc = await apiGet<DocumentRow>(`${documentsBase(params.issueId, config)}/${row.id}`, config)
-  if (doc.content === null || doc.content === undefined) {
-    throw new Error(
-      `"${params.filename}" has no readable text content (content type ${doc.contentType ?? 'unknown'})`
-    )
-  }
-  return {
-    documentId: doc.id,
-    filename: doc.filename,
-    contentType: doc.contentType,
-    contentHash: doc.contentHash ?? null,
-    content: doc.content,
-  }
-}
+export { readDocument } from './documents/read.js'

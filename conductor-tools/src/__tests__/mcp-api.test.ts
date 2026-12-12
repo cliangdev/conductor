@@ -34,6 +34,16 @@ beforeEach(() => {
 })
 
 describe('api error parsing', () => {
+  it('keeps currentContentHash from a document 409 on the ApiError', async () => {
+    vi.stubGlobal(
+      'fetch',
+      vi.fn().mockResolvedValue(
+        jsonResponse(409, 'Conflict', { title: 'Conflict', status: 409, detail: 'changed', currentContentHash: 'c'.repeat(64) })
+      )
+    )
+    await expect(apiGet('/x', config)).rejects.toMatchObject({ status: 409, currentContentHash: 'c'.repeat(64) })
+  })
+
   it('turns a 422 RFC 7807 problem into an ApiError whose message is the detail', async () => {
     vi.stubGlobal(
       'fetch',
@@ -106,5 +116,22 @@ describe('api error parsing', () => {
     } catch (err) {
       expect(isClientError(err)).toBe(false)
     }
+  })
+})
+
+describe('X-Conductor-Client', () => {
+  it('is sent on every JSON request as cli/<package version>, so the server holds this client to the base hash', async () => {
+    const { apiPutWithStatus } = await import('../mcp/api.js')
+    const pkg = JSON.parse((await import('node:fs')).readFileSync(new URL('../../package.json', import.meta.url), 'utf8'))
+    const fetchMock = vi.fn(async () => ({ ok: true, status: 200, json: async () => ({}) }))
+    vi.stubGlobal('fetch', fetchMock)
+    try {
+      await apiPutWithStatus('/api/v2/x', { content: 'c' }, config)
+    } finally {
+      vi.unstubAllGlobals()
+    }
+    const headers = (fetchMock.mock.calls[0] as unknown as [string, { headers: Record<string, string> }])[1].headers
+    expect(headers['X-Conductor-Client']).toBe(`cli/${pkg.version}`)
+    expect(headers['X-Conductor-Client']).toMatch(/^cli\/\d+\.\d+\.\d+/)
   })
 })

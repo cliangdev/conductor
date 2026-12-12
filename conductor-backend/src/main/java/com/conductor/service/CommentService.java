@@ -43,6 +43,7 @@ import org.springframework.stereotype.Service;
 import com.conductor.tx.AfterTransaction;
 import org.springframework.transaction.PlatformTransactionManager;
 import org.springframework.transaction.annotation.Transactional;
+import org.springframework.transaction.support.TransactionTemplate;
 
 import java.time.Instant;
 import java.time.OffsetDateTime;
@@ -50,6 +51,7 @@ import java.util.ArrayList;
 import java.util.Collection;
 import java.util.HashMap;
 import java.util.List;
+import java.util.function.Supplier;
 import java.util.Map;
 import java.util.regex.Pattern;
 
@@ -88,6 +90,7 @@ public class CommentService {
     private final CommentSignals commentSignals;
     private final CommentAgentRequestService agentRequestService;
     private final PlatformTransactionManager transactionManager;
+    private final DocumentContentReader documentContentReader;
 
     public CommentService(
             CommentRepository commentRepository,
@@ -124,6 +127,7 @@ public class CommentService {
         this.commentSignals = commentSignals;
         this.agentRequestService = agentRequestService;
         this.transactionManager = transactionManager;
+        this.documentContentReader = new DocumentContentReader(storageService);
     }
 
     // ---------------------------------------------------------------------------------------------
@@ -180,7 +184,8 @@ public class CommentService {
         Document document = null;
         boolean html = false;
         String currentHash = null;
-        String sourceText;
+        // Read on first use: a whole-document comment, or an anchor that carries its own context, never needs it.
+        Supplier<String> sourceText;
         boolean htmlSource = false;
         String contentType = "text/markdown";
 
@@ -197,13 +202,14 @@ public class CommentService {
                 htmlSource = html;
                 contentType = document.getContentType();
                 currentHash = document.getContentHash();
-                sourceText = document.getContent();
+                Document source = document;
+                sourceText = memoized(() -> documentContentReader.read(source));
                 comment.setWorkItem(workItem);
                 comment.setDocument(document);
             }
             case CommentTarget.ProjectDoc t -> {
                 ProjectDoc doc = findProjectDocInProject(projectId, t.docId());
-                sourceText = doc.getContent();
+                sourceText = doc::getContent;
                 comment.setProjectDoc(doc);
             }
         }
@@ -242,7 +248,7 @@ public class CommentService {
         }
 
         if (!legacyRules && anchor != null && anchor.prefix() == null && anchor.suffix() == null) {
-            anchor = withContext(anchor, sourceText, contentType);
+            anchor = withContext(anchor, sourceText.get(), contentType);
         }
 
         if (suggestedText != null) {
@@ -250,7 +256,7 @@ public class CommentService {
                 throw new BusinessException("A suggested edit needs a text selection (anchor)");
             }
             SourceQuoteLocator.Result located = SourceQuoteLocator.locate(
-                    sourceText, htmlSource, anchor.exact(), anchor.prefix(), anchor.suffix());
+                    sourceText.get(), htmlSource, anchor.exact(), anchor.prefix(), anchor.suffix());
             if (!located.found()) {
                 throw new UnprocessableEntityException(located.reason());
             }
@@ -271,7 +277,7 @@ public class CommentService {
             comment.setQuotedText(anchor.exact());
         } else if (lineNumber != null) {
             comment.setLineNumber(lineNumber);
-            comment.setQuotedText(extractLine(sourceText, lineNumber));
+            comment.setQuotedText(extractLine(sourceText.get(), lineNumber));
         } else {
             comment.setQuotedText("");
         }
@@ -322,9 +328,7 @@ public class CommentService {
     }
 
     String extractLineFromDocument(Document document, int lineNumber) {
-        // The text is already on the row (written alongside the stored object), so there is no
-        // storage round trip to find one line.
-        return extractLine(document.getContent(), lineNumber);
+        return extractLine(documentContentReader.read(document), lineNumber);
     }
 
     private static String extractLine(String content, int lineNumber) {
@@ -412,15 +416,54 @@ public class CommentService {
      * Accepts or rejects a pending suggestion. People only: a machine actor may propose an edit but never decide
      * one. Accepting re-finds the quote in the document as it is now (409 when it is no longer in exactly one
      * place), saves the replacement through the document's normal save path (so other comments are re-anchored
-     * and a project doc gets a version), then resolves the thread. All in one transaction.
+     * and a project doc gets a version), then resolves the thread.
+     *
+     * <p>For a Work Item document the storage work (download, edit in memory, upload of the new version) runs with
+     * no transaction open. One short transaction then re-checks the document's base hash, resolves the comment and
+     * switches the document to the new version, so a refused or failed save leaves the suggestion pending. A project
+     * doc has no storage object and a rejection touches no document; both stay in one transaction.
      */
-    @Transactional
     public CommentWithRepliesView decideSuggestion(String projectId, String commentId, boolean accept,
                                                    ProjectActor actor) {
         if (actor.user() == null) {
             throw new ForbiddenException("Only people can accept or reject a suggested edit");
         }
-        Comment comment = findComment(projectId, commentId, actor);
+        DocumentSuggestion onDocument = inReadTx(() -> {
+            Comment comment = findComment(projectId, commentId, actor);
+            requireDecidable(projectId, comment, accept, actor);
+            return comment.getDocument() == null ? null : new DocumentSuggestion(
+                    comment.getWorkItem().getId(), comment.getDocument().getId(), comment.getDocument().getFilename(),
+                    comment.getDocument().getContentType(), comment.getAnchorExact(), comment.getAnchorPrefix(),
+                    comment.getAnchorSuffix(), comment.getSuggestedText());
+        });
+        if (!accept || onDocument == null) {
+            return new TransactionTemplate(transactionManager).execute(status -> {
+                Comment comment = markDecided(projectId, commentId, accept, actor);
+                if (accept) {
+                    applyToProjectDoc(projectId, comment, actor);
+                }
+                return viewOf(comment);
+            });
+        }
+
+        SourceRef source = sourceOf(projectId,
+                new CommentTarget.WorkItemDocument(onDocument.workItemId(), onDocument.documentId()));
+        SourceQuoteLocator.Result r = SourceQuoteLocator.locate(source.text(), source.html(),
+                onDocument.exact(), onDocument.prefix(), onDocument.suffix());
+        if (!r.found()) {
+            throw new ConflictException("The text changed since this was suggested");
+        }
+        String updated = SourceQuoteLocator.apply(source.text(), r, onDocument.suggestedText(), source.html());
+        // Resolved inside the document's commit step, before the save re-anchors: this comment's quote is about to go.
+        documentService.upsertDocumentByFilename(projectId, onDocument.workItemId(), onDocument.filename(), updated,
+                onDocument.contentType(), source.hash(), () -> markDecided(projectId, commentId, true, actor));
+        return inReadTx(() -> viewOf(findComment(projectId, commentId, actor)));
+    }
+
+    private record DocumentSuggestion(String workItemId, String documentId, String filename, String contentType,
+                                      String exact, String prefix, String suffix, String suggestedText) {}
+
+    private void requireDecidable(String projectId, Comment comment, boolean accept, ProjectActor actor) {
         if (accept && !projectSecurityService.isEditor(projectId, actor.userId())) {
             // Accepting edits the document, so it takes the permission editing it does (same message as the save).
             throw new ForbiddenException("Requires the Editor role (or Admin)");
@@ -432,6 +475,14 @@ public class CommentService {
             throw new ConflictException("This suggestion was already "
                     + comment.getSuggestionStatus().toLowerCase(java.util.Locale.ROOT));
         }
+    }
+
+    /** Re-reads the comment in the current transaction, re-checks it is still pending, and records the decision. */
+    private Comment markDecided(String projectId, String commentId, boolean accept, ProjectActor actor) {
+        // Locked first, so the status read below is the latest committed one: a concurrent accept and reject queue here.
+        commentRepository.findForUpdateById(commentId);
+        Comment comment = findComment(projectId, commentId, actor);
+        requireDecidable(projectId, comment, accept, actor);
         // Resolved first: the save below re-anchors only unresolved comments, and this one's quote is about to go.
         if (comment.getResolvedAt() == null) {
             applyResolved(comment, true, actor);
@@ -440,31 +491,24 @@ public class CommentService {
         comment.setSuggestionDecidedBy(actor.user());
         comment.setSuggestionDecidedByLabel(null);
         comment.setSuggestionDecidedAt(OffsetDateTime.now());
-        commentRepository.save(comment);
-        if (accept) {
-            applySuggestion(projectId, comment, actor);
-        }
-        return viewOf(comment);
+        return commentRepository.save(comment);
     }
 
-    private void applySuggestion(String projectId, Comment comment, ProjectActor actor) {
-        CommentTarget target = comment.getDocument() != null
-                ? new CommentTarget.WorkItemDocument(comment.getWorkItem().getId(), comment.getDocument().getId())
-                : new CommentTarget.ProjectDoc(comment.getProjectDoc().getId());
-        SourceRef source = sourceOf(projectId, target);
+    private void applyToProjectDoc(String projectId, Comment comment, ProjectActor actor) {
+        SourceRef source = sourceOf(projectId, new CommentTarget.ProjectDoc(comment.getProjectDoc().getId()));
         SourceQuoteLocator.Result r = SourceQuoteLocator.locate(source.text(), source.html(),
                 comment.getAnchorExact(), comment.getAnchorPrefix(), comment.getAnchorSuffix());
         if (!r.found()) {
             throw new ConflictException("The text changed since this was suggested");
         }
         String updated = SourceQuoteLocator.apply(source.text(), r, comment.getSuggestedText(), source.html());
-        if (comment.getDocument() != null) {
-            Document doc = comment.getDocument();
-            documentService.upsertDocumentByFilename(projectId, comment.getWorkItem().getId(), doc.getFilename(),
-                    updated, doc.getContentType(), source.hash());
-        } else {
-            projectDocService.updateDoc(projectId, comment.getProjectDoc().getId(), updated, actor, source.hash());
-        }
+        projectDocService.updateDoc(projectId, comment.getProjectDoc().getId(), updated, actor, source.hash());
+    }
+
+    private <T> T inReadTx(java.util.function.Supplier<T> step) {
+        TransactionTemplate template = new TransactionTemplate(transactionManager);
+        template.setReadOnly(true);
+        return template.execute(status -> step.get());
     }
 
     private record SourceRef(String text, boolean html, String hash) {}
@@ -473,14 +517,18 @@ public class CommentService {
     private SourceRef sourceOf(String projectId, CommentTarget target) {
         return switch (target) {
             case CommentTarget.WorkItemDocument t -> {
-                findWorkItemInProject(projectId, t.workItemId());
                 if (t.documentId() == null) {
                     throw new BusinessException("documentId is required");
                 }
-                Document d = documentRepository.findByIdAndWorkItemId(t.documentId(), t.workItemId())
-                        .orElseThrow(() -> new EntityNotFoundException("Document not found in Work Item"));
-                yield new SourceRef(d.getContent(), DocumentContent.isHtml(d),
-                        d.getContentHash() != null ? d.getContentHash() : DocumentContent.sha256Hex(d.getContent()));
+                // The lookup is its own short read; the download below runs with no transaction of ours open.
+                Document d = inReadTx(() -> {
+                    findWorkItemInProject(projectId, t.workItemId());
+                    return documentRepository.findByIdAndWorkItemId(t.documentId(), t.workItemId())
+                            .orElseThrow(() -> new EntityNotFoundException("Document not found in Work Item"));
+                });
+                String text = documentContentReader.read(d);
+                yield new SourceRef(text, DocumentContent.isHtml(d),
+                        d.getContentHash() != null ? d.getContentHash() : DocumentContent.sha256Hex(text));
             }
             case CommentTarget.ProjectDoc t -> {
                 ProjectDoc d = findProjectDocInProject(projectId, t.docId());
@@ -972,6 +1020,19 @@ public class CommentService {
      * the way the browser would, by finding the text in the document's current visible text. The first occurrence
      * wins when it appears more than once. A 400 when the text is not in the document at all.
      */
+    private static <T> Supplier<T> memoized(Supplier<T> source) {
+        Object[] box = new Object[1];
+        boolean[] done = new boolean[1];
+        return () -> {
+            if (!done[0]) {
+                box[0] = source.get();
+                done[0] = true;
+            }
+            @SuppressWarnings("unchecked") T value = (T) box[0];
+            return value;
+        };
+    }
+
     private static CommentAnchor withContext(CommentAnchor anchor, String sourceText, String contentType) {
         String text = TextProjection.project(sourceText == null ? "" : sourceText, contentType);
         QuoteMatcher.Match match = QuoteMatcher.find(text, anchor.exact(), null, null);

@@ -5,11 +5,14 @@ import com.conductor.agent.AgentRepository;
 import com.conductor.entity.DocFolder;
 import com.conductor.entity.ProjectDoc;
 import com.conductor.exception.ConflictException;
+import com.conductor.exception.DocumentBaseHashRequiredException;
+import com.conductor.exception.DocumentConflictException;
 import com.conductor.security.WorkflowRunAuthenticationToken;
 import com.conductor.service.CommentService;
 import com.conductor.service.CommentTarget;
 import com.conductor.service.DocFolderService;
 import com.conductor.service.DocumentService;
+import com.conductor.service.DocumentWriteResult;
 import com.conductor.service.ProjectActor;
 import com.conductor.service.ProjectDocService;
 import com.conductor.service.view.CommentReplyView;
@@ -64,6 +67,15 @@ public class CommentToolProvider implements AgentToolProvider {
 
     static final String CONFLICT_MESSAGE =
             "Document changed since you read it — read it again, redo your edit on the new content, then write once more.";
+    static final String READ_FIRST_MESSAGE =
+            "This document already exists, so nothing was written. Call read_document for it first, then call "
+                    + "write_document again with the contentHash it returns as baseContentHash.";
+    static final String DOCUMENT_GONE_MESSAGE =
+            "That document no longer exists, so nothing was written. To create it, call write_document again "
+                    + "without baseContentHash.";
+    static final String CREATED_MEANWHILE_MESSAGE =
+            "Someone else created that document at the same moment, so nothing was written. Call read_document "
+                    + "for it, then call write_document again with the contentHash it returns as baseContentHash.";
     private static final int QUOTE_PREVIEW_CHARS = 200;
 
     private final CommentService commentService;
@@ -378,7 +390,8 @@ public class CommentToolProvider implements AgentToolProvider {
             if (issueId == null || filename == null) {
                 return ToolResult.error("issueId and filename are required");
             }
-            DocumentView doc = documentService.getDocumentByFilename(context.projectId(), issueId, filename);
+            DocumentView doc = asProjectMachine(context.projectId(), context.agentRunId(),
+                    () -> documentService.getDocumentByFilename(context.projectId(), issueId, filename));
             if (doc.content() == null) {
                 return ToolResult.error("\"" + filename + "\" has no readable text content (content type "
                         + doc.contentType() + ")");
@@ -398,9 +411,10 @@ public class CommentToolProvider implements AgentToolProvider {
 
         @Override
         public String description() {
-            return "Create or update a Work Item document by filename with full content (upsert). Pass "
-                    + "baseContentHash (from read_document) when revising an existing document; if the document "
-                    + "changed since, nothing is written and you must read it again and redo the edit.";
+            return "Create or update a Work Item document by filename with full content (upsert). baseContentHash "
+                    + "(the contentHash from read_document) is required to overwrite an existing document and not "
+                    + "needed to create a new one; without it, or if the document changed since, nothing is "
+                    + "written and you must read it again and redo the edit.";
         }
 
         @Override
@@ -410,8 +424,9 @@ public class CommentToolProvider implements AgentToolProvider {
             p.put("filename", string("Document filename (e.g., prd.html, prd.md)"));
             p.put("content", string("Full document content"));
             p.put("contentType", string("MIME type (optional; defaults from the filename extension)"));
-            p.put("baseContentHash", string("contentHash from read_document. If the document changed since, the "
-                    + "write is refused — read again and redo"));
+            p.put("baseContentHash", string("contentHash from read_document. Required to overwrite an existing "
+                    + "document, omit to create a new one. If the document changed since, the write is refused — "
+                    + "read again and redo"));
             return objectSchema(p, List.of("issueId", "filename", "content"));
         }
 
@@ -429,7 +444,8 @@ public class CommentToolProvider implements AgentToolProvider {
                 // turn into text/plain); only a new one is typed from its filename.
                 String existing = null;
                 try {
-                    DocumentView current = documentService.getDocumentByFilename(context.projectId(), issueId, filename);
+                    DocumentView current = asProjectMachine(context.projectId(), context.agentRunId(),
+                            () -> documentService.getDocumentByFilename(context.projectId(), issueId, filename));
                     existing = current != null ? current.contentType() : null;
                 } catch (jakarta.persistence.EntityNotFoundException notThere) {
                     // a create
@@ -438,14 +454,26 @@ public class CommentToolProvider implements AgentToolProvider {
             }
             String writeContentType = contentType;
             String baseHash = str(args.get("baseContentHash"));
-            boolean created = asProjectMachine(context.projectId(), context.agentRunId(),
-                    () -> documentService.upsertDocumentByFilename(context.projectId(), issueId, filename, content,
-                            writeContentType, baseHash == null || baseHash.isBlank() ? null : baseHash));
-            DocumentView written = documentService.getDocumentByFilename(context.projectId(), issueId, filename);
+            boolean sentHash = baseHash != null && !baseHash.isBlank();
+            DocumentWriteResult written;
+            try {
+                written = asProjectMachine(context.projectId(), context.agentRunId(),
+                        () -> documentService.upsertDocumentByFilename(context.projectId(), issueId, filename,
+                                content, writeContentType, sentHash ? baseHash : null));
+            } catch (DocumentBaseHashRequiredException e) {
+                return ToolResult.error(READ_FIRST_MESSAGE);
+            } catch (DocumentConflictException e) {
+                if (e.currentContentHash() != null) {
+                    return ToolResult.error(CONFLICT_MESSAGE);
+                }
+                // No current hash: the document is gone (the agent held a hash), or a concurrent create won
+                // (the agent held none).
+                return ToolResult.error(sentHash ? DOCUMENT_GONE_MESSAGE : CREATED_MEANWHILE_MESSAGE);
+            }
             Map<String, Object> out = new LinkedHashMap<>();
             out.put("documentId", written.id());
             out.put("filename", filename);
-            out.put("created", created);
+            out.put("created", written.created());
             out.put("contentHash", written.contentHash());
             return json(out);
         }

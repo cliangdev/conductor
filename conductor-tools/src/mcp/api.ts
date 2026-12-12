@@ -1,5 +1,6 @@
 import { Blob } from 'node:buffer'
 import type { Config } from './config.js'
+import { CLIENT_HEADER_NAME, CLIENT_HEADER_VALUE } from '../lib/version.js'
 
 /** One field-scoped validation failure, as a Brand Kit 422 (`FieldValidationProblem`) reports it. */
 export interface ApiFieldError {
@@ -29,6 +30,8 @@ export class ApiError extends Error {
   readonly title?: string
   readonly fieldErrors?: ApiFieldError[]
   readonly violations?: ApiViolation[]
+  /** The document's current hash, carried by a document-write 409 (RFC 7807 extension property). */
+  readonly currentContentHash?: string
 
   constructor(
     status: number,
@@ -39,6 +42,7 @@ export class ApiError extends Error {
       title?: string
       fieldErrors?: ApiFieldError[]
       violations?: ApiViolation[]
+      currentContentHash?: string
     } = {}
   ) {
     super(message)
@@ -49,6 +53,7 @@ export class ApiError extends Error {
     this.title = opts.title
     this.fieldErrors = opts.fieldErrors
     this.violations = opts.violations
+    this.currentContentHash = opts.currentContentHash
   }
 }
 
@@ -77,6 +82,7 @@ async function parseProblem(
   title?: string
   fieldErrors?: ApiFieldError[]
   violations?: ApiViolation[]
+  currentContentHash?: string
 }> {
   const text = await response.text().catch(() => '')
   if (text) {
@@ -87,8 +93,9 @@ async function parseProblem(
       const code = typeof body['code'] === 'string' ? body['code'] : undefined
       const fieldErrors = asFieldErrors(body['fieldErrors'])
       const violations = asViolations(body['violations'])
+      const currentContentHash = typeof body['currentContentHash'] === 'string' ? body['currentContentHash'] : undefined
       const message = detail || title || text
-      return { message, code, detail, title, fieldErrors, violations }
+      return { message, code, detail, title, fieldErrors, violations, currentContentHash }
     } catch {
       // Not JSON — the raw text is the only detail there is.
       return { message: text }
@@ -107,6 +114,7 @@ async function requestWithStatus<T>(
   const headers: Record<string, string> = {
     Authorization: `Bearer ${config.apiKey}`,
     'Content-Type': 'application/json',
+    [CLIENT_HEADER_NAME]: CLIENT_HEADER_VALUE,
   }
 
   const response = await fetch(url, {
@@ -173,6 +181,15 @@ export async function apiPatch<T>(urlPath: string, body: unknown, config: Config
 
 export async function apiPut<T>(urlPath: string, body: unknown, config: Config): Promise<T> {
   return request<T>('PUT', urlPath, body, config)
+}
+
+/** Like {@link apiPut}, but also returns the response status (201 created vs 200 updated). */
+export async function apiPutWithStatus<T>(
+  urlPath: string,
+  body: unknown,
+  config: Config
+): Promise<{ data: T; status: number }> {
+  return requestWithStatus<T>('PUT', urlPath, body, config)
 }
 
 export async function apiDelete(urlPath: string, config: Config): Promise<void> {

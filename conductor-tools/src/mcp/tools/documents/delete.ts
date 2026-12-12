@@ -1,0 +1,38 @@
+import { Config } from '../../config.js'
+import { apiDelete } from '../../api.js'
+
+export const definition = {
+  name: 'delete_document',
+  description: 'Delete a document from a Work Item in Conductor. Returns {success: true}; verify with get_work_item.',
+  inputSchema: {
+    type: 'object',
+    properties: {
+      issueId: { type: 'string', description: 'Issue ID' },
+      documentId: { type: 'string', description: 'Document ID' },
+      filename: { type: 'string', description: 'Ignored; accepted so older callers keep working' },
+    },
+    required: ['issueId', 'documentId'],
+  },
+}
+
+export async function deleteDocument(
+  params: { issueId: string; documentId: string; filename?: string },
+  config: Config
+): Promise<Record<string, unknown>> {
+  await apiDelete(
+    `/api/v2/projects/${config.projectId}/work-items/${params.issueId}/documents/${params.documentId}`,
+    config
+  )
+
+  return { success: true }
+}
+
+export const handler = (params: Record<string, unknown>, config: Config) =>
+  deleteDocument(
+    {
+      issueId: params['issueId'] as string,
+      documentId: params['documentId'] as string,
+      filename: params['filename'] as string | undefined,
+    },
+    config
+  )

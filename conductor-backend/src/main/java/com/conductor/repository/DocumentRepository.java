@@ -42,6 +42,10 @@ public interface DocumentRepository extends JpaRepository<Document, String> {
     @Query("select d.contentHash from Document d where d.id = :id")
     String findContentHashById(@Param("id") String id);
 
+    /** The document's storage path alone (null when it has none or the row is gone). */
+    @Query("select d.storagePath from Document d where d.id = :id")
+    String findStoragePathById(@Param("id") String id);
+
     Optional<Document> findByWorkItemIdAndFilename(String workItemId, String filename);
 
     /**
@@ -53,4 +57,18 @@ public interface DocumentRepository extends JpaRepository<Document, String> {
     @Query("select d from Document d where d.workItem.id = :workItemId and d.filename = :filename")
     Optional<Document> findForUpdateByWorkItemIdAndFilename(@Param("workItemId") String workItemId,
                                                             @Param("filename") String filename);
+
+    /**
+     * One edit's first read: the document (unlocked) together with this caller's idempotency-key row for it, if any,
+     * and the check that the Work Item belongs to the project, in a single statement. Empty when the Work Item is not
+     * in the project or has no such document.
+     */
+    @Query("""
+            select d, k from Document d
+              left join DocumentEditKey k on k.documentId = d.id and k.userId = :userId
+                                          and k.idempotencyKey = :idempotencyKey
+            where d.workItem.id = :workItemId and d.workItem.project.id = :projectId and d.filename = :filename""")
+    List<Object[]> findForEdit(@Param("projectId") String projectId, @Param("workItemId") String workItemId,
+                               @Param("filename") String filename, @Param("userId") String userId,
+                               @Param("idempotencyKey") String idempotencyKey);
 }

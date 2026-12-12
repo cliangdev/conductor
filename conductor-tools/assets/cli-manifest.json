@@ -31,7 +31,7 @@
     {
       "name": "init",
       "syntax": "conductor init",
-      "description": "Initialize Conductor in the current project. Links the project, installs the Claude Code plugin, and starts the sync daemon.",
+      "description": "Set up this repo: log in if needed, pick or create the project, write .mcp.json, and install the /conductor:* commands, skills and agents",
       "category": "project",
       "options": [
         {
@@ -47,19 +47,19 @@
     {
       "name": "start",
       "syntax": "conductor start",
-      "description": "Start the Conductor file watcher daemon. Watches local issue files and syncs changes to the backend.",
+      "description": "Run the workflow runner in the background, for self-hosted workflow jobs and web renders on this machine",
       "category": "daemon"
     },
     {
       "name": "stop",
       "syntax": "conductor stop",
-      "description": "Stop the file watcher daemon.",
+      "description": "Stop the workflow runner after its current job, so this machine stops taking jobs",
       "category": "daemon"
     },
     {
       "name": "status",
       "syntax": "conductor status",
-      "description": "Show daemon running state and sync queue depth.",
+      "description": "Show runner state, queued MCP calls, and unsent local edits from before the upgrade",
       "category": "daemon",
       "options": [
         {
@@ -100,10 +100,14 @@
     },
     {
       "name": "lint",
-      "syntax": "conductor lint [issueId]",
-      "description": "Lint local Conductor PRD and tasks.json artifacts against the current schema. Useful for catching format errors before pushing.",
+      "syntax": "conductor lint [issueId] [--file <path>]",
+      "description": "Lint a Work Item's PRD and task list, read from Conductor, against the current schema. Takes a display id (COND-60), a sequence number or a Work Item id and works from any directory; with --file it lints a local PRD file offline instead.",
       "category": "debug",
       "options": [
+        {
+          "flag": "--file <path>",
+          "description": "Lint a local PRD file (.html or .md) with no network call and no login"
+        },
         {
           "flag": "--json",
           "description": "Output results as JSON"
@@ -249,7 +253,7 @@
     "skills": [
       {
         "name": "conductor-prd",
-        "description": "The PRD flow behind /conductor:prd: research, a multiple-choice interview until every decision is made, an HTML PRD copied from a shipped skeleton and uploaded by the sync process, a fresh-reader check, and submission for review."
+        "description": "The PRD flow behind /conductor:prd: research, a multiple-choice interview until every decision is made, an HTML PRD created from a shipped skeleton and edited in Conductor with the document tools, a fresh-reader check, and submission for review."
       },
       {
         "name": "conductor-test-plan",
@@ -397,7 +401,7 @@
     },
     {
       "name": "scaffold_document",
-      "description": "Create an empty document file locally and register it with the backend. Returns absolutePath for use with the Write tool. Prefer write_document in headless containers.",
+      "description": "Deprecated: use write_document. Creates an empty document in Conductor (no local file) and says to use write_document next; an existing document is left untouched.",
       "category": "documents",
       "requiredParams": [
         "issueId",
@@ -406,22 +410,31 @@
     },
     {
       "name": "write_document",
-      "description": "Create or update a Work Item document by filename with full content (upsert). Works headlessly — supersedes scaffold_document+Write for new documents. Optional baseContentHash refuses the write if the document changed since read_document.",
+      "description": "Create or update a Work Item document by filename with full content (upsert). Works headlessly — replaces the deprecated scaffold_document+Write for new documents. baseContentHash (from read_document) is required to overwrite an existing document and refuses the write if it changed since.",
+      "category": "documents",
+      "requiredParams": [
+        "issueId",
+        "filename"
+      ]
+    },
+    {
+      "name": "edit_document",
+      "description": "Replace text in a Work Item document by exact match without sending the whole document: up to 50 edits per call, applied in order, all or nothing; each oldText must occur exactly once unless replaceAll. Requires baseContentHash from read_document; returns the new contentHash, the replacement count and the changed lines.",
       "category": "documents",
       "requiredParams": [
         "issueId",
         "filename",
-        "content"
+        "baseContentHash",
+        "edits"
       ]
     },
     {
       "name": "delete_document",
-      "description": "Delete a document from a Work Item, both locally and from the backend.",
+      "description": "Delete a document from a Work Item in Conductor. Returns {success: true}; verify with get_work_item.",
       "category": "documents",
       "requiredParams": [
         "issueId",
-        "documentId",
-        "filename"
+        "documentId"
       ]
     },
     {
@@ -447,11 +460,28 @@
     },
     {
       "name": "read_document",
-      "description": "Read a Work Item document's full text and contentHash, for a safe revise-and-write with baseContentHash.",
+      "description": "Read a Work Item document's text and contentHash (whole document up to 150,000 characters, or by line range with offset/limit), for a safe revise-and-write with baseContentHash.",
       "category": "documents",
       "requiredParams": [
         "issueId",
         "filename"
+      ]
+    },
+    {
+      "name": "set_work_item_tasks",
+      "description": "Replace a Work Item's whole task list (the /conductor:breakdown plan mirror); last write wins.",
+      "category": "documents",
+      "requiredParams": [
+        "issueId",
+        "tasks"
+      ]
+    },
+    {
+      "name": "get_work_item_tasks",
+      "description": "Read a Work Item's task list whole, or a compact outline plus one entry by id when it is too large.",
+      "category": "documents",
+      "requiredParams": [
+        "issueId"
       ]
     },
     {

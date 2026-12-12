@@ -58,6 +58,10 @@ class WorkItemSnapshotServiceTest {
 
     // ---- helpers ----
 
+    private Optional<WorkItemSnapshot> snapshotOf(String workItemId) {
+        return service.load(workItemId).map(service::complete);
+    }
+
     private WorkItem workItem(String description) {
         Project project = new Project();
         project.setId("proj-1");
@@ -144,7 +148,7 @@ class WorkItemSnapshotServiceTest {
     void missingWorkItem_returnsEmptyWithoutTouchingOtherRepos() {
         when(workItemRepository.findByIdWithProjectAndAssignee(WORK_ITEM_ID)).thenReturn(Optional.empty());
 
-        assertThat(service.snapshot(WORK_ITEM_ID)).isEmpty();
+        assertThat(snapshotOf(WORK_ITEM_ID)).isEmpty();
         verifyNoInteractions(documentRepository, commentRepository, assetRepository, reviewRepository);
     }
 
@@ -156,7 +160,7 @@ class WorkItemSnapshotServiceTest {
         workItem.setAssignee(user("u-1", "Alice", "alice@example.com"));
         stubWorkItemWithEmptyCollections(workItem);
 
-        WorkItemSnapshot snapshot = service.snapshot(WORK_ITEM_ID).orElseThrow();
+        WorkItemSnapshot snapshot = snapshotOf(WORK_ITEM_ID).orElseThrow();
 
         assertThat(snapshot.workItemId()).isEqualTo(WORK_ITEM_ID);
         assertThat(snapshot.projectId()).isEqualTo("proj-1");
@@ -179,14 +183,14 @@ class WorkItemSnapshotServiceTest {
         workItem.setAssignee(user("u-1", null, "alice@example.com"));
         stubWorkItemWithEmptyCollections(workItem);
 
-        assertThat(service.snapshot(WORK_ITEM_ID).orElseThrow().assigneeName()).isEqualTo("alice@example.com");
+        assertThat(snapshotOf(WORK_ITEM_ID).orElseThrow().assigneeName()).isEqualTo("alice@example.com");
     }
 
     @Test
     void noAssignee_assigneeNameIsNull() {
         stubWorkItemWithEmptyCollections(workItem(null));
 
-        assertThat(service.snapshot(WORK_ITEM_ID).orElseThrow().assigneeName()).isNull();
+        assertThat(snapshotOf(WORK_ITEM_ID).orElseThrow().assigneeName()).isNull();
     }
 
     // ---- hasArtifacts() truth table ----
@@ -195,21 +199,21 @@ class WorkItemSnapshotServiceTest {
     void allEmptyAndNoDescription_hasArtifactsFalse() {
         stubWorkItemWithEmptyCollections(workItem(null));
 
-        assertThat(service.snapshot(WORK_ITEM_ID).orElseThrow().hasArtifacts()).isFalse();
+        assertThat(snapshotOf(WORK_ITEM_ID).orElseThrow().hasArtifacts()).isFalse();
     }
 
     @Test
     void whitespaceOnlyDescription_hasArtifactsFalse() {
         stubWorkItemWithEmptyCollections(workItem("   "));
 
-        assertThat(service.snapshot(WORK_ITEM_ID).orElseThrow().hasArtifacts()).isFalse();
+        assertThat(snapshotOf(WORK_ITEM_ID).orElseThrow().hasArtifacts()).isFalse();
     }
 
     @Test
     void nonBlankDescriptionOnly_hasArtifactsTrue() {
         stubWorkItemWithEmptyCollections(workItem("real content"));
 
-        assertThat(service.snapshot(WORK_ITEM_ID).orElseThrow().hasArtifacts()).isTrue();
+        assertThat(snapshotOf(WORK_ITEM_ID).orElseThrow().hasArtifacts()).isTrue();
     }
 
     @Test
@@ -219,7 +223,7 @@ class WorkItemSnapshotServiceTest {
         when(documentRepository.findByWorkItemId(WORK_ITEM_ID))
                 .thenReturn(List.of(document(workItem, "spec.md", "content")));
 
-        assertThat(service.snapshot(WORK_ITEM_ID).orElseThrow().hasArtifacts()).isTrue();
+        assertThat(snapshotOf(WORK_ITEM_ID).orElseThrow().hasArtifacts()).isTrue();
     }
 
     @Test
@@ -229,7 +233,7 @@ class WorkItemSnapshotServiceTest {
         when(commentRepository.findAllByWorkItemIdWithAuthorAndDocument(WORK_ITEM_ID))
                 .thenReturn(List.of(comment(workItem, user("u-1", "Alice", "alice@example.com"), "looks good")));
 
-        assertThat(service.snapshot(WORK_ITEM_ID).orElseThrow().hasArtifacts()).isTrue();
+        assertThat(snapshotOf(WORK_ITEM_ID).orElseThrow().hasArtifacts()).isTrue();
     }
 
     @Test
@@ -238,7 +242,7 @@ class WorkItemSnapshotServiceTest {
         stubWorkItemWithEmptyCollections(workItem);
         when(assetRepository.findAllByWorkItemId(WORK_ITEM_ID)).thenReturn(List.of(asset(workItem)));
 
-        assertThat(service.snapshot(WORK_ITEM_ID).orElseThrow().hasArtifacts()).isTrue();
+        assertThat(snapshotOf(WORK_ITEM_ID).orElseThrow().hasArtifacts()).isTrue();
     }
 
     @Test
@@ -249,7 +253,7 @@ class WorkItemSnapshotServiceTest {
         when(reviewRepository.findAllByWorkItemId(WORK_ITEM_ID)).thenReturn(List.of(review));
         when(userRepository.findAllById(List.of("u-1"))).thenReturn(List.of(user("u-1", "Bob", "bob@example.com")));
 
-        assertThat(service.snapshot(WORK_ITEM_ID).orElseThrow().hasArtifacts()).isTrue();
+        assertThat(snapshotOf(WORK_ITEM_ID).orElseThrow().hasArtifacts()).isTrue();
     }
 
     // ---- document truncation ----
@@ -262,7 +266,7 @@ class WorkItemSnapshotServiceTest {
         when(documentRepository.findByWorkItemId(WORK_ITEM_ID))
                 .thenReturn(List.of(document(workItem, "spec.md", bigContent)));
 
-        WorkItemSnapshot.Doc doc = service.snapshot(WORK_ITEM_ID).orElseThrow().documents().get(0);
+        WorkItemSnapshot.Doc doc = snapshotOf(WORK_ITEM_ID).orElseThrow().documents().get(0);
 
         assertThat(doc.truncated()).isTrue();
         assertThat(doc.content().getBytes(StandardCharsets.UTF_8).length)
@@ -278,7 +282,7 @@ class WorkItemSnapshotServiceTest {
         when(documentRepository.findByWorkItemId(WORK_ITEM_ID))
                 .thenReturn(List.of(document(workItem, "spec.md", smallContent)));
 
-        WorkItemSnapshot.Doc doc = service.snapshot(WORK_ITEM_ID).orElseThrow().documents().get(0);
+        WorkItemSnapshot.Doc doc = snapshotOf(WORK_ITEM_ID).orElseThrow().documents().get(0);
 
         assertThat(doc.truncated()).isFalse();
         assertThat(doc.content()).isEqualTo(smallContent);
@@ -296,7 +300,7 @@ class WorkItemSnapshotServiceTest {
         when(userRepository.findAllById(List.of("u-1", "u-ghost")))
                 .thenReturn(List.of(user("u-1", "Bob", "bob@example.com")));
 
-        List<WorkItemSnapshot.Verdict> verdicts = service.snapshot(WORK_ITEM_ID).orElseThrow().reviews();
+        List<WorkItemSnapshot.Verdict> verdicts = snapshotOf(WORK_ITEM_ID).orElseThrow().reviews();
 
         assertThat(verdicts).extracting(WorkItemSnapshot.Verdict::reviewerName)
                 .containsExactlyInAnyOrder("Bob", "u-ghost"); // unresolvable id falls back to itself
@@ -345,7 +349,7 @@ class WorkItemSnapshotServiceTest {
                 .thenReturn(List.of(earlier, later));
         when(assetRepository.findAllByWorkItemId(WORK_ITEM_ID)).thenReturn(List.of(prAsset, docsAsset));
         when(reviewRepository.findAllByWorkItemId(WORK_ITEM_ID)).thenReturn(List.of(firstReview, secondReview));
-        WorkItemSnapshot first = service.snapshot(WORK_ITEM_ID).orElseThrow();
+        WorkItemSnapshot first = snapshotOf(WORK_ITEM_ID).orElseThrow();
 
         // Second assembly: every list reversed, as an unlucky query plan or a moved heap tuple would.
         when(documentRepository.findByWorkItemId(WORK_ITEM_ID)).thenReturn(List.of(banana, apple));
@@ -353,7 +357,7 @@ class WorkItemSnapshotServiceTest {
                 .thenReturn(List.of(later, earlier));
         when(assetRepository.findAllByWorkItemId(WORK_ITEM_ID)).thenReturn(List.of(docsAsset, prAsset));
         when(reviewRepository.findAllByWorkItemId(WORK_ITEM_ID)).thenReturn(List.of(secondReview, firstReview));
-        WorkItemSnapshot second = service.snapshot(WORK_ITEM_ID).orElseThrow();
+        WorkItemSnapshot second = snapshotOf(WORK_ITEM_ID).orElseThrow();
 
         assertThat(second.documents()).isEqualTo(first.documents());
         assertThat(second.comments()).isEqualTo(first.comments());

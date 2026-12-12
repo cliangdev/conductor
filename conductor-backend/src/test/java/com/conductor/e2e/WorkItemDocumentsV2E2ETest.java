@@ -93,7 +93,8 @@ class WorkItemDocumentsV2E2ETest extends AbstractE2ETest {
         assertThat(getResp.getStatusCode()).isEqualTo(HttpStatus.OK);
         assertThat(getResp.getBody().get("workItemId")).isEqualTo(workItemId);
         assertThat(getResp.getBody().get("filename")).isEqualTo("spec.md");
-        assertThat((String) getResp.getBody().get("storageUrl")).isNotBlank();
+        assertThat(getResp.getBody().get("storageUrl")).as("a text document has no storage URL").isNull();
+        assertThat(getResp.getBody().get("storageUrlExpiresAt")).isNull();
     }
 
     @Test

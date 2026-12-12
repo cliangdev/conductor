@@ -1,6 +1,7 @@
 import * as fs from 'fs'
 import * as path from 'path'
 import * as os from 'os'
+import { restrictMode, PRIVATE_DIR_MODE, PRIVATE_FILE_MODE } from '../lib/queue-replay.js'
 
 const CONDUCTOR_DIR = path.join(os.homedir(), '.conductor')
 
@@ -16,6 +17,8 @@ export interface ActiveRun {
 
 export interface DaemonState {
   pid: number
+  /** The CLI version that started the daemon. Absent on a daemon from before this field existed. */
+  version?: string
   startedAt: string
   pollMode: 'idle' | 'active'
   lastPollAt: string | null
@@ -26,8 +29,10 @@ export interface DaemonState {
 }
 
 export function writeDaemonState(state: DaemonState): void {
-  fs.mkdirSync(CONDUCTOR_DIR, { recursive: true })
-  fs.writeFileSync(STATE_FILE_PATH, JSON.stringify(state, null, 2), 'utf8')
+  fs.mkdirSync(CONDUCTOR_DIR, { recursive: true, mode: PRIVATE_DIR_MODE })
+  restrictMode(CONDUCTOR_DIR, PRIVATE_DIR_MODE)
+  fs.writeFileSync(STATE_FILE_PATH, JSON.stringify(state, null, 2), { encoding: 'utf8', mode: PRIVATE_FILE_MODE })
+  restrictMode(STATE_FILE_PATH, PRIVATE_FILE_MODE)
 }
 
 export function readDaemonState(): DaemonState | null {

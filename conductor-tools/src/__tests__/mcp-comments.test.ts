@@ -8,6 +8,7 @@ vi.mock('../mcp/api.js', () => ({
   apiGet: vi.fn(),
   apiPost: vi.fn(),
   apiPut: vi.fn(),
+  apiPutWithStatus: vi.fn(),
   apiPatch: vi.fn(),
   apiDelete: vi.fn(),
   apiPostFile: vi.fn(),
@@ -15,7 +16,7 @@ vi.mock('../mcp/api.js', () => ({
 vi.mock('../mcp/queue.js', () => ({ queueChange: vi.fn() }))
 vi.mock('node:fs/promises', () => ({ readFile: vi.fn() }))
 
-import { apiGet, apiPost, apiPut, apiPatch } from '../mcp/api.js'
+import { apiGet, apiPost, apiPut, apiPutWithStatus, apiPatch } from '../mcp/api.js'
 import { listComments, addComment, respondToComment, readDocument } from '../mcp/tools/comments.js'
 import { writeDocument } from '../mcp/tools/documents.js'
 import { writeProjectDoc, readProjectDoc } from '../mcp/tools/project-docs.js'
@@ -23,6 +24,7 @@ import { writeProjectDoc, readProjectDoc } from '../mcp/tools/project-docs.js'
 const mockGet = apiGet as ReturnType<typeof vi.fn>
 const mockPost = apiPost as ReturnType<typeof vi.fn>
 const mockPut = apiPut as ReturnType<typeof vi.fn>
+const mockPutStatus = apiPutWithStatus as ReturnType<typeof vi.fn>
 const mockPatch = apiPatch as ReturnType<typeof vi.fn>
 
 const config: Config = {
@@ -260,28 +262,25 @@ describe('respond_to_comment', () => {
 
 describe('read_document', () => {
   it('returns content and contentHash for a filename', async () => {
-    mockGet.mockImplementation(async (url: string) =>
-      url === DOCS
-        ? [{ id: 'd9', filename: 'prd.md' }]
-        : { id: 'd9', filename: 'prd.md', contentType: 'text/markdown', content: '# Hi', contentHash: 'abc' }
-    )
+    mockGet.mockResolvedValue({ id: 'd9', filename: 'prd.md', contentType: 'text/markdown', content: '# Hi', contentHash: 'abc' })
 
     const result = await readDocument({ issueId: 'w1', filename: 'prd.md' }, config)
 
-    expect(mockGet).toHaveBeenLastCalledWith(`${DOCS}/d9`, config)
+    expect(mockGet).toHaveBeenCalledTimes(1)
+    expect(mockGet).toHaveBeenLastCalledWith(`${DOCS}/by-filename/prd.md`, config)
     expect(result).toEqual({
       documentId: 'd9',
       filename: 'prd.md',
       contentType: 'text/markdown',
       contentHash: 'abc',
+      updatedAt: null,
+      totalLines: 1,
       content: '# Hi',
     })
   })
 
   it('explains a document with no readable text', async () => {
-    mockGet.mockImplementation(async (url: string) =>
-      url === DOCS ? [{ id: 'd1', filename: 'a.png' }] : { id: 'd1', filename: 'a.png', contentType: 'image/png', content: null }
-    )
+    mockGet.mockResolvedValue({ id: 'd1', filename: 'a.png', contentType: 'image/png', content: null })
     await expect(readDocument({ issueId: 'w1', filename: 'a.png' }, config)).rejects.toThrow('no readable text')
   })
 })
@@ -296,24 +295,24 @@ describe('baseContentHash on writes', () => {
   })
 
   it('write_document sends baseContentHash only when given', async () => {
-    mockPut.mockResolvedValue({ id: 'd9' })
+    mockPutStatus.mockResolvedValue({ data: { id: 'd9' }, status: 200 })
 
     await writeDocument({ issueId: 'w1', filename: 'prd.md', content: 'x' }, cfg)
-    expect(mockPut.mock.calls[0]![1]).not.toHaveProperty('baseContentHash')
+    expect(mockPutStatus.mock.calls[0]![1]).not.toHaveProperty('baseContentHash')
 
     await writeDocument({ issueId: 'w1', filename: 'prd.md', content: 'x', baseContentHash: 'h1' }, cfg)
-    expect(mockPut.mock.calls[1]![1]).toMatchObject({ content: 'x', baseContentHash: 'h1' })
+    expect(mockPutStatus.mock.calls[1]![1]).toMatchObject({ content: 'x', baseContentHash: 'h1' })
   })
 
   it('write_document turns a 409 into an instruction to re-read', async () => {
-    mockPut.mockRejectedValue(conflict())
+    mockPutStatus.mockRejectedValue(Object.assign(conflict(), { currentContentHash: 'c'.repeat(64) }))
     await expect(
       writeDocument({ issueId: 'w1', filename: 'prd.md', content: 'x', baseContentHash: 'old' }, cfg)
     ).rejects.toThrow('read it again, redo your edit')
   })
 
   it('write_document passes other errors through untouched', async () => {
-    mockPut.mockRejectedValue(new Error('boom'))
+    mockPutStatus.mockRejectedValue(new Error('boom'))
     await expect(writeDocument({ issueId: 'w1', filename: 'prd.md', content: 'x' }, cfg)).rejects.toThrow('boom')
   })
 

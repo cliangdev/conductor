@@ -5,6 +5,13 @@ public interface StorageService {
     byte[] download(String gcsPath);
 
     /**
+     * Writes an object only if none exists at the path (GCS {@code ifGenerationMatch=0}), and never overwrites.
+     * For content-addressed objects, where the name is the content hash: an object already there holds identical
+     * content by construction, so that counts as success. Retrying is safe.
+     */
+    void uploadIfAbsent(String gcsPath, byte[] content, String contentType);
+
+    /**
      * Server-side copy of one object to another path, without the bytes passing through this process —
      * used to move a Creative render frame into a Post's own asset prefix on attach (COND-24 T3), so the
      * two can be deleted, retained and billed independently.
@@ -25,6 +32,20 @@ public interface StorageService {
      * keep the reference and retry later instead of orphaning the object.
      */
     void delete(String gcsPath);
+    /**
+     * Deletes every object whose name starts with {@code prefix}. The prefix must be a folder: it ends in
+     * {@code /}, so {@code doc-1/} never matches {@code doc-10/}, and callers build it from server ids only.
+     * Nothing under it is success. Like {@link #delete}, a real backend failure propagates.
+     */
+    void deleteByPrefix(String prefix);
+
+    /** The shared guard: a prefix names a folder, never the whole bucket or a name stem. */
+    static void requireFolderPrefix(String prefix) {
+        if (prefix == null || prefix.isBlank() || prefix.equals("/") || !prefix.endsWith("/")) {
+            throw new IllegalArgumentException("A storage prefix must be a folder ending in '/': " + prefix);
+        }
+    }
+
     boolean isHealthy();
 
     /**

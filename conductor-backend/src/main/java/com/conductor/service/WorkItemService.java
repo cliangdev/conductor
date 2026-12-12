@@ -79,6 +79,8 @@ public class WorkItemService {
     private final MilestoneService milestoneService;
     private final ApplicationEventPublisher eventPublisher;
 
+    private final StorageService storageService;
+
     public WorkItemService(
             WorkItemRepository workItemRepository,
             ProjectRepository projectRepository,
@@ -97,7 +99,9 @@ public class WorkItemService {
             PostScheduleValidator postScheduleValidator,
             WorkItemHierarchyService hierarchyService,
             MilestoneService milestoneService,
-            ApplicationEventPublisher eventPublisher) {
+            ApplicationEventPublisher eventPublisher,
+            StorageService storageService) {
+        this.storageService = storageService;
         this.eventPublisher = eventPublisher;
         this.hierarchyService = hierarchyService;
         this.milestoneService = milestoneService;
@@ -1217,6 +1221,12 @@ public class WorkItemService {
     @Transactional
     public void saveWorkItemTasks(String projectId, String workItemId, JsonNode tasks) {
         WorkItem workItem = findWorkItemInProject(projectId, workItemId);
+        // Identical means equal as parsed JSON (the column is jsonb: key order and whitespace are not stored).
+        // An identical save writes nothing, so updated_at stays put. Stated here rather than left to Hibernate's
+        // dirty check, which is what keeps it from writing today.
+        if (tasks != null && tasks.equals(workItem.getWorkItemTasks())) {
+            return;
+        }
         workItem.setWorkItemTasks(tasks);
         workItemRepository.save(workItem);
     }
@@ -1323,7 +1333,12 @@ public class WorkItemService {
         // Then its destinations, before the Post: the revoke loaded them, and Hibernate refuses to flush
         // managed rows whose Work Item was removed underneath them.
         publishTargetService.deleteAllForWorkItem(workItem.getId());
+        // The document rows go with the Work Item (ON DELETE CASCADE); every version of every document goes once
+        // that has committed. The folder is built from server ids only and ends in '/'.
+        String documentsFolder = workItem.getProject().getId() + "/issues/" + workItem.getId() + "/";
         workItemRepository.delete(workItem);
+        com.conductor.creative.AfterCommitStorageCleanup.deletePrefixesAfterCommit(storageService,
+                List.of(documentsFolder), org.slf4j.LoggerFactory.getLogger(WorkItemService.class));
     }
 
     private WorkItem findWorkItemInProject(String projectId, String workItemId) {

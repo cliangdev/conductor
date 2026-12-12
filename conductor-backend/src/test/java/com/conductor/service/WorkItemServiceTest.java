@@ -105,6 +105,9 @@ class WorkItemServiceTest {
     @Mock
     private ApplicationEventPublisher eventPublisher;
 
+    @Mock
+    private StorageService storageService;
+
     @InjectMocks
     private WorkItemService workItemService;
 
@@ -992,5 +995,31 @@ class WorkItemServiceTest {
         List<WorkItem> results = workItemService.listWorkItemsForAgent("proj-1", "", "  ", "", 50);
 
         assertThat(results).containsExactly(testIssue);
+    }
+
+    // --- task list: an identical save writes nothing (COND-120) ---
+
+    @Test
+    void savingAnIdenticalTaskListDoesNotSave() throws Exception {
+        var stored = new ObjectMapper().readTree("{\"schema\":3,\"tasks\":[{\"id\":\"T1\"}]}");
+        var sameWithOtherKeyOrder = new ObjectMapper().readTree("{\"tasks\":[{\"id\":\"T1\"}],\"schema\":3}");
+        testIssue.setWorkItemTasks(stored);
+        when(workItemRepository.findById("issue-1")).thenReturn(Optional.of(testIssue));
+
+        workItemService.saveWorkItemTasks("proj-1", "issue-1", sameWithOtherKeyOrder);
+
+        verify(workItemRepository, never()).save(any());
+    }
+
+    @Test
+    void savingADifferentTaskListSavesIt() throws Exception {
+        testIssue.setWorkItemTasks(new ObjectMapper().readTree("{\"schema\":3}"));
+        var changed = new ObjectMapper().readTree("{\"schema\":3,\"status\":\"COMPLETED\"}");
+        when(workItemRepository.findById("issue-1")).thenReturn(Optional.of(testIssue));
+
+        workItemService.saveWorkItemTasks("proj-1", "issue-1", changed);
+
+        verify(workItemRepository).save(testIssue);
+        assertThat(testIssue.getWorkItemTasks()).isEqualTo(changed);
     }
 }

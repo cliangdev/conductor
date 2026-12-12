@@ -5,6 +5,8 @@ import { ListToolsRequestSchema, CallToolRequestSchema, type CallToolRequest, ty
 import type { RequestHandlerExtra } from '@modelcontextprotocol/sdk/shared/protocol.js'
 import { getConfig, resolveProject } from './config.js'
 import { ApiError } from './api.js'
+import { replayQueuedMcpCalls } from './queue.js'
+import { runQueueUpgrade, scanDifferingDocuments } from '../lib/upgrade-documents.js'
 import { refreshInstalledPluginAssets, getPackageVersion } from '../lib/plugin-assets.js'
 import { startUpdateNotifier, withUpdateNotice } from '../lib/update-check.js'
 import {
@@ -26,8 +28,9 @@ import {
   getForecast,
   draftHealthUpdate,
 } from './tools/delivery.js'
-import { deleteDocument, scaffoldDocument, writeDocument } from './tools/documents.js'
-import { listComments, addComment, respondToComment, readDocument } from './tools/comments.js'
+import { DOCUMENT_TOOLS, findDocumentHandler } from './tools/documents/index.js'
+import { TASK_TOOLS, findTaskHandler } from './tools/tasks.js'
+import { listComments, addComment, respondToComment } from './tools/comments.js'
 import {
   listWorkflows,
   getAvailableTransitions,
@@ -319,7 +322,7 @@ export const TOOLS = [
   // --- Canonical Work Item tools (v2 /work-items surface) ---
   {
     name: 'create_work_item',
-    description: 'Create a Work Item, or a child task when parentWorkItemId is set (targets the v2 work-items API). Discover-then-create: call list_workflows({kind:"LIFECYCLE"}) and pass the matching Workflow slug explicitly — do not assume ENGINEERING. Returns issueId and displayId (localPath only for top-level items); verify with get_work_item.',
+    description: 'Create a Work Item, or a child task when parentWorkItemId is set (targets the v2 work-items API). Discover-then-create: call list_workflows({kind:"LIFECYCLE"}) and pass the matching Workflow slug explicitly — do not assume ENGINEERING. Returns issueId and displayId; verify with get_work_item.',
     inputSchema: {
       type: 'object',
       properties: {
@@ -330,7 +333,7 @@ export const TOOLS = [
         tags: { type: 'array', items: { type: 'string' }, description: 'Freeform labels for grouping work across type, status and Workflow. Stored lower-cased and de-duplicated, so "Autumn" and "autumn" are one tag. Sent whole: omit to leave existing tags alone, send [] to clear them.' },
         fields: { type: 'object', description: 'Typed field values, keyed by the field keys the Workflow declares (list_workflows shows them with types and required statuses). Unknown keys and wrong types are rejected.' },
         dueOn: { type: 'string', description: 'Due date, YYYY-MM-DD (the Workflow\'s dueLabel names it, e.g. "Review on").' },
-        parentWorkItemId: { type: 'string', description: 'Parent Work Item ID: makes this a child task (workflow then optional; no local folder is created, so localPath is absent).' },
+        parentWorkItemId: { type: 'string', description: 'Parent Work Item ID: makes this a child task (workflow then optional).' },
         priority: { type: 'string', enum: ['P0', 'P1', 'P2', 'P3'], description: 'Priority, P0 highest (optional).' },
         milestoneId: { type: 'string', description: 'Milestone ID from list_milestones / set_milestone (optional; children inherit the parent\'s).' },
         appetite: { type: 'string', description: 'Time budget, e.g. "2 weeks", "10d", "1 month" (optional).' },
@@ -578,58 +581,10 @@ export const TOOLS = [
       required: ['commentId'],
     },
   },
-  {
-    name: 'read_document',
-    description: 'Read a Work Item document\'s full text and its contentHash. Pass that hash as baseContentHash to write_document so the write is refused if someone edited the document meanwhile. For project docs use read_project_doc.',
-    inputSchema: {
-      type: 'object',
-      properties: {
-        issueId: { type: 'string', description: 'Work Item ID' },
-        filename: { type: 'string', description: 'Document filename' },
-      },
-      required: ['issueId', 'filename'],
-    },
-  },
-  {
-    name: 'scaffold_document',
-    description: 'Create an empty document file locally and register it with the backend. Returns absolutePath (use this with the Write tool — Write requires absolute paths) and localPath (relative, for display). Prefer write_document — this tool requires the local daemon and does not work in headless containers.',
-    inputSchema: {
-      type: 'object',
-      properties: {
-        issueId: { type: 'string', description: 'Issue ID' },
-        filename: { type: 'string', description: 'Document filename (e.g., prd.html, prd.md); the extension sets the content type' },
-      },
-      required: ['issueId', 'filename'],
-    },
-  },
-  {
-    name: 'write_document',
-    description: 'Create or update a Work Item document by filename with full content (upsert). Works headlessly (workflow containers) — supersedes scaffold_document+Write for new documents. Pass baseContentHash (from read_document) when revising an existing document. Verify via the returned document response.',
-    inputSchema: {
-      type: 'object',
-      properties: {
-        issueId: { type: 'string', description: 'Work Item (issue) ID' },
-        filename: { type: 'string', description: 'Document filename (e.g., prd.html, prd.md)' },
-        content: { type: 'string', description: 'Full document content' },
-        contentType: { type: 'string', description: 'MIME type (optional, defaults from the filename extension: .html text/html, .md text/markdown, .json application/json, else text/plain)' },
-        baseContentHash: { type: 'string', description: 'contentHash from read_document. If the document changed since, the write is refused (409) — read again and redo' },
-      },
-      required: ['issueId', 'filename', 'content'],
-    },
-  },
-  {
-    name: 'delete_document',
-    description: 'Delete a document from an issue',
-    inputSchema: {
-      type: 'object',
-      properties: {
-        issueId: { type: 'string', description: 'Issue ID' },
-        documentId: { type: 'string', description: 'Document ID' },
-        filename: { type: 'string', description: 'Document filename for local deletion' },
-      },
-      required: ['issueId', 'documentId', 'filename'],
-    },
-  },
+  // Document tools live in ./tools/documents/ (one module per tool).
+  ...DOCUMENT_TOOLS,
+  // Task-list tools live in ./tools/tasks.ts.
+  ...TASK_TOOLS,
   {
     name: 'list_workflows',
     description: 'List the project\'s Workflows, each flattened to {slug, name, area, noun, kind, state, version, workflowId, types, statuses} (plus description, a one-line summary of what the Workflow is for, when it has one). Discovery entry point: filter by kind=LIFECYCLE and match the user\'s intent to a Workflow (its area + allowed types) to pick the slug for create_work_item; kind=AUTOMATION lists YAML run-automations.',
@@ -2550,6 +2505,10 @@ export async function runMcpServer(): Promise<void> {
           params[key] = await resolveCreativeId(params[key] as string, config)
         }
       }
+      const documentHandler = findDocumentHandler(name)
+      if (documentHandler) return successResponse(await documentHandler(params, config))
+      const taskHandler = findTaskHandler(name)
+      if (taskHandler) return successResponse(await taskHandler(params, config))
       switch (name) {
         case 'create_work_item': {
           const workflow = params['workflow'] as string | undefined
@@ -2817,40 +2776,6 @@ export async function runMcpServer(): Promise<void> {
             )
           )
         }
-        case 'scaffold_document': {
-          const result = await scaffoldDocument(
-            {
-              issueId: params['issueId'] as string,
-              filename: params['filename'] as string,
-            },
-            config
-          )
-          return successResponse(result)
-        }
-        case 'write_document': {
-          const result = await writeDocument(
-            {
-              issueId: params['issueId'] as string,
-              filename: params['filename'] as string,
-              content: params['content'] as string,
-              contentType: params['contentType'] as string | undefined,
-              baseContentHash: params['baseContentHash'] as string | undefined,
-            },
-            config
-          )
-          return successResponse(result)
-        }
-        case 'delete_document': {
-          const result = await deleteDocument(
-            {
-              issueId: params['issueId'] as string,
-              documentId: params['documentId'] as string,
-              filename: params['filename'] as string,
-            },
-            config
-          )
-          return successResponse(result)
-        }
         case 'update_work_item': {
           const result = await updateWorkItem(
             {
@@ -3030,13 +2955,6 @@ export async function runMcpServer(): Promise<void> {
               resolve: params['resolve'] as boolean | undefined,
               reopen: params['reopen'] as boolean | undefined,
             },
-            config
-          )
-          return successResponse(result)
-        }
-        case 'read_document': {
-          const result = await readDocument(
-            { issueId: params['issueId'] as string, filename: params['filename'] as string },
             config
           )
           return successResponse(result)
@@ -3911,6 +3829,15 @@ export async function runMcpServer(): Promise<void> {
   }
   const transport = new StdioServerTransport()
   await server.connect(transport)
+  // Background, once, after connect: never delays or breaks startup. The first-run document upgrade moves
+  // the old daemon's queued document writes aside BEFORE the replay starts, on every start (a daemon left
+  // on the old version keeps queueing). The replay skips any such entry the step could not move, so it
+  // runs regardless. The local-file check then runs GET-only, once.
+  void (async () => {
+    await runQueueUpgrade(getConfig)
+    await replayQueuedMcpCalls(getConfig)
+    await scanDifferingDocuments(getConfig)
+  })()
 }
 
 // Only auto-run if executed directly

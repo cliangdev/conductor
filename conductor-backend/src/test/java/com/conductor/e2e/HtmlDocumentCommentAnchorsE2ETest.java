@@ -57,12 +57,21 @@ class HtmlDocumentCommentAnchorsE2ETest extends AbstractE2ETest {
         base = "/api/v2/projects/" + projectId + "/work-items/" + workItem.getBody().get("id");
     }
 
+    /** Creates the document, or overwrites it with the hash this test last received for it. */
     private String putDocument(String filename, String content, String contentType) {
+        Map<String, Object> body = new java.util.HashMap<>(Map.of("content", content, "contentType", contentType));
+        String known = hashes.get(filename);
+        if (known != null) {
+            body.put("baseContentHash", known);
+        }
         var resp = rest.exchange(url(base + "/documents/" + filename), HttpMethod.PUT,
-                new HttpEntity<>(Map.of("content", content, "contentType", contentType), headers), Map.class);
-        assertThat(resp.getStatusCode().is2xxSuccessful()).isTrue();
+                new HttpEntity<>(body, headers), Map.class);
+        assertThat(resp.getStatusCode().is2xxSuccessful()).as(String.valueOf(resp.getBody())).isTrue();
+        hashes.put(filename, (String) resp.getBody().get("contentHash"));
         return (String) resp.getBody().get("id");
     }
+
+    private final Map<String, String> hashes = new java.util.HashMap<>();
 
     private ResponseEntity<Map> postComment(Map<String, Object> body) {
         return rest.exchange(url(base + "/comments"), HttpMethod.POST, new HttpEntity<>(body, headers), Map.class);

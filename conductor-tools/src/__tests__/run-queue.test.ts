@@ -426,3 +426,92 @@ describe('RunQueue.enqueueJob (protocol 2)', () => {
     expect(mockRunWorkflowJob).toHaveBeenCalledTimes(1)
   })
 })
+
+// ─── COND-122: no duplicate pickups ────────────────────────────────────────────
+
+describe('RunQueue duplicate pickups', () => {
+  beforeEach(() => {
+    vi.resetModules()
+    vi.resetAllMocks()
+    mockReadDaemonState.mockReturnValue(makeBaseState())
+    mockWriteDaemonState.mockReturnValue(undefined)
+  })
+
+  it('TP-61: a running job returned by a later poll is not enqueued again', async () => {
+    const { RunQueue } = await import('../daemon/run-queue.js')
+    const queue = new RunQueue(1)
+    let finish!: () => void
+    mockRunWorkflowJob.mockImplementationOnce(() => new Promise<void>((r) => { finish = r }))
+
+    queue.enqueueJob(makeJobEvent({ eventId: 'evt_a' }), () => mockConfig)
+    queue.enqueueJob(makeJobEvent({ eventId: 'evt_b' }), () => mockConfig) // same job, next poll
+    finish()
+    await vi.waitFor(() => expect(mockRunWorkflowJob).toHaveBeenCalledTimes(1))
+    await new Promise((r) => setTimeout(r, 10))
+    expect(mockRunWorkflowJob).toHaveBeenCalledTimes(1)
+  })
+
+  it('TP-61: a queued (not yet running) job is not queued twice, and distinct jobs still run in order', async () => {
+    const { RunQueue } = await import('../daemon/run-queue.js')
+    const queue = new RunQueue(1)
+    const order: string[] = []
+    let finishFirst!: () => void
+    mockRunWorkflowJob.mockImplementation(async (e: { jobId: string }) => {
+      order.push(e.jobId)
+      if (e.jobId === 'job_a') await new Promise<void>((r) => { finishFirst = r })
+    })
+
+    queue.enqueueJob(makeJobEvent({ jobId: 'job_a' }), () => mockConfig)
+    queue.enqueueJob(makeJobEvent({ jobId: 'job_b' }), () => mockConfig)
+    queue.enqueueJob(makeJobEvent({ jobId: 'job_b' }), () => mockConfig)
+    queue.enqueueJob(makeJobEvent({ jobId: 'job_a' }), () => mockConfig)
+    finishFirst()
+    await vi.waitFor(() => expect(order).toEqual(['job_a', 'job_b']))
+    await new Promise((r) => setTimeout(r, 10))
+    expect(order).toEqual(['job_a', 'job_b'])
+  })
+
+  it('a finished job can be enqueued again (a genuine re-dispatch)', async () => {
+    const { RunQueue } = await import('../daemon/run-queue.js')
+    const queue = new RunQueue(1)
+    mockRunWorkflowJob.mockResolvedValue(undefined)
+    queue.enqueueJob(makeJobEvent(), () => mockConfig)
+    await vi.waitFor(() => expect(mockRunWorkflowJob).toHaveBeenCalledTimes(1))
+    await new Promise((r) => setTimeout(r, 10))
+    queue.enqueueJob(makeJobEvent(), () => mockConfig)
+    await vi.waitFor(() => expect(mockRunWorkflowJob).toHaveBeenCalledTimes(2))
+  })
+
+  it('TP-80: a failed poll is logged and retried; the job from the next poll is enqueued once', async () => {
+    vi.useFakeTimers()
+    const errSpy = vi.spyOn(console, 'error').mockImplementation(() => undefined)
+    const job = { eventId: 'evt_p', type: 'workflow.job', payload: makeJobEvent() }
+    const fetchMock = vi.fn()
+      .mockRejectedValueOnce(new Error('network down'))
+      .mockResolvedValueOnce({ ok: false, status: 500 })
+      .mockResolvedValue({ ok: true, json: async () => ({ events: [job] }) })
+    vi.stubGlobal('fetch', fetchMock)
+    try {
+      const { RunQueue } = await import('../daemon/run-queue.js')
+      const { startPoller } = await import('../daemon/poller.js')
+      const queue = new RunQueue(1)
+      mockRunWorkflowJob.mockImplementation(() => new Promise<void>(() => undefined)) // stays running
+      const poller = startPoller(
+        () => mockConfig,
+        async (events) => {
+          for (const e of events) queue.enqueueJob({ ...e.payload, eventId: e.eventId } as never, () => mockConfig)
+        },
+        { idleIntervalMs: 100, activeIntervalMs: 100 },
+      )
+      await vi.advanceTimersByTimeAsync(500)
+      poller.stop()
+
+      expect(fetchMock.mock.calls.length).toBeGreaterThanOrEqual(4)
+      expect(errSpy).toHaveBeenCalledWith(expect.stringContaining('Poll error'))
+      expect(mockRunWorkflowJob).toHaveBeenCalledTimes(1)
+    } finally {
+      vi.useRealTimers()
+      vi.unstubAllGlobals()
+    }
+  })
+})

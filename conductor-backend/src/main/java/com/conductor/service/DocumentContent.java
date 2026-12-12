@@ -38,12 +38,13 @@ public final class DocumentContent {
 
     /** SHA-256 of the UTF-8 bytes as lowercase hex, or null when there is no content. */
     public static String sha256Hex(String content) {
-        if (content == null) {
-            return null;
-        }
+        return content == null ? null : sha256HexOf(content.getBytes(StandardCharsets.UTF_8));
+    }
+
+    /** SHA-256 of the bytes as lowercase hex. */
+    public static String sha256HexOf(byte[] bytes) {
         try {
-            return HexFormat.of().formatHex(
-                    MessageDigest.getInstance("SHA-256").digest(content.getBytes(StandardCharsets.UTF_8)));
+            return HexFormat.of().formatHex(MessageDigest.getInstance("SHA-256").digest(bytes));
         } catch (NoSuchAlgorithmException e) {
             throw new IllegalStateException("SHA-256 is not available", e);
         }

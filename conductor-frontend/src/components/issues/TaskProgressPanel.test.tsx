@@ -112,4 +112,34 @@ describe('TaskProgressPanel', () => {
       expect(screen.getByText('Task B')).toBeInTheDocument()
     })
   })
+
+  // TP-54: the list `set_work_item_tasks` stores is the schema-3 plan mirror (epics[].tasks[] with briefs);
+  // built like the MCP test builds it (the two packages cannot share a fixture).
+  it('shows a 135 KB schema-3 list saved through set_work_item_tasks', async () => {
+    const epics: Record<string, unknown>[] = []
+    let n = 0
+    const build = () => ({ issue_id: 'prd-1', schema_version: 3, status: 'PENDING', epics })
+    while (JSON.stringify(build()).length < 135_000) {
+      const tasks = Array.from({ length: 6 }, () => {
+        n++
+        return {
+          id: `COND-${n}`, workItemId: `wi-${n}`, title: `Task number ${n}`,
+          description: `Does thing ${n}. `.repeat(25), depends_on: [], files_owned: [`src/a${n}.ts`],
+          contract: { input: 'x', output: 'y', invariant: 'z' },
+          criteria: [{ text: `criterion ${n}`, type: 'auto', met: false }],
+          status: n % 2 === 0 ? 'COMPLETED' : 'PENDING',
+        }
+      })
+      epics.push({ id: `E${epics.length + 1}`, workItemId: `wie-${epics.length + 1}`, title: `Epic ${epics.length + 1}`, tasks })
+    }
+    mockApiGet.mockResolvedValueOnce(build())
+
+    render(<TaskProgressPanel issueId="issue-1" projectId="proj-1" />)
+
+    await waitFor(() => {
+      expect(screen.getByText(`${Math.floor(n / 2)} / ${n} tasks complete`)).toBeInTheDocument()
+    })
+    expect(screen.getByText('Epic 1')).toBeInTheDocument()
+    expect(screen.getByText('Task number 1')).toBeInTheDocument()
+  })
 })

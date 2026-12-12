@@ -20,7 +20,8 @@ vi.mock('../lib/oauth-server.js', () => ({
   waitForOAuthCallback: vi.fn(),
 }))
 vi.mock('open', () => ({ default: vi.fn() }))
-vi.mock('../commands/start.js', () => ({ ensureDaemonWatching: vi.fn().mockResolvedValue('started') }))
+const startDaemon = vi.fn().mockResolvedValue(true)
+vi.mock('../commands/start.js', () => ({ startDaemon }))
 vi.mock('../lib/api.js', () => ({
   apiGet: vi.fn(),
   apiPost: vi.fn(),
@@ -102,25 +103,59 @@ describe('init command', () => {
     expect(vi.mocked(oauthServer.waitForOAuthCallback)).toHaveBeenCalled()
   })
 
-  it('creates local issues directory on first run', async () => {
-    const { readConfig } = await import('../lib/config.js')
-    vi.mocked(readConfig).mockReturnValue(validConfig)
+  describe('TP-48: init starts nothing and creates no local issue folders (AC-P0-11.1)', () => {
+    const repoRoot = '/tmp/myproject'
+    const isIssuesPath = (p: unknown) => /[\\/]\.conductor[\\/](?:[^\\/]+[\\/])?issues(?:[\\/]|$)/.test(String(p))
 
-    mockFs.mkdirSync.mockReturnValue(undefined)
-    mockFs.readFileSync.mockImplementation(() => { throw new Error('ENOENT') })
-    mockFs.writeFileSync.mockReturnValue(undefined)
+    async function runInit(): Promise<string> {
+      const { readConfig } = await import('../lib/config.js')
+      vi.mocked(readConfig).mockReturnValue(validConfig)
+      mockFs.mkdirSync.mockReturnValue(undefined)
+      mockFs.readFileSync.mockImplementation(() => { throw new Error('ENOENT') })
+      mockFs.writeFileSync.mockReturnValue(undefined)
+      const log = vi.spyOn(console, 'log').mockImplementation(() => undefined)
 
-    vi.spyOn(console, 'log').mockImplementation(() => undefined)
+      const { Command } = await import('commander')
+      const { registerInit } = await import('../commands/init.js')
+      const program = new Command()
+      program.exitOverride()
+      registerInit(program)
+      await program.parseAsync(['node', 'conductor', 'init', '--project-id', projectId])
+      return log.mock.calls.flat().join('\n')
+    }
 
-    const { Command } = await import('commander')
-    const { registerInit } = await import('../commands/init.js')
-    const program = new Command()
-    program.exitOverride()
-    registerInit(program)
+    it('starts no daemon: nothing is spawned and the start command is never called', async () => {
+      await runInit()
+      expect(startDaemon).not.toHaveBeenCalled()
+      expect(mockChildProcess.spawn).not.toHaveBeenCalled()
+    })
 
-    await program.parseAsync(['node', 'conductor', 'init', '--project-id', projectId])
+    it('creates neither <repo>/.conductor/issues nor ~/.conductor/{projectId}/issues', async () => {
+      await runInit()
+      const touched = [mockFs.mkdirSync, mockFs.writeFileSync, mockFs.rmSync, mockFs.renameSync, mockFs.unlinkSync, mockFs.rmdirSync]
+        .flatMap((fn) => fn.mock.calls.map((c) => c[0]))
+        .filter(isIssuesPath)
+      expect(touched).toEqual([])
+      expect(mockFs.mkdirSync).not.toHaveBeenCalledWith(issuesDir, expect.anything())
+      expect(mockFs.mkdirSync).not.toHaveBeenCalledWith(path.join(repoRoot, '.conductor', 'issues'), expect.anything())
+    })
 
-    expect(mockFs.mkdirSync).toHaveBeenCalledWith(issuesDir, { recursive: true })
+    it('still sets up the repo: .gitignore keeps .conductor/, the config links the repo, .mcp.json is written', async () => {
+      await runInit()
+      const written = mockFs.writeFileSync.mock.calls.map((c) => String(c[0]))
+      expect(written).toContain(path.join(repoRoot, '.gitignore'))
+      expect(written).toContain(path.join(process.cwd(), '.mcp.json'))
+      const { writeConfig } = await import('../lib/config.js')
+      expect(vi.mocked(writeConfig)).toHaveBeenLastCalledWith(expect.objectContaining({ localPath: repoRoot }))
+    })
+
+    it('prints no daemon or sync claim, and says conductor start is optional', async () => {
+      const output = await runInit()
+      expect(output).not.toMatch(/daemon|sync|watching/i)
+      expect(output).toContain('conductor start')
+      expect(output).toMatch(/optional/i)
+      expect(output).toMatch(/self-hosted/)
+    })
   })
 
   describe('buildMcpJson', () => {
@@ -548,7 +583,7 @@ describe('installPluginAssets', () => {
     expect(content).toContain('Phase 3')
     expect(content).toContain('Phase 4')
     expect(content).toContain('create_work_item')
-    expect(content).toContain('scaffold_document')
+    expect(content).toContain('write_document')
   })
 })
 

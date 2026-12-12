@@ -59,13 +59,23 @@ public class Document {
         if (contentType == null) {
             contentType = "text/markdown";
         }
-        createdAt = OffsetDateTime.now();
-        updatedAt = OffsetDateTime.now();
+        OffsetDateTime now = storedPrecision(OffsetDateTime.now());
+        createdAt = now;
+        updatedAt = now;
     }
 
     @PreUpdate
     protected void onUpdate() {
-        updatedAt = OffsetDateTime.now();
+        updatedAt = storedPrecision(OffsetDateTime.now());
+    }
+
+    /**
+     * PostgreSQL keeps microseconds and the driver rounds a finer value when binding it, so an in-memory
+     * nanosecond clock reading could differ by 1 µs from what a later read returns. Truncating where the value
+     * is set makes the in-memory value the stored one.
+     */
+    static OffsetDateTime storedPrecision(OffsetDateTime time) {
+        return time.truncatedTo(java.time.temporal.ChronoUnit.MICROS);
     }
 
     public String getId() { return id; }

@@ -11,11 +11,6 @@ vi.mock('../mcp/api.js', () => ({
 vi.mock('../mcp/queue.js', () => ({
   queueChange: vi.fn(() => 1),
 }))
-vi.mock('../mcp/files.js', () => ({
-  writeIssueFile: vi.fn(),
-  readIssueFile: vi.fn(() => null),
-  resolveLocalPath: vi.fn(() => '/tmp/proj'),
-}))
 
 import { apiGet, apiPost, apiPatch } from '../mcp/api.js'
 import { queueChange } from '../mcp/queue.js'

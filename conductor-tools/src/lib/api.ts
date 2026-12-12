@@ -1,3 +1,5 @@
+import { CLIENT_HEADER_NAME, CLIENT_HEADER_VALUE } from './version.js'
+
 export class ApiError extends Error {
   constructor(
     message: string,
@@ -19,6 +21,7 @@ export async function apiGet<T>(
     headers: {
       'Authorization': `Bearer ${apiKey}`,
       'Content-Type': 'application/json',
+      [CLIENT_HEADER_NAME]: CLIENT_HEADER_VALUE,
     },
   })
 
@@ -45,6 +48,7 @@ export async function apiPost<T>(
     headers: {
       'Authorization': `Bearer ${apiKey}`,
       'Content-Type': 'application/json',
+      [CLIENT_HEADER_NAME]: CLIENT_HEADER_VALUE,
     },
     body: JSON.stringify(body),
   })
@@ -72,6 +76,7 @@ export async function apiPatch<T>(
     headers: {
       'Authorization': `Bearer ${apiKey}`,
       'Content-Type': 'application/json',
+      [CLIENT_HEADER_NAME]: CLIENT_HEADER_VALUE,
     },
     body: JSON.stringify(body),
   })

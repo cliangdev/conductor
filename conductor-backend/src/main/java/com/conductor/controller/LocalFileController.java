@@ -55,6 +55,7 @@ public class LocalFileController {
 
         return ResponseEntity.ok()
                 .contentType(MediaType.parseMediaType(contentType))
+                .header("X-Content-Type-Options", "nosniff")
                 .body(bytes);
     }
 }

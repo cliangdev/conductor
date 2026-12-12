@@ -105,6 +105,17 @@ public class GlobalExceptionHandler {
         return problem;
     }
 
+    @ExceptionHandler(DocumentConflictException.class)
+    public ProblemDetail handleDocumentConflictException(DocumentConflictException e) {
+        ProblemDetail problem = ProblemDetail.forStatus(HttpStatus.CONFLICT);
+        problem.setType(URI.create("about:blank"));
+        problem.setDetail(e.getMessage());
+        if (e.currentContentHash() != null) {
+            problem.setProperty("currentContentHash", e.currentContentHash());
+        }
+        return problem;
+    }
+
     @ExceptionHandler(ConflictException.class)
     public ProblemDetail handleConflictException(ConflictException e) {
         ProblemDetail problem = ProblemDetail.forStatus(HttpStatus.CONFLICT);
@@ -120,6 +131,21 @@ public class GlobalExceptionHandler {
         problem.setDetail(e.getMessage());
         problem.setProperty("code", e.code());
         e.properties().forEach(problem::setProperty);
+        return problem;
+    }
+
+    /** A document edit refused: names the failing edit (1-based) and, for a match-count failure, the count. */
+    @ExceptionHandler(DocumentEditRefusedException.class)
+    public ProblemDetail handleDocumentEditRefused(DocumentEditRefusedException e) {
+        ProblemDetail problem = ProblemDetail.forStatus(HttpStatus.UNPROCESSABLE_ENTITY);
+        problem.setType(URI.create("about:blank"));
+        problem.setDetail(e.getMessage());
+        if (e.editIndex() != null) {
+            problem.setProperty("editIndex", e.editIndex());
+        }
+        if (e.matchCount() != null) {
+            problem.setProperty("matchCount", e.matchCount());
+        }
         return problem;
     }
 
@@ -264,6 +290,18 @@ public class GlobalExceptionHandler {
         ProblemDetail problem = ProblemDetail.forStatus(status);
         problem.setType(URI.create("about:blank"));
         problem.setDetail(e.getMessage());
+        return problem;
+    }
+
+    @ExceptionHandler({com.conductor.service.DocumentContentMissingException.class,
+            com.conductor.service.DocumentContentCorruptException.class})
+    public ProblemDetail handleDocumentContentUnavailable(RuntimeException e) {
+        String documentId = e instanceof com.conductor.service.DocumentContentMissingException missing
+                ? missing.documentId() : ((com.conductor.service.DocumentContentCorruptException) e).documentId();
+        log.error("Document {} content unavailable: {}", documentId, e.getClass().getSimpleName());
+        ProblemDetail problem = ProblemDetail.forStatus(HttpStatus.SERVICE_UNAVAILABLE);
+        problem.setType(URI.create("about:blank"));
+        problem.setDetail("This document's content is temporarily unavailable");
         return problem;
     }
 

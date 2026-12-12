@@ -68,6 +68,11 @@ function fromFrame(source: Window | null, data: unknown, origin = 'null') {
   })
 }
 
+/** jsdom has no `navigator.userActivation`; the app asks the browser whether a real click just happened. */
+function setUserActivation(isActive: boolean) {
+  Object.defineProperty(navigator, 'userActivation', { value: { isActive, hasBeenActive: isActive }, configurable: true })
+}
+
 const bridge = (data: Record<string, unknown>) => ({ source: 'conductor-bridge', ...data })
 
 const selection = {
@@ -146,7 +151,8 @@ describe('CommentableHtmlDocument', () => {
     expect(screen.queryByRole('button', { name: 'Comment' })).not.toBeInTheDocument()
 
     const open = vi.spyOn(window, 'open').mockReturnValue(null)
-    fromFrame(win, bridge({ type: 'openLink', href: 'https://example.com' }), 'https://evil.example')
+    setUserActivation(true)
+    fromFrame(win, bridge({ type: 'openLink', href: 'https://example.com', at: Date.now() }), 'https://evil.example')
     expect(open).not.toHaveBeenCalled()
     open.mockRestore()
   })
@@ -155,15 +161,44 @@ describe('CommentableHtmlDocument', () => {
     const { container } = await renderDoc()
     const win = frameWindow(container)
     const open = vi.spyOn(window, 'open').mockReturnValue(null)
+    setUserActivation(true)
+    const link = (href: string) => bridge({ type: 'openLink', href, at: Date.now() })
 
-    fromFrame(win, bridge({ type: 'openLink', href: 'https://example.com/docs?a=1' }))
+    fromFrame(win, link('https://example.com/docs?a=1'))
     expect(open).toHaveBeenCalledTimes(1)
     expect(open).toHaveBeenCalledWith('https://example.com/docs?a=1', '_blank', 'noopener,noreferrer')
 
-    fromFrame(win, bridge({ type: 'openLink', href: 'javascript:alert(1)' }))
-    fromFrame(win, bridge({ type: 'openLink', href: 'data:text/html,<b>x</b>' }))
-    fromFrame(win, bridge({ type: 'openLink', href: 'relative/page.html' }))
+    fromFrame(win, link('javascript:alert(1)'))
+    fromFrame(win, link('data:text/html,<b>x</b>'))
+    fromFrame(win, link('relative/page.html'))
     expect(open).toHaveBeenCalledTimes(1)
+    open.mockRestore()
+  })
+
+  it('TP-136 ignores an openLink with no user activation, a stale click time, or no click time', async () => {
+    const { container } = await renderDoc()
+    const win = frameWindow(container)
+    const open = vi.spyOn(window, 'open').mockReturnValue(null)
+    const href = 'https://example.com/phish'
+
+    setUserActivation(false) // a script posting on load: no click anywhere
+    fromFrame(win, bridge({ type: 'openLink', href, at: Date.now() }))
+    setUserActivation(true)
+    fromFrame(win, bridge({ type: 'openLink', href, at: Date.now() - 5_000 }))
+    fromFrame(win, bridge({ type: 'openLink', href }))
+    expect(open).not.toHaveBeenCalled()
+
+    fromFrame(win, bridge({ type: 'openLink', href, at: Date.now() })) // right after a click
+    expect(open).toHaveBeenCalledTimes(1)
+    open.mockRestore()
+  })
+
+  it('TP-136 ignores openLink when the browser has no user-activation API (fails closed)', async () => {
+    const { container } = await renderDoc()
+    const open = vi.spyOn(window, 'open').mockReturnValue(null)
+    Object.defineProperty(navigator, 'userActivation', { value: undefined, configurable: true })
+    fromFrame(frameWindow(container), bridge({ type: 'openLink', href: 'https://example.com', at: Date.now() }))
+    expect(open).not.toHaveBeenCalled()
     open.mockRestore()
   })
 

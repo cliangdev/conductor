@@ -474,9 +474,16 @@ export default function CliPage() {
                     <p className="text-sm text-muted-foreground">
                       After installing, run{' '}
                       <code className="font-mono text-xs bg-muted px-1 py-0.5 rounded">conductor init</code>{' '}
-                      inside any project to link it, install the Claude Code plugin, and start the sync daemon.
+                      once per repo to log in, pick or create the project, write .mcp.json, and install the
+                      /conductor:* commands, skills and agents. It starts nothing.
                     </p>
                     <CodeBlock code="conductor init" />
+                    <p className="text-sm text-muted-foreground">
+                      Run{' '}
+                      <code className="font-mono text-xs bg-muted px-1 py-0.5 rounded">conductor start</code>{' '}
+                      only on a machine with Docker that should run self-hosted workflow jobs or web renders.
+                      Documents never need it.
+                    </p>
                   </div>
                 </CollapsibleSection>
 

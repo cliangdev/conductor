@@ -1,5 +1,4 @@
 import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest'
-import * as fs from 'fs'
 import { Command } from 'commander'
 
 const mockReadConfig = vi.fn()
@@ -8,10 +7,6 @@ vi.mock('../lib/config.js', () => ({
   readConfig: mockReadConfig,
   CONFIG_PATH: '/mock/home/.conductor/config.json',
 }))
-
-vi.mock('fs')
-
-const mockFs = vi.mocked(fs)
 
 const ISSUE_ID = 'abc-123'
 const LOCAL_PATH = '/mock/repo'
@@ -315,15 +310,37 @@ x
   - [ ] \`AC-P0-1.2\` a
 `
 
+const BASE = 'http://localhost:8080/api/v2/projects/p/work-items'
+const WI = '11111111-2222-3333-4444-555555555555'
+
+/** Serve the given documents (keyed by the legacy path constants) through a stubbed Conductor API. */
 function setupFs(files: Record<string, string>): void {
-  mockFs.existsSync.mockImplementation(
-    (p: fs.PathLike) => String(p) in files || String(p) === ISSUE_DIR
+  const reply = (status: number, body: unknown) =>
+    new Response(JSON.stringify(body), { status, headers: { 'Content-Type': 'application/json' } })
+  vi.stubGlobal(
+    'fetch',
+    vi.fn(async (url: string) => {
+      if (url.includes('/by-display/')) return reply(200, { id: WI, displayId: 'abc-123' })
+      if (url === `${BASE}/${WI}/documents`) {
+        return reply(200, [
+          ...(HTML_PATH in files ? [{ filename: 'prd.html' }] : []),
+          ...(MD_PATH in files ? [{ filename: 'prd.md' }] : []),
+        ])
+      }
+      const doc = (name: string, p: string) =>
+        url === `${BASE}/${WI}/documents/by-filename/${name}`
+          ? p in files
+            ? reply(200, { content: files[p] })
+            : reply(404, {})
+          : null
+      const hit = doc('prd.html', HTML_PATH) ?? doc('prd.md', MD_PATH)
+      if (hit) return hit
+      if (url === `${BASE}/${WI}/tasks`) {
+        return TASKS_PATH in files ? reply(200, JSON.parse(files[TASKS_PATH])) : reply(404, {})
+      }
+      throw new Error(`unexpected fetch: ${url}`)
+    })
   )
-  mockFs.readFileSync.mockImplementation((p: fs.PathOrFileDescriptor) => {
-    const s = String(p)
-    if (s in files) return files[s]
-    throw new Error(`unexpected readFileSync: ${s}`)
-  })
 }
 
 async function runLint(): Promise<{ output: string; exitCode: number | undefined }> {
@@ -333,7 +350,6 @@ async function runLint(): Promise<{ output: string; exitCode: number | undefined
     projectName: 'T',
     email: 'u@example.com',
     apiUrl: 'http://localhost:8080',
-    localPath: LOCAL_PATH,
   })
   const writeSpy = vi.spyOn(process.stdout, 'write').mockImplementation(() => true)
   const logSpy = vi.spyOn(console, 'log').mockImplementation(() => undefined)
@@ -365,7 +381,10 @@ describe('lintIssue PRD file selection', () => {
     vi.resetAllMocks()
     vi.resetModules()
   })
-  afterEach(() => vi.restoreAllMocks())
+  afterEach(() => {
+    vi.restoreAllMocks()
+    vi.unstubAllGlobals()
+  })
 
   it('prefers prd.html when both exist', async () => {
     setupFs({ [HTML_PATH]: prd(), [MD_PATH]: MD_PRD, [TASKS_PATH]: TASKS })

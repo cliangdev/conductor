@@ -875,6 +875,55 @@ paths:
               schema:
                 $ref: "#/components/schemas/ErrorResponse"
 
+  /projects/{projectId}/work-items/{workItemId}/documents/by-filename/{filename}:
+    get:
+      tags:
+        - work-item-documents
+      summary: Get a document by filename
+      description: >
+        One request, straight from the database row: `content`, `contentType`, `contentHash` and `updatedAt`
+        are what is stored now, never read back from file storage. A filename that does not exist on the Work
+        Item, or a Work Item in another project, is a 404.
+      operationId: getWorkItemDocumentByFilename
+      security:
+        - bearerAuth: []
+        - apiKeyAuth: []
+      parameters:
+        - name: projectId
+          in: path
+          required: true
+          schema:
+            type: string
+        - name: workItemId
+          in: path
+          required: true
+          schema:
+            type: string
+        - name: filename
+          in: path
+          required: true
+          schema:
+            type: string
+      responses:
+        "200":
+          description: Document detail
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/DocumentResponse"
+        "401":
+          description: Not authenticated
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorResponse"
+        "404":
+          description: Document or Work Item not found
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorResponse"
+
   /projects/{projectId}/work-items/{workItemId}/documents/{filename}:
     put:
       tags:
@@ -900,6 +949,18 @@ paths:
           required: true
           schema:
             type: string
+        - name: X-Conductor-Client
+          in: header
+          required: false
+          schema:
+            type: string
+          description: |
+            Identifies a client that sends `baseContentHash` on every overwrite: `cli/<version>` for the
+            Conductor CLI/MCP server (0.71.0 and later) and `web` for the web app. Transition: a request without
+            this header and without `baseContentHash` that overwrites an existing document is still accepted
+            (last write wins) but answers with `Deprecation: true` and a `Warning` header, and will be refused
+            with 428 once enforcement is switched on. With the header, a missing `baseContentHash` is a 428
+            as documented below.
       requestBody:
         required: true
         content:
@@ -932,7 +993,134 @@ paths:
               schema:
                 $ref: "#/components/schemas/ErrorResponse"
         "409":
-          description: baseContentHash does not match the current document — it changed since it was read
+          description: |
+            baseContentHash is not the current hash: the document changed since it was read (or, for a new
+            filename, another request created it first). `currentContentHash` is the hash to read against.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/DocumentConflictResponse"
+        "428":
+          description: |
+            The document already exists, has content, the request has no baseContentHash and the client sent
+            `X-Conductor-Client`. Read the document, then send its `contentHash` as `baseContentHash`. Nothing
+            is written. Clients that send no `X-Conductor-Client` are accepted during the transition (see the
+            header).
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorResponse"
+
+    patch:
+      tags:
+        - work-item-documents
+      summary: Edit a document by exact text replacement
+      description: |
+        Replaces text in an existing document without sending the whole document. Each edit's `oldText` must
+        match the stored text exactly (case-sensitive, no trimming) and exactly once, unless `replaceAll` is
+        set. Up to 50 edits per request, applied in order to the running result (edit 2 sees edit 1's output),
+        all or nothing: if any edit fails, nothing is saved and the error names it ("edit 2 of 3"). The edits
+        are applied to the row under its write lock and saved like a PUT of the edited content, so the
+        base-hash check, comment re-anchoring and the no-op rule are the same. Never creates a document.
+
+        Line endings: when the stored document is all CRLF (at least one line break, every line break
+        `\r\n`), `oldText` and `newText` are converted to CRLF before matching and writing, so LF text
+        matches and the saved document keeps only CRLF. Any other document, mixed endings included, is matched
+        exactly with no conversion.
+
+        The response carries the new hash, the total replacement count and the changed lines (marked `>`) with
+        two lines of context, regions in document order and the first ones that fit in at most 600 characters
+        (cut with a visible marker), never the document; the whole body stays under 1,000 characters.
+      operationId: editWorkItemDocument
+      security:
+        - bearerAuth: []
+        - apiKeyAuth: []
+      parameters:
+        - name: projectId
+          in: path
+          required: true
+          schema:
+            type: string
+        - name: workItemId
+          in: path
+          required: true
+          schema:
+            type: string
+        - name: filename
+          in: path
+          required: true
+          schema:
+            type: string
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/EditDocumentRequest"
+      responses:
+        "200":
+          description: |
+            Edit saved, or, for a retried `idempotencyKey`, the stored response of the first call.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/EditDocumentResponse"
+        "400":
+          description: The `idempotencyKey` is not 16 to 128 characters of letters, digits, `_` and `-`.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorResponse"
+        "401":
+          description: Not authenticated
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorResponse"
+        "403":
+          description: The caller may not edit documents in this project
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorResponse"
+        "404":
+          description: Work Item or document not found
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorResponse"
+        "409":
+          description: |
+            baseContentHash is not the current hash: the document changed since it was read.
+            `currentContentHash` is the hash to read against. Nothing is written.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/DocumentConflictResponse"
+        "413":
+          description: |
+            The `oldText` and `newText` of all edits add up to more than 1 MB (1,048,576 bytes of UTF-8). Checked
+            before the document is locked or any edit is applied. Nothing is written.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorResponse"
+        "422":
+          description: |
+            An edit cannot be applied, and nothing is written: no edits, more than 50 edits, an empty `oldText`,
+            `oldText` equal to `newText`, an unpaired surrogate in a text, a null edit, no match, or more than
+            one match without `replaceAll`. `editIndex` (1-based, the "2" of "edit 2 of 3") names the failing
+            edit; `matchCount` is set for a more-than-one-match failure. The detail never contains document
+            text or the caller's `oldText`/`newText`. A document with no text is also refused here. Also: an
+            `idempotencyKey` already used on this document by this caller with a different request. Nothing is saved.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/DocumentEditRefusedResponse"
+        "428":
+          description: |
+            The request has no baseContentHash. Read the document, then send its `contentHash` as
+            `baseContentHash`. Nothing is written.
           content:
             application/json:
               schema:
@@ -11217,6 +11405,10 @@ components:
             version of the document the reviewer was looking at.
         storagePath:
           type: string
+          deprecated: true
+          description: |
+            Deprecated: no longer returned. Document content lives in cloud storage under a name the server
+            chooses; use `contentHash` to identify a version and the document's content to read it.
         storageUrl:
           type: string
           description: GCP V4 signed URL (valid for configured expiry, default 15 minutes)
@@ -11259,6 +11451,10 @@ components:
             version of the document the reviewer was looking at.
         storagePath:
           type: string
+          deprecated: true
+          description: |
+            Deprecated: no longer returned. Document content lives in cloud storage under a name the server
+            chooses; use `contentHash` to identify a version and the document's content to read it.
         createdAt:
           type: string
           format: date-time
@@ -11291,8 +11487,112 @@ components:
         baseContentHash:
           type: string
           description: |
-            Optimistic lock. The `contentHash` the caller last read. When supplied and the document already
-            exists with a different hash, the write is refused with 409.
+            The `contentHash` the caller last read. Not needed to create a document. Required to overwrite one:
+            absent -> 428, not the current hash -> 409 with `currentContentHash`. A hash for a filename that has
+            no document is refused with 409 (the document was deleted), never silently created.
+
+    EditDocumentRequest:
+      type: object
+      required:
+        - edits
+      properties:
+        baseContentHash:
+          type: string
+          description: |
+            The `contentHash` the caller last read. Required: absent or blank -> 428, not the current hash -> 409
+            with `currentContentHash`.
+        idempotencyKey:
+          type: string
+          pattern: '^[A-Za-z0-9_-]{16,128}$'
+          description: |
+            Optional. A client-generated key (16 to 128 characters of letters, digits, `_` and `-`) that makes a
+            retry safe. The server stores the key with a SHA-256 fingerprint of the request (base hash and edits)
+            and the response, in the same transaction as the save, scoped to the document and the caller, for 24
+            hours. A retry with the same key and the same request returns the stored response (200) and applies
+            nothing, even when the first call is still running or the document has changed since. The same key with
+            different edits is a 422 and nothing is saved. Refusals (409, 422, ...) are not stored, so the same key
+            may be sent again after fixing the request. Another caller's identical key is unrelated. A malformed
+            key is a 400.
+        edits:
+          type: array
+          description: |
+            1 to 50 edits, applied in order to the running result, all or nothing. Together at most 1 MB of
+            `oldText` and `newText` (413 above that). More than 50, none, or a null entry: 422.
+          items:
+            $ref: "#/components/schemas/DocumentEdit"
+
+    DocumentEdit:
+      type: object
+      required:
+        - oldText
+        - newText
+      properties:
+        oldText:
+          type: string
+          description: |
+            Text to find, matched exactly. Must be non-empty, differ from `newText` and occur exactly once in
+            the running text (a text whose occurrences overlap, `aa` in `aaa`, counts as more than once), unless
+            `replaceAll`. Must not contain an unpaired surrogate.
+        newText:
+          type: string
+          description: The replacement. May be empty to delete `oldText`.
+        replaceAll:
+          type: boolean
+          description: |
+            Replace every match instead of requiring exactly one: non-overlapping matches, left to right (`aa` in
+            `aaaa` is 2 matches). No match is still a 422.
+
+    EditDocumentResponse:
+      type: object
+      required:
+        - contentHash
+        - replacements
+        - changes
+      properties:
+        contentHash:
+          type: string
+          description: SHA-256 of the saved content; the `baseContentHash` for the next edit.
+        replacements:
+          type: integer
+          description: Total replacements across the whole batch (every match of a `replaceAll` counts).
+        changes:
+          type: string
+          description: |
+            The changed lines (marked with `>`) and two lines of context each side, numbered, in document
+            order, regions that do not touch separated by a `…` line; at most 600 characters, and when the
+            changed regions do not all fit the first ones are shown and it ends with a visible marker. Never the
+            whole document.
+
+    DocumentEditRefusedResponse:
+      type: object
+      description: RFC 7807 problem body of a refused document edit. Never carries document or edit text.
+      properties:
+        status:
+          type: integer
+        detail:
+          type: string
+          description: 'For example "no match for edit 2 of 3".'
+        editIndex:
+          type: integer
+          description: 1-based position of the failing edit; absent when the request as a whole is refused.
+        matchCount:
+          type: integer
+          description: |
+            Only for a more-than-one-match failure: the number of non-overlapping matches, at least 2 when
+            occurrences overlap.
+
+    DocumentConflictResponse:
+      type: object
+      description: RFC 7807 problem body of a refused document write. Never carries document content.
+      properties:
+        status:
+          type: integer
+        detail:
+          type: string
+        currentContentHash:
+          type: string
+          nullable: true
+          description: The document's hash now; absent when the document no longer exists.
 
     TextQuoteAnchor:
       type: object

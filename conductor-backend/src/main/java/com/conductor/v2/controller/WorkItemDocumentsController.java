@@ -4,10 +4,20 @@ import com.conductor.generated.v2.api.WorkItemDocumentsApi;
 import com.conductor.generated.v2.model.CreateDocumentRequest;
 import com.conductor.generated.v2.model.DocumentResponse;
 import com.conductor.generated.v2.model.DocumentSummaryResponse;
+import com.conductor.generated.v2.model.EditDocumentRequest;
+import com.conductor.generated.v2.model.EditDocumentResponse;
 import com.conductor.generated.v2.model.UpsertDocumentByFilenameRequest;
+import com.conductor.service.DocumentEditService;
 import com.conductor.service.DocumentService;
+import com.conductor.service.DocumentWriteResult;
 import com.conductor.service.view.DocumentView;
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
+import org.springframework.beans.factory.annotation.Value;
+import org.springframework.http.HttpHeaders;
 import org.springframework.http.ResponseEntity;
+import org.springframework.web.context.request.RequestContextHolder;
+import org.springframework.web.context.request.ServletRequestAttributes;
 import org.springframework.web.bind.annotation.RestController;
 
 import java.util.List;
@@ -27,9 +37,21 @@ import java.util.List;
 public class WorkItemDocumentsController implements WorkItemDocumentsApi {
 
     private final DocumentService documentService;
+    private final DocumentEditService documentEditService;
+    private final boolean requireBaseHashForLegacyClients;
 
-    public WorkItemDocumentsController(DocumentService documentService) {
+    private static final Logger LOG = LoggerFactory.getLogger(WorkItemDocumentsController.class);
+
+    private static final String LEGACY_WARNING = "299 - \"Update the Conductor CLI: overwrites without "
+            + "baseContentHash will be refused\"";
+
+    public WorkItemDocumentsController(
+            DocumentService documentService, DocumentEditService documentEditService,
+            @Value("${conductor.documents.require-base-hash-for-legacy-clients:false}")
+            boolean requireBaseHashForLegacyClients) {
         this.documentService = documentService;
+        this.documentEditService = documentEditService;
+        this.requireBaseHashForLegacyClients = requireBaseHashForLegacyClients;
     }
 
     @Override
@@ -56,6 +78,12 @@ public class WorkItemDocumentsController implements WorkItemDocumentsApi {
     }
 
     @Override
+    public ResponseEntity<DocumentResponse> getWorkItemDocumentByFilename(String projectId, String workItemId,
+                                                                          String filename) {
+        return ResponseEntity.ok(toV2(documentService.getDocumentByFilename(projectId, workItemId, filename)));
+    }
+
+    @Override
     public ResponseEntity<Void> deleteWorkItemDocument(String projectId, String workItemId, String docId) {
         documentService.deleteDocument(projectId, workItemId, docId);
         return ResponseEntity.noContent().build();
@@ -64,18 +92,49 @@ public class WorkItemDocumentsController implements WorkItemDocumentsApi {
     @Override
     public ResponseEntity<DocumentResponse> upsertWorkItemDocumentByFilename(
             String projectId, String workItemId, String filename,
-            UpsertDocumentByFilenameRequest upsertDocumentByFilenameRequest) {
-        boolean created = documentService.upsertDocumentByFilename(projectId, workItemId, filename,
+            UpsertDocumentByFilenameRequest upsertDocumentByFilenameRequest, String xConductorClient) {
+        // Transition (expand/contract): a client that identifies itself sends the base hash on every overwrite and
+        // is held to it; one that does not (CLI 0.69 and older) is let through with a deprecation warning.
+        boolean identified = xConductorClient != null && !xConductorClient.isBlank();
+        boolean allowMissingBase = !identified && !requireBaseHashForLegacyClients;
+        DocumentWriteResult saved = documentService.upsertDocumentByFilename(projectId, workItemId, filename,
                 upsertDocumentByFilenameRequest.getContent(), upsertDocumentByFilenameRequest.getContentType(),
-                upsertDocumentByFilenameRequest.getBaseContentHash());
-        DocumentView document = documentService.getDocumentByFilename(projectId, workItemId, filename);
-        return ResponseEntity.status(created ? 201 : 200).body(toV2(document));
+                upsertDocumentByFilenameRequest.getBaseContentHash(), null, allowMissingBase);
+        DocumentResponse body = new DocumentResponse(saved.id(), workItemId, filename, saved.contentType(),
+                saved.createdAt())
+                .content(upsertDocumentByFilenameRequest.getContent())
+                .contentHash(saved.contentHash())
+                .updatedAt(saved.updatedAt());
+        ResponseEntity.BodyBuilder response = ResponseEntity.status(saved.created() ? 201 : 200);
+        if (saved.legacyOverwrite()) {
+            LOG.warn("legacy-document-overwrite project={} document={} userAgent={}", projectId, saved.id(),
+                    userAgent());
+            response.header("Deprecation", "true").header(HttpHeaders.WARNING, LEGACY_WARNING);
+        }
+        return response.body(body);
+    }
+
+    private static String userAgent() {
+        return RequestContextHolder.getRequestAttributes() instanceof ServletRequestAttributes attributes
+                ? attributes.getRequest().getHeader(HttpHeaders.USER_AGENT) : null;
+    }
+
+    @Override
+    public ResponseEntity<EditDocumentResponse> editWorkItemDocument(String projectId, String workItemId,
+                                                                     String filename, EditDocumentRequest request) {
+        List<DocumentEditService.TextEdit> edits = request.getEdits().stream()
+                .map(e -> e == null ? null : new DocumentEditService.TextEdit(e.getOldText(), e.getNewText(),
+                        Boolean.TRUE.equals(e.getReplaceAll())))
+                .toList();
+        DocumentEditService.Result result = documentEditService.edit(projectId, workItemId, filename,
+                request.getBaseContentHash(), edits, request.getIdempotencyKey());
+        return ResponseEntity.ok(new EditDocumentResponse(result.contentHash(), result.replacements(),
+                result.changes()));
     }
 
     private static DocumentSummaryResponse toV2Summary(DocumentView v) {
         return new DocumentSummaryResponse(v.id(), v.workItemId(), v.filename(), v.contentType(), v.createdAt())
                 .contentHash(v.contentHash())
-                .storagePath(v.storagePath())
                 .updatedAt(v.updatedAt());
     }
 
@@ -89,7 +148,6 @@ public class WorkItemDocumentsController implements WorkItemDocumentsApi {
                 v.createdAt())
                 .content(v.content())
                 .contentHash(v.contentHash())
-                .storagePath(v.storagePath())
                 .storageUrl(v.storageUrl())
                 .storageUrlExpiresAt(v.storageUrlExpiresAt())
                 .updatedAt(v.updatedAt());

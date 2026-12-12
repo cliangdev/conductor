@@ -1280,7 +1280,8 @@ describe('HTML documents', () => {
       expect(apiPut).toHaveBeenCalledWith(
         '/api/v2/projects/proj-1/work-items/wi-1/documents/plan.htm',
         { content: '<p>plan</p>', contentType: 'text/html' },
-        'token'
+        'token',
+        { 'X-Conductor-Client': 'web' }
       )
       expect(await screen.findByRole('tab', { name: 'plan.htm' })).toHaveAttribute('aria-selected', 'true')
 
@@ -1289,7 +1290,8 @@ describe('HTML documents', () => {
       expect(apiPut).toHaveBeenLastCalledWith(
         '/api/v2/projects/proj-1/work-items/wi-1/documents/notes.md',
         { content: '# notes', contentType: 'text/markdown' },
-        'token'
+        'token',
+        { 'X-Conductor-Client': 'web' }
       )
     })
 
@@ -1307,6 +1309,136 @@ describe('HTML documents', () => {
       await userEvent.click(within(await screen.findByTestId('modal')).getByRole('button', { name: 'Replace' }))
       await waitFor(() => expect(apiPut).toHaveBeenCalledTimes(1))
       expect(apiPut.mock.calls[0][1]).toEqual({ content: '<p>new</p>', contentType: 'text/html' })
+    })
+
+    describe('when the document changed since the page loaded', () => {
+      const PUT_URL = '/api/v2/projects/proj-1/work-items/wi-1/documents/prd.html'
+      const apiError = (status: number, currentContentHash?: string) =>
+        Object.assign(new Error('changed'), {
+          status,
+          detail: 'changed',
+          ...(currentContentHash ? { extensions: { currentContentHash } } : {}),
+        })
+      const confirmReplace = async () =>
+        userEvent.click(within(await screen.findByTestId('modal')).getByRole('button', { name: 'Replace' }))
+
+      it('sends the hash the page loaded and replaces in one step when unchanged', async () => {
+        DOCS = [{ id: 'doc-1', filename: 'prd.html', contentType: 'text/html', content: HTML, contentHash: 'h1' }]
+        await renderView()
+        await upload('prd.html', '<p>new</p>')
+        await confirmReplace()
+        await waitFor(() => expect(apiPut).toHaveBeenCalledTimes(1))
+        expect(apiPut).toHaveBeenCalledWith(
+          PUT_URL,
+          { content: '<p>new</p>', contentType: 'text/html', baseContentHash: 'h1' },
+          'token',
+          { 'X-Conductor-Client': 'web' }
+        )
+        await waitFor(() => expect(toastSuccessSpy).toHaveBeenCalledWith('Uploaded prd.html'))
+        expect(screen.queryByText('Replace current version')).not.toBeInTheDocument()
+      })
+
+      it('replaces nothing, says the document changed, and Replace current version resends with the new hash', async () => {
+        DOCS = [{ id: 'doc-1', filename: 'prd.html', contentType: 'text/html', content: HTML, contentHash: 'h1' }]
+        apiPut.mockRejectedValueOnce(apiError(409, 'h2'))
+        await renderView()
+        await upload('prd.html', '<p>new</p>')
+        await confirmReplace()
+
+        const modal = within(await screen.findByTestId('modal'))
+        expect(modal.getByText(/changed since you opened this page/i)).toBeInTheDocument()
+        expect(modal.queryByText(/hash|409|conflict/i)).not.toBeInTheDocument()
+        expect(toastSuccessSpy).not.toHaveBeenCalled()
+        expect(apiPut).toHaveBeenCalledTimes(1)
+
+        await userEvent.click(modal.getByRole('button', { name: 'Replace current version' }))
+        await waitFor(() => expect(apiPut).toHaveBeenCalledTimes(2))
+        expect(apiPut.mock.calls[1][1]).toEqual({ content: '<p>new</p>', contentType: 'text/html', baseContentHash: 'h2' })
+        await waitFor(() => expect(toastSuccessSpy).toHaveBeenCalledWith('Uploaded prd.html'))
+      })
+
+      it('asks again with the newer hash when it changed a second time', async () => {
+        DOCS = [{ id: 'doc-1', filename: 'prd.html', contentType: 'text/html', content: HTML, contentHash: 'h1' }]
+        apiPut.mockRejectedValueOnce(apiError(409, 'h2')).mockRejectedValueOnce(apiError(409, 'h3'))
+        await renderView()
+        await upload('prd.html', '<p>new</p>')
+        await confirmReplace()
+        await userEvent.click(await screen.findByRole('button', { name: 'Replace current version' }))
+        await waitFor(() => expect(apiPut).toHaveBeenCalledTimes(2))
+        await userEvent.click(await screen.findByRole('button', { name: 'Replace current version' }))
+        await waitFor(() => expect(apiPut).toHaveBeenCalledTimes(3))
+        expect(apiPut.mock.calls[2][1]).toMatchObject({ baseContentHash: 'h3' })
+      })
+
+      it('keeps the current version when the user dismisses', async () => {
+        DOCS = [{ id: 'doc-1', filename: 'prd.html', contentType: 'text/html', content: HTML, contentHash: 'h1' }]
+        apiPut.mockRejectedValueOnce(apiError(409, 'h2'))
+        await renderView()
+        await upload('prd.html', '<p>new</p>')
+        await confirmReplace()
+        await userEvent.click(await screen.findByRole('button', { name: 'Keep current version' }))
+        expect(screen.queryByTestId('modal')).not.toBeInTheDocument()
+        expect(apiPut).toHaveBeenCalledTimes(1)
+      })
+
+      it('treats a document created by someone else since load (no hash sent, refused) like a change', async () => {
+        await renderView()
+        apiPut.mockImplementationOnce(async () => {
+          DOCS = [...DOCS, { id: 'doc-9', filename: 'extra.html', contentType: 'text/html', content: 'x', contentHash: 'live' }]
+          throw apiError(428)
+        })
+        await upload('extra.html', '<p>mine</p>')
+        const modal = within(await screen.findByTestId('modal'))
+        expect(apiPut.mock.calls[0][1]).toEqual({ content: '<p>mine</p>', contentType: 'text/html' })
+        await userEvent.click(modal.getByRole('button', { name: 'Replace current version' }))
+        await waitFor(() => expect(apiPut).toHaveBeenCalledTimes(2))
+        expect(apiPut.mock.calls[1][1]).toEqual({ content: '<p>mine</p>', contentType: 'text/html', baseContentHash: 'live' })
+      })
+
+      it('creates the document again, without a hash, when it was deleted since the page loaded', async () => {
+        DOCS = [{ id: 'doc-1', filename: 'prd.html', contentType: 'text/html', content: HTML, contentHash: 'h1' }]
+        apiPut.mockRejectedValueOnce(apiError(409))
+        await renderView()
+        await upload('prd.html', '<p>new</p>')
+        await confirmReplace()
+        await waitFor(() => expect(apiPut).toHaveBeenCalledTimes(2))
+        expect(apiPut.mock.calls[1][1]).toEqual({ content: '<p>new</p>', contentType: 'text/html' })
+        await waitFor(() => expect(toastSuccessSpy).toHaveBeenCalledWith('Uploaded prd.html'))
+        expect(screen.queryByTestId('modal')).not.toBeInTheDocument()
+      })
+
+      it('drops the pending upload, and sends nothing, when another Work Item is shown', async () => {
+        DOCS = [{ id: 'doc-1', filename: 'prd.html', contentType: 'text/html', content: HTML, contentHash: 'h1' }]
+        apiPut.mockRejectedValueOnce(apiError(409, 'h2'))
+        const { rerender } = await renderView()
+        await upload('prd.html', '<p>new</p>')
+        await confirmReplace()
+        await screen.findByRole('button', { name: 'Replace current version' })
+
+        rerender(<WorkItemDetailView projectId="proj-1" workItemId="wi-2" slug="ENGINEERING" />)
+
+        await waitFor(() => expect(getUrls.some((u) => u.includes('/work-items/wi-2'))).toBe(true))
+        await screen.findByText('My PRD')
+        await new Promise((r) => setTimeout(r, 50))
+        expect(screen.queryByRole('button', { name: 'Replace current version' })).not.toBeInTheDocument()
+        expect(apiPut).toHaveBeenCalledTimes(1)
+      })
+
+      it('holds the new hash after an upload, so a second upload does not clash with the first', async () => {
+        DOCS = [{ id: 'doc-1', filename: 'prd.html', contentType: 'text/html', content: HTML, contentHash: 'h1' }]
+        apiPut.mockImplementationOnce(async () => {
+          Object.assign(DOCS[0], { content: '<p>new</p>', contentHash: 'h2' })
+          return undefined
+        })
+        await renderView()
+        await upload('prd.html', '<p>new</p>')
+        await confirmReplace()
+        await waitFor(() => expect(toastSuccessSpy).toHaveBeenCalledTimes(1))
+        await upload('prd.html', '<p>newer</p>')
+        await confirmReplace()
+        await waitFor(() => expect(apiPut).toHaveBeenCalledTimes(2))
+        expect(apiPut.mock.calls[1][1]).toMatchObject({ baseContentHash: 'h2' })
+      })
     })
 
     it('rejects a file over 5 MB with an inline message and sends nothing', async () => {

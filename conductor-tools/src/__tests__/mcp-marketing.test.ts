@@ -14,11 +14,6 @@ vi.mock('../mcp/api.js', () => ({
   isClientError: (err: unknown) => err instanceof Error && /API error 4\d\d\b/.test(err.message),
 }))
 vi.mock('../mcp/queue.js', () => ({ queueChange: vi.fn(() => 1) }))
-vi.mock('../mcp/files.js', () => ({
-  writeIssueFile: vi.fn(),
-  readIssueFile: vi.fn(() => null),
-  resolveLocalPath: vi.fn(() => '/tmp/proj'),
-}))
 vi.mock('node:fs/promises', () => ({ readFile: vi.fn() }))
 vi.mock('../lib/mp4-probe.js', () => ({ probeVideo: vi.fn(async () => ({ width: null, height: null, durationSeconds: null })) }))
 
