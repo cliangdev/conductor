@@ -231,7 +231,7 @@ test.describe('TP-204 Trash: delete, restore, delete, purge (AC-P0-8, AC-P1-1)',
       await expect(trashRow(name)).toBeVisible({ timeout: 20000 })
       await expect(trashRow(name)).toContainText(kind)
       // Whole days left, a started day counting (TrashService.daysLeft rounds up): just deleted reads 30; allow 29 for a slow clock edge.
-      await expect(trashRow(name)).toContainText(/\b(29|30) days left/)
+      await expect(trashRow(name)).toContainText(/(?<!\d)(29|30) days left/)
     }
     await page.screenshot({ path: out('tp204-3-trash-three.png') })
     for (const name of [docTitle, filename, wikiTitle]) {
