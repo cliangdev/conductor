@@ -1,0 +1,7 @@
+# Compose override for TP-205: row copy off, backfill off. With the row copy on (the default) a version's text is also
+# kept in its row and reads prefer it, so deleting the stored object changes nothing a reader sees.
+services:
+  backend:
+    environment:
+      CONDUCTOR_PROJECT_DOCS_ROW_COPY_ENABLED: "false"
+      CONDUCTOR_KNOWLEDGE_ROW_COPY_ENABLED: "false"

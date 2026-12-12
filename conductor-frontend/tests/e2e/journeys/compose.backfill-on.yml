@@ -1,0 +1,8 @@
+# Compose override for TP-203's second phase: row copy off, backfill on (docs/work-item-documents.md#backfill-rollout-cond-151).
+services:
+  backend:
+    environment:
+      CONDUCTOR_PROJECT_DOCS_ROW_COPY_ENABLED: "false"
+      CONDUCTOR_KNOWLEDGE_ROW_COPY_ENABLED: "false"
+      CONDUCTOR_PROJECT_DOCS_BACKFILL_ENABLED: "true"
+      CONDUCTOR_KNOWLEDGE_BACKFILL_ENABLED: "true"
