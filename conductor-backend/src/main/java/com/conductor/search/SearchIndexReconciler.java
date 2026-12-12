@@ -44,11 +44,15 @@ public class SearchIndexReconciler {
                 WHERE d.id > ? AND (i.document_id IS NULL OR d.updated_at > i.updated_at)
                 ORDER BY d.id LIMIT ?
                 """);
+        // A wiki page with no row copy of its body (row copy off) has its text only in storage, which this job does
+        // not read: re-indexing it would replace its good index row with title and description alone, so it is
+        // skipped. shortcut: COND-151 (the backfill) must make this read from storage before the wiki row copy
+        // can be turned off, or such pages never self-heal if their index row is lost.
         changed += reconcile(SearchIndexWriter.KIND_WIKI_PAGE, """
                 SELECT p.id, p.project_id, p.title, p.description, p.body, p.updated_at
                 FROM knowledge_pages p
                 LEFT JOIN document_search_index i ON i.kind = 'wiki_page' AND i.document_id = p.id
-                WHERE p.deleted = false AND p.id > ? AND (i.document_id IS NULL OR p.updated_at > i.updated_at)
+                WHERE p.deleted = false AND NOT (p.body IS NULL AND p.storage_path IS NOT NULL) AND p.id > ? AND (i.document_id IS NULL OR p.updated_at > i.updated_at)
                 ORDER BY p.id LIMIT ?
                 """);
         LOG.info("search-index-reconcile: changed={}", changed);

@@ -15,6 +15,8 @@ public interface KnowledgePageRepository extends JpaRepository<KnowledgePage, St
     /** Looks up a page regardless of {@code deleted} -- the row identity for a path is unique whether live or tombstoned. */
     Optional<KnowledgePage> findByProjectIdAndPath(String projectId, String path);
 
+    boolean existsByStoragePath(String storagePath);
+
     Optional<KnowledgePage> findByProjectIdAndPathAndDeletedFalse(String projectId, String path);
 
     List<KnowledgePage> findByProjectIdAndPathInAndDeletedFalse(String projectId, Collection<String> paths);

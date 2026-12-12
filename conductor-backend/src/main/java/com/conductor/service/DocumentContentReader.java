@@ -136,7 +136,7 @@ public class DocumentContentReader {
         }
     }
 
-    private static boolean isNotFound(RuntimeException e) {
+    public static boolean isNotFound(RuntimeException e) {
         if (e instanceof jakarta.persistence.EntityNotFoundException) {
             return true;
         }

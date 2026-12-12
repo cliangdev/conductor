@@ -47,6 +47,24 @@ public class KnowledgePageRevision {
     @Column(name = "content_hash", length = 64)
     private String contentHash;
 
+    @Column(name = "storage_path", columnDefinition = "TEXT")
+    private String storagePath;
+
+    @Column(name = "size_bytes")
+    private Long sizeBytes;
+
+    @Column(name = "source", length = 20)
+    private String source;
+
+    @Column(name = "name", length = 255)
+    private String name;
+
+    @Column(name = "restored_from")
+    private Integer restoredFrom;
+
+    @Column(name = "author_label", length = 255)
+    private String authorLabel;
+
     @Enumerated(EnumType.STRING)
     @Column(name = "change_kind", length = 10, nullable = false)
     private ChangeKind changeKind;
@@ -87,6 +105,24 @@ public class KnowledgePageRevision {
 
     public String getContentHash() { return contentHash; }
     public void setContentHash(String contentHash) { this.contentHash = contentHash; }
+
+    public String getStoragePath() { return storagePath; }
+    public void setStoragePath(String storagePath) { this.storagePath = storagePath; }
+
+    public Long getSizeBytes() { return sizeBytes; }
+    public void setSizeBytes(Long sizeBytes) { this.sizeBytes = sizeBytes; }
+
+    public String getSource() { return source; }
+    public void setSource(String source) { this.source = source; }
+
+    public String getName() { return name; }
+    public void setName(String name) { this.name = name; }
+
+    public Integer getRestoredFrom() { return restoredFrom; }
+    public void setRestoredFrom(Integer restoredFrom) { this.restoredFrom = restoredFrom; }
+
+    public String getAuthorLabel() { return authorLabel; }
+    public void setAuthorLabel(String authorLabel) { this.authorLabel = authorLabel; }
 
     public ChangeKind getChangeKind() { return changeKind; }
     public void setChangeKind(ChangeKind changeKind) { this.changeKind = changeKind; }

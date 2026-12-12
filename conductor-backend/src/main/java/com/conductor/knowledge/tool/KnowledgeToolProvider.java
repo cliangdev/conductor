@@ -169,6 +169,11 @@ public class KnowledgeToolProvider implements AgentToolProvider {
                 List<String> paths = stringList(arguments.get("paths"));
                 List<PageView> pages = pageService.getPages(context.projectId(), paths);
                 return ToolResult.ok(objectMapper.writeValueAsString(pages));
+            } catch (com.conductor.service.DocumentContentMissingException
+                     | com.conductor.service.DocumentContentCorruptException e) {
+                // The message names an internal storage path; the model gets a fixed one.
+                log.error("KnowledgeToolProvider read_knowledge_pages: page content unavailable: {}", e.getMessage());
+                return ToolResult.error("This page's content is temporarily unavailable");
             } catch (Exception e) {
                 log.warn("KnowledgeToolProvider read_knowledge_pages failed: {}", e.getMessage());
                 return ToolResult.error("read_knowledge_pages failed: " + e.getMessage());
