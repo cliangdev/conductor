@@ -98,6 +98,28 @@ class SearchIndexReconcilerTest extends AbstractNoneWebIntegrationTest {
     }
 
     @Test
+    void aRowIndexedRawByTheV220BackfillIsReExtractedEvenThoughItsUpdatedAtMatchesTheSource() {
+        String content = "<p>hedgehog ![pic](conductor-image:projects/p1/docs/d1/images/a.png)</p><script>scriptsecret</script>";
+        jdbc.update("INSERT INTO project_docs (id, project_id, title, content, created_by_label, updated_by_label) "
+                + "VALUES ('raw-doc', ?, 'Raw', ?, 'x', 'x')", projectId, content);
+        // As V220 copied it: stored text as-is, the source's own updated_at, extractor_version left at its default.
+        jdbc.update("INSERT INTO document_search_index (kind, document_id, project_id, title, plain_text, updated_at) "
+                + "SELECT 'project_doc', id, project_id, title, content, updated_at FROM project_docs WHERE id = 'raw-doc'");
+        assertThat(plainText("raw-doc")).contains("scriptsecret").contains("conductor-image:");
+
+        reconciler.run();
+
+        assertThat(plainText("raw-doc")).contains("hedgehog").doesNotContain("scriptsecret")
+                .doesNotContain("conductor-image:");
+        assertThat(jdbc.queryForObject("SELECT extractor_version FROM document_search_index WHERE document_id = 'raw-doc'",
+                Integer.class)).isEqualTo(SearchIndexWriter.EXTRACTOR_VERSION);
+    }
+
+    private String plainText(String id) {
+        return jdbc.queryForObject("SELECT plain_text FROM document_search_index WHERE document_id = ?", String.class, id);
+    }
+
+    @Test
     void aSecondRunChangesNothingForRowsAlreadyCurrent() {
         docService.createDoc(projectId, null, "Current", "kakapo", ProjectActor.of(user));
         reconciler.run();

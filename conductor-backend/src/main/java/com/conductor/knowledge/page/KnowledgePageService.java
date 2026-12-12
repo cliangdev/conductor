@@ -750,7 +750,7 @@ public class KnowledgePageService {
         if (!realPaths.isEmpty()) {
             List<KnowledgePage> pages = pageRepository.findByProjectIdAndPathInAndDeletedFalse(projectId, realPaths);
             List<CompletableFuture<PageView>> views = pages.stream()
-                    .map(page -> CompletableFuture.supplyAsync(() -> toPageView(page), PARALLEL))
+                    .map(page -> CompletableFuture.supplyAsync(() -> toPageViewBounded(page), PARALLEL))
                     .toList();
             for (CompletableFuture<PageView> view : views) {
                 results.add(joinUnwrapped(view));
@@ -760,6 +760,19 @@ public class KnowledgePageService {
     }
 
     private static final Executor PARALLEL = Executors.newVirtualThreadPerTaskExecutor();
+    /** Most page downloads going at once across all multi-get requests, so a long {@code paths} list cannot flood storage. */
+    private static final int MAX_CONCURRENT_DOWNLOADS = 8;
+    private static final java.util.concurrent.Semaphore DOWNLOAD_SLOTS =
+            new java.util.concurrent.Semaphore(MAX_CONCURRENT_DOWNLOADS);
+
+    private PageView toPageViewBounded(KnowledgePage page) {
+        DOWNLOAD_SLOTS.acquireUninterruptibly();
+        try {
+            return toPageView(page);
+        } finally {
+            DOWNLOAD_SLOTS.release();
+        }
+    }
 
     private static <T> T joinUnwrapped(CompletableFuture<T> future) {
         try {
