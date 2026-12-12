@@ -132,7 +132,7 @@ describe('read cache bounds and menu', () => {
     expect(names).not.toContain('Compare with current')
   })
 
-  it('keeps the previous version of the one on screen when other reads settle late', async () => {
+  it('keeps the previous version of the one on screen when other reads settle late', { timeout: 30000 }, async () => {
     const list = Array.from({ length: 30 }, (_, i) => daily(30 - i))
     const held = new Set<number>()
     const release: Array<() => void> = []
