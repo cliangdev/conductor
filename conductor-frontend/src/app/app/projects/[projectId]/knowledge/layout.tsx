@@ -2,7 +2,7 @@
 
 import { Suspense, useEffect, useState } from 'react'
 import { useParams, usePathname, useRouter, useSearchParams } from 'next/navigation'
-import { BrainIcon, HomeIcon, HistoryIcon, MessageSquareIcon, RotateCwIcon } from 'lucide-react'
+import { BrainIcon, HomeIcon, HistoryIcon, MessageSquareIcon, RotateCwIcon, Trash2Icon } from 'lucide-react'
 import { useAuth } from '@/contexts/AuthContext'
 import { KnowledgeSearch } from '@/components/knowledge/KnowledgeSearch'
 import { KnowledgePageTree } from '@/components/knowledge/KnowledgePageTree'
@@ -155,6 +155,14 @@ function KnowledgeRail({ onHasContentChange }: { onHasContentChange: (hasContent
         >
           <BrainIcon className="h-3.5 w-3.5 shrink-0 opacity-70" />
           Agent memory
+        </button>
+        <button
+          data-rail-nav
+          onClick={() => router.push(`/app/projects/${projectId}/trash`)}
+          className="w-full flex items-center gap-2 px-2 py-1.5 rounded-md text-sm text-left text-foreground transition-colors hover:bg-sidebar-hover"
+        >
+          <Trash2Icon className="h-3.5 w-3.5 shrink-0 opacity-70" />
+          Trash
         </button>
       </div>
 
