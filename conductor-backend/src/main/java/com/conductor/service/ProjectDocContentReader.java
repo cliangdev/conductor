@@ -29,7 +29,11 @@ public class ProjectDocContentReader {
         return read(version.getId(), version.getContent(), version.getStoragePath(), version.getContentHash());
     }
 
-    private String read(String ownerId, String rowText, String path, String hash) {
+    /**
+     * The same rule for a row that is not a {@link ProjectDoc} or {@link DocVersion} (a wiki page's rendered object,
+     * for the search reconciler): row text if given, else the verified hash-named object, else null.
+     */
+    public String read(String ownerId, String rowText, String path, String hash) {
         if (rowText != null) {
             return rowText;
         }

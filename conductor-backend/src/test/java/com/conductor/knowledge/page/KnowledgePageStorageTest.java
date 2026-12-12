@@ -216,14 +216,16 @@ class KnowledgePageStorageTest extends AbstractNoneWebIntegrationTest {
     }
 
     @Test
-    void aSaveWhoseCommitFailsAddsNoRevisionAndLeavesNoOrphanObject() {
+    void aSaveWhoseCommitFailsAddsNoRevisionAndLeavesNoPageRow() {
         String tooLongTitle = "T".repeat(300); // knowledge_pages.title is VARCHAR(255): the insert fails in the transaction
 
         assertThatThrownBy(() -> write("notes/fail.md", doc(tooLongTitle, "body"), null))
                 .isInstanceOf(RuntimeException.class);
 
         assertThat(pageRepository.findByProjectIdAndPath(projectId, "notes/fail.md")).isEmpty();
-        assertThat(bucket.objects).isEmpty();
+        // COND-151: the object is left as an orphan rather than deleted (deleting raced identical writes).
+        assertThat(jdbc.queryForList("SELECT storage_path FROM knowledge_pages WHERE project_id = ?", String.class, projectId))
+                .isEmpty();
     }
 
     @Test

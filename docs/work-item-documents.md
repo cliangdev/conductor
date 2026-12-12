@@ -101,7 +101,19 @@ Edits that were unsent at upgrade time are kept in `.conductor/unsent/`; `conduc
 
 ## Project Docs in cloud storage (COND-149)
 
-- A Project Doc save stores the text as an immutable object `{projectId}/docs/{docId}/{sha256}`, uploaded before the short commit transaction (no storage call holds a connection); the doc row and the new `doc_versions` row point at it (`storage_path`, `content_hash`, `size_bytes`). A refused save (409, 428) uploads nothing; a failed commit deletes an object no row points at. A save whose text equals the current text adds no version.
+- A Project Doc save stores the text as an immutable object `{projectId}/docs/{docId}/{sha256}`, uploaded before the short commit transaction (no storage call holds a connection); the doc row and the new `doc_versions` row point at it (`storage_path`, `content_hash`, `size_bytes`). A refused save (409, 428) uploads nothing; a failed commit leaves its object in storage (never deleted: deleting raced an identical save that points a row at it, which would read as 503; a later sweep can remove orphans). A save whose text equals the current text adds no version.
 - Every version records its `source`: `web` (browser session), `api` (bearer token), `agent` (API key or run token, so MCP), `suggestion` (accepted suggested edit) or `restore` (with `restored_from`, the version number it came from). A checkbox toggle now records a version too.
-- Reads prefer row text, else download and verify the hash; a missing object or a mismatch fails with 503 and never returns other content. Docs and versions saved before this have no `storage_path` and are served from their row (backfill: COND-151).
-- Transition: while `conductor.project-docs.row-copy.enabled` is on (default), rows also keep `content`, byte-identical to the object, so a rollback still reads them. The search reconciler skips a doc whose row holds no text; COND-151 must make it read from storage before the row copy goes off.
+- Reads prefer row text, else download and verify the hash; a missing object or a mismatch fails with 503 and never returns other content. Docs and versions saved before this have no `storage_path` and are served from their row (backfilled by `project-doc-wiki-storage-backfill`, below).
+- Transition: while `conductor.project-docs.row-copy.enabled` is on (default), rows also keep `content`, byte-identical to the object, so a rollback still reads them. The search reconciler reads a doc whose row holds no text from storage (bounded per run), so a re-index keeps the body.
+
+### Backfill rollout (COND-151)
+
+The backfill moves text that rows still hold (docs and versions here, wiki pages and revisions in [`knowledge.md`](knowledge.md)) to storage, so the columns can be dropped later. It ships off. Order:
+
+1. Soak with the row copy on (the default) until saves are known good.
+2. Turn the row copy off (`CONDUCTOR_PROJECT_DOCS_ROW_COPY_ENABLED=false`, `CONDUCTOR_KNOWLEDGE_ROW_COPY_ENABLED=false`). Rolling back past this point needs the backfill not to have run.
+3. Enable the backfill (`CONDUCTOR_PROJECT_DOCS_BACKFILL_ENABLED=true`, `CONDUCTOR_KNOWLEDGE_BACKFILL_ENABLED=true`); it refuses to run while the matching row copy is on. Runbook: [`workflows.md`](workflows.md) step 8.
+4. Watch the per-table `remaining=N` log lines until all reach 0.
+5. A later PR drops the content columns. Until then a rolled-back older backend still reads moved rows as empty, so do not roll back after step 3.
+
+The backfill hashes the row's current text (a stored hash is never trusted) and clears it only if the row is unchanged since the upload.
