@@ -143,7 +143,7 @@ public class CommentService {
                                        ProjectActor actor) {
         return AfterTransaction.execute(transactionManager, () ->
                 create(projectId, new CommentTarget.WorkItemDocument(workItemId, documentId), content, lineNumber,
-                        anchor, documentHash, actor, true, null));
+                        anchor, documentHash, actor, true, null, null));
     }
 
     /**
@@ -160,16 +160,36 @@ public class CommentService {
     public CommentWithRepliesView createThread(String projectId, CommentTarget target, String content,
                                                Integer lineNumber, CommentAnchor anchor, String documentHash,
                                                String suggestedText, ProjectActor actor) {
+        String projectDocText = projectDocTextForAnchor(projectId, target, anchor, suggestedText, actor);
         return AfterTransaction.execute(transactionManager, () -> {
             CommentResult created = create(projectId, target, content, lineNumber, anchor, documentHash, actor,
-                    false, suggestedText);
+                    false, suggestedText, projectDocText);
             return viewOf(created.comment());
         });
     }
 
+    /**
+     * A Project Doc whose text lives only in storage is downloaded here, before the comment's transaction opens, so
+     * the download never holds a connection. Null when the comment needs no text (a whole-document comment, or an
+     * anchor that carries its own context) or the target is not a Project Doc.
+     */
+    private String projectDocTextForAnchor(String projectId, CommentTarget target, CommentAnchor anchor,
+                                           String suggestedText, ProjectActor actor) {
+        if (!(target instanceof CommentTarget.ProjectDoc t)) {
+            return null;
+        }
+        boolean needsText = suggestedText != null
+                || (anchor != null && anchor.prefix() == null && anchor.suffix() == null);
+        if (!needsText) {
+            return null;
+        }
+        verifyMembership(projectId, actor);
+        return projectDocService.readContent(findProjectDocInProject(projectId, t.docId()));
+    }
+
     private CommentResult create(String projectId, CommentTarget target, String content, Integer lineNumber,
                                  CommentAnchor anchor, String documentHash, ProjectActor actor, boolean legacyRules,
-                                 String suggestedText) {
+                                 String suggestedText, String preReadProjectDocText) {
         verifyMembership(projectId, actor);
         requireContent(content);
         MentionParser.Parsed parsed = parseMentions(projectId, content, actor);
@@ -209,7 +229,8 @@ public class CommentService {
             }
             case CommentTarget.ProjectDoc t -> {
                 ProjectDoc doc = findProjectDocInProject(projectId, t.docId());
-                sourceText = memoized(() -> projectDocService.readContent(doc));
+                sourceText = preReadProjectDocText != null ? () -> preReadProjectDocText
+                        : memoized(() -> projectDocService.readContent(doc));
                 comment.setProjectDoc(doc);
             }
         }

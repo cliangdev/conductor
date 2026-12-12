@@ -377,7 +377,7 @@ class ProjectDocStorageTest extends AbstractNoneWebIntegrationTest {
     }
 
     @Test
-    void aSaveWhoseCommitFailsAddsNoVersionAndItsObjectIsRemoved() {
+    void aSaveWhoseCommitFailsAddsNoVersionAndLeavesNoRowPointingAtAMissingObject() {
         rowCopy(false);
         ProjectDoc doc = create("Fails", "base text");
         int objects = bucket.objects.size();
@@ -389,8 +389,25 @@ class ProjectDocStorageTest extends AbstractNoneWebIntegrationTest {
 
         assertThat(versions(doc.getId())).hasSize(1);
         assertThat(docService.readContent(fresh(doc.getId()))).isEqualTo("base text");
-        assertThat(bucket.objects).hasSize(objects);
+        // COND-151: the failed save's object is left as an orphan (never deleted: that raced identical saves).
+        assertThat(bucket.objects).hasSize(objects + 1);
+        assertThat(bucket.objects.keySet()).containsAll(
+                jdbc.queryForList("SELECT storage_path FROM doc_versions WHERE doc_id = ?", String.class, doc.getId()));
         assertThat(bucket.callsInTransaction).isEmpty();
+    }
+
+    @Test
+    void aSuggestionOnADocWhoseTextIsOnlyInStorageDownloadsItBeforeTheTransactionOpens() {
+        rowCopy(false);
+        ProjectDoc doc = create("Cold comment", "alpha beta gamma");
+        bucket.callsInTransaction.clear();
+
+        commentService.createThread(projectId, new CommentTarget.ProjectDoc(doc.getId()), "swap it",
+                null, new CommentAnchor("beta", null, null, null, null), null, "BETA", human);
+
+        assertThat(jdbc.queryForObject("SELECT count(*) FROM comments WHERE project_doc_id = ?", Integer.class, doc.getId()))
+                .isEqualTo(1);
+        assertThat(bucket.callsInTransaction).as("no storage call while the comment's transaction is open").isEmpty();
     }
 
     // ---- search ----

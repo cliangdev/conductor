@@ -159,7 +159,7 @@ public class ProjectDocService {
     /**
      * Not transactional itself: the text goes to storage first, then one short transaction inserts the doc and its
      * first version, so no upload holds a connection. When the transaction fails the object is an orphan and is
-     * deleted if no row points at it.
+     * left in storage (see the shortcut note below).
      */
     public ProjectDoc createDoc(String projectId, String folderId, String title, String content, ProjectActor actor) {
         // Refused before anything is uploaded.
@@ -168,12 +168,7 @@ public class ProjectDocService {
         String stored = textOf(DocImageMarkers.normalize(content));
         String docId = UUID.randomUUID().toString();
         Staged staged = stage(projectId, docId, stored);
-        try {
-            return inTransaction(() -> insertDoc(projectId, folderId, title, docId, staged, actor));
-        } catch (RuntimeException e) {
-            discardUnreferenced(staged);
-            throw e;
-        }
+        return inTransaction(() -> insertDoc(projectId, folderId, title, docId, staged, actor));
     }
 
     private DocFolder requireCreatable(String projectId, String folderId, String title) {
@@ -322,13 +317,8 @@ public class ProjectDocService {
             return current;
         }
         Staged staged = stage(projectId, docId, stored);
-        try {
-            return inTransaction(() -> commitUpdate(projectId, docId, staged, actor, baseContentHash,
-                    allowMissingBase, options));
-        } catch (RuntimeException e) {
-            discardUnreferenced(staged);
-            throw e;
-        }
+        return inTransaction(() -> commitUpdate(projectId, docId, staged, actor, baseContentHash,
+                allowMissingBase, options));
     }
 
     private ProjectDoc commitUpdate(String projectId, String docId, Staged staged, ProjectActor actor,
@@ -472,23 +462,12 @@ public class ProjectDocService {
         docVersionRepository.save(version);
     }
 
-    /**
-     * Deletes the object a failed save uploaded when no doc or version row ended up pointing at it.
-     * shortcut: the check-then-delete is not atomic. Two saves of the same doc with identical text share one object
-     * name; if one's commit fails and deletes the object before the other commits a row pointing at it, the other's
-     * doc is left with a missing object (reads fail with 503). Upgrade to object generation preconditions, or drop
-     * this cleanup for a sweep, if it shows up in the logs.
+    /*
+     * shortcut: a failed or conflicting save leaves the object it uploaded in storage; objects are immutable and named
+     * by their content, and deleting one races an identical save that points a row at it (a missing object reads as
+     * 503 once rows hold no text). Upgrade to a Cloud Scheduler sweep (live = any doc or version storage_path, with a
+     * grace window) when orphans show up in bucket size.
      */
-    private void discardUnreferenced(Staged staged) {
-        String path = staged.storagePath();
-        try {
-            if (!projectDocRepository.existsByStoragePath(path) && !docVersionRepository.existsByStoragePath(path)) {
-                storageService.delete(path);
-            }
-        } catch (RuntimeException e) {
-            LOG.warn("Could not clean up project doc object {}; leaving it in storage: {}", path, e.toString());
-        }
-    }
 
     private <T> T inTransaction(Supplier<T> step) {
         return tx == null ? step.get() : tx.execute(status -> step.get());

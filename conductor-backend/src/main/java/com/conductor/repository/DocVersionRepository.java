@@ -44,7 +44,6 @@ public interface DocVersionRepository extends JpaRepository<DocVersion, String> 
 
     int countByDocId(String docId);
 
-    boolean existsByStoragePath(String storagePath);
 
     Optional<DocVersion> findTopByDocIdOrderByVersionNumberDesc(String docId);
 }

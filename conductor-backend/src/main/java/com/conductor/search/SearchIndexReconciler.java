@@ -1,5 +1,7 @@
 package com.conductor.search;
 
+import com.conductor.knowledge.page.FrontmatterParser;
+import com.conductor.service.ProjectDocContentReader;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.jdbc.core.JdbcTemplate;
@@ -15,7 +17,10 @@ import java.util.Map;
  * knowing the index exists. Idempotent: it upserts rows that are missing or whose source {@code updated_at}
  * is newer than the index row's, and deletes rows whose source is gone, tombstoned, or no longer a page.
  * Text goes through {@link SearchTextExtractor}, so HTML and image markers are handled as on a normal save.
- * Runs as a Cloud Scheduler job ({@code search-index-reconcile}); bounded per run.
+ * A row that holds no text (cloud storage is its only copy, COND-151) is read from storage, downloaded outside any
+ * transaction and verified against its hash; a row whose object cannot be read is skipped so its good index row is
+ * never replaced by the title alone. At most {@link #MAX_DOWNLOADS_PER_KIND} downloads per kind per run; the rest
+ * wait for the next run. Runs as a Cloud Scheduler job ({@code search-index-reconcile}); bounded per run.
  */
 @Component
 public class SearchIndexReconciler {
@@ -24,39 +29,40 @@ public class SearchIndexReconciler {
 
     static final int BATCH_SIZE = 200;
     static final int MAX_BATCHES_PER_KIND = 50;
+    /** shortcut: failed downloads count against this too, so 200+ unreadable rows starve the rest; split by id range if that happens. */
+    static final int MAX_DOWNLOADS_PER_KIND = 200;
 
     private final JdbcTemplate jdbc;
     private final SearchIndexWriter writer;
+    private final ProjectDocContentReader storedText;
+    private final FrontmatterParser frontmatterParser;
 
-    public SearchIndexReconciler(JdbcTemplate jdbc, SearchIndexWriter writer) {
+    public SearchIndexReconciler(JdbcTemplate jdbc, SearchIndexWriter writer, ProjectDocContentReader storedText,
+                                 FrontmatterParser frontmatterParser) {
         this.jdbc = jdbc;
         this.writer = writer;
+        this.storedText = storedText;
+        this.frontmatterParser = frontmatterParser;
     }
 
     /** @return the number of index rows upserted or deleted */
     public int run() {
         int changed = 0;
         changed += removeOrphans();
-        // A Project Doc with no row copy of its text (row copy off) has it only in storage, which this job does not
-        // read: re-indexing it would replace its good index row with the title alone, so it is skipped. shortcut:
-        // COND-151 (the backfill) must make this read from storage before the Project Doc row copy can be turned off,
-        // or such docs never self-heal if their index row is lost.
         changed += reconcile(SearchIndexWriter.KIND_PROJECT_DOC, """
-                SELECT d.id, d.project_id, d.title, NULL AS description, d.content AS body, d.updated_at
+                SELECT d.id, d.project_id, d.title, NULL AS description, d.content AS body, d.updated_at,
+                       d.storage_path, d.content_hash
                 FROM project_docs d
                 LEFT JOIN document_search_index i ON i.kind = 'project_doc' AND i.document_id = d.id
-                WHERE NOT (d.content IS NULL AND d.storage_path IS NOT NULL) AND d.id > ? AND (i.document_id IS NULL OR d.updated_at > i.updated_at)
+                WHERE d.id > ? AND (i.document_id IS NULL OR d.updated_at > i.updated_at)
                 ORDER BY d.id LIMIT ?
                 """);
-        // A wiki page with no row copy of its body (row copy off) has its text only in storage, which this job does
-        // not read: re-indexing it would replace its good index row with title and description alone, so it is
-        // skipped. shortcut: COND-151 (the backfill) must make this read from storage before the wiki row copy
-        // can be turned off, or such pages never self-heal if their index row is lost.
         changed += reconcile(SearchIndexWriter.KIND_WIKI_PAGE, """
-                SELECT p.id, p.project_id, p.title, p.description, p.body, p.updated_at
+                SELECT p.id, p.project_id, p.title, p.description, p.body, p.updated_at,
+                       p.storage_path, p.content_hash
                 FROM knowledge_pages p
                 LEFT JOIN document_search_index i ON i.kind = 'wiki_page' AND i.document_id = p.id
-                WHERE p.deleted = false AND NOT (p.body IS NULL AND p.storage_path IS NOT NULL) AND p.id > ? AND (i.document_id IS NULL OR p.updated_at > i.updated_at)
+                WHERE p.deleted = false AND p.id > ? AND (i.document_id IS NULL OR p.updated_at > i.updated_at)
                 ORDER BY p.id LIMIT ?
                 """);
         LOG.info("search-index-reconcile: changed={}", changed);
@@ -74,6 +80,7 @@ public class SearchIndexReconciler {
 
     private int reconcile(String kind, String sql) {
         int changed = 0;
+        int downloads = 0;
         String after = "";
         for (int batch = 0; batch < MAX_BATCHES_PER_KIND; batch++) {
             List<Map<String, Object>> rows = jdbc.queryForList(sql, after, BATCH_SIZE);
@@ -81,8 +88,17 @@ public class SearchIndexReconciler {
                 String id = (String) row.get("id");
                 after = id;
                 try {
+                    String body = (String) row.get("body");
+                    String path = (String) row.get("storage_path");
+                    if (body == null && path != null) {
+                        if (downloads >= MAX_DOWNLOADS_PER_KIND) {
+                            continue;
+                        }
+                        downloads++;
+                        body = storedBody(kind, id, path, (String) row.get("content_hash"));
+                    }
                     writer.upsert(kind, id, (String) row.get("project_id"), (String) row.get("title"),
-                            (String) row.get("description"), (String) row.get("body"),
+                            (String) row.get("description"), body,
                             ((java.sql.Timestamp) row.get("updated_at")).toInstant().atOffset(OffsetDateTime.now().getOffset()));
                     changed++;
                 } catch (RuntimeException e) {
@@ -94,5 +110,14 @@ public class SearchIndexReconciler {
             }
         }
         return changed;
+    }
+
+    /** The searchable text of a row that keeps none: the stored doc text, or the body of the stored wiki page. */
+    private String storedBody(String kind, String id, String path, String hash) {
+        String text = storedText.read(id, null, path, hash);
+        if (text == null || !SearchIndexWriter.KIND_WIKI_PAGE.equals(kind)) {
+            return text;
+        }
+        return frontmatterParser.parse(text).body();
     }
 }

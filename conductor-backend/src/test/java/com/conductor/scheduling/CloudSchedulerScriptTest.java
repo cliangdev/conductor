@@ -46,4 +46,13 @@ class CloudSchedulerScriptTest {
         }
         assertThat(Files.readString(doc)).contains("document-storage-backfill");
     }
+
+    @Test
+    void operatorRunbookListsTheProjectDocWikiStorageBackfill() throws Exception {
+        Path doc = Path.of("..", "docs", "workflows.md");
+        if (!Files.exists(doc)) {
+            doc = Path.of("docs", "workflows.md");
+        }
+        assertThat(Files.readString(doc)).contains("project-doc-wiki-storage-backfill");
+    }
 }

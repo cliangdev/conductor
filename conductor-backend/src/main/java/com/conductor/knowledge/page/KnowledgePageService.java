@@ -145,11 +145,11 @@ public class KnowledgePageService {
      * (the {@code baseVersion} is still checked, and the current version is returned).
      *
      * <p>Page text goes to cloud storage as a hash-named object <em>before</em> the transaction opens, so no
-     * storage call holds a connection. When the transaction then conflicts or fails the object is an orphan: it
-     * is deleted unless a page or revision row points at it (the name is the content, so an earlier version can
-     * share it).
-     * shortcut: a crash between upload and commit, or a caller's outer transaction rolling back after this
-     * returns, leaves an orphan object; upgrade to a Cloud Scheduler sweep (live = any page or revision
+     * storage call holds a connection. When the transaction then conflicts or fails the object is an orphan and is
+     * left in storage: objects are immutable and named by their content, and deleting one races an identical write
+     * that points a row at it (a missing object reads as 503 once rows hold no text).
+     * shortcut: a failed or conflicting commit, a crash between upload and commit, or a caller's outer transaction
+     * rolling back after this returns, leaves an orphan object; upgrade to a Cloud Scheduler sweep (live = any page or revision
      * storage_path, with a grace window) when orphans show up in bucket size.
      *
      * <p>{@code writes} may be empty while {@code sourceIds} and/or {@code skipped} are not: that's the
@@ -177,12 +177,7 @@ public class KnowledgePageService {
 
         // A batch that would conflict uploads nothing: this read-only pass throws before any storage write.
         Map<String, Staged> staged = stage(projectId, classify(projectId, writes));
-        try {
-            return inTransaction(() -> applyBatch(projectId, writes, sourceIds, normalizedSkips, actor, staged));
-        } catch (RuntimeException e) {
-            discardUnreferenced(staged.values());
-            throw e;
-        }
+        return inTransaction(() -> applyBatch(projectId, writes, sourceIds, normalizedSkips, actor, staged));
     }
 
     private List<PageWriteResult> applyBatch(String projectId, List<PageWrite> writes, List<String> sourceIds,
@@ -268,29 +263,6 @@ public class KnowledgePageService {
 
     private static String storagePathFor(String projectId, String pageId, String hash) {
         return projectId + "/knowledge/" + pageId + "/" + hash;
-    }
-
-    /**
-     * Deletes objects this call uploaded that no page or revision row ended up pointing at.
-     * shortcut: the check-then-delete is not atomic. Two writers that stage identical content share one object
-     * name; if one's commit fails and deletes the object before the other commits a row pointing at it, the
-     * other's page is left with a missing object (reads fail with 503). Upgrade to object generation
-     * preconditions, or drop this cleanup for the sweep, if it shows up in the logs.
-     */
-    private void discardUnreferenced(java.util.Collection<Staged> staged) {
-        for (Staged s : staged) {
-            String path = s.storagePath();
-            if (path == null) {
-                continue;
-            }
-            try {
-                if (!pageRepository.existsByStoragePath(path) && !revisionRepository.existsByStoragePath(path)) {
-                    storageService.delete(path);
-                }
-            } catch (RuntimeException e) {
-                log.warn("Could not clean up wiki object {}; leaving it in storage: {}", path, e.toString());
-            }
-        }
     }
 
     private <T> T inTransaction(Supplier<T> step) {
