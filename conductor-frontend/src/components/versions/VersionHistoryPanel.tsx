@@ -1,7 +1,7 @@
 'use client'
 
 import { useCallback, useEffect, useRef, useState } from 'react'
-import { ChevronRight, Clock, Eye, GitCompare, Pencil, RotateCcw, X } from 'lucide-react'
+import { ChevronRight, Clock, Eye, GitCompare, Link2, Pencil, RotateCcw, X } from 'lucide-react'
 import { apiErrorMessage } from '@/lib/api'
 import type { RestoreResult, VersionContent, VersionPage, VersionSummary } from '@/lib/document-versions-api'
 import { Alert } from '@/components/ui/alert'
@@ -11,11 +11,12 @@ import { ConfirmModal } from '@/components/ui/confirm-modal'
 import { Input } from '@/components/ui/input'
 import { Modal } from '@/components/ui/modal'
 import { Switch } from '@/components/ui/switch'
-import { toastSuccess } from '@/components/ui/toast'
+import { toastError, toastSuccess } from '@/components/ui/toast'
 import { EmptyState } from '@/components/ui/empty-state'
 import { HistoryListSkeleton } from '@/components/ui/history-list-skeleton'
 import { Skeleton } from '@/components/ui/skeleton'
 import { groupVersions } from './groupVersions'
+import type { HistorySelection } from './historyLink'
 import { VersionCompare } from './VersionCompare'
 
 export interface VersionHistoryPanelProps {
@@ -44,6 +45,17 @@ export interface VersionHistoryPanelProps {
    * name) one version and returns it as the server now holds it.
    */
   renameVersion?: (number: number, name: string) => Promise<VersionSummary>
+  /**
+   * What to open once the list has loaded (from a shared link). Numbers are checked against the list before any
+   * version is read; one that does not exist shows a notice and the list instead.
+   */
+  initialSelection?: HistorySelection | null
+  /** Called when the version or compare on screen changes (null when neither is), so the owner can mirror it in its URL. */
+  onSelectionChange?: (selection: HistorySelection | null) => void
+  /** Turns a selection into the absolute link to copy; without it no Copy link button is shown. */
+  linkFor?: (selection: HistorySelection) => string
+  /** Called once the initial selection has been acted on (opened, or refused), so the owner stops passing it. */
+  onInitialApplied?: () => void
   /** The current document; replaced by the chosen version while one is being viewed. */
   children: React.ReactNode
 }
@@ -65,7 +77,8 @@ function sizeOf(bytes?: number | null): string | null {
  * banner; the current document is never touched.
  */
 export function VersionHistoryPanel({
-  listVersions, readVersion, renderVersion, onClose, contentType, restore, namedFilter, renameVersion, children,
+  listVersions, readVersion, renderVersion, onClose, contentType, restore, namedFilter, renameVersion,
+  initialSelection, onSelectionChange, linkFor, onInitialApplied, children,
 }: VersionHistoryPanelProps) {
   const [versions, setVersions] = useState<VersionSummary[]>([])
   const [nextCursor, setNextCursor] = useState<string | null>(null)
@@ -77,6 +90,9 @@ export function VersionHistoryPanel({
     { number: number; state: 'loading' | 'error' | 'ready'; read?: VersionContent; message?: string } | null
   >(null)
   const [comparing, setComparing] = useState<{ from: number; to: number } | null>(null)
+  const [compareState, setCompareState] = useState<{ from: number; to: number; mode: 'source' | 'rendered' } | null>(null)
+  const [notice, setNotice] = useState<string | null>(null)
+  const initialApplied = useRef(!initialSelection)
   const [open, setOpen] = useState<Set<number>>(new Set())
   const [confirming, setConfirming] = useState<number | null>(null)
   const [restoring, setRestoring] = useState(false)
@@ -168,15 +184,76 @@ export function VersionHistoryPanel({
   }, [shownCursor, moreError, loadMore, shown.length])
 
   const view = useCallback((number: number) => {
+    setNotice(null)
     setComparing(null)
     setViewing({ number, state: 'loading' })
     readVersion(number)
       .then((read) => setViewing((v) => (v?.number === number ? { number, state: 'ready', read } : v)))
       .catch((err) => setViewing((v) => (v?.number === number
-        ? { number, state: 'error', message: apiErrorMessage(err, 'Couldn’t load this version.') } : v)))
+        ? {
+          number, state: 'error',
+          message: (err as { status?: number }).status === 404
+            ? `Version ${number} not found.` : apiErrorMessage(err, 'Couldn’t load this version.'),
+        } : v)))
   }, [readVersion])
 
   const currentNumber = latestNumber
+
+  function startCompare(from: number, to: number, mode: 'source' | 'rendered' = 'source') {
+    setNotice(null)
+    setViewing(null)
+    setComparing({ from, to })
+    setCompareState({ from, to, mode })
+  }
+
+  // A shared link opens once, after the list says which versions exist; nothing is read for a number that does not.
+  useEffect(() => {
+    if (initialApplied.current || loading || error || latestNumber === undefined || !initialSelection) return
+    initialApplied.current = true
+    onInitialApplied?.()
+    const numbers = initialSelection.kind === 'version'
+      ? [initialSelection.number] : [initialSelection.from, initialSelection.to]
+    const missing = numbers.find((n) => n > latestNumber)
+    if (missing !== undefined) {
+      setNotice(`Version ${missing} not found.`)
+      onSelection.current?.(null) // a refresh must not repeat the notice
+    } else if (initialSelection.kind === 'version') {
+      view(initialSelection.number)
+    } else {
+      startCompare(initialSelection.from, initialSelection.to, initialSelection.view)
+    }
+  // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [loading, error, latestNumber, initialSelection])
+
+  const selection: HistorySelection | null = viewing
+    ? { kind: 'version', number: viewing.number }
+    : comparing && compareState ? { kind: 'compare', from: compareState.from, to: compareState.to, view: compareState.mode } : null
+  const selectionKey = selection ? JSON.stringify(selection) : ''
+  const onSelection = useRef(onSelectionChange)
+  useEffect(() => { onSelection.current = onSelectionChange })
+  useEffect(() => {
+    if (!initialApplied.current) return
+    onSelection.current?.(selectionKey ? JSON.parse(selectionKey) : null)
+  }, [selectionKey])
+
+  function copyLink() {
+    if (!selection || !linkFor) return
+    const failed = () => toastError('Couldn’t copy the link')
+    // navigator.clipboard is missing on non-secure pages, and writeText can throw before it returns a promise.
+    try {
+      const write = navigator.clipboard?.writeText(linkFor(selection))
+      if (!write) { failed(); return }
+      write.then(() => toastSuccess('Link copied')).catch(failed)
+    } catch {
+      failed()
+    }
+  }
+  const copyLinkButton = selection && linkFor ? (
+    <Button size="sm" variant="outline" onClick={copyLink}
+      aria-label={selection.kind === 'version' ? `Copy link to version ${selection.number}` : 'Copy link to this compare'}>
+      <Link2 className="h-3.5 w-3.5 mr-1" />Copy link
+    </Button>
+  ) : null
 
   async function confirmRestore() {
     if (!restore || confirming === null) return
@@ -270,7 +347,7 @@ export function VersionHistoryPanel({
           </Button>
           {v.number !== currentNumber && currentNumber != null && (
             <Button size="sm" variant="outline" className="h-7 px-2 text-xs"
-              onClick={() => { setViewing(null); setComparing({ from: v.number, to: currentNumber }) }}
+              onClick={() => startCompare(v.number, currentNumber)}
               aria-label={`Compare version ${v.number} with current`}>
               <GitCompare className="h-3.5 w-3.5 mr-1" />Compare
             </Button>
@@ -293,6 +370,7 @@ export function VersionHistoryPanel({
         <Alert variant="info" className="mb-3">That version is the same as the current document, so nothing changed.</Alert>
       )}
       {restoreError && <Alert variant="warning" className="mb-3">{restoreError}</Alert>}
+      {notice && <Alert variant="warning" className="mb-3">{notice} Pick a version from the history.</Alert>}
     </>
   )
 
@@ -301,10 +379,14 @@ export function VersionHistoryPanel({
       <Alert variant="warning" className="mb-3 items-center">
         <div className="flex flex-1 items-center justify-between gap-3">
           <span>Comparing versions, not current</span>
-          <Button size="sm" variant="outline" onClick={() => setComparing(null)}>Back to current</Button>
+          <div className="flex gap-2">
+            {copyLinkButton}
+            <Button size="sm" variant="outline" onClick={() => setComparing(null)}>Back to current</Button>
+          </div>
         </div>
       </Alert>
-      <VersionCompare versions={versions} initialFrom={comparing.from} initialTo={comparing.to}
+      <VersionCompare key={`${comparing.from}..${comparing.to}`} versions={versions}
+        initialMode={compareState?.mode} onChange={setCompareState} initialFrom={comparing.from} initialTo={comparing.to}
         readVersion={readVersion} renderVersion={renderVersion} contentType={contentType} onOpenVersion={view} />
     </div>
   ) : viewing ? (
@@ -313,6 +395,7 @@ export function VersionHistoryPanel({
         <div className="flex flex-1 items-center justify-between gap-3">
           <span>Viewing version {viewing.number}, not current</span>
           <div className="flex gap-2">
+            {copyLinkButton}
             {restoreButton(viewing.number, 'h-8')}
             <Button size="sm" variant="outline" onClick={() => setViewing(null)}>Back to current</Button>
           </div>
