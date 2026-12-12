@@ -721,9 +721,15 @@ in place, with **one line per Post** showing its latest state:
   updated" when the nouns are mixed), lines grouped under a heading per status — ordered open, in progress,
   terminal, then first seen. A line also carries `· assigned to Bryan` (plain text, never a mention) and
   `· [PR](url)` when the latest status change had them.
-- **Comments add to the line.** A comment or reply bumps the item's count and shows the latest one:
-  `[MAIN-12](link) Paid-launch scope · 3 comments · Bryan: Type: missing case…` (the text is cut at about 90
-  characters). Comments on a project doc get a line of their own under a **Docs** heading. An item whose only
+- **Comments add to the line.** A comment or reply puts the latest one on a quoted line of its own under the
+  item, with the author's first name and the text cut at about 70 characters; the count shows from the second
+  comment on:
+  ```
+  [MAIN-12](link) Paid-launch scope
+  > 💬 3 comments · Bryan: Type: missing case…
+  ```
+  The title says so too: "12 comments on 12 Issues" when every line is only comments, "12 Issues updated ·
+  14 comments" when some lines also moved or were reviewed. Comments on a project doc get a line of their own under a **Docs** heading. An item whose only
   news is one comment still renders as the usual "Comment Added" card; a second comment, or a comment plus a
   status change or review, renders the whole line. `COMMENT_MENTIONED` is never grouped: it asks a particular
   person to act.
@@ -772,7 +778,7 @@ in place, with **one line per Post** showing its latest state:
     dropped with a warning and **not** re-sent — a missing line is repaired by the next event, a duplicate
     message is not.
   Nothing sleeps or retries. Every post and edit carries `allowed_mentions: {parse: []}`.
-- **Never rolled up:** comments (their text is the content), `AUTO_TRANSITION_BLOCKED` and
+- **Never rolled up:** mentions (`COMMENT_MENTIONED`), `AUTO_TRANSITION_BLOCKED` and
   `POST_AWAITING_MANUAL` (they ask someone to act), and workflow failures. The "send a test notification"
   button is also unchanged.
 

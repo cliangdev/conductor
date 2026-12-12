@@ -560,10 +560,18 @@ public class DiscordProvider implements NotificationProvider {
         long distinctNouns = ordered.stream().map(l -> l.noun() == null ? "" : l.noun()).distinct().count();
         String noun = distinctNouns == 1 && ordered.get(0).noun() != null && !ordered.get(0).noun().isBlank()
                 ? pluralize(ordered.get(0).noun()) : "Work Items";
-        String title = ordered.size() == 1
+        String items = ordered.size() == 1
                 ? (ordered.get(0).noun() == null || ordered.get(0).noun().isBlank() ? "Work Item" : ordered.get(0).noun())
-                        + " updated"
-                : ordered.size() + " " + noun + " updated";
+                : ordered.size() + " " + noun;
+        int comments = ordered.stream().mapToInt(RollupLine::comments).sum();
+        String title;
+        if (comments == 0) {
+            title = items + " updated";
+        } else if (ordered.stream().allMatch(DiscordProvider::isCommentOnly)) {
+            title = countOf(comments, "comment") + " on " + (ordered.size() == 1 ? "a " + items : items);
+        } else {
+            title = items + " updated \u00b7 " + countOf(comments, "comment");
+        }
         String timestamp = OffsetDateTime.now().format(DateTimeFormatter.ISO_OFFSET_DATE_TIME);
         return String.format("{\"embeds\":[{\"title\":\"%s\",\"description\":\"%s\",\"color\":%d,\"timestamp\":\"%s\"}]}",
                 escapeJson(title), escapeJson(body), COLOR_DEFAULT, timestamp);
@@ -604,6 +612,17 @@ public class DiscordProvider implements NotificationProvider {
     private static boolean isDocLine(RollupLine l) {
         return (l.status() == null || l.status().isBlank()) && l.workItemId() != null
                 && l.workItemId().startsWith(NotificationRollupService.DOC_KEY_PREFIX);
+    }
+
+    /** A line whose only news is comments: no move, no verdict, assignee or PR. */
+    private static boolean isCommentOnly(RollupLine l) {
+        return l.comments() > 0 && !l.moved() && (l.verdictNote() == null || l.verdictNote().isBlank())
+                && (l.assigneeName() == null || l.assigneeName().isBlank())
+                && (l.prUrl() == null || l.prUrl().isBlank());
+    }
+
+    private static String countOf(int n, String word) {
+        return n + " " + word + (n == 1 ? "" : "s");
     }
 
     /** The single place a blank status label falls back to a generic word. */
@@ -660,10 +679,18 @@ public class DiscordProvider implements NotificationProvider {
             sb.append(" \u00b7 [PR](").append(l.prUrl().trim().replace(" ", "%20").replace(")", "%29")).append(")");
         }
         if (l.comments() > 0) {
-            sb.append(" \u00b7 ").append(l.comments()).append(l.comments() == 1 ? " comment" : " comments");
-            if (l.lastComment() != null && !l.lastComment().isBlank()) {
+            // Its own quoted line under the item, so a comment reads as a comment and not as part of the title.
+            sb.append("\n> \uD83D\uDCAC ");
+            boolean hasText = l.lastComment() != null && !l.lastComment().isBlank();
+            if (l.comments() > 1 || !hasText) {
+                sb.append(countOf(l.comments(), "comment"));
+                if (hasText) {
+                    sb.append(" \u00b7 ");
+                }
+            }
+            if (hasText) {
                 // A person's text: brackets would start a markdown link, so they become parentheses.
-                sb.append(" \u00b7 ").append(l.lastComment().replace('\n', ' ').replace('\r', ' ')
+                sb.append(l.lastComment().replace('\n', ' ').replace('\r', ' ')
                         .replace("[", "(").replace("]", ")"));
             }
         }

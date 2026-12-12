@@ -871,6 +871,8 @@ class NotificationRollupServiceTest {
 
         assertThat(NotificationRollupService.commentNote(Map.of("excerpt", "short...")))
                 .isEqualTo("short\u2026");
+        assertThat(NotificationRollupService.commentNote(Map.of("commentAuthor", "Bryan Sheddy", "excerpt", "hi")))
+                .isEqualTo("Bryan: hi");
     }
 
     @Test
