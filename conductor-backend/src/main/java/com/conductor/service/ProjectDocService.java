@@ -566,6 +566,7 @@ public class ProjectDocService {
         ProjectDoc doc = projectDocRepository.findTrashedById(docId)
                 .filter(d -> d.getProject().getId().equals(projectId))
                 .orElseThrow(() -> new EntityNotFoundException("Not in the trash: " + docId));
+        // Concurrent restores are idempotent: the entity is already managed, so lockById does not refresh it.
         projectDocRepository.lockById(docId);
 
         String folderId = doc.getFolder() != null ? doc.getFolder().getId() : null;

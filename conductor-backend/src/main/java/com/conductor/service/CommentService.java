@@ -1187,6 +1187,11 @@ public class CommentService {
         if (!projectId.equals(owningProject)) {
             throw new EntityNotFoundException("Comment not found");
         }
+        // Every by-id comment path (v1 and v2, replies and suggestion decisions) comes through here: a thread on a
+        // trashed doc waits with it and is unreachable until the doc is restored.
+        if (comment.getProjectDoc() != null && comment.getProjectDoc().getDeletedAt() != null) {
+            throw new EntityNotFoundException("Comment not found");
+        }
         return comment;
     }
 

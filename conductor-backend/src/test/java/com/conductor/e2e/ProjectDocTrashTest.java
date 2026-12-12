@@ -255,6 +255,41 @@ class ProjectDocTrashTest extends AbstractE2ETest {
                 .isEqualTo(1);
     }
 
+    /** A thread on a trashed doc is unreachable by comment id on v1 and v2 until the doc is restored. */
+    @Test
+    void commentsOfATrashedDocAreUnreachableByIdOnV1AndV2UntilRestored() {
+        String id = createDoc("Plan", "one\n", null);
+        Map comment = post(docs() + "/" + id + "/comments", Map.of("content", "hello", "lineNumber", 1));
+        String cid = (String) comment.get("id");
+        String v2 = "/api/v2/projects/" + projectId + "/comments/" + cid;
+        String reply = (String) post(v2 + "/replies", Map.of("content", "first")).get("id");
+        delete(docs() + "/" + id, admin);
+
+        String v1 = docs() + "/" + id + "/comments/" + cid;
+        assertThat(sendStatus(HttpMethod.POST, v1 + "/replies", Map.of("content", "late"))).isEqualTo(HttpStatus.NOT_FOUND);
+        assertThat(sendStatus(HttpMethod.PATCH, v1 + "/resolve", null)).isEqualTo(HttpStatus.NOT_FOUND);
+        assertThat(sendStatus(HttpMethod.DELETE, v1, null)).isEqualTo(HttpStatus.NOT_FOUND);
+        assertThat(sendStatus(HttpMethod.PATCH, v2, Map.of("status", "RESOLVED"))).isEqualTo(HttpStatus.NOT_FOUND);
+        assertThat(sendStatus(HttpMethod.POST, v2 + "/replies", Map.of("content", "late"))).isEqualTo(HttpStatus.NOT_FOUND);
+        assertThat(sendStatus(HttpMethod.PATCH, v2 + "/replies/" + reply, Map.of("content", "edit")))
+                .isEqualTo(HttpStatus.NOT_FOUND);
+        assertThat(sendStatus(HttpMethod.DELETE, v2 + "/replies/" + reply, null)).isEqualTo(HttpStatus.NOT_FOUND);
+        assertThat(sendStatus(HttpMethod.POST, v2 + "/suggestion-decision", Map.of("decision", "REJECT")))
+                .isEqualTo(HttpStatus.NOT_FOUND);
+        assertThat(sendStatus(HttpMethod.DELETE, v2, null)).isEqualTo(HttpStatus.NOT_FOUND);
+        assertThat(jdbc.queryForObject("SELECT COUNT(*) FROM comments WHERE id = ?", Integer.class, cid)).isEqualTo(1);
+
+        rest.exchange(url(restore(id)), HttpMethod.POST, new HttpEntity<>(admin), Map.class);
+
+        assertThat(sendStatus(HttpMethod.PATCH, v2, Map.of("status", "RESOLVED"))).isEqualTo(HttpStatus.OK);
+        assertThat(sendStatus(HttpMethod.POST, v1 + "/replies", Map.of("content", "back"))).isEqualTo(HttpStatus.CREATED);
+    }
+
+    private HttpStatus sendStatus(HttpMethod method, String path, Map<String, Object> body) {
+        return HttpStatus.valueOf(rest.exchange(url(path), method, new HttpEntity<>(body, admin), String.class)
+                .getStatusCode().value());
+    }
+
     /** Old backend revisions hard-delete during a rolling deploy: that works on a row that is already trashed. */
     @Test
     void anOlderRevisionHardDeletingATrashedDocLeavesNoOrphans() {
