@@ -41,6 +41,8 @@ class KnowledgePageServiceIntegrationTest extends AbstractNoneWebIntegrationTest
     @Autowired
     private KnowledgeLinkRepository linkRepository;
     @Autowired
+    private KnowledgePageRevisionRepository revisionRepository;
+    @Autowired
     private ProjectRepository projectRepository;
     @Autowired
     private UserRepository userRepository;
@@ -149,6 +151,72 @@ class KnowledgePageServiceIntegrationTest extends AbstractNoneWebIntegrationTest
         assertThat(links).hasSize(1);
         assertThat(links.get(0).getResolvedPageId()).isNull();
         assertThat(pageRepository.findById(targetPage.getId()).orElseThrow().isDeleted()).isTrue();
+    }
+
+    @Test
+    void revisionListHidesEmptyAndNullHashRevisions_keepsNullSizeWithHash_andDeleteTombstones() {
+        Actor actor = new Actor("user", "u-1", null);
+        List<String> bodies = List.of("One.", "Two.", "Three.", "Four.");
+        for (int i = 0; i < bodies.size(); i++) {
+            pageService.batchWrite(projectId, List.of(new PageWrite("notes/h.md", doc("note", "H", bodies.get(i)),
+                    i == 0 ? null : i, false)), List.of(), actor);
+        }
+        String pageId = pageRepository.findByProjectIdAndPath(projectId, "notes/h.md").orElseThrow().getId();
+        shape(pageId, 1, "a".repeat(64), 0L);   // empty: hidden
+        shape(pageId, 2, null, 12L);            // null hash: hidden
+        shape(pageId, 3, "b".repeat(64), null); // rollout row, null size: kept
+        KnowledgePageRevision tombstone = revisionRepository.findByPage_IdAndVersion(pageId, 4).orElseThrow();
+        tombstone.setChangeKind(KnowledgePageRevision.ChangeKind.DELETE); // no hash, no size, but a real event: kept
+        tombstone.setContentHash(null);
+        tombstone.setSizeBytes(null);
+        revisionRepository.saveAndFlush(tombstone);
+
+        List<Integer> all = pageService.getRevisionPage(projectId, "notes/h.md", 50, null, false).revisions().stream()
+                .map(RevisionView::version).toList();
+        assertThat(all).containsExactly(4, 3);
+
+        var first = pageService.getRevisionPage(projectId, "notes/h.md", 1, null, false);
+        assertThat(first.revisions()).extracting(RevisionView::version).containsExactly(4);
+        var second = pageService.getRevisionPage(projectId, "notes/h.md", 1, first.nextCursor(), false);
+        assertThat(second.revisions()).extracting(RevisionView::version).containsExactly(3);
+        assertThat(second.nextCursor()).isNull();
+    }
+
+    @Test
+    void legacyRevisionWithBodyAndNoHashSizeOrPathStaysListedAndReadable_butOneWithAnEmptyBodyIsHidden() {
+        Actor actor = new Actor("user", "u-1", null);
+        for (int i = 0; i < 3; i++) {
+            pageService.batchWrite(projectId, List.of(new PageWrite("notes/l.md", doc("note", "L", "Body " + i),
+                    i == 0 ? null : i, false)), List.of(), actor);
+        }
+        String pageId = pageRepository.findByProjectIdAndPath(projectId, "notes/l.md").orElseThrow().getId();
+        // As V90/V222 leave an old row: text in the row, no storage object, no size.
+        KnowledgePageRevision legacy = revisionRepository.findByPage_IdAndVersion(pageId, 1).orElseThrow();
+        legacy.setStoragePath(null);
+        legacy.setSizeBytes(null);
+        legacy.setBody("Legacy body.");
+        revisionRepository.saveAndFlush(legacy);
+        KnowledgePageRevision blank = revisionRepository.findByPage_IdAndVersion(pageId, 2).orElseThrow();
+        blank.setContentHash(null);
+        blank.setStoragePath(null);
+        blank.setSizeBytes(null);
+        blank.setBody("");
+        revisionRepository.saveAndFlush(blank);
+
+        assertThat(pageService.getRevisionPage(projectId, "notes/l.md", 50, null, false).revisions())
+                .extracting(RevisionView::version).containsExactly(3, 1);
+        assertThat(pageService.readRevision(projectId, "notes/l.md", 1).content()).contains("Legacy body.");
+    }
+
+    private void shape(String pageId, int version, String hash, Long size) {
+        KnowledgePageRevision revision = revisionRepository.findByPage_IdAndVersion(pageId, version).orElseThrow();
+        revision.setContentHash(hash);
+        revision.setSizeBytes(size);
+        if (hash == null) { // no hash is contentless only when no storage object and no row text remain either
+            revision.setStoragePath(null);
+            revision.setBody(null);
+        }
+        revisionRepository.saveAndFlush(revision);
     }
 
     @Test
