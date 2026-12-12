@@ -805,8 +805,9 @@ public class KnowledgePageService {
 
     /** As {@link #renderedContent(KnowledgePage)} for any row (page or revision) that holds the same text fields. */
     private String renderedContent(String rowId, Map<String, Object> frontmatter, String body, String path, String expected) {
-        if (frontmatter != null && (body != null || path == null)) {
-            // A frontmatter-only row (no body, no object) renders as its frontmatter alone.
+        if (frontmatter != null && (body != null || (path == null && expected == null))) {
+            // A frontmatter-only row (no body, no object, no hash) renders as its frontmatter alone; a row that lost
+            // its object pointer but kept a hash still fails as missing.
             return frontmatterParser.render(frontmatter, body == null ? "" : body);
         }
         if (path == null || expected == null || !path.endsWith("/" + expected)) {

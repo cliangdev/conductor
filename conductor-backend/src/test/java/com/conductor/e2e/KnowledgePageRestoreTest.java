@@ -311,6 +311,27 @@ class KnowledgePageRestoreTest extends AbstractE2ETest {
     }
 
     @Test
+    void aRevisionWithJsonNullFrontmatterAndNothingElseIsHidden() {
+        write(PATH, page("Plan", "text"), null);
+        write(PATH, page("Plan", "more"), 1);
+        jdbc.update("UPDATE knowledge_page_revisions SET frontmatter = CAST('null' AS jsonb), body = NULL, content_hash = NULL, "
+                + "storage_path = NULL, size_bytes = NULL WHERE version = 1 AND page_id = "
+                + "(SELECT id FROM knowledge_pages WHERE project_id = ? AND path = ?)", projectId, PATH);
+
+        assertThat(numbers(getMap(revisions() + "&limit=10"))).containsExactly(2);
+    }
+
+    @Test
+    void aRevisionWithFrontmatterAndAHashButNoObjectOrBodyStillFailsAsMissing() {
+        write(PATH, page("Plan", "text"), null);
+        write(PATH, page("Plan", "more"), 1);
+        jdbc.update("UPDATE knowledge_page_revisions SET body = NULL, storage_path = NULL WHERE version = 1 AND page_id = "
+                + "(SELECT id FROM knowledge_pages WHERE project_id = ? AND path = ?)", projectId, PATH);
+
+        assertThat(status(HttpMethod.GET, revision(1), admin)).isEqualTo(HttpStatus.SERVICE_UNAVAILABLE);
+    }
+
+    @Test
     void aRevisionBiggerThanTheReadCapIsCutWithANextOffset() {
         write(PATH, page("Plan", ("x".repeat(99) + "\n").repeat(2_000)), null);
 

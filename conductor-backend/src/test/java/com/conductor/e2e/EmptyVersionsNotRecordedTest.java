@@ -187,7 +187,7 @@ class EmptyVersionsNotRecordedTest extends AbstractE2ETest {
     }
 
     @Test
-    void restoringAHiddenEmptyProjectDocVersionChangesTheDocAndIsNotAlreadyCurrent() {
+    void restoringAHiddenEmptyProjectDocVersionIs422AndLeavesTheDocUnchanged() {
         var created = post("/api/v1/projects/" + projectId + "/docs", Map.of("title", "Plan", "content", "one\n"));
         String docId = (String) created.get("id");
         insertLegacyDocVersion(docId, 2, "");
@@ -199,11 +199,11 @@ class EmptyVersionsNotRecordedTest extends AbstractE2ETest {
                 + "/restore"), HttpMethod.POST, new HttpEntity<>(Map.of("baseContentHash", created.get("contentHash")),
                 withClient("cli/0.73.0")), Map.class);
 
-        assertThat(resp.getStatusCode()).as(String.valueOf(resp.getBody())).isEqualTo(HttpStatus.OK);
-        assertThat(resp.getBody().get("alreadyCurrent")).isEqualTo(false);
+        assertThat(resp.getStatusCode().value()).isEqualTo(422);
+        assertThat((String) resp.getBody().get("detail")).isEqualTo("This version has no text to restore");
         assertThat(projectDocVersionCount(docId)).isEqualTo(before);
         var doc = get(url("/api/v1/projects/" + projectId + "/docs/" + docId));
-        assertThat(doc.get("content")).isEqualTo("");
+        assertThat(doc.get("content")).isEqualTo("one\n");
     }
 
     @Test
