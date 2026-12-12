@@ -1,0 +1,68 @@
+'use client'
+
+import { useCallback } from 'react'
+import { MarkdownRenderer } from '@/components/markdown/MarkdownRenderer'
+import { OldHtmlFrame } from '@/components/markdown/OldHtmlFrame'
+import {
+  listWorkItemDocumentVersions, nameWorkItemDocumentVersion, readWorkItemDocumentVersion, restoreWorkItemDocumentVersion, type VersionContent,
+} from '@/lib/document-versions-api'
+import { contentTypeFromFilename } from './compareGuard'
+import type { HistorySelection } from './historyLink'
+import { VersionHistoryPanel } from './VersionHistoryPanel'
+
+interface Props {
+  projectId: string
+  workItemId: string
+  filename: string
+  isHtml: boolean
+  token: string
+  onClose: () => void
+  /** Present only for someone who may edit: the hash of the document as the page holds it, and a reload. */
+  restore?: { currentHash: string | null | undefined; onDone: () => void }
+  /** From a shared link: what to open, and the owner's mirror of what is open (for its URL). */
+  initialSelection?: HistorySelection | null
+  onSelectionChange?: (selection: HistorySelection | null) => void
+  linkFor?: (selection: HistorySelection) => string
+  onInitialApplied?: () => void
+  /** The current document, shown until a version is chosen. */
+  children: React.ReactNode
+}
+
+/** The shared history panel wired to a Work Item document: its version calls and its two viewers. */
+export function WorkItemDocumentHistory({
+  projectId, workItemId, filename, isHtml, token, onClose, restore, initialSelection, onSelectionChange, linkFor, onInitialApplied, children,
+}: Props) {
+  const list = useCallback((cursor: string | null, namedOnly?: boolean) =>
+    listWorkItemDocumentVersions(projectId, workItemId, filename, token, cursor, namedOnly),
+  [projectId, workItemId, filename, token])
+  const read = useCallback((n: number) =>
+    readWorkItemDocumentVersion(projectId, workItemId, filename, n, token),
+  [projectId, workItemId, filename, token])
+
+  // Naming is offered to the same people who may restore.
+  const rename = useCallback((n: number, name: string) =>
+    nameWorkItemDocumentVersion(projectId, workItemId, filename, n, name, token),
+  [projectId, workItemId, filename, token])
+
+  const restoreProps = restore && {
+    currentHash: restore.currentHash,
+    onDone: restore.onDone,
+    run: (n: number, base: string) =>
+      restoreWorkItemDocumentVersion(projectId, workItemId, filename, n, base, token),
+  }
+
+  const render = (v: VersionContent) => isHtml ? (
+    <OldHtmlFrame content={v.content} title={`HTML document, version ${v.version.number}`} />
+  ) : (
+    <MarkdownRenderer content={v.content} />
+  )
+
+  return (
+    <VersionHistoryPanel listVersions={list} readVersion={read} renderVersion={render} onClose={onClose}
+      contentType={contentTypeFromFilename(filename)}
+      restore={restoreProps} namedFilter initialSelection={initialSelection}
+      onSelectionChange={onSelectionChange} linkFor={linkFor} onInitialApplied={onInitialApplied} renameVersion={restore ? rename : undefined}>
+      {children}
+    </VersionHistoryPanel>
+  )
+}

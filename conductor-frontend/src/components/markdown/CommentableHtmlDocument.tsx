@@ -20,7 +20,7 @@ import { useComments } from '@/components/comments/useComments'
 import { isCoarsePointer, useCommentLayoutMode } from '@/components/comments/useCommentLayoutMode'
 import { selectionButtonTop } from '@/components/comments/selectionPlacement'
 import type { Comment, PendingCommentDraft, TextQuoteAnchor } from '@/components/comments/types'
-import { prepareHtmlDocument } from './htmlDocument'
+import { HTML_FRAME_SANDBOX, prepareHtmlDocument } from './htmlDocument'
 import { bridgeSource } from './htmlBridge'
 import {
   buildThemeMessage,
@@ -679,7 +679,7 @@ function HtmlDocumentFrame({
           <iframe
             ref={iframeRef}
             srcDoc={srcDoc}
-            sandbox="allow-scripts"
+            sandbox={HTML_FRAME_SANDBOX}
             className="absolute inset-0 h-full w-full border-0"
             title="HTML document preview"
           />

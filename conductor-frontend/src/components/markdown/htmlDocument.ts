@@ -28,6 +28,9 @@ export const HTML_DOCUMENT_CSP = [
   "base-uri 'none'",
 ].join('; ')
 
+/** The viewer frame's sandbox: scripts run, but with an opaque origin (no `allow-same-origin`). */
+export const HTML_FRAME_SANDBOX = 'allow-scripts'
+
 const CSP_META = `<meta http-equiv="Content-Security-Policy" content="${HTML_DOCUMENT_CSP}">`
 
 /**

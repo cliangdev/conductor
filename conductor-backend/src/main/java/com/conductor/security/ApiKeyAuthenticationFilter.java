@@ -70,7 +70,7 @@ public class ApiKeyAuthenticationFilter extends OncePerRequestFilter {
                 log.info("Authenticated via project API key suffix=...{} project={} on {} {}",
                         keySuffix, apiKey.getProject().getId(),
                         request.getMethod(), request.getRequestURI());
-                ApiKeyAuthenticationToken authentication = new ApiKeyAuthenticationToken(apiKey.getProject().getId());
+                ApiKeyAuthenticationToken authentication = new ApiKeyAuthenticationToken(apiKey.getProject().getId(), apiKey.getName());
                 SecurityContextHolder.getContext().setAuthentication(authentication);
                 filterChain.doFilter(request, response);
                 return;
@@ -89,7 +89,7 @@ public class ApiKeyAuthenticationFilter extends OncePerRequestFilter {
                 log.info("Authenticated via user API key suffix=...{} user={} on {} {}",
                         keySuffix, userApiKey.getUser().getEmail(),
                         request.getMethod(), request.getRequestURI());
-                UserApiKeyAuthenticationToken authentication = new UserApiKeyAuthenticationToken(userApiKey.getUser());
+                UserApiKeyAuthenticationToken authentication = new UserApiKeyAuthenticationToken(userApiKey.getUser(), userApiKey.getLabel());
                 SecurityContextHolder.getContext().setAuthentication(authentication);
             }
         } else if (!projectApiKeyOpt.isPresent()) {

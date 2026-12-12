@@ -13,6 +13,7 @@ import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { SCROLL_FADE_CLASS, useScrollFade } from '@/lib/useScrollFade'
 import { markPageReady } from '@/lib/perf'
 import { useRouter } from 'next/navigation'
+import { applySelection, parseSelection, type HistorySelection } from '@/components/versions/historyLink'
 import { useAuth } from '@/contexts/AuthContext'
 import { apiGet, apiPost, apiPut, apiPatch, apiDelete, apiErrorMessage } from '@/lib/api'
 import { Alert } from '@/components/ui/alert'
@@ -48,7 +49,8 @@ import { ActivityTab } from '@/components/workitems/ActivityTab'
 import { PlanTab } from '@/components/workitems/plan/PlanTab'
 import { useWorkItemRef } from '@/components/workitems/plan/useWorkItemRef'
 import { toastError, toastSuccess } from '@/components/ui/toast'
-import { FileX2, Minimize2, MoreHorizontal } from 'lucide-react'
+import { Clock, FileX2, Minimize2, MoreHorizontal } from 'lucide-react'
+import { WorkItemDocumentHistory } from '@/components/versions/WorkItemDocumentHistory'
 import { CommentableDocument } from '@/components/comments/CommentableDocument'
 import { useCommentDeepLink } from '@/components/comments/useCommentDeepLink'
 import { readTabLink, resolveLinkedDoc, writeTabLink, type TabLink } from '@/components/workitems/tabLink'
@@ -101,6 +103,19 @@ const isHtml = isHtmlDocument
 // Scoped to both the Work Item and the signed-in user — a shared browser (or a handoff between
 // accounts) must never surface one reviewer's drafted comments to another. No migration/cleanup of
 // the old unscoped key is needed: it simply stops being read, and stays silently orphaned.
+/** Mirrors the history panel into the address bar; no selection (or no document) removes the history parameters. */
+function writeHistoryParams(filename: string | null, selection: HistorySelection | null) {
+  const url = new URL(window.location.href)
+  const before = url.search
+  url.searchParams.delete('doc')
+  applySelection(url.searchParams, null)
+  if (filename && selection) {
+    url.searchParams.set('doc', filename)
+    applySelection(url.searchParams, selection)
+  }
+  if (url.search !== before) window.history.replaceState(window.history.state, '', url.pathname + url.search + url.hash)
+}
+
 function reviewDraftKey(workItemId: string, userId: string): string {
   return `wi_review_${workItemId}_${userId}`
 }
@@ -697,6 +712,9 @@ export function WorkItemDetailView({
   }, [activeTab, selectedDocId, documents, documentsLoading])
 
   const selectedDoc = documents.find((d) => d.id === selectedDocId) ?? null
+  // History is open for one document; choosing another tab closes it.
+  const [historyDocId, setHistoryDocId] = useState<string | null>(null)
+  const historyOpen = !!selectedDoc && historyDocId === selectedDoc.id
   const fullViewOpen = fullView && !!selectedDoc && activeTab === selectedDoc.id
   // A markdown or HTML document is on screen, so it can go full view (F, or its corner button).
   const documentReadable = !!selectedDoc && activeTab === selectedDoc.id && !!selectedDoc.content
@@ -731,6 +749,55 @@ export function WorkItemDetailView({
       window.removeEventListener('keydown', onKeyDown)
     }
   }, [fullViewOpen])
+
+  // ── History links: `?doc=<filename>&version=7` or `?doc=<filename>&compare=3..9&view=source` ──────
+  // Read once on arrival, applied when the documents have loaded (access is the page's own: a member who cannot
+  // load the item or its documents never reaches this). Afterwards the panel's selection is mirrored into the
+  // address with history.replaceState, as the comment deep link does, so clicking around adds no history entries.
+  const [historyLink, setHistoryLink] = useState<{ doc: string; selection: HistorySelection | null } | null>(null)
+  useEffect(() => {
+    const p = new URLSearchParams(window.location.search)
+    const doc = p.get('doc')
+    const selection = parseSelection(p)
+    // A notification's comment link wins: it needs the current document on screen, not an old version.
+    if (doc && selection && !p.get('comment')) setHistoryLink({ doc, selection })
+  }, [])
+  const historyLinkApplied = useRef(false)
+  const clearHistoryLink = useCallback(() => setHistoryLink(null), [])
+  // History left open on a document the reader moved off: its parameters no longer describe the page.
+  useEffect(() => {
+    if (historyDocId !== null && !historyOpen) writeHistoryParams(null, null)
+  }, [historyDocId, historyOpen])
+  useEffect(() => {
+    if (!historyLink || historyLinkApplied.current || documentsLoading) return
+    historyLinkApplied.current = true
+    // The documentId an existing link carries is accepted too; a filename is what Copy link writes.
+    const doc = documents.find((d) => d.id === historyLink.doc || d.filename === historyLink.doc)
+    if (doc && (isMarkdown(doc) || isHtml(doc))) {
+      setSelectedDocId(doc.id)
+      setActiveTab(doc.id)
+      setHistoryDocId(doc.id)
+    } else {
+      writeHistoryParams(null, null)
+      setHistoryLink(null)
+    }
+  }, [historyLink, documents, documentsLoading])
+
+  const historyLinkFor = useCallback((filename: string) => (selection: HistorySelection) => {
+    const url = new URL(window.location.href)
+    url.search = ''
+    url.hash = ''
+    url.searchParams.set('doc', filename)
+    applySelection(url.searchParams, selection)
+    return url.toString()
+  }, [])
+
+  const closeHistory = useCallback(() => {
+    setHistoryDocId(null)
+    writeHistoryParams(null, null)
+    // The button the panel was opened from is a new element once the document is back; focus it there.
+    setTimeout(() => document.getElementById('wi-history-button')?.focus(), 0)
+  }, [])
 
   function closeFullView() {
     setFullView(false)
@@ -822,6 +889,23 @@ export function WorkItemDetailView({
     } catch (err) {
       toastError(apiErrorMessage(err, `Could not upload ${filename}`))
       throw err
+    }
+  }
+
+  /** A restore changed the document (or a conflict showed it had changed): read it and its comments again. */
+  async function refreshAfterRestore(docId: string) {
+    try {
+      const docs = await fetchDocuments()
+      const saved = docs.find((d) => d.id === docId)
+      if (saved) {
+        requestedContentRef.current.delete(saved.id)
+        setDocuments((prev) =>
+          prev.map((d) => (d.id === saved.id ? { ...d, content: undefined, contentHash: saved.contentHash } : d))
+        )
+      }
+      void fetchComments()
+    } catch (err) {
+      toastError(apiErrorMessage(err, 'Could not reload the document'))
     }
   }
 
@@ -1253,11 +1337,31 @@ export function WorkItemDetailView({
 
   // Lives in the document's top-right corner: Full view on the page, Exit full view inside it.
   const fullViewToggle = (
-    <FullViewToggle
-      open={fullViewOpen}
-      onToggle={() => (fullViewOpen ? closeFullView() : setFullView(true))}
-      claimFocus={fullViewOpen || fullViewClosed}
-    />
+    <div className="flex items-center gap-1.5">
+      <Button
+        variant="outline"
+        size="sm"
+        className="h-8 gap-1.5 bg-background text-muted-foreground hover:text-foreground"
+        id="wi-history-button"
+        aria-expanded={historyOpen}
+        onClick={() => {
+          if (historyOpen) {
+            closeHistory()
+            return
+          }
+          if (fullViewOpen) closeFullView()
+          setHistoryDocId(selectedDoc?.id ?? null)
+        }}
+      >
+        <Clock className="h-4 w-4" />
+        History
+      </Button>
+      <FullViewToggle
+        open={fullViewOpen}
+        onToggle={() => (fullViewOpen ? closeFullView() : setFullView(true))}
+        claimFocus={fullViewOpen || fullViewClosed}
+      />
+    </div>
   )
 
   // The reviewer's approve, where the doer's moves are. Outside review mode only: in it the bar at the
@@ -1391,6 +1495,27 @@ export function WorkItemDetailView({
     mainContent = <p className="text-sm text-muted-foreground">Document content is empty.</p>
   } else {
     mainContent = <p className="text-sm text-muted-foreground">Select a document to view its contents.</p>
+  }
+
+  if (documentShown && historyOpen && !fullViewOpen && selectedDoc) {
+    mainContent = (
+      <WorkItemDocumentHistory
+        key={selectedDoc.id}
+        projectId={projectId}
+        workItemId={issueId}
+        filename={selectedDoc.filename}
+        isHtml={isHtml(selectedDoc)}
+        token={accessToken!}
+        onClose={closeHistory}
+        initialSelection={historyLink?.selection}
+        onInitialApplied={clearHistoryLink}
+        onSelectionChange={(selection) => writeHistoryParams(selectedDoc.filename, selection)}
+        linkFor={historyLinkFor(selectedDoc.filename)}
+        restore={canEdit ? { currentHash: selectedDoc.contentHash, onDone: () => void refreshAfterRestore(selectedDoc.id) } : undefined}
+      >
+        {mainContent}
+      </WorkItemDocumentHistory>
+    )
   }
 
   // The bar offers Approve / Request changes by who the reviewer is and what the gate allows; mounting

@@ -481,9 +481,12 @@ export function apiErrorMessage(err: unknown, fallback: string): string {
  * `fetch` against the backend that also records an `api_call` telemetry sample (client latency plus
  * the backend's Server-Timing breakdown). Telemetry is best-effort and never alters the result.
  */
+// Every call identifies the web app, so the server records a person's save as `web` even though the JWT
+// travels in the Authorization header.
 async function timedFetch(path: string, init: RequestInit): Promise<Response> {
   const start = nowMs()
-  const res = await fetch(`${process.env.NEXT_PUBLIC_API_URL}${path}`, init)
+  const headers = { ...(init.headers as Record<string, string> | undefined), 'X-Conductor-Client': 'web' }
+  const res = await fetch(`${process.env.NEXT_PUBLIC_API_URL}${path}`, { ...init, headers })
   recordApiCall({
     path,
     method: init.method ?? 'GET',
