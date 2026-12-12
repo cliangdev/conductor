@@ -128,6 +128,7 @@ export function VersionHistoryPanel({
   const loadFirst = useCallback(() => {
     setLoading(true)
     setError(null)
+    setFailedReads(new Set())
     listVersions(null)
       .then((page) => {
         setVersions(page.versions)

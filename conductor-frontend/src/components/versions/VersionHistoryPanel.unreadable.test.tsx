@@ -80,4 +80,25 @@ describe('VersionHistoryPanel unreadable versions (TP-142)', () => {
     expect(await screen.findByTestId('old-version')).toBeInTheDocument()
     expect(screen.getAllByRole('button', { name: 'Restore version 7' }).length).toBeGreaterThan(0)
   })
+
+  it('offers Restore on v7 of another document after v7 of the first failed', async () => {
+    const panel = (list: () => Promise<{ versions: VersionSummary[] }>) => (
+      <VersionHistoryPanel
+        listVersions={list}
+        readVersion={vi.fn().mockRejectedValue({ status: 503, detail: 'temporarily unavailable' })}
+        renderVersion={(r) => <article>{r.content}</article>}
+        restore={{ currentHash: 'h', run: vi.fn(), onDone: vi.fn() }}
+        onClose={() => {}}
+      >
+        <div>current</div>
+      </VersionHistoryPanel>
+    )
+    const { rerender } = render(panel(async () => ({ versions: [v(8, 50), v(7, 20), v(6, 0)] })))
+    await userEvent.click(await screen.findByRole('button', { name: 'View version 7' }))
+    expect(await screen.findByText(/temporarily unavailable/)).toBeInTheDocument()
+    expect(screen.queryByRole('button', { name: 'Restore version 7' })).not.toBeInTheDocument()
+
+    rerender(panel(async () => ({ versions: [v(8, 50), v(7, 20), v(6, 0)] })))
+    expect(await screen.findAllByRole('button', { name: 'Restore version 7' })).not.toHaveLength(0)
+  })
 })
