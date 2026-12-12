@@ -81,6 +81,14 @@ public class DocumentService {
      */
     private final boolean rowCopyEnabled;
 
+    /** Records a version with each content change; null only in plain unit tests, where no history is kept. */
+    private DocumentVersionService versionService;
+
+    @Autowired(required = false)
+    void setVersionService(DocumentVersionService versionService) {
+        this.versionService = versionService;
+    }
+
     /** Wraps one short database step; null only in plain unit tests, where the step simply runs. */
     private final TransactionTemplate tx;
     private final TransactionTemplate readTx;
@@ -155,12 +163,22 @@ public class DocumentService {
     public DocumentView createDocument(String projectId, String workItemId, String filename, String content,
                                        String contentType) {
         WorkItem workItem = findWorkItemInProject(projectId, workItemId);
-        projectSecurityService.requireProjectEditor(projectId);
+        ProjectActor actor = projectSecurityService.requireProjectEditor(projectId);
         checkSize(content);
 
         String resolvedContentType = contentType != null ? contentType : "text/markdown";
-        Document saved = insertNew(projectId, workItem, filename, content, resolvedContentType);
+        Document saved = insertNew(projectId, workItem, filename, content, resolvedContentType,
+                versionStamp(actor, null));
         return toDocumentView(saved, workItemId, content);
+    }
+
+    /** A document's versions, newest first. A non-member, a missing Work Item or a missing document is a 404. */
+    public DocumentVersionService.Page listVersions(String projectId, String workItemId, String filename,
+                                                    Integer limit, String cursor) {
+        findWorkItemInProject(projectId, workItemId);
+        String documentId = inReadTx(() -> documentRepository.findByWorkItemIdAndFilename(workItemId, filename))
+                .orElseThrow(() -> new EntityNotFoundException("Document not found")).getId();
+        return versionService.list(documentId, limit, cursor);
     }
 
     @Transactional(readOnly = true)
@@ -224,21 +242,34 @@ public class DocumentService {
                                                         String content, String requestContentType,
                                                         String baseContentHash, Runnable withinCommit,
                                                         boolean allowMissingBase) {
+        return upsertDocumentByFilename(projectId, workItemId, filename, content, requestContentType,
+                baseContentHash, withinCommit, allowMissingBase, null);
+    }
+
+    /**
+     * As above. {@code versionSource} names how the save arrived when the request's credential does not say (an
+     * accepted suggestion is {@code suggestion}); null takes it from the credential.
+     */
+    public DocumentWriteResult upsertDocumentByFilename(String projectId, String workItemId, String filename,
+                                                        String content, String requestContentType,
+                                                        String baseContentHash, Runnable withinCommit,
+                                                        boolean allowMissingBase, String versionSource) {
         WorkItem workItem = findWorkItemInProject(projectId, workItemId);
-        projectSecurityService.requireProjectEditor(projectId);
+        ProjectActor actor = projectSecurityService.requireProjectEditor(projectId);
+        DocumentVersionService.Stamp stamp = versionStamp(actor, versionSource);
         String contentType = requestContentType != null ? requestContentType : "text/markdown";
         checkSize(content);
 
         Document seen = inReadTx(() -> documentRepository.findByWorkItemIdAndFilename(workItemId, filename))
                 .orElse(null);
         if (seen == null) {
-            return create(projectId, workItem, filename, content, contentType, baseContentHash);
+            return create(projectId, workItem, filename, content, contentType, baseContentHash, stamp);
         }
         String seenHash = Seen.of(seen).hash();
         boolean legacy = allowMissingBase && isBlank(baseContentHash) && seenHash != null;
         requireBase(seenHash, baseContentHash, allowMissingBase);
         DocumentWriteResult saved = saveOver(projectId, workItemId, filename, seen, baseContentHash, content,
-                contentType, false, withinCommit, null, allowMissingBase);
+                contentType, false, withinCommit, null, allowMissingBase, stamp);
         return legacy ? saved.asLegacyOverwrite() : saved;
     }
 
@@ -263,7 +294,8 @@ public class DocumentService {
     public EditOutcome editDocumentByFilename(String projectId, String workItemId, String filename,
                                               String baseContentHash, Runnable checkRequest,
                                               UnaryOperator<String> edit, IdempotentEdit idempotent) {
-        requireEditorHidingProject(projectId);
+        ProjectActor editor = requireEditorHidingProject(projectId);
+        DocumentVersionService.Stamp stamp = versionStamp(editor, null);
         checkRequest.run();
         String actor = idempotent == null ? null : projectSecurityService.currentActorId();
 
@@ -295,7 +327,7 @@ public class DocumentService {
         Consumer<Document> underLock = idempotent == null ? null : locked -> storeKey(locked, actor, idempotent);
         try {
             return new EditOutcome(saveOver(projectId, workItemId, filename, seen, baseContentHash, edited,
-                    contentType, true, null, underLock, false), null);
+                    contentType, true, null, underLock, false, stamp), null);
         } catch (EditReplayed replayed) {
             return new EditOutcome(null, replayed.response);
         }
@@ -371,9 +403,9 @@ public class DocumentService {
      * not an editor the 403. The common case (an editor) is one membership read, not the two that checking access
      * and then the role would be.
      */
-    private void requireEditorHidingProject(String projectId) {
+    private ProjectActor requireEditorHidingProject(String projectId) {
         try {
-            projectSecurityService.requireProjectEditor(projectId);
+            return projectSecurityService.requireProjectEditor(projectId);
         } catch (ForbiddenException refused) {
             try {
                 projectSecurityService.requireProjectAccess(projectId);
@@ -434,7 +466,8 @@ public class DocumentService {
     private DocumentWriteResult saveOver(String projectId, String workItemId, String filename, Document seenRow,
                                          String baseContentHash, String content, String contentType,
                                          boolean isEdit, Runnable withinCommit,
-                                         Consumer<Document> underLock, boolean allowMissingBase) {
+                                         Consumer<Document> underLock, boolean allowMissingBase,
+                                         DocumentVersionService.Stamp stamp) {
         Seen seen = Seen.of(seenRow);
         boolean lastWriteWins = allowMissingBase && isBlank(baseContentHash);
         String newHash = DocumentContent.sha256Hex(content);
@@ -495,6 +528,10 @@ public class DocumentService {
             locked.setContentType(contentType);
             documentRepository.save(locked);
             flush();
+            // Same transaction as the row switch; identical content (a type-only change) adds no version.
+            if (stamp != null && !Objects.equals(newHash, lockedHash)) {
+                versionService.record(locked, newHash, sizeOf(content), stamp);
+            }
             // After the save: each open comment moves with its text, or is orphaned (CommentAnchorService).
             if (content != null) {
                 commentAnchorService.reanchor(
@@ -506,12 +543,13 @@ public class DocumentService {
     }
 
     private DocumentWriteResult create(String projectId, WorkItem workItem, String filename, String content,
-                                       String contentType, String baseContentHash) {
+                                       String contentType, String baseContentHash,
+                                       DocumentVersionService.Stamp stamp) {
         if (baseContentHash != null && !baseContentHash.isBlank()) {
             throw new DocumentConflictException(NO_LONGER_EXISTS, null);
         }
         try {
-            return resultOf(insertNew(projectId, workItem, filename, content, contentType), true);
+            return resultOf(insertNew(projectId, workItem, filename, content, contentType, stamp), true);
         } catch (PersistenceException | DataIntegrityViolationException raced) {
             // No row existed to lock, so a concurrent create of this filename won the unique constraint.
             // shortcut: the winner's hash is not read (this transaction is aborted); read it in a new one if callers need it.
@@ -527,7 +565,7 @@ public class DocumentService {
      * document id, is removed.
      */
     private Document insertNew(String projectId, WorkItem workItem, String filename, String content,
-                               String contentType) {
+                               String contentType, DocumentVersionService.Stamp stamp) {
         String documentId = UUID.randomUUID().toString();
         String hash = DocumentContent.sha256Hex(content);
         String path = content == null ? null : objectPath(projectId, workItem.getId(), documentId, hash);
@@ -545,6 +583,9 @@ public class DocumentService {
         return commit(new VersionCleanup(documentId, null, path), () -> {
             Document saved = documentRepository.save(document);
             flush();
+            if (stamp != null) {
+                versionService.record(saved, hash, sizeOf(content), stamp);
+            }
             return saved;
         });
     }
@@ -689,6 +730,20 @@ public class DocumentService {
         if (entityManager != null) {
             entityManager.flush();
         }
+    }
+
+    private static Long sizeOf(String content) {
+        return content == null ? null : (long) content.getBytes(StandardCharsets.UTF_8).length;
+    }
+
+    /** Who is saving and how; null when no history is kept (plain unit tests) or the caller is unknown. */
+    private DocumentVersionService.Stamp versionStamp(ProjectActor actor, String sourceOverride) {
+        if (versionService == null || actor == null) {
+            return null;
+        }
+        String source = sourceOverride != null ? sourceOverride
+                : DocumentVersionService.sourceFor(projectSecurityService.credentialType());
+        return new DocumentVersionService.Stamp(actor.userId(), actor.isMachine() ? actor.label() : null, source);
     }
 
     private static void checkSize(String content) {
