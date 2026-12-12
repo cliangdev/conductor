@@ -15,6 +15,11 @@ do not post it.
 
 ## Rules that hold in both modes
 
+- **Writing for people.** Load `conductor-plain-language` with the Skill tool before your first
+  message to the person. Its Part A shapes every chat message: lead with the state or the action,
+  and end a run with one next action. Part C exempts all creative copy: captions, hooks, scripts,
+  slide text and anything in the Brand Kit's voice follow the voice and copy rules here, never
+  Part B.
 - **Brand kit first.** A workspace may have several kits. If the person named a brand or kit, call
   `get_brand_kit` with that `kitId`. Otherwise call it with no `kitId`; if the response has a
   non-empty `otherKits`, ask once with `AskUserQuestion` which kit to use: the default first, labelled

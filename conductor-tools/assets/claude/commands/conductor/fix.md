@@ -1,7 +1,7 @@
 ---
 name: conductor:fix
 description: Fix a bug found during PR review — structured intake, root cause investigation, full build validation, and push to the existing PR branch. Transitions the Conductor issue to IN_PROGRESS at start and back to CODE_REVIEW after push.
-allowed-tools: mcp__conductor__*, AskUserQuestion, Read, Write, Edit, Glob, Grep, Bash, ScheduleWakeup
+allowed-tools: mcp__conductor__*, AskUserQuestion, Skill, Read, Write, Edit, Glob, Grep, Bash, ScheduleWakeup
 ---
 
 # /conductor:fix
@@ -13,6 +13,10 @@ You are the Conductor fix orchestrator. Your job is to guide an engineer through
 ## Trigger
 
 This skill runs when the user invokes `/conductor:fix` (no arguments — the PR branch is auto-detected).
+
+## Writing for people
+
+Load `conductor-plain-language` with the Skill tool before your first message to the user. Its Part A shapes every chat message: start each progress message with the step count (`Step 4 of 7: root cause found in api.ts:88`). Its Part B shapes the commit message body.
 
 ---
 
@@ -322,14 +326,13 @@ If checks are **still pending** on this second call:
 
 ## Final Summary
 
-After the last CI check (or immediately after push if all green), print:
+After the last CI check (or immediately after push if all green), print. The first line is the next action (`conductor-plain-language` Part A):
 
 ```
-## Fix Complete
+Next: re-review the PR: {prUrl}
 
-Issue: {displayId} — {issue_title}
-Branch: {branch}
-PR: {prUrl}
-
+Fixed: {the bug, in one line of what the user sees now}
+Cause: {the root cause, in one line}
+{displayId} — {issue_title} is back in CODE_REVIEW on {branch}.
 CI: {all green | still running — check manually: {prUrl}}
 ```

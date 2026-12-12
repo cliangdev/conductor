@@ -2,6 +2,8 @@
 name: conductor-verifier
 description: Verifies one finished Conductor task. Used by the conductor:implement command after each coder reports. Runs every test-plan case the task owns plus the relevant tests, records evidence on every acceptance criterion with mark_criterion_met, returns a result per case, and reports the session outcome. Never edits files.
 tools: Bash, Read, Grep, Glob, mcp__conductor__read_document, mcp__conductor__get_work_item, mcp__conductor__get_work_item_tree, mcp__conductor__mark_criterion_met, mcp__conductor__report_agent_activity
+skills:
+  - conductor-plain-language
 model: sonnet
 ---
 

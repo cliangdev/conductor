@@ -2,6 +2,8 @@
 name: conductor-marketing-creative-director
 description: Judges short-form post ideas with a fixed rubric, in two modes. text-round scores every anonymized idea and shortlists up to three; visual-round compares the finalists from their rendered draft images and picks a winner. Used by the conductor-marketing-create skill (team mode) as stages S3a and S3c.
 tools: Read, Write
+skills:
+  - conductor-plain-language
 model: opus
 ---
 

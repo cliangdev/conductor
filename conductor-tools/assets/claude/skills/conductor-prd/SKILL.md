@@ -2,7 +2,7 @@
 name: conductor-prd
 description: Writes a PRD for a Conductor project. Researches the codebase first, then interviews the user in rounds of multiple-choice questions, each with a recommended answer, until every product decision is made. Writes an HTML PRD (markdown on request) straight into Conductor with the document tools, checks it with a fresh reader, and submits it for review. Also imports an existing HTML page or claude.ai artifact as a PRD. Entry point: /conductor:prd.
 user-invocable: true
-allowed-tools: mcp__conductor__*, AskUserQuestion, Agent, Task, Read, Glob, Grep, WebSearch, Bash, Artifact
+allowed-tools: mcp__conductor__*, AskUserQuestion, Agent, Task, Skill, Read, Glob, Grep, WebSearch, Bash, Artifact
 ---
 
 # Conductor PRD
@@ -29,6 +29,7 @@ If the first Conductor tool call (`list_workflows`, Phase 1) fails because Condu
 
 ## Ground rules
 
+- **Writing for people.** Load `conductor-plain-language` with the Skill tool before your first message to the user. Its Part A shapes every chat message: start each progress message with the phase count (`Phase 2 of 6: research. Problem and Users are filled in.`). Its Part B shapes the PRD's prose.
 - **Facts are your job, decisions are the user's.** Never ask the user something the code, the docs or Conductor can answer. Look it up, or send a subagent to.
 - **Research before asking.** No question dialog before Phase 3, with two exceptions: asking for the request when there is none (Trigger), and choosing between lifecycle Workflows in Phase 1.
 - **Save through the document tools.** Create a document with `write_document` (no hash needed). Change it with `read_document`, then `edit_document({issueId, filename, baseContentHash, edits})`, where `baseContentHash` is the `contentHash` the read returned. Each edit's returned `contentHash` is the base for your next edit, so you don't re-read between your own edits. Never overwrite a PRD you did not just create with `write_document`.
@@ -56,7 +57,7 @@ If the first Conductor tool call (`list_workflows`, Phase 1) fails because Condu
    - Every section already holds one pending line. As you learn what goes in a section, make its line specific. For example: *Pending: checking how imports are deduplicated today.*
    - **Markdown PRD** (the request asked for one): skip the HTML steps above and follow `references/markdown.md`.
    - **The user asks for markdown later:** create `prd.md` with `write_document`, following `references/markdown.md`, with the content moved over, and confirm it with `read_document({issueId, filename: "prd.md"})`. Only then remove the HTML: `read_document({issueId, filename: "prd.html"})` returns its `documentId`, and `delete_document({issueId, documentId})` deletes it. Creating first means a failure never leaves the Work Item without a PRD. The HTML must not stay: breakdown and implement read `prd.html` first, and would find the old one. Confirm `read_document({issueId, filename: "prd.html"})` now reports not found.
-4. Tell the user in one line that the PRD exists in Conductor (`displayId`) and fills in as you research. They can watch it there.
+4. Tell the user in one line that the PRD exists and fills in as you research: `Phase 1 of 6: PRD {displayId} is in Conductor. It fills in as I research; you can watch it there.`
 
 ## Phase 2: Research
 
@@ -155,10 +156,11 @@ Keep implementation detail out of the PRD; breakdown and the tasks hold it. Keep
 
 ### Writing style
 
-The PRD reads like a well-edited document, not a form:
+The PRD follows Part B of `conductor-plain-language`. These rules add to it:
 - The first sentence of the document and of each section states its point (a decision, a result, a number), never "This section describes…".
-- Sentences under 25 words, paragraphs of 3 sentences or fewer, plain words, bullets only for parallel items.
-- Specifics over adjectives: numbers with units, names, file paths. A missing fact is a one-line open question.
+- Paragraphs of 3 sentences or fewer. Bullets only for parallel items.
+- Use each Glossary term the same way every time, in every section.
+- A missing fact is a one-line open question.
 - No intro, recap or "key takeaways".
 - The byline is exactly `{YYYY-MM-DD} · {author} · {displayId}`. The author is the person running the command (`git config user.name`). Status never goes in the byline.
 
@@ -206,7 +208,7 @@ Run all four checks before asking for approval, and fix what fails.
 
 ## Phase 6: Submit
 
-1. Print a summary of 6-10 lines: title and `displayId`, the problem in one sentence, P0/P1 feature names, appetite, and the assumptions the user should know about.
+1. Print a summary of 6-10 lines. Line 1 is the decision you ask for: `Next: submit PRD {displayId} for review, or keep refining.` Then the problem in one sentence, the P0 and P1 feature names, the appetite, and the assumptions the user should know about (at most 5, then `+N more in Decisions`).
 2. Ask once with AskUserQuestion: **Submit for review** (Recommended) / **Keep refining**.
    - **Keep refining** (or free-text feedback, or Conductor comments): first read the PRD again (Ground rules), then revise it in place with `edit_document`, answer their questions, and ask again only when they say they are done. To work through comments left in Conductor, `/conductor:comments` does the same job.
    - **Submit for review**:

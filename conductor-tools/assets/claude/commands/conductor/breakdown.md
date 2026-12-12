@@ -22,6 +22,12 @@ Conductor must be reachable and the project linked, because the plan is saved th
 
 ---
 
+## Writing for people
+
+Load `conductor-plain-language` with the Skill tool before your first message to the user. Its Part A shapes every chat message: start each progress message with the step count (`Step 5 of 9: critic review`). Its Part B shapes the task titles, briefs and test-plan rows you write. Call the parent "the PRD" and its children "tasks" in text the user reads.
+
+---
+
 ## Step 1 — PRD Resolution
 
 **If an explicit argument was provided**, resolve it based on its format:
@@ -301,12 +307,13 @@ report_step_run({
 })
 ```
 
-Then print a summary and suggest `/conductor:implement {displayId}`:
+Then print the summary. Its first line is the next action (`conductor-plain-language` Part A). The task table is the deliverable, so list every task.
 
 ```
-## Breakdown Complete
+Next: run /conductor:implement {displayId}   ← if the critic said CLARIFY or SPLIT, name what the user must settle first
 
-PRD: {displayId} — {title}   Milestone: {name | none}   Appetite: {label | none}
+{displayId} — {title}: {T} tasks{, in {E} epics}, {R} ready to start now.
+Milestone: {name | none}   Appetite: {label | none}
 Critic: {PROCEED | SPLIT | CLARIFY} (critique.md)
 Test plan: {N} cases ({a} new behaviour, {b} regression, {c} journeys, {d} non-functional, {e} manual) (test-plan.md)
 

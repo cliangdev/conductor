@@ -33,6 +33,7 @@ const PLUGIN_FILES = [
   'skills/conductor-prd/references/mockups.md',
   'skills/conductor-prd/references/import.md',
   'skills/conductor-test-plan/SKILL.md',
+  'skills/conductor-plain-language/SKILL.md',
   'skills/conductor-marketing-publish/SKILL.md',
   'skills/conductor-marketing-report/SKILL.md',
   'skills/conductor-marketing-report/references/html-layout.md',
