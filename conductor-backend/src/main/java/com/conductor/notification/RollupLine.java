@@ -36,8 +36,8 @@ public record RollupLine(
         int comments,
         String lastComment) {
 
-    /** Longest comment excerpt kept on a line, so a burst of comments still fits Discord's embed cap. */
-    static final int MAX_COMMENT_CHARS = 90;
+    /** Longest comment excerpt kept on a line: about one line on a phone, and a burst still fits the embed cap. */
+    static final int MAX_COMMENT_CHARS = 70;
 
     /** Rows stored before comments rolled up read as having none. */
     public RollupLine(String workItemId, String displayId, String title, String noun, String status,

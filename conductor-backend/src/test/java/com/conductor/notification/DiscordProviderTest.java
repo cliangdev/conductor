@@ -909,7 +909,12 @@ class DiscordProviderTest {
                 "in_progress", "https://app/x", null, 0, false, null, null, 2, "Bryan: Type: missing case [x]");
 
         assertThat(DiscordProvider.lineText(l, false)).isEqualTo(
-                "[MAIN-12](https://app/x) Paid-launch scope \u00b7 2 comments \u00b7 Bryan: Type: missing case (x)");
+                "[MAIN-12](https://app/x) Paid-launch scope\n> \uD83D\uDCAC 2 comments \u00b7 Bryan: Type: missing case (x)");
+
+        RollupLine one = new RollupLine("w1", "MAIN-6", "Scheduling", "PRD", "DRAFT", "Draft", "open",
+                "https://app/y", null, 0, false, null, null, 1, "Bryan: hi");
+        assertThat(DiscordProvider.lineText(one, false))
+                .isEqualTo("[MAIN-6](https://app/y) Scheduling\n> \uD83D\uDCAC Bryan: hi");
     }
 
     @Test
@@ -921,8 +926,8 @@ class DiscordProviderTest {
 
         String body = DiscordProvider.rollupBody(List.of(doc, prd));
 
-        assertThat(body).isEqualTo("**In Review**\n[MAIN-1](https://app/w1) Scope \u00b7 1 comment \u00b7 Bryan: a\n\n"
-                + "**Docs**\n[Runbook](https://app/docs/d1) \u00b7 3 comments \u00b7 Bryan: b");
+        assertThat(body).isEqualTo("**In Review**\n[MAIN-1](https://app/w1) Scope\n> \uD83D\uDCAC Bryan: a\n\n"
+                + "**Docs**\n[Runbook](https://app/docs/d1)\n> \uD83D\uDCAC 3 comments \u00b7 Bryan: b");
     }
 
     @Test
@@ -930,7 +935,24 @@ class DiscordProviderTest {
         RollupLine prd = new RollupLine("w1", "MAIN-1", "Scope", "PRD", "IN_REVIEW", "In Review", "in_progress",
                 "https://app/w1", null, 0, false, null, null, 2, "Bryan: a");
 
-        assertThat(discordProvider.buildRollupPayload(List.of(prd))).contains("\"title\":\"PRD updated\"");
+        assertThat(discordProvider.buildRollupPayload(List.of(prd))).contains("\"title\":\"2 comments on a PRD\"");
+    }
+
+    @Test
+    void theRollupTitleSaysWhenTheMessageIsAboutComments() {
+        RollupLine c1 = new RollupLine("w1", "MAIN-1", "A", "Issue", "DRAFT", "Draft", "open", "l", null, 0,
+                false, null, null, 1, "Bryan: a");
+        RollupLine c2 = new RollupLine("w2", "MAIN-2", "B", "Issue", "DRAFT", "Draft", "open", "l", null, 1,
+                false, null, null, 2, "Bryan: b");
+        RollupLine moved = new RollupLine("w3", "MAIN-3", "C", "Issue", "DONE", "Done", "terminal", "l",
+                null, 2, true);
+
+        assertThat(discordProvider.buildRollupPayload(List.of(c1, c2)))
+                .contains("\"title\":\"3 comments on 2 Issues\"");
+        assertThat(discordProvider.buildRollupPayload(List.of(c1, c2, moved)))
+                .contains("\"title\":\"3 Issues updated \u00b7 3 comments\"");
+        assertThat(discordProvider.buildRollupPayload(List.of(moved, moved.withSeq(3))))
+                .contains("\"title\":\"2 Issues updated\"");
     }
 
     @Test

@@ -505,9 +505,16 @@ public class NotificationRollupService {
         return line;
     }
 
-    /** {@code Bryan: the comment's text}, on one line and shortened to {@link RollupLine#MAX_COMMENT_CHARS}. */
+    /**
+     * {@code Bryan: the comment's text}: the author's first name, and the text on one line shortened to
+     * {@link RollupLine#MAX_COMMENT_CHARS}, so the comment line fits a phone screen.
+     */
     static String commentNote(Map<String, String> meta) {
         String by = DiscordProvider.cleanName(meta.getOrDefault("commentAuthor", ""));
+        int space = by.indexOf(' ');
+        if (space > 0) {
+            by = by.substring(0, space);
+        }
         String text = meta.getOrDefault("excerpt", "").replaceAll("\\s+", " ").strip();
         if (text.endsWith("...")) {
             text = text.substring(0, text.length() - 3).stripTrailing();
