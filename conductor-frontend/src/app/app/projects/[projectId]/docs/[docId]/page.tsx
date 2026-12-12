@@ -40,11 +40,14 @@ export default function DocDetailPage() {
   const [loading, setLoading] = useState(true)
   const [error, setError] = useState<string | null>(null)
   const [showHistory, setShowHistory] = useState(false)
+  const [restoreEpoch, setRestoreEpoch] = useState(0)
   // A shared link opens History on that version or compare; read once on arrival.
   const [historyLink, setHistoryLink] = useState<HistorySelection | null>(null)
+  // Reads the address once on arrival, as the Work Item page does for its history links.
   useEffect(() => {
     const selection = parseSelection(new URLSearchParams(window.location.search))
     if (selection) {
+      // eslint-disable-next-line react-hooks/set-state-in-effect -- one-time read of the URL on arrival
       setHistoryLink(selection)
       setShowHistory(true)
     }
@@ -74,6 +77,12 @@ export default function DocDetailPage() {
       .catch(() => {})
   }, [accessToken, projectId, docId])
 
+  // Bumped by a restore: remounts the viewer so its comments reload and re-anchor. Not tied to the hash, which a
+  // checkbox tick also changes and which must not reset the reader's scroll.
+  const handleRestored = useCallback(() => {
+    setRestoreEpoch((n) => n + 1)
+    handleDocumentChanged()
+  }, [handleDocumentChanged])
   useEffect(() => { if (!loading && doc) markPageReady('project-doc') }, [loading, doc])
 
   useEffect(() => {
@@ -144,7 +153,7 @@ export default function DocDetailPage() {
       <div className="max-w-6xl mx-auto">
         {doc.content ? (
           <DocViewer
-            key={doc.id}
+            key={`${doc.id}:${restoreEpoch}`}
             doc={doc}
             projectId={projectId}
             token={accessToken!}
@@ -200,6 +209,7 @@ export default function DocDetailPage() {
       <div className="flex-1 relative overflow-hidden">
         {showHistory ? (
           <ProjectDocHistory
+            key={docId}
             projectId={projectId}
             docId={docId}
             token={accessToken!}
@@ -208,7 +218,7 @@ export default function DocDetailPage() {
             onInitialApplied={clearHistoryLink}
             onSelectionChange={writeHistoryParams}
             linkFor={historyLinkFor}
-            restore={canEditDoc ? { currentHash: doc.contentHash, onDone: handleDocumentChanged } : undefined}
+            restore={canEditDoc ? { currentHash: doc.contentHash, onDone: handleRestored } : undefined}
           >
             {current}
           </ProjectDocHistory>
