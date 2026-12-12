@@ -10,7 +10,9 @@ import { setActiveProjectInStorage } from './helpers'
  * (TP-205).
  *
  * TP-205 needs the row copy OFF (journeys/compose.row-copy-off.yml): with it on, a version's text is also in its row and
- * reads prefer the row, so a missing object changes nothing a reader sees.
+ * reads prefer the row, so a missing object changes nothing a reader sees. It is skipped unless TP205_ROW_COPY_OFF=1,
+ * which says the stack under test was started from that override. Run it with
+ *   TP205_ROW_COPY_OFF=1 npx playwright test project-doc-history -g TP-205 --project=e2e
  *
  * Like document-history.spec.ts it logs in through `auth.setup.ts` and builds its own data through the API.
  * PW_BACKEND is the backend (docker compose maps it to :8090). TP-205 deletes an object from the backend's local
@@ -166,6 +168,7 @@ test.describe('TP-202 Project Doc open in two tabs (AC-P0-3)', () => {
 })
 
 test.describe('TP-205 a version whose stored text is gone shows a read error, never other content (AC-P0-2, AC-P0-4)', () => {
+  test.skip(process.env.TP205_ROW_COPY_OFF !== '1', `TP205_ROW_COPY_OFF=1 not set: ${ROW_COPY_NOTE}`)
   test.use({ viewport: { width: 1440, height: 900 } })
   // Next's dev server compiles each page on first visit; the default 30 s is too tight on a cold stack.
   test.setTimeout(120_000)
@@ -259,6 +262,7 @@ test.describe('TP-205 a version whose stored text is gone shows a read error, ne
     await expect(page.getByText('Viewing version 1, not current')).toBeVisible()
     const alert = page.getByRole('alert').filter({ hasText: 'Retry' })
     await expect(alert).toBeVisible({ timeout: 15000 })
+    await expect(alert).toContainText(/couldn.t|could not|unavailable|missing|failed/i)
     await expect(page.getByText('KEPT-WIKI-THREE')).toHaveCount(0)
     await expect(page.getByText('KEPT-WIKI-TWO')).toHaveCount(0)
     await expect(page.getByText('GONE-WIKI-ONE')).toHaveCount(0)
@@ -296,7 +300,8 @@ test.describe('TP-203 History is intact after the storage backfill (browser step
     await expandGroups(panel)
     for (let n = 1; n <= doc.texts.length; n++) await expect(panel.getByRole('button', { name: `View version ${n}` })).toBeVisible()
     await panel.getByRole('button', { name: 'View version 1' }).click()
-    await expect(page.getByText(doc.texts[0])).toBeVisible({ timeout: 15000 })
+    await expect(page.getByText(doc.texts[0], { exact: true })).toBeVisible({ timeout: 15000 })
+    await expect(page.getByText(doc.texts[doc.texts.length - 1])).toHaveCount(0)
     await page.screenshot({ path: test.info().outputPath('tp203-doc-history.png') })
 
     const wiki = seed.pages[0]
@@ -307,7 +312,8 @@ test.describe('TP-203 History is intact after the storage backfill (browser step
     await expandGroups(panel)
     for (let n = 1; n <= wiki.texts.length; n++) await expect(panel.getByRole('button', { name: `View version ${n}` })).toBeVisible()
     await panel.getByRole('button', { name: 'View version 1' }).click()
-    await expect(page.getByText(wiki.texts[0])).toBeVisible({ timeout: 15000 })
+    await expect(page.getByText(wiki.texts[0], { exact: true })).toBeVisible({ timeout: 15000 })
+    await expect(page.getByText(wiki.texts[wiki.texts.length - 1])).toHaveCount(0)
     await page.screenshot({ path: test.info().outputPath('tp203-wiki-history.png') })
   })
 })
