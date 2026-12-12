@@ -1,7 +1,7 @@
 'use client'
 
 import dynamic from 'next/dynamic'
-import { useEffect, useMemo, useState } from 'react'
+import { useEffect, useRef, useState } from 'react'
 import { useTheme } from 'next-themes'
 import { apiErrorMessage } from '@/lib/api'
 import type { VersionContent, VersionSummary } from '@/lib/document-versions-api'
@@ -10,7 +10,7 @@ import { Button } from '@/components/ui/button'
 import { Select } from '@/components/ui/select'
 import { Skeleton } from '@/components/ui/skeleton'
 import { MAX_COMPARE_BYTES, isDiffableType, readDiffLayout, saveDiffLayout, utf8Size, type DiffLayout } from './compareGuard'
-import { countLineChanges } from './lineDiff'
+import { countLineChanges, type LineChange, type LineDiffCount } from './lineDiff'
 
 const DiffEditor = dynamic(() => import('@monaco-editor/react').then((m) => m.DiffEditor), {
   ssr: false,
@@ -47,6 +47,8 @@ export function VersionCompare({
   const [layout, setLayout] = useState<DiffLayout>('side-by-side')
   const [state, setState] = useState<State>({ kind: 'loading' })
   const [attempt, setAttempt] = useState(0)
+  const [counts, setCounts] = useState<LineDiffCount | null>(null)
+  const unsubscribe = useRef<(() => void) | null>(null)
 
   // Read after mount so the server and first client render agree.
   useEffect(() => setLayout(readDiffLayout()), [])
@@ -55,16 +57,21 @@ export function VersionCompare({
   const fromSummary = summary(from)
   const toSummary = summary(to)
 
+  // Only these fields decide the fetch; loading another history page must not re-read or remount the diff.
+  const fromKey = `${fromSummary?.number}|${fromSummary?.contentHash}|${fromSummary?.sizeBytes}`
+  const toKey = `${toSummary?.number}|${toSummary?.contentHash}|${toSummary?.sizeBytes}`
+  const fromSize = fromSummary?.sizeBytes
+  const toSize = toSummary?.sizeBytes
+
   useEffect(() => {
     let live = true
-    const a = versions.find((v) => v.number === from)
-    const b = versions.find((v) => v.number === to)
     if (!isDiffableType(contentType)) { setState({ kind: 'skipped', reason: 'type' }); return }
     // Sizes come with the list, so an oversize pair is refused before either body is fetched.
-    if ((a?.sizeBytes ?? 0) > MAX_COMPARE_BYTES || (b?.sizeBytes ?? 0) > MAX_COMPARE_BYTES) {
+    if ((fromSize ?? 0) > MAX_COMPARE_BYTES || (toSize ?? 0) > MAX_COMPARE_BYTES) {
       setState({ kind: 'skipped', reason: 'size' }); return
     }
     setState({ kind: 'loading' })
+    setCounts(null)
     Promise.all([readVersion(from), readVersion(to)])
       .then(([x, y]) => {
         if (!live) return
@@ -77,17 +84,26 @@ export function VersionCompare({
       })
       .catch((err) => live && setState({ kind: 'error', message: apiErrorMessage(err, 'Couldn’t load these versions.') }))
     return () => { live = false }
-  }, [from, to, versions, readVersion, contentType, attempt])
+  // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [from, to, fromKey, toKey, fromSize, toSize, readVersion, contentType, attempt])
+
+  useEffect(() => () => unsubscribe.current?.(), [])
 
   function chooseLayout(next: DiffLayout) {
     setLayout(next)
     saveDiffLayout(next)
   }
 
-  const counts = useMemo(
-    () => (state.kind === 'ready' ? countLineChanges(state.from, state.to) : null),
-    [state],
-  )
+  function onDiffMount(editor: {
+    getLineChanges: () => readonly LineChange[] | null
+    onDidUpdateDiff: (listener: () => void) => { dispose: () => void }
+  }) {
+    unsubscribe.current?.()
+    const read = () => { if (editor.getLineChanges()) setCounts(countLineChanges(editor.getLineChanges())) }
+    read()
+    const sub = editor.onDidUpdateDiff(read)
+    unsubscribe.current = () => sub.dispose()
+  }
   const identical = state.kind === 'ready' && state.from === state.to
 
   const picker = (label: string, value: number, set: (n: number) => void) => (
@@ -127,9 +143,9 @@ export function VersionCompare({
           {layoutButton('side-by-side', 'Side by side')}
           {layoutButton('inline', 'Inline')}
         </div>
-        {counts && !identical && (
+        {state.kind === 'ready' && !identical && (
           <span className="ml-auto text-xs font-semibold text-foreground" aria-label="Lines changed">
-            +{counts.added} −{counts.removed} lines
+            {counts ? `+${counts.added} −${counts.removed} lines` : 'Comparing…'}
           </span>
         )}
       </div>
@@ -171,6 +187,7 @@ export function VersionCompare({
             height="100%"
             original={state.from}
             modified={state.to}
+            onMount={onDiffMount}
             language="plaintext"
             theme={resolvedTheme === 'light' ? 'vs' : 'vs-dark'}
             options={{
@@ -179,6 +196,7 @@ export function VersionCompare({
               renderSideBySide: layout === 'side-by-side',
               renderIndicators: true,
               ignoreTrimWhitespace: false,
+              maxComputationTime: 5000,
               diffWordWrap: 'on',
               wordWrap: 'on',
               minimap: { enabled: false },

@@ -16,11 +16,8 @@ export function contentTypeFromFilename(filename: string): string {
     case 'md': case 'markdown': return 'text/markdown'
     case 'html': case 'htm': return 'text/html'
     case 'json': return 'application/json'
-    case 'txt': case 'yaml': case 'yml': case 'csv': case 'xml': return 'text/plain'
-    case 'pdf': return 'application/pdf'
-    case 'png': return 'image/png'
-    case 'jpg': case 'jpeg': return 'image/jpeg'
-    default: return 'text/plain'
+    case 'txt': case 'yaml': case 'yml': case 'csv': case 'xml': case 'svg': return 'text/plain'
+    default: return 'application/octet-stream'
   }
 }
 
