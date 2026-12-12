@@ -1,7 +1,7 @@
 'use client'
 
-import { useState, type ReactNode } from 'react'
-import { MessageSquarePlusIcon } from 'lucide-react'
+import { useEffect, useRef, useState, type ReactNode } from 'react'
+import { ChevronDownIcon, ChevronRightIcon, MessageSquarePlusIcon } from 'lucide-react'
 import { Button } from '@/components/ui/button'
 import { CommentComposer } from './CommentComposer'
 
@@ -26,49 +26,97 @@ export function legacyLineNote(lineNumber: number | undefined): ReactNode {
 interface Props {
   /** The cards: comments about the document as a whole, and the ones whose text can't be found. */
   children?: ReactNode
+  /** How many cards there are, shown beside the heading. */
+  count?: number
+  /** The focused thread, when it is one of these cards: the section opens and scrolls it into view. */
+  activeId?: string | null
   /** Adds a comment with no anchor. Omit to hide the "Comment on whole document" button. */
   onCreate?: (content: string) => Promise<void> | void
   className?: string
 }
 
-/** The top of the rail: comments about the document as a whole, and a way to add one. */
-export function WholeDocumentSection({ children, onCreate, className }: Props) {
+/**
+ * The top of the rail: comments about the document as a whole, and a way to add one. The cards scroll
+ * in a box of their own, so the cards lined up with the text below always keep their room, and the
+ * heading folds the box away.
+ */
+export function WholeDocumentSection({ children, count, activeId, onCreate, className }: Props) {
   const [composing, setComposing] = useState(false)
+  const [open, setOpen] = useState(true)
+  const listRef = useRef<HTMLDivElement>(null)
   const empty = !children || (Array.isArray(children) && children.length === 0)
+
+  // Stepping to one of these threads (‹ › or j / k) opens the section and scrolls its card into view,
+  // once per thread, so folding the section again afterwards sticks.
+  const revealed = useRef<string | null>(null)
+  useEffect(() => {
+    if (!activeId) {
+      revealed.current = null
+      return
+    }
+    if (revealed.current === activeId) return
+    if (!open) {
+      setOpen(true)
+      return
+    }
+    revealed.current = activeId
+    const cards = listRef.current?.querySelectorAll<HTMLElement>('[data-comment-id]') ?? []
+    Array.from(cards)
+      .find((el) => el.dataset.commentId === activeId)
+      ?.scrollIntoView?.({ block: 'nearest' })
+  }, [activeId, open])
 
   return (
     <section aria-label="Whole document" className={className}>
       <div className="mb-2 flex items-center justify-between gap-2">
         <h3 className="text-[11.5px] font-semibold uppercase tracking-[0.06em] text-muted-foreground">
-          Whole document
+          <button
+            type="button"
+            aria-expanded={open}
+            onClick={() => setOpen((o) => !o)}
+            className="-ml-1 inline-flex items-center gap-1 rounded px-1 uppercase hover:text-foreground focus:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+          >
+            {open ? <ChevronDownIcon className="h-3.5 w-3.5" /> : <ChevronRightIcon className="h-3.5 w-3.5" />}
+            Whole document{count ? ` · ${count}` : ''}
+          </button>
         </h3>
         {onCreate && !composing && (
-          <Button variant="ghost" size="sm" className="h-7 px-2 text-xs" onClick={() => setComposing(true)}>
+          <Button
+            variant="ghost"
+            size="sm"
+            className="h-7 px-2 text-xs"
+            onClick={() => {
+              setOpen(true)
+              setComposing(true)
+            }}
+          >
             <MessageSquarePlusIcon className="mr-1.5 h-3.5 w-3.5" />
             Comment on whole document
           </Button>
         )}
       </div>
-      <div className="space-y-2">
-        {composing && onCreate && (
-          <div className="rounded-lg border border-primary bg-card p-3 shadow-md">
-            <CommentComposer
-              autoFocus
-              label="Comment on whole document"
-              placeholder="Comment on the whole document…"
-              onCancel={() => setComposing(false)}
-              onSubmit={async (text) => {
-                await onCreate(text)
-                setComposing(false)
-              }}
-            />
-          </div>
-        )}
-        {children}
-        {empty && !composing && (
-          <p className="text-xs text-muted-foreground">Nothing yet. Select text to comment on it.</p>
-        )}
-      </div>
+      {open && (
+        <div ref={listRef} data-testid="whole-document-list" className="max-h-64 space-y-2 overflow-y-auto overscroll-contain">
+          {composing && onCreate && (
+            <div className="rounded-lg border border-primary bg-card p-3 shadow-md">
+              <CommentComposer
+                autoFocus
+                label="Comment on whole document"
+                placeholder="Comment on the whole document…"
+                onCancel={() => setComposing(false)}
+                onSubmit={async (text) => {
+                  await onCreate(text)
+                  setComposing(false)
+                }}
+              />
+            </div>
+          )}
+          {children}
+          {empty && !composing && (
+            <p className="text-xs text-muted-foreground">Nothing yet. Select text to comment on it.</p>
+          )}
+        </div>
+      )}
     </section>
   )
 }

@@ -323,12 +323,16 @@ export function CommentableDocument({
     return { placed, whole, resolvedStack, unreported }
   }, [comments, docPending, placements, inFilter, filter])
 
-  const total = comments.length + docPending.length
+  // Open threads (and drafts): the same threads ‹ › steps through, so "Comments · N" and "x of N" agree.
+  const total = comments.filter((c) => !isResolved(c)).length + docPending.length
 
-  // Open, placed threads in reading order: what ‹ › and j / k step through.
+  // Open threads in reading order, Whole document first: what ‹ › and j / k step through.
   const navIds = useMemo(
-    () => placed.filter((e) => e.kind === 'draft' || !isResolved(e.comment)).map((e) => e.id),
-    [placed]
+    () =>
+      [...whole, ...placed]
+        .filter((e) => e.kind === 'draft' || !isResolved(e.comment))
+        .map((e) => e.id),
+    [whole, placed]
   )
   const navIndex = activeId && navIds.includes(activeId) ? navIds.indexOf(activeId) + 1 : null
 
@@ -569,24 +573,25 @@ export function CommentableDocument({
     [content, onDocumentNavigate, onToggleTask, tasksReadOnly]
   )
 
+  const wholeActiveId = activeId && whole.some((e) => e.id === activeId) ? activeId : null
   const wholeSection = (
-    <div className="max-h-64 overflow-y-auto">
-      <WholeDocumentSection
-        onCreate={
-          reviewMode
-            ? undefined
-            : async (text) => {
-                const created = await api.create({
-                  content: text,
-                  ...(contentHash ? { documentHash: contentHash } : {}),
-                })
-                if (created) setActiveId(created.id)
-              }
-        }
-      >
-        {whole.map(renderEntry)}
-      </WholeDocumentSection>
-    </div>
+    <WholeDocumentSection
+      count={whole.length}
+      activeId={wholeActiveId}
+      onCreate={
+        reviewMode
+          ? undefined
+          : async (text) => {
+              const created = await api.create({
+                content: text,
+                ...(contentHash ? { documentHash: contentHash } : {}),
+              })
+              if (created) setActiveId(created.id)
+            }
+      }
+    >
+      {whole.map(renderEntry)}
+    </WholeDocumentSection>
   )
 
   const railFilters = (
@@ -603,7 +608,7 @@ export function CommentableDocument({
   // The docked rail: title, filters, Whole document, then the cards lined up with their highlights.
   const railBody = (
     <>
-      <div className="shrink-0 space-y-3 pb-3">
+      <div className="shrink-0 space-y-3 border-b border-border pb-3">
         <h2 className="text-[11.5px] font-semibold uppercase tracking-[0.06em] text-muted-foreground">
           Comments · {total}
         </h2>
