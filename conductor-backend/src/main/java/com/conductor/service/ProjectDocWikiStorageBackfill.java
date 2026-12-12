@@ -320,7 +320,46 @@ public class ProjectDocWikiStorageBackfill {
     // ---- knowledge_pages ----
 
     /** A wiki row as the snapshot saw it: the rendered page that gets stored, and the raw body the clear is guarded by. */
-    private record Wiki(String projectId, String pageId, int version, String body, String rendered) { }
+    private record Wiki(String projectId, String pageId, int version, String body, String rendered,
+                        Map<String, Object> frontmatter, String storedPath, String storedHash) { }
+
+    /**
+     * The hash of the object the row already points at, when that object exists, hashes to the row's hash and holds
+     * the same logical page (same frontmatter map, order aside, and same body) as the row text; otherwise null and
+     * the caller uploads a rendering. A save wrote that object from the YAML as authored, whereas the row's jsonb has
+     * reordered the keys: re-rendering from the row would give another hash and orphan the object, and the next
+     * identical write would then count as a change. Download happens outside any transaction.
+     * shortcut: a row with no usable object is rendered from its jsonb key order, so a later identical write of the
+     * original YAML order records one revision; upgrade if that is ever seen in practice.
+     */
+    private Stored keptObject(Wiki w) {
+        String hash = w.storedHash();
+        String path = w.storedPath();
+        if (hash == null || path == null || !path.equals(pathFor(w.projectId(), "knowledge", w.pageId(), hash))) {
+            return null;
+        }
+        try {
+            byte[] bytes = storageService.download(path);
+            if (!hash.equals(DocumentContent.sha256HexOf(bytes))) {
+                return null;
+            }
+            FrontmatterParser.Parsed stored = frontmatterParser.parse(new String(bytes, StandardCharsets.UTF_8));
+            Map<String, Object> rowFrontmatter = w.frontmatter() == null ? new LinkedHashMap<>() : w.frontmatter();
+            return stored.frontmatter().equals(rowFrontmatter) && java.util.Objects.equals(stored.body(), w.body())
+                    ? new Stored(hash, bytes.length) : null;
+        } catch (RuntimeException e) {
+            return null;
+        }
+    }
+
+    /** What to point the row at: the object it already has when that is the same page, else a fresh upload. */
+    private Stored storedFor(Wiki w) {
+        Stored kept = keptObject(w);
+        return kept != null ? kept
+                : new Stored(upload(w.projectId(), "knowledge", w.pageId(), w.rendered()), sizeOf(w.rendered()));
+    }
+
+    private record Stored(String hash, long size) { }
 
     /** The page exactly as a save renders it. A row with a body but no frontmatter renders with an empty header. */
     private String render(Map<String, Object> frontmatter, String body) {
@@ -343,17 +382,19 @@ public class ProjectDocWikiStorageBackfill {
             Wiki w = readTx.execute(status -> pageRepository.findById(id)
                     .filter(p -> p.getBody() != null)
                     .map(p -> new Wiki(p.getProjectId(), p.getId(), p.getVersion(), p.getBody(),
-                            render(p.getFrontmatter(), p.getBody())))
+                            render(p.getFrontmatter(), p.getBody()),
+                            p.getFrontmatter(), p.getStoragePath(), p.getContentHash()))
                     .orElse(null));
             if (w == null) {
                 return Outcome.SKIPPED;
             }
-            String hash = upload(w.projectId(), "knowledge", w.pageId(), w.rendered());
+            Stored stored = storedFor(w);
+            String hash = stored.hash();
             // version: every write, including an older backend's, bumps it, so it covers a changed frontmatter too.
             return outcomeOf(jdbc.update("""
                     UPDATE knowledge_pages SET frontmatter = NULL, body = NULL, content_hash = ?, storage_path = ?, size_bytes = ?
                     WHERE id = ? AND version = ? AND body = ?
-                    """, hash, pathFor(w.projectId(), "knowledge", w.pageId(), hash), sizeOf(w.rendered()), id,
+                    """, hash, pathFor(w.projectId(), "knowledge", w.pageId(), hash), stored.size(), id,
                     w.version(), w.body()));
         }
     }
@@ -383,18 +424,20 @@ public class ProjectDocWikiStorageBackfill {
                         return r;
                     })
                     .map(r -> new Wiki(r.getPage().getProjectId(), r.getPage().getId(), r.getVersion(), r.getBody(),
-                            render(r.getFrontmatter(), r.getBody())))
+                            render(r.getFrontmatter(), r.getBody()),
+                            r.getFrontmatter(), r.getStoragePath(), r.getContentHash()))
                     .orElse(null));
             if (w == null) {
                 return Outcome.SKIPPED;
             }
-            String hash = upload(w.projectId(), "knowledge", w.pageId(), w.rendered());
+            Stored stored = storedFor(w);
+            String hash = stored.hash();
             // Revisions are insert-only (no code path edits one), so body is a belt; frontmatter is compared as the
             // jsonb the snapshot read, in case something ever does.
             return outcomeOf(jdbc.update("""
                     UPDATE knowledge_page_revisions SET frontmatter = NULL, body = NULL, content_hash = ?, storage_path = ?, size_bytes = ?
                     WHERE id = ? AND body = ? AND md5(frontmatter::text) IS NOT DISTINCT FROM ?
-                    """, hash, pathFor(w.projectId(), "knowledge", w.pageId(), hash), sizeOf(w.rendered()), id, w.body(), frontmatterMd5[0]));
+                    """, hash, pathFor(w.projectId(), "knowledge", w.pageId(), hash), stored.size(), id, w.body(), frontmatterMd5[0]));
         }
     }
 }

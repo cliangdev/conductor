@@ -343,6 +343,28 @@ class ProjectDocWikiStorageBackfillTest extends AbstractNoneWebIntegrationTest {
     }
 
     @Test
+    void aWikiPageWhoseObjectWasWrittenInYamlOrderKeepsItsHashAfterBackfillAndAnIdenticalRewriteRecordsNoRevision() {
+        String doc = "---\ntype: note\ntitle: Ordered\nzebra: 1\nalpha: 2\n---\n\nbody text";
+        pageService.batchWrite(projectId, List.of(new PageWrite("ordered.md", doc, null, false)), List.of(), null);
+        String before = jdbc.queryForObject("SELECT content_hash FROM knowledge_pages WHERE project_id = ?", String.class, projectId);
+        // jsonb stores keys by length then bytes, so the row's key order differs from the YAML's.
+        assertThat(jdbc.queryForObject("SELECT frontmatter::text FROM knowledge_pages WHERE project_id = ?", String.class, projectId))
+                .doesNotContain("\"zebra\": 1, \"alpha\"");
+        ReflectionTestUtils.setField(pageTarget, "rowCopyEnabled", false);
+
+        runToCompletion(backfill());
+
+        assertThat(jdbc.queryForObject("SELECT content_hash FROM knowledge_pages WHERE project_id = ?", String.class, projectId))
+                .isEqualTo(before);
+        assertThat(jdbc.queryForObject("SELECT body FROM knowledge_pages WHERE project_id = ?", String.class, projectId)).isNull();
+        int revisions = jdbc.queryForObject("SELECT count(*) FROM knowledge_page_revisions r JOIN knowledge_pages p ON p.id = r.page_id "
+                + "WHERE p.project_id = ?", Integer.class, projectId);
+        pageService.batchWrite(projectId, List.of(new PageWrite("ordered.md", doc, 1, false)), List.of(), null);
+        assertThat(jdbc.queryForObject("SELECT count(*) FROM knowledge_page_revisions r JOIN knowledge_pages p ON p.id = r.page_id "
+                + "WHERE p.project_id = ?", Integer.class, projectId)).isEqualTo(revisions);
+    }
+
+    @Test
     void theRowsTextWinsOverAStoredHashAnOlderBackendLeftBehind() {
         ProjectDoc doc = docService.createDoc(projectId, null, "Stale hash", "first text", human);
         jdbc.update("UPDATE project_docs SET content = 'text an older backend wrote' WHERE id = ?", doc.getId());

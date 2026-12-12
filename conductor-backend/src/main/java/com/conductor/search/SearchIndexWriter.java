@@ -30,15 +30,20 @@ public class SearchIndexWriter {
     public static final String KIND_WIKI_PAGE = "wiki_page";
     public static final String KIND_WORK_ITEM_DOCUMENT = "work_item_document";
 
+    /** Bump when {@link SearchTextExtractor} changes; the reconciler re-extracts rows written by an older version. */
+    public static final int EXTRACTOR_VERSION = 1;
+
     /** Fallback caps tried, in order, after the full text is rejected. */
     private static final int[] FALLBACK_CHARS = {100_000, 10_000};
 
     private static final String UPSERT = """
-            INSERT INTO document_search_index (kind, document_id, project_id, title, description, plain_text, updated_at)
-            VALUES (?, ?, COALESCE(?, (SELECT w.project_id FROM work_items w WHERE w.id = ?)), ?, ?, ?, ?)
+            INSERT INTO document_search_index (kind, document_id, project_id, title, description, plain_text, updated_at,
+                                               extractor_version)
+            VALUES (?, ?, COALESCE(?, (SELECT w.project_id FROM work_items w WHERE w.id = ?)), ?, ?, ?, ?, ?)
             ON CONFLICT (kind, document_id) DO UPDATE SET
                 project_id = EXCLUDED.project_id, title = EXCLUDED.title, description = EXCLUDED.description,
-                plain_text = EXCLUDED.plain_text, updated_at = EXCLUDED.updated_at
+                plain_text = EXCLUDED.plain_text, updated_at = EXCLUDED.updated_at,
+                extractor_version = EXCLUDED.extractor_version
             """;
 
     private final JdbcTemplate jdbc;
@@ -116,6 +121,7 @@ public class SearchIndexWriter {
             ps.setString(6, description);
             ps.setString(7, text);
             ps.setTimestamp(8, stamp);
+            ps.setInt(9, EXTRACTOR_VERSION);
             ps.executeUpdate();
             if (savepoint != null) {
                 con.releaseSavepoint(savepoint);
