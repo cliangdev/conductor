@@ -48,7 +48,8 @@ import { ActivityTab } from '@/components/workitems/ActivityTab'
 import { PlanTab } from '@/components/workitems/plan/PlanTab'
 import { useWorkItemRef } from '@/components/workitems/plan/useWorkItemRef'
 import { toastError, toastSuccess } from '@/components/ui/toast'
-import { FileX2, Minimize2, MoreHorizontal } from 'lucide-react'
+import { Clock, FileX2, Minimize2, MoreHorizontal } from 'lucide-react'
+import { WorkItemDocumentHistory } from '@/components/versions/WorkItemDocumentHistory'
 import { CommentableDocument } from '@/components/comments/CommentableDocument'
 import { useCommentDeepLink } from '@/components/comments/useCommentDeepLink'
 import { ReviewBar, ReviewSubmitError } from '@/components/reviews/ReviewBar'
@@ -660,6 +661,9 @@ export function WorkItemDetailView({
   }, [activeTab, selectedDocId])
 
   const selectedDoc = documents.find((d) => d.id === selectedDocId) ?? null
+  // History is open for one document; choosing another tab closes it.
+  const [historyDocId, setHistoryDocId] = useState<string | null>(null)
+  const historyOpen = !!selectedDoc && historyDocId === selectedDoc.id
   const fullViewOpen = fullView && !!selectedDoc && activeTab === selectedDoc.id
   // A markdown or HTML document is on screen, so it can go full view (F, or its corner button).
   const documentReadable = !!selectedDoc && activeTab === selectedDoc.id && !!selectedDoc.content
@@ -1216,11 +1220,26 @@ export function WorkItemDetailView({
 
   // Lives in the document's top-right corner: Full view on the page, Exit full view inside it.
   const fullViewToggle = (
-    <FullViewToggle
-      open={fullViewOpen}
-      onToggle={() => (fullViewOpen ? closeFullView() : setFullView(true))}
-      claimFocus={fullViewOpen || fullViewClosed}
-    />
+    <div className="flex items-center gap-1.5">
+      <Button
+        variant="outline"
+        size="sm"
+        className="h-8 gap-1.5 bg-background text-muted-foreground hover:text-foreground"
+        aria-expanded={historyOpen}
+        onClick={() => {
+          if (fullViewOpen) closeFullView()
+          setHistoryDocId(selectedDoc?.id ?? null)
+        }}
+      >
+        <Clock className="h-4 w-4" />
+        History
+      </Button>
+      <FullViewToggle
+        open={fullViewOpen}
+        onToggle={() => (fullViewOpen ? closeFullView() : setFullView(true))}
+        claimFocus={fullViewOpen || fullViewClosed}
+      />
+    </div>
   )
 
   // The reviewer's approve, where the doer's moves are. Outside review mode only: in it the bar at the
@@ -1354,6 +1373,22 @@ export function WorkItemDetailView({
     mainContent = <p className="text-sm text-muted-foreground">Document content is empty.</p>
   } else {
     mainContent = <p className="text-sm text-muted-foreground">Select a document to view its contents.</p>
+  }
+
+  if (documentShown && historyOpen && !fullViewOpen && selectedDoc) {
+    mainContent = (
+      <WorkItemDocumentHistory
+        key={selectedDoc.id}
+        projectId={projectId}
+        workItemId={issueId}
+        filename={selectedDoc.filename}
+        isHtml={isHtml(selectedDoc)}
+        token={accessToken!}
+        onClose={() => setHistoryDocId(null)}
+      >
+        {mainContent}
+      </WorkItemDocumentHistory>
+    )
   }
 
   // The bar offers Approve / Request changes by who the reviewer is and what the gate allows; mounting

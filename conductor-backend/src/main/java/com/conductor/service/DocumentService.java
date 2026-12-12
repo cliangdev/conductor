@@ -181,6 +181,37 @@ public class DocumentService {
         return versionService.list(documentId, limit, cursor);
     }
 
+    /** One version's text, hash-verified, with the summary. A non-member or a missing document or version is a 404. */
+    public VersionContent readVersion(String projectId, String workItemId, String filename, int number) {
+        findWorkItemInProject(projectId, workItemId);
+        Document document = inReadTx(() -> documentRepository.findByWorkItemIdAndFilename(workItemId, filename))
+                .orElseThrow(() -> new EntityNotFoundException("Document not found"));
+        DocumentVersionService.Located version = versionService.find(document.getId(), number)
+                .orElseThrow(() -> new EntityNotFoundException("Version not found"));
+        String hash = version.summary().contentHash();
+        if (hash == null) {
+            throw new DocumentContentMissingException(document.getId(), version.storagePath(), null);
+        }
+        // A version that is still the current content may live only in the row (a document from before storage).
+        // Any other version is its hash-named object, read and verified against the version's hash.
+        Document source = hash.equals(document.getContentHash()) ? document : versionSource(document, version, hash);
+        String text = contentReader.read(source);
+        if (text == null) {
+            throw new DocumentContentMissingException(document.getId(), version.storagePath(), null);
+        }
+        return new VersionContent(version.summary(), text);
+    }
+
+    public record VersionContent(DocumentVersionService.Summary version, String content) { }
+
+    private static Document versionSource(Document document, DocumentVersionService.Located version, String hash) {
+        Document probe = new Document();
+        probe.setId(document.getId());
+        probe.setStoragePath(version.storagePath());
+        probe.setContentHash(hash);
+        return probe;
+    }
+
     @Transactional(readOnly = true)
     public List<DocumentView> listDocuments(String projectId, String workItemId) {
         findWorkItemInProject(projectId, workItemId);
