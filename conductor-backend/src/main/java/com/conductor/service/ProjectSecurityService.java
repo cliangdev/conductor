@@ -230,7 +230,15 @@ public class ProjectSecurityService {
         } else if (auth instanceof com.conductor.security.ApiKeyAuthenticationToken key) {
             name = key.getKeyName();
         }
-        return name == null || name.isBlank() ? null : name;
+        if (name == null) {
+            return null;
+        }
+        // Shown in History as a label: no control characters, trimmed, at most 100 characters.
+        String clean = name.replaceAll("\\p{Cntrl}", "").strip();
+        if (clean.length() > 100) {
+            clean = clean.substring(0, 100).strip();
+        }
+        return clean.isEmpty() ? null : clean;
     }
 
     /** Byline for a machine actor — the run id when there is one, so writes stay traceable to a run. */

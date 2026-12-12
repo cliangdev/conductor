@@ -78,8 +78,8 @@ public class DocumentVersionService {
      * Adds the next version of {@code locked}. Call it only in the transaction that holds the document row's lock
      * (the save's commit step): the lock is what makes the next number safe, and the unique (document, number)
      * constraint is the backstop. Numbers are never reused because versions are only removed with their document.
+     * Returns the new version's summary for a restore, null for any other save.
      */
-    /** Returns the new version's summary for a restore, null for any other save. */
     public Summary record(Document locked, String contentHash, Long sizeBytes, Stamp stamp) {
         String id = UUID.randomUUID().toString();
         versionRepository.insertNext(id, locked.getId(), contentHash, sizeBytes,
@@ -159,8 +159,18 @@ public class DocumentVersionService {
         Map<String, String> names = namesOf(page);
         return page.stream().map(v -> new Summary(v.getVersionNumber(), v.getContentHash(),
                 v.getSizeBytes(), v.getAuthorId(),
-                v.getAuthorId() != null ? names.getOrDefault(v.getAuthorId(), "Unknown") : v.getAuthorLabel(),
+                authorText(v, names),
                 v.getSource(), v.getName(), v.getRestoredFrom(), v.getCreatedAt())).toList();
+    }
+
+    /** The owner's name; a key's name alone; or both, "key (owner)", for a save made with a user's key. */
+    private static String authorText(DocumentVersion v, Map<String, String> names) {
+        String label = v.getAuthorLabel();
+        if (v.getAuthorId() == null) {
+            return label;
+        }
+        String owner = names.getOrDefault(v.getAuthorId(), "Unknown");
+        return label == null || label.isBlank() ? owner : label + " (" + owner + ")";
     }
 
     private Map<String, String> namesOf(List<DocumentVersion> versions) {

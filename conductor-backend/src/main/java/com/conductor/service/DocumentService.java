@@ -823,10 +823,11 @@ public class DocumentService {
         }
         String source = sourceOverride != null ? sourceOverride
                 : DocumentVersionService.sourceFor(projectSecurityService.credentialType());
-        // A key is named by the person who made it; History shows that name, not the key's owner or a generic kind.
+                // A user key keeps its owner as the author (so a key name can never stand in for a member); a project key has
+        // no one behind it, so its name is the only identity.
         String keyName = projectSecurityService.credentialName();
         if (keyName != null) {
-            return new DocumentVersionService.Stamp(null, keyName, source);
+            return new DocumentVersionService.Stamp(actor.userId(), keyName, source);
         }
         return new DocumentVersionService.Stamp(actor.userId(), actor.isMachine() ? actor.label() : null, source);
     }

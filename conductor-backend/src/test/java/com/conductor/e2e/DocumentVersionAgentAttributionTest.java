@@ -23,6 +23,8 @@ class DocumentVersionAgentAttributionTest extends AbstractE2ETest {
     HttpHeaders projectKey;
     HttpHeaders userKey;
     String tag;
+    String ownerId;
+    @org.springframework.beans.factory.annotation.Autowired org.springframework.jdbc.core.JdbcTemplate jdbc;
     String projectId;
     String workItemId;
 
@@ -37,6 +39,8 @@ class DocumentVersionAgentAttributionTest extends AbstractE2ETest {
         projectKey = json((String) post("/api/v1/projects/" + projectId + "/api-keys",
                 Map.of("name", "project-bot-" + tag)).get("key"));
         userKey = json((String) post("/api/v1/api-keys", Map.of("label", "laptop-" + tag)).get("key"));
+        ownerId = jdbc.queryForObject("SELECT id FROM users WHERE email = ?", String.class,
+                "admin-" + tag + "@attrib.test");
         workItemId = (String) post("/api/v2/projects/" + projectId + "/work-items",
                 Map.of("title", "PRD", "type", "PRD", "workflow", "ENGINEERING")).get("id");
     }
@@ -60,14 +64,39 @@ class DocumentVersionAgentAttributionTest extends AbstractE2ETest {
 
     @Test
     @SuppressWarnings("unchecked")
-    void aRestoreWithAUserKeyIsAuthoredByTheKeysNameWithSourceAgent() {
+    void aRestoreWithAUserKeyKeepsTheOwnerAsAuthorAndRendersKeyNameWithOwner() {
         String hash = twoVersions();
 
         Map<String, Object> restored = restore(1, hash, userKey);
 
         Map<String, Object> version = (Map<String, Object>) restored.get("version");
         assertThat(version.get("source")).isEqualTo("agent");
-        assertThat(((Map<String, Object>) versions().get(0).get("author")).get("label")).isEqualTo("laptop-" + tag);
+        assertAuthoredByOwnerThroughKey((Map<String, Object>) versions().get(0).get("author"));
+        assertThat(jdbc.queryForMap("SELECT author_id, author_label FROM document_versions WHERE version_number = 3"
+                + " AND document_id = (SELECT id FROM documents WHERE work_item_id = ?)", workItemId))
+                .containsEntry("author_id", ownerId).containsEntry("author_label", "laptop-" + tag);
+    }
+
+    @Test
+    @SuppressWarnings("unchecked")
+    void aWriteWithAUserKeyKeepsTheOwnerAsAuthorAndRendersKeyNameWithOwner() {
+        put("one\n", null);
+        var resp = rest.exchange(docUrl(), HttpMethod.PUT, new HttpEntity<>(
+                Map.of("content", "two\n", "contentType", "text/markdown",
+                        "baseContentHash", DocumentContent.sha256Hex("one\n")), userKey), Map.class);
+        assertThat(resp.getStatusCode().is2xxSuccessful()).isTrue();
+
+        Map<String, Object> newest = versions().get(0);
+        assertThat(newest.get("source")).isEqualTo("agent");
+        assertAuthoredByOwnerThroughKey((Map<String, Object>) newest.get("author"));
+        assertThat(jdbc.queryForObject("SELECT author_id FROM document_versions WHERE version_number = 2"
+                + " AND document_id = (SELECT id FROM documents WHERE work_item_id = ?)", String.class, workItemId))
+                .isEqualTo(ownerId);
+    }
+
+    private void assertAuthoredByOwnerThroughKey(Map<String, Object> author) {
+        assertThat(author.get("userId")).isEqualTo(ownerId);
+        assertThat((String) author.get("label")).startsWith("laptop-" + tag + " (").endsWith(")");
     }
 
     @Test
