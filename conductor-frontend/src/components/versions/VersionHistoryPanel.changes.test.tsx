@@ -94,3 +94,41 @@ describe('version reads are cached', () => {
     expect([...reads].sort()).toEqual([1, 2, 3])
   })
 })
+
+describe('read cache bounds and menu', () => {
+  const daily = (n: number): VersionSummary => ({
+    number: n, author: { userId: 'a', label: 'Ana' }, source: 'web', createdAt: new Date(2026, 0, n + 1, 9).toISOString(),
+  })
+
+  it('forgets the oldest settled reads past a cap, and keeps recent ones', async () => {
+    const list = Array.from({ length: 30 }, (_, i) => daily(30 - i))
+    const reads: number[] = []
+    const counting = async (n: number): Promise<VersionContent> => { reads.push(n); return { version: list.find((x) => x.number === n)!, content: `body ${n}` } }
+    render(
+      <VersionHistoryPanel listVersions={async () => ({ versions: list })} readVersion={counting} onClose={() => {}}
+        contentType="text/markdown" renderVersion={(r) => <div data-testid="plain">{r.content}</div>} />,
+    )
+    await screen.findByText('body 30')
+    for (let n = 29; n >= 1; n--) {
+      await userEvent.click(await screen.findByRole('button', { name: new RegExp(`^v${n} ·`) }))
+      await screen.findByText(`body ${n}`)
+    }
+    const before = reads.length
+    await userEvent.click(screen.getByRole('button', { name: /^v2 ·/ }))
+    await screen.findByText('body 2')
+    expect(reads.length).toBe(before) // recent: cached
+    await userEvent.click(screen.getByRole('button', { name: /^v29 ·/ }))
+    await screen.findByText('body 29')
+    expect(reads.length).toBe(before + 1) // old: read again
+  })
+
+  it('offers no Compare with current on the only version', async () => {
+    render(
+      <VersionHistoryPanel listVersions={async () => ({ versions: [ver(1)] })} readVersion={read} onClose={() => {}}
+        contentType="text/markdown" renderVersion={(r) => <div>{r.content}</div>} restore={{ currentHash: 'x', run: vi.fn(), onDone: vi.fn() }} />,
+    )
+    await userEvent.click(await screen.findByRole('button', { name: 'More actions for version 1' }))
+    const names = (await screen.findAllByRole('menuitem')).map((i) => i.textContent)
+    expect(names).not.toContain('Compare with current')
+  })
+})

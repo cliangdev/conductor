@@ -84,6 +84,9 @@ export interface VersionHistoryPanelProps {
 /** Matches the server's limit, so the dialog can refuse before asking. */
 const MAX_VERSION_NAME_LENGTH = 100
 
+/** Settled version texts a panel keeps; older ones are read again if asked for. */
+const MAX_SETTLED_READS = 24
+
 /** Version reads kept for the life of the panel: one read per number, a failed read is forgotten so Retry reads again. */
 function makeReader(readVersion: (number: number) => Promise<VersionContent>) {
   const pending = new Map<number, Promise<VersionContent>>()
@@ -94,7 +97,15 @@ function makeReader(readVersion: (number: number) => Promise<VersionContent>) {
       if (!hit) {
         hit = readVersion(number)
         pending.set(number, hit)
-        hit.then((r) => { if (pending.get(number) === hit) settled.set(number, r) }, () => { if (pending.get(number) === hit) pending.delete(number) })
+        hit.then((r) => {
+          if (pending.get(number) !== hit) return
+          settled.set(number, r)
+          // Keep memory bounded: forget the oldest settled reads. A read still in flight is never in `settled`.
+          for (const old of settled.keys()) {
+            if (settled.size <= MAX_SETTLED_READS) break
+            if (old !== number) { settled.delete(old); pending.delete(old) }
+          }
+        }, () => { if (pending.get(number) === hit) pending.delete(number) })
       }
       return hit
     },
@@ -419,6 +430,7 @@ export function VersionHistoryPanel({
   const actions: VersionActions = {
     currentNumber,
     compareBase,
+    canCompareWithCurrent: (v) => v.number !== compareBase || summaries.some((x) => x.number < v.number && !x.unavailableReason),
     canRestore: (v) => !unreadable(v.number),
     restore: restore ? (v) => setConfirming(v.number) : undefined,
     compareWithCurrent: (v) => {

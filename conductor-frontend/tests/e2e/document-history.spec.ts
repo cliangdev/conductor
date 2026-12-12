@@ -147,8 +147,9 @@ test.describe('TP-200 document history journey', () => {
     await expect(rendered).toContainText('three minutes')
     await expect(page).toHaveURL(/view=rendered/)
     await page.screenshot({ path: test.info().outputPath('tp200-4-compare-rendered.png') })
+    // Back from a compare returns to the version that was on screen before it: the current one, v4.
     await goBack(page, 'compare')
-    await expectViewing(page, 1)
+    await expectViewing(page, 4)
 
     // Name v1.
     await pickRowAction(panel, page, 1, 'Name version')
@@ -164,6 +165,7 @@ test.describe('TP-200 document history journey', () => {
     await expandGroups(panel)
     await expect(versionRow(panel, 5)).toBeVisible({ timeout: 15000 })
     await expect(versionRow(panel, 5).getByText('Current')).toBeVisible()
+    await expectViewing(page, 5) // history stays open after a restore and shows the new current version
     await expect(panel.getByText('Restored from version 1')).toBeVisible()
     for (const n of [1, 2, 3, 4]) await expect(versionRow(panel, n)).toBeVisible()
     await page.screenshot({ path: test.info().outputPath('tp200-6-restored.png') })

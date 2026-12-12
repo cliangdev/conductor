@@ -10,6 +10,8 @@ export interface VersionActions {
   currentNumber: number | undefined
   /** The version "Compare with current" compares against. */
   compareBase: number | undefined
+  /** Whether "Compare with current" has another version to show: false for the only version, which would meet itself. */
+  canCompareWithCurrent: (v: VersionSummary) => boolean
   /** Whether the version can be restored (it may not be, for this person, or because its text cannot be read). */
   canRestore: (v: VersionSummary) => boolean
   restore?: (v: VersionSummary) => void
@@ -30,7 +32,7 @@ export function VersionMenu({
   const items = [
     actions.restore && actions.canRestore(version) && !isCurrent
       && <DropdownMenuItem key="restore" className={ITEM} onSelect={() => actions.restore?.(version)}>Restore this version</DropdownMenuItem>,
-    !isCurrent && actions.compareBase != null
+    !isCurrent && actions.compareBase != null && actions.canCompareWithCurrent(version)
       && <DropdownMenuItem key="current" className={ITEM} onSelect={() => actions.compareWithCurrent(version)}>Compare with current</DropdownMenuItem>,
     <DropdownMenuItem key="with" className={ITEM} onSelect={() => actions.compareWith(version)}>Compare with…</DropdownMenuItem>,
     actions.rename

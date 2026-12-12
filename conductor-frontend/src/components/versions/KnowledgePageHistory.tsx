@@ -60,7 +60,7 @@ export function KnowledgePageHistory({
   const render = (v: VersionContent) => <MarkdownRenderer content={v.content} basePath={dirOf(path)} />
 
   const changes: VersionHistoryPanelProps['renderChanges'] = (previous, current, ctl) => (
-    <InlineChanges previous={previous} current={current} kind="markdown" activeChange={ctl.activeChange} onCount={ctl.onCount} />
+    <InlineChanges previous={previous} current={current} kind="markdown" basePath={dirOf(path)} activeChange={ctl.activeChange} onCount={ctl.onCount} />
   )
 
   return (
