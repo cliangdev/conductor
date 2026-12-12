@@ -116,4 +116,4 @@ The backfill moves text that rows still hold (docs and versions here, wiki pages
 4. Watch the per-table `remaining=N` log lines until all reach 0.
 5. A later PR drops the content columns. Until then a rolled-back older backend still reads moved rows as empty, so do not roll back after step 3.
 
-The backfill hashes the row's current text (a stored hash is never trusted) and clears it only if the row is unchanged since the upload.
+Legacy versions and revisions keep a null `source` and their original author: the backfill moves text only, so the History UI shows them without a source badge. The backfill hashes the row's current text (a stored hash is never trusted) and clears it only if the row is unchanged since the upload.

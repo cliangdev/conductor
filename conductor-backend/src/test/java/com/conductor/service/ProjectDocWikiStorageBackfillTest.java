@@ -416,6 +416,25 @@ class ProjectDocWikiStorageBackfillTest extends AbstractNoneWebIntegrationTest {
         }
     }
 
+    @Test
+    void rowsThatFailForeverInOneTableDoNotStopTheOtherTablesMoving() {
+        seedHistory();
+        makeLegacy();
+        bucket.beforeUpload = (path, bytes) -> {
+            if (path.contains("/docs/")) {
+                throw new IllegalStateException("corrupt object at " + path);
+            }
+        };
+        ProjectDocWikiStorageBackfill job = backfill(true, false, true, false, 4);
+
+        for (int i = 0; i < 6; i++) {
+            job.run(projectId);
+        }
+
+        assertThat(jdbc.queryForObject("SELECT count(*) FROM knowledge_pages WHERE project_id = ? AND body IS NOT NULL", Integer.class, projectId)).isZero();
+        assertThat(rowsHoldingText()).as("only the doc and its 5 versions are left").isEqualTo(6);
+    }
+
     // ---- gating ----
 
     @Test

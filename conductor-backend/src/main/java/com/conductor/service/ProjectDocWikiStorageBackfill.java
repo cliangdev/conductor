@@ -70,7 +70,7 @@ public class ProjectDocWikiStorageBackfill {
     /** One table's candidates, remaining count and per-row move. */
     private interface Mover {
         String table();
-        List<String> candidates(String projectId, int limit);
+        List<String> candidates(String projectId, String after, int limit);
         long remaining(String projectId);
         Outcome move(String id);
     }
@@ -140,43 +140,66 @@ public class ProjectDocWikiStorageBackfill {
     Result run(String projectId) {
         boolean docs = sourceRuns("Project Docs", "conductor.project-docs", docsEnabled, docsRowCopy);
         boolean wiki = sourceRuns("wiki pages", "conductor.knowledge", wikiEnabled, wikiRowCopy);
-        Map<String, TableResult> results = new LinkedHashMap<>();
+        Map<String, int[]> counts = new LinkedHashMap<>();
+        Map<String, Mover> active = new LinkedHashMap<>();
         long start = nanoClock.getAsLong();
-        int budget = batchSize;
-        for (Mover mover : movers) {
-            boolean isDocTable = mover instanceof DocMover || mover instanceof VersionMover;
-            if (!(isDocTable ? docs : wiki)) {
-                continue;
-            }
-            List<String> ids = budget > 0 ? mover.candidates(projectId, budget) : List.of();
-            int moved = 0;
-            int skipped = 0;
-            int failed = 0;
-            for (String id : ids) {
-                if (nanoClock.getAsLong() - start >= maxNanos) {
-                    break;
+        int[] budget = {batchSize};
+        // Pass 0 gives every table an equal share, so rows that fail forever in one table cannot use up the budget
+        // of the others; pass 1 hands what is left to whichever tables still have candidates, in order.
+        int share = Math.max(1, batchSize / movers.size());
+        java.util.Set<String> mayHaveMore = new java.util.HashSet<>();
+        for (int pass = 0; pass < 2; pass++) {
+            for (Mover mover : movers) {
+                boolean isDocTable = mover instanceof DocMover || mover instanceof VersionMover;
+                if (!(isDocTable ? docs : wiki) || budget[0] <= 0 || (pass == 1 && !mayHaveMore.contains(mover.table()))) {
+                    continue;
                 }
-                budget--;
-                try {
-                    if (mover.move(id) == Outcome.MOVED) {
-                        moved++;
-                    } else {
-                        skipped++;
-                    }
-                } catch (RuntimeException e) {
-                    failed++;
-                    LOG.warn("{}: {} {} left as it was: {}", JOB, mover.table(), id, e.toString());
+                active.put(mover.table(), mover);
+                int[] c = counts.computeIfAbsent(mover.table(), k -> new int[3]);
+                if (processBatch(mover, projectId, pass == 0 ? Math.min(share, budget[0]) : budget[0], start, budget, c)) {
+                    mayHaveMore.add(mover.table());
+                } else {
+                    mayHaveMore.remove(mover.table());
                 }
             }
+        }
+        Map<String, TableResult> results = new LinkedHashMap<>();
+        for (Map.Entry<String, Mover> e : active.entrySet()) {
+            int[] c = counts.get(e.getKey());
             // Counted only when there was work: an idle run costs one candidate query per table, not a scan.
-            long remaining = ids.isEmpty() && budget > 0 ? 0 : mover.remaining(projectId);
-            if (!ids.isEmpty() || remaining > 0) {
-                LOG.info("{}: table={} moved={} skipped={} failed={} remaining={}", JOB, mover.table(), moved,
-                        skipped, failed, remaining);
+            boolean worked = c[0] + c[1] + c[2] > 0;
+            long remaining = worked ? e.getValue().remaining(projectId) : 0;
+            if (worked) {
+                LOG.info("{}: table={} moved={} skipped={} failed={} remaining={}", JOB, e.getKey(), c[0], c[1], c[2], remaining);
             }
-            results.put(mover.table(), new TableResult(moved, skipped, failed, remaining));
+            results.put(e.getKey(), new TableResult(c[0], c[1], c[2], remaining));
         }
         return new Result(results);
+    }
+
+    /** Where the next run resumes in each table (by id), so rows that keep failing are not re-selected every run. */
+    private final Map<String, String> cursors = new java.util.concurrent.ConcurrentHashMap<>();
+
+    /** One slice of {@code limit} rows after the table's cursor; {@code counts} is moved, skipped, failed. */
+    private boolean processBatch(Mover mover, String projectId, int limit, long start, int[] budget, int[] counts) {
+        String key = mover.table() + "|" + projectId;
+        List<String> ids = mover.candidates(projectId, cursors.getOrDefault(key, ""), limit);
+        // A short slice is the end of the table: the next run starts over, retrying rows that were skipped or failed.
+        cursors.put(key, ids.size() < limit ? "" : ids.get(ids.size() - 1));
+        for (String id : ids) {
+            if (nanoClock.getAsLong() - start >= maxNanos) {
+                cursors.put(key, id);
+                return false;
+            }
+            budget[0]--;
+            try {
+                counts[mover.move(id) == Outcome.MOVED ? 0 : 1]++;
+            } catch (RuntimeException e) {
+                counts[2]++;
+                LOG.warn("{}: {} {} left as it was: {}", JOB, mover.table(), id, e.toString());
+            }
+        }
+        return ids.size() >= limit;
     }
 
     private boolean sourceRuns(String what, String prefix, boolean enabled, boolean rowCopy) {
@@ -223,9 +246,9 @@ public class ProjectDocWikiStorageBackfill {
         return projectId == null ? "" : " AND " + column + " = ?";
     }
 
-    private List<String> ids(String sql, String projectId, int limit) {
-        return projectId == null ? jdbc.queryForList(sql, String.class, limit)
-                : jdbc.queryForList(sql, String.class, projectId, limit);
+    private List<String> ids(String sql, String projectId, String after, int limit) {
+        return projectId == null ? jdbc.queryForList(sql, String.class, after, limit)
+                : jdbc.queryForList(sql, String.class, after, projectId, limit);
     }
 
     private long count(String sql, String projectId) {
@@ -238,9 +261,9 @@ public class ProjectDocWikiStorageBackfill {
     private final class DocMover implements Mover {
         public String table() { return "project_docs"; }
 
-        public List<String> candidates(String projectId, int limit) {
-            return ids("SELECT id FROM project_docs WHERE content IS NOT NULL" + and(projectId, "project_id") + " LIMIT ?",
-                    projectId, limit);
+        public List<String> candidates(String projectId, String after, int limit) {
+            return ids("SELECT id FROM project_docs WHERE content IS NOT NULL AND id > ?" + and(projectId, "project_id") + " ORDER BY id LIMIT ?",
+                    projectId, after, limit);
         }
 
         public long remaining(String projectId) {
@@ -267,9 +290,9 @@ public class ProjectDocWikiStorageBackfill {
     private final class VersionMover implements Mover {
         public String table() { return "doc_versions"; }
 
-        public List<String> candidates(String projectId, int limit) {
-            return ids("SELECT v.id FROM doc_versions v JOIN project_docs d ON d.id = v.doc_id WHERE v.content IS NOT NULL"
-                    + and(projectId, "d.project_id") + " LIMIT ?", projectId, limit);
+        public List<String> candidates(String projectId, String after, int limit) {
+            return ids("SELECT v.id FROM doc_versions v JOIN project_docs d ON d.id = v.doc_id WHERE v.content IS NOT NULL AND v.id > ?"
+                    + and(projectId, "d.project_id") + " ORDER BY v.id LIMIT ?", projectId, after, limit);
         }
 
         public long remaining(String projectId) {
@@ -307,9 +330,9 @@ public class ProjectDocWikiStorageBackfill {
     private final class PageMover implements Mover {
         public String table() { return "knowledge_pages"; }
 
-        public List<String> candidates(String projectId, int limit) {
-            return ids("SELECT id FROM knowledge_pages WHERE body IS NOT NULL" + and(projectId, "project_id") + " LIMIT ?",
-                    projectId, limit);
+        public List<String> candidates(String projectId, String after, int limit) {
+            return ids("SELECT id FROM knowledge_pages WHERE body IS NOT NULL AND id > ?" + and(projectId, "project_id") + " ORDER BY id LIMIT ?",
+                    projectId, after, limit);
         }
 
         public long remaining(String projectId) {
@@ -340,9 +363,9 @@ public class ProjectDocWikiStorageBackfill {
     private final class RevisionMover implements Mover {
         public String table() { return "knowledge_page_revisions"; }
 
-        public List<String> candidates(String projectId, int limit) {
+        public List<String> candidates(String projectId, String after, int limit) {
             return ids("SELECT r.id FROM knowledge_page_revisions r JOIN knowledge_pages p ON p.id = r.page_id "
-                    + "WHERE r.body IS NOT NULL" + and(projectId, "p.project_id") + " LIMIT ?", projectId, limit);
+                    + "WHERE r.body IS NOT NULL AND r.id > ?" + and(projectId, "p.project_id") + " ORDER BY r.id LIMIT ?", projectId, after, limit);
         }
 
         public long remaining(String projectId) {
@@ -351,8 +374,14 @@ public class ProjectDocWikiStorageBackfill {
         }
 
         public Outcome move(String id) {
+            String[] frontmatterMd5 = new String[1];
             Wiki w = readTx.execute(status -> revisionRepository.findById(id)
                     .filter(r -> r.getBody() != null)
+                    .map(r -> {
+                        frontmatterMd5[0] = jdbc.queryForObject(
+                                "SELECT md5(frontmatter::text) FROM knowledge_page_revisions WHERE id = ?", String.class, id);
+                        return r;
+                    })
                     .map(r -> new Wiki(r.getPage().getProjectId(), r.getPage().getId(), r.getVersion(), r.getBody(),
                             render(r.getFrontmatter(), r.getBody())))
                     .orElse(null));
@@ -360,10 +389,12 @@ public class ProjectDocWikiStorageBackfill {
                 return Outcome.SKIPPED;
             }
             String hash = upload(w.projectId(), "knowledge", w.pageId(), w.rendered());
+            // Revisions are insert-only (no code path edits one), so body is a belt; frontmatter is compared as the
+            // jsonb the snapshot read, in case something ever does.
             return outcomeOf(jdbc.update("""
                     UPDATE knowledge_page_revisions SET frontmatter = NULL, body = NULL, content_hash = ?, storage_path = ?, size_bytes = ?
-                    WHERE id = ? AND body = ?
-                    """, hash, pathFor(w.projectId(), "knowledge", w.pageId(), hash), sizeOf(w.rendered()), id, w.body()));
+                    WHERE id = ? AND body = ? AND md5(frontmatter::text) IS NOT DISTINCT FROM ?
+                    """, hash, pathFor(w.projectId(), "knowledge", w.pageId(), hash), sizeOf(w.rendered()), id, w.body(), frontmatterMd5[0]));
         }
     }
 }

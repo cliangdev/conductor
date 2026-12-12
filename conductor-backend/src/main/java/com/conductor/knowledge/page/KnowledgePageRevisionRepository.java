@@ -70,7 +70,6 @@ public interface KnowledgePageRevisionRepository extends JpaRepository<Knowledge
         Integer getRestoredFrom();
     }
 
-    boolean existsByStoragePath(String storagePath);
 
     @Query("SELECT r.id AS id, r.version AS version, r.changeKind AS changeKind, r.actor AS actor, "
             + "r.createdAt AS createdAt, r.source AS source, r.sizeBytes AS sizeBytes, r.name AS name, "
