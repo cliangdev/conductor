@@ -46,6 +46,20 @@ class SearchIndexReconcilerTest extends AbstractNoneWebIntegrationTest {
         project.setKey("RC" + UUID.randomUUID().toString().substring(0, 6).toUpperCase());
         project.setCreatedBy(user);
         projectId = projectRepository.saveAndFlush(project).getId();
+        // The cursor is in memory and shared with every other test in this context: a pass another test left unfinished
+        // would start after this test's rows.
+        reconciler.resetCursors();
+    }
+
+    /** Runs whole passes until one changes nothing, so rows other tests left on the shared database cannot hide ours. */
+    private void reconcileUntilIdle() {
+        reconciler.resetCursors();
+        for (int pass = 0; pass < 50; pass++) {
+            if (reconciler.run() == 0) {
+                return;
+            }
+        }
+        throw new AssertionError("the reconciler still had work after 50 passes");
     }
 
     @Test
@@ -72,7 +86,7 @@ class SearchIndexReconcilerTest extends AbstractNoneWebIntegrationTest {
         assertThat(docService.searchDocs(projectId, "axolotl", 10)).isEmpty();
         assertThat(docService.searchDocs(projectId, "bandicoot", 10)).isEmpty();
 
-        reconciler.run();
+        reconcileUntilIdle();
 
         assertThat(docService.searchDocs(projectId, "aardvark", 10)).hasSize(1);
         assertThat(docService.searchDocs(projectId, "secretToken", 10)).isEmpty();
@@ -92,7 +106,7 @@ class SearchIndexReconcilerTest extends AbstractNoneWebIntegrationTest {
                 java.time.OffsetDateTime.now());
         jdbc.update("UPDATE knowledge_pages SET updated_at = now() + interval '1 minute' WHERE id = 'cold-pg'");
 
-        reconciler.run();
+        reconcileUntilIdle();
 
         assertThat(wikiSearch.search(projectId, "narwhalsentinel", null, null, null)).hasSize(1);
     }
@@ -107,7 +121,7 @@ class SearchIndexReconcilerTest extends AbstractNoneWebIntegrationTest {
                 + "SELECT 'project_doc', id, project_id, title, content, updated_at FROM project_docs WHERE id = 'raw-doc'");
         assertThat(plainText("raw-doc")).contains("scriptsecret").contains("conductor-image:");
 
-        reconciler.run();
+        reconcileUntilIdle();
 
         assertThat(plainText("raw-doc")).contains("hedgehog").doesNotContain("scriptsecret")
                 .doesNotContain("conductor-image:");
@@ -122,7 +136,7 @@ class SearchIndexReconcilerTest extends AbstractNoneWebIntegrationTest {
     @Test
     void aSecondRunChangesNothingForRowsAlreadyCurrent() {
         docService.createDoc(projectId, null, "Current", "kakapo", ProjectActor.of(user));
-        reconciler.run();
+        reconcileUntilIdle();
         Integer before = jdbc.queryForObject("SELECT count(*) FROM document_search_index WHERE project_id = ?", Integer.class, projectId);
         reconciler.run();
         assertThat(jdbc.queryForObject("SELECT count(*) FROM document_search_index WHERE project_id = ?", Integer.class, projectId))
