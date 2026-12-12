@@ -26,6 +26,10 @@ import java.util.function.LongSupplier;
  * clearing {@code content}. A row that changed meanwhile is skipped; a failure leaves the row as it was. Each step is
  * idempotent, so overlapping or repeated runs (and a crash at any point) are safe: the row lock plus the re-check is
  * what makes concurrent runs correct, the job lease only avoids the wasted work. Never logs document text.
+ *
+ * <p>Off by default ({@code conductor.documents.backfill.enabled=false}): the scheduler job may exist and fire, but a
+ * disabled run returns at once without touching rows or storage, so code that still reads {@code content} can be
+ * rolled back safely until the backfill is deliberately switched on.
  */
 @Component
 public class DocumentStorageBackfill {
@@ -43,6 +47,7 @@ public class DocumentStorageBackfill {
     private final StorageService storageService;
     private final TransactionTemplate readTx;
     private final TransactionTemplate writeTx;
+    private final boolean enabled;
     private final int batchSize;
     private final long maxNanos;
     private final LongSupplier nanoClock;
@@ -51,15 +56,17 @@ public class DocumentStorageBackfill {
     public DocumentStorageBackfill(DocumentRepository documentRepository,
                                    StorageService storageService,
                                    PlatformTransactionManager transactionManager,
+                                   @Value("${conductor.documents.backfill.enabled:false}") boolean enabled,
                                    @Value("${conductor.documents.backfill.batch-size:100}") int batchSize,
                                    @Value("${conductor.documents.backfill.max-seconds:20}") long maxSeconds) {
-        this(documentRepository, storageService, transactionManager, batchSize, Duration.ofSeconds(maxSeconds),
+        this(documentRepository, storageService, transactionManager, enabled, batchSize, Duration.ofSeconds(maxSeconds),
                 System::nanoTime);
     }
 
     DocumentStorageBackfill(DocumentRepository documentRepository, StorageService storageService,
-                            PlatformTransactionManager transactionManager, int batchSize, Duration budget,
-                            LongSupplier nanoClock) {
+                            PlatformTransactionManager transactionManager, boolean enabled, int batchSize,
+                            Duration budget, LongSupplier nanoClock) {
+        this.enabled = enabled;
         this.documentRepository = documentRepository;
         this.storageService = storageService;
         this.readTx = new TransactionTemplate(transactionManager);
@@ -77,6 +84,10 @@ public class DocumentStorageBackfill {
 
     /** One batch, restricted to one project when {@code projectId} is given (tests share a database). */
     Result run(String projectId) {
+        if (!enabled) {
+            LOG.info("document-storage-backfill: disabled (set conductor.documents.backfill.enabled=true to run)");
+            return new Result(0, 0, 0, 0);
+        }
         long start = nanoClock.getAsLong();
         List<String> ids = projectId == null
                 ? documentRepository.findBackfillCandidateIds(batchSize)

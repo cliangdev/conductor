@@ -103,7 +103,7 @@ class DocumentStorageBackfillTest extends AbstractNoneWebIntegrationTest {
     }
 
     private DocumentStorageBackfill backfill(int batch) {
-        return new DocumentStorageBackfill(documentRepository, storage, transactionManager, batch,
+        return new DocumentStorageBackfill(documentRepository, storage, transactionManager, true, batch,
                 Duration.ofSeconds(20), System::nanoTime);
     }
 
@@ -261,7 +261,7 @@ class DocumentStorageBackfillTest extends AbstractNoneWebIntegrationTest {
         AtomicLong now = new AtomicLong();
         // every clock read is 10s later: the run starts at 10s, so checks at 20s and 30s show 10s and 20s spent (under 25s), then 30s (over)
         DocumentStorageBackfill job = new DocumentStorageBackfill(documentRepository, storage, transactionManager,
-                100, Duration.ofSeconds(25), () -> now.addAndGet(Duration.ofSeconds(10).toNanos()));
+                true, 100, Duration.ofSeconds(25), () -> now.addAndGet(Duration.ofSeconds(10).toNanos()));
 
         Result result = job.run(project.getId());
 
