@@ -40,6 +40,24 @@ public class TrashService {
                 .restore(projectId, id);
     }
 
+    /**
+     * Not transactional, for the same reason as {@link #restore}. A failure after the item was found (storage down, a
+     * refused folder) is a {@link TrashPurgeFailedException}: the row is still there and the call can be repeated.
+     */
+    public void purgeNow(String projectId, String kind, String id) {
+        TrashSource source = sources.stream()
+                .filter(s -> s.kind().equals(kind))
+                .findFirst()
+                .orElseThrow(() -> new EntityNotFoundException("Not in the trash: " + kind + " " + id));
+        try {
+            source.purgeNow(projectId, id);
+        } catch (EntityNotFoundException notThere) {
+            throw notThere;
+        } catch (RuntimeException failed) {
+            throw new TrashPurgeFailedException(kind, id, failed);
+        }
+    }
+
     /** Whole days left in the window, never negative: a day started still counts. */
     public static int daysLeft(OffsetDateTime deletedAt, OffsetDateTime now) {
         Duration left = Duration.between(now, deletedAt.plusDays(RETENTION_DAYS));

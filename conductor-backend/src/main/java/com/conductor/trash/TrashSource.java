@@ -28,4 +28,12 @@ public interface TrashSource {
      * content files, then the row, its versions and its index entry. An item whose step fails stays for the next run.
      */
     TrashPurgeService.Result purgeOlderThan(OffsetDateTime cutoff, int limit);
+
+    /**
+     * Permanently removes one item now, as the daily purge would but with no age cutoff: content folders first, then the
+     * row, its versions and its index entry. Only an item that is trashed ({@code deleted_at} set) and belongs to this
+     * project qualifies; anything else (live, unknown, an old wiki tombstone, another Workspace's) is an
+     * {@code EntityNotFoundException}. A failed storage step throws and leaves the row, so a retry works.
+     */
+    void purgeNow(String projectId, String id);
 }

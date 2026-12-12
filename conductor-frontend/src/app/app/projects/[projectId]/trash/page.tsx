@@ -11,6 +11,7 @@ import { PageHeader } from '@/components/layout/PageHeader'
 import { Alert } from '@/components/ui/alert'
 import { Button } from '@/components/ui/button'
 import { Card } from '@/components/ui/card'
+import { ConfirmModal } from '@/components/ui/confirm-modal'
 import { EmptyState } from '@/components/ui/empty-state'
 import { ResponsiveTable } from '@/components/ui/responsive-table'
 import { Skeleton } from '@/components/ui/skeleton'
@@ -19,7 +20,7 @@ import { useAuth } from '@/contexts/AuthContext'
 import { useCan } from '@/contexts/PermissionsContext'
 import { apiErrorMessage } from '@/lib/api'
 import { timeAgo } from '@/lib/format'
-import { getTrash, restoreFromTrash } from '@/lib/trash-api'
+import { deleteFromTrash, getTrash, restoreFromTrash } from '@/lib/trash-api'
 import type { TrashItem } from '@/lib/trash-api'
 
 const THEAD_CELL = 'text-left px-3 py-2 text-[11.5px] font-semibold uppercase tracking-wide text-muted-foreground'
@@ -58,12 +59,15 @@ export default function TrashPage() {
   const { projectId } = useParams<{ projectId: string }>()
   const { accessToken } = useAuth()
   const canRestore = useCan('doc.edit')
+  const canPurge = useCan('trash.purge')
 
   const [items, setItems] = useState<TrashItem[]>([])
   const [retentionDays, setRetentionDays] = useState(30)
   const [loading, setLoading] = useState(true)
   const [error, setError] = useState<string | null>(null)
   const [restoring, setRestoring] = useState<string | null>(null)
+  const [purging, setPurging] = useState<TrashItem | null>(null)
+  const [purgeBusy, setPurgeBusy] = useState(false)
 
   const load = useCallback(async () => {
     if (!accessToken) return
@@ -97,16 +101,40 @@ export default function TrashPage() {
     }
   }
 
+  async function purge(item: TrashItem) {
+    if (!accessToken) return
+    setPurgeBusy(true)
+    try {
+      await deleteFromTrash(projectId, item.kind, item.id, accessToken)
+      setItems((current) => current.filter((i) => itemKey(i) !== itemKey(item)))
+      toastSuccess(`Permanently deleted "${item.name}".`)
+      setPurging(null)
+    } catch (e) {
+      toastError(apiErrorMessage(e, 'Failed to delete permanently.'))
+    } finally {
+      setPurgeBusy(false)
+    }
+  }
+
   const restoreButton = (item: TrashItem) =>
-    canRestore ? (
-      <Button
-        variant="outline"
-        size="sm"
-        disabled={restoring === itemKey(item)}
-        onClick={() => void restore(item)}
-      >
-        Restore
-      </Button>
+    canRestore || canPurge ? (
+      <div className="flex justify-end gap-2">
+        {canRestore ? (
+          <Button
+            variant="outline"
+            size="sm"
+            disabled={restoring === itemKey(item)}
+            onClick={() => void restore(item)}
+          >
+            Restore
+          </Button>
+        ) : null}
+        {canPurge ? (
+          <Button variant="outline" size="sm" onClick={() => setPurging(item)}>
+            Delete permanently
+          </Button>
+        ) : null}
+      </div>
     ) : null
 
   return (
@@ -171,7 +199,7 @@ export default function TrashPage() {
                   <th className={THEAD_CELL}>Deleted by</th>
                   <th className={THEAD_CELL}>Deleted</th>
                   <th className={THEAD_CELL}>Time left</th>
-                  <th className={`${THEAD_CELL} w-28`} />
+                  <th className={`${THEAD_CELL} w-56`} />
                 </tr>
               </thead>
               <tbody className="divide-y divide-border">
@@ -191,6 +219,20 @@ export default function TrashPage() {
           </ResponsiveTable>
         </Card>
       )}
+
+      <ConfirmModal
+        open={purging !== null}
+        title="Delete permanently?"
+        confirmLabel="Delete permanently"
+        busyLabel="Deleting…"
+        busy={purgeBusy}
+        onConfirm={() => purging && void purge(purging)}
+        onCancel={() => setPurging(null)}
+      >
+        <p className="text-sm text-muted-foreground">
+          &ldquo;{purging?.name}&rdquo; and its versions will be deleted now. This cannot be undone.
+        </p>
+      </ConfirmModal>
     </PageContainer>
   )
 }

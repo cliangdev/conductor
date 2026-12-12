@@ -1,4 +1,4 @@
-import { apiGet, apiPost } from '@/lib/api'
+import { apiDelete, apiGet, apiPost } from '@/lib/api'
 
 /** One thing in the Workspace trash. `kind` says what it was: `project_doc`, `work_item_document` or `wiki_page`. */
 export interface TrashItem {
@@ -40,6 +40,14 @@ export function restoreFromTrash(
   return apiPost<TrashRestored>(
     `/api/v1/projects/${projectId}/trash/${encodeURIComponent(kind)}/${encodeURIComponent(id)}/restore`,
     {},
+    token,
+  )
+}
+
+/** Purges one trashed item now; it cannot be undone. Admin only (403 otherwise). */
+export function deleteFromTrash(projectId: string, kind: string, id: string, token: string): Promise<void> {
+  return apiDelete(
+    `/api/v1/projects/${projectId}/trash/${encodeURIComponent(kind)}/${encodeURIComponent(id)}`,
     token,
   )
 }

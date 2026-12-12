@@ -13,6 +13,7 @@ import java.time.OffsetDateTime;
 import java.util.ArrayList;
 import java.util.HashMap;
 import java.util.List;
+import java.util.Optional;
 import java.util.Map;
 
 /** Project Docs in the trash. */
@@ -112,6 +113,28 @@ public class ProjectDocTrashSource implements TrashSource {
 
     private boolean exists(String sql, String id, OffsetDateTime cutoff) {
         return count(sql, id, cutoff) > 0;
+    }
+
+    @Override
+    public void purgeNow(String projectId, String id) {
+        Optional<TrashPurger.Expired> item = jdbc.query(
+                "SELECT id, project_id FROM project_docs WHERE id = ? AND project_id = ? AND deleted_at IS NOT NULL",
+                (rs, n) -> new TrashPurger.Expired(rs.getString("id"), List.of(
+                        rs.getString("project_id") + "/docs/" + rs.getString("id") + "/",
+                        "projects/" + rs.getString("project_id") + "/docs/" + rs.getString("id") + "/")),
+                id, projectId).stream().findFirst();
+        purger.purgeNow(KIND, id, item,
+                docId -> count("SELECT count(*) FROM project_docs WHERE id = ? AND project_id = ? AND deleted_at IS NOT NULL",
+                        docId, projectId) > 0,
+                docId -> {
+                    boolean deleted = jdbc.update(
+                            "DELETE FROM project_docs WHERE id = ? AND project_id = ? AND deleted_at IS NOT NULL",
+                            docId, projectId) == 1;
+                    if (deleted) {
+                        searchIndex.remove(SearchIndexWriter.KIND_PROJECT_DOC, docId);
+                    }
+                    return deleted;
+                });
     }
 
     private long count(String sql, Object... args) {

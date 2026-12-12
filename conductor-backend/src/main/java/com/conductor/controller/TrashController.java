@@ -1,5 +1,6 @@
 package com.conductor.controller;
 
+import com.conductor.entity.User;
 import com.conductor.exception.ForbiddenException;
 import com.conductor.generated.api.TrashApi;
 import com.conductor.generated.model.TrashActor;
@@ -38,6 +39,21 @@ public class TrashController implements TrashApi {
         TrashRestored restored = trashService.restore(projectId, kind, id);
         return ResponseEntity.ok(new TrashRestoreResponse()
                 .kind(restored.kind()).id(restored.id()).name(restored.name()).location(restored.location()));
+    }
+
+    /**
+     * Admin only, and only a person in their own session: a permanent delete cannot be undone, so no API key, project key
+     * or run token may do it, even an Admin's own (requireAdminUser alone would let a user API key through). A
+     * non-member gets the 404, any other refusal the 403.
+     */
+    @Override
+    public ResponseEntity<Void> deleteFromTrash(String projectId, String kind, String id) {
+        User person = projectSecurityService.requireInteractiveUser(projectId);
+        if (!projectSecurityService.isProjectAdmin(projectId, person.getId())) {
+            throw new ForbiddenException("Requires the Admin role");
+        }
+        trashService.purgeNow(projectId, kind, id);
+        return ResponseEntity.noContent().build();
     }
 
     /** The trash hides the Workspace from a non-member: the same 404 a missing item gets. */

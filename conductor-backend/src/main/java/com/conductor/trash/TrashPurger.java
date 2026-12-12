@@ -1,6 +1,7 @@
 package com.conductor.trash;
 
 import com.conductor.service.StorageService;
+import jakarta.persistence.EntityNotFoundException;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.stereotype.Component;
@@ -8,6 +9,7 @@ import org.springframework.transaction.PlatformTransactionManager;
 import org.springframework.transaction.support.TransactionTemplate;
 
 import java.util.List;
+import java.util.Optional;
 import java.util.function.LongSupplier;
 import java.util.function.Predicate;
 import java.util.regex.Pattern;
@@ -87,5 +89,17 @@ public class TrashPurger {
             storageService.deleteByPrefix(folder);
         }
         return Boolean.TRUE.equals(tx.execute(status -> deleteRow.test(item.id())));
+    }
+
+    /**
+     * Purges one item an Admin chose, through the same folder guard, storage-then-row order and re-check as the daily
+     * purge. A missing item (nothing selected) or one restored meanwhile is not found.
+     */
+    public void purgeNow(String kind, String id, Optional<Expired> item, Predicate<String> stillTrashed,
+                         Predicate<String> deleteRow) {
+        Expired target = item.orElseThrow(() -> new EntityNotFoundException("Not in the trash: " + kind + " " + id));
+        if (!purgeOne(target, stillTrashed, deleteRow)) {
+            throw new EntityNotFoundException("Not in the trash: " + kind + " " + id);
+        }
     }
 }
