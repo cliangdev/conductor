@@ -115,7 +115,7 @@ class DocumentServiceTest {
         Document saved = captor.getValue();
 
         assertThat(saved.getFilename()).isEqualTo("spec.md");
-        assertThat(saved.getContent()).as("the text lives in storage, not the row").isNull();
+        assertThat(saved.getContent()).as("row copy is on by default").isEqualTo("# Content");
         assertThat(saved.getContentHash()).isEqualTo(DocumentContent.sha256Hex("# Content"));
         verify(gcpStorageService).uploadIfAbsent(eq(saved.getStoragePath()), eq("# Content".getBytes(java.nio.charset.StandardCharsets.UTF_8)), anyString());
         assertThat(response.filename()).isEqualTo("spec.md");
@@ -387,7 +387,7 @@ class DocumentServiceTest {
         DocumentWriteResult result = documentService.upsertDocumentByFilename("proj-1", "issue-1", "spec.md", "# Updated Content", null, currentHash());
 
         assertThat(result.created()).isFalse();
-        assertThat(testDocument.getContent()).as("the text lives in storage, not the row").isNull();
+        assertThat(testDocument.getContent()).as("row copy is on by default").isEqualTo("# Updated Content");
         assertThat(testDocument.getContentHash()).isEqualTo(DocumentContent.sha256Hex("# Updated Content"));
         verify(gcpStorageService).uploadIfAbsent(eq(testDocument.getStoragePath()),
                 eq("# Updated Content".getBytes(java.nio.charset.StandardCharsets.UTF_8)), anyString());
@@ -407,7 +407,7 @@ class DocumentServiceTest {
                 DocumentContent.sha256Hex("# Original Content"));
 
         assertThat(result.created()).isFalse();
-        assertThat(testDocument.getContent()).as("the text lives in storage, not the row").isNull();
+        assertThat(testDocument.getContent()).as("row copy is on by default").isEqualTo("# Edited");
         assertThat(testDocument.getContentHash()).isEqualTo(DocumentContent.sha256Hex("# Edited"));
     }
 
@@ -494,7 +494,7 @@ class DocumentServiceTest {
         documentService.upsertDocumentByFilename("proj-1", "issue-1", "spec.md", "hello", null, currentHash());
 
         assertThat(testDocument.getStoragePath()).isEqualTo("proj-1/issues/issue-1/doc-1/" + HELLO_SHA256);
-        assertThat(testDocument.getContent()).isNull();
+        assertThat(testDocument.getContent()).isEqualTo("hello");
         verify(gcpStorageService).uploadIfAbsent(eq(testDocument.getStoragePath()), any(byte[].class), anyString());
         verify(gcpStorageService).delete(legacy);
     }
@@ -814,6 +814,145 @@ class DocumentServiceTest {
         assertThatThrownBy(() -> documentService.deleteDocument("proj-1", "issue-1", "doc-1"))
                 .isInstanceOf(com.conductor.exception.ForbiddenException.class);
         verify(documentRepository, never()).save(any());
+    }
+
+    // --- COND-60 deploy compatibility: legacy clients, empty documents, the temporary row copy ---
+
+    private void stubExisting() {
+        when(workItemRepository.findById("issue-1")).thenReturn(Optional.of(testIssue));
+        org.mockito.Mockito.lenient().when(documentRepository.findForUpdateByWorkItemIdAndFilename("issue-1", "spec.md"))
+                .thenReturn(Optional.of(testDocument));
+        org.mockito.Mockito.lenient().when(documentRepository.findByWorkItemIdAndFilename("issue-1", "spec.md"))
+                .thenReturn(Optional.of(testDocument));
+        org.mockito.Mockito.lenient().when(documentRepository.save(any(Document.class))).thenReturn(testDocument);
+    }
+
+    private DocumentService serviceWithRowCopy(boolean rowCopy) {
+        return new DocumentService(documentRepository, workItemRepository, gcpStorageService, commentRepository,
+                projectSecurityService, new com.conductor.service.anchoring.CommentAnchorService(commentRepository),
+                15, new DocumentContentReader(gcpStorageService), null, null, rowCopy);
+    }
+
+    @Test
+    void aLegacyOverwriteWithoutABaseHashIsAcceptedAndFlagged() {
+        stubExisting();
+
+        DocumentWriteResult result = documentService.upsertDocumentByFilename("proj-1", "issue-1", "spec.md",
+                "# Legacy write", null, null, null, true);
+
+        assertThat(result.legacyOverwrite()).isTrue();
+        assertThat(testDocument.getContentHash()).isEqualTo(DocumentContent.sha256Hex("# Legacy write"));
+    }
+
+    @Test
+    void aStrictOverwriteWithoutABaseHashIsStill428() {
+        stubExisting();
+
+        assertThatThrownBy(() -> documentService.upsertDocumentByFilename("proj-1", "issue-1", "spec.md", "# x",
+                null, null, null, false))
+                .isInstanceOf(com.conductor.exception.DocumentBaseHashRequiredException.class);
+        verify(documentRepository, never()).save(any(Document.class));
+    }
+
+    @Test
+    void aWrongBaseHashIs409EvenForALegacyClient() {
+        stubExisting();
+
+        assertThatThrownBy(() -> documentService.upsertDocumentByFilename("proj-1", "issue-1", "spec.md", "# x",
+                null, DocumentContent.sha256Hex("something older"), null, true))
+                .isInstanceOf(com.conductor.exception.DocumentConflictException.class);
+        verify(documentRepository, never()).save(any(Document.class));
+    }
+
+    @Test
+    void aCorrectBaseHashFromALegacyAllowedCallerIsNotFlagged() {
+        stubExisting();
+
+        DocumentWriteResult result = documentService.upsertDocumentByFilename("proj-1", "issue-1", "spec.md",
+                "# Edited", null, currentHash(), null, true);
+
+        assertThat(result.legacyOverwrite()).isFalse();
+    }
+
+    @Test
+    void anEmptyDocumentCanBeOverwrittenWithNoBaseHash() {
+        testDocument.setContent(null);
+        testDocument.setContentHash(null);
+        testDocument.setStoragePath(null);
+        stubExisting();
+
+        DocumentWriteResult result = documentService.upsertDocumentByFilename("proj-1", "issue-1", "spec.md",
+                "# First text", null, null, null, false);
+
+        assertThat(result.legacyOverwrite()).as("nothing was clobbered, so nothing to warn about").isFalse();
+        assertThat(testDocument.getContent()).isEqualTo("# First text");
+    }
+
+    @Test
+    void anEmptyDocumentCanBeOverwrittenWithAnyNonBlankBaseHash() {
+        testDocument.setContent(null);
+        testDocument.setContentHash(null);
+        testDocument.setStoragePath(null);
+        stubExisting();
+
+        documentService.upsertDocumentByFilename("proj-1", "issue-1", "spec.md", "# First text", null,
+                DocumentContent.sha256Hex("whatever"), null, false);
+
+        assertThat(testDocument.getContentHash()).isEqualTo(DocumentContent.sha256Hex("# First text"));
+    }
+
+    @Test
+    void withRowCopyOffASaveLeavesTheRowTextNull() {
+        DocumentService noCopy = serviceWithRowCopy(false);
+        stubExisting();
+
+        noCopy.upsertDocumentByFilename("proj-1", "issue-1", "spec.md", "# Edited", null, currentHash());
+
+        assertThat(testDocument.getContent()).isNull();
+        assertThat(testDocument.getContentHash()).isEqualTo(DocumentContent.sha256Hex("# Edited"));
+    }
+
+    @Test
+    void withRowCopyOffACreateLeavesTheRowTextNull() {
+        DocumentService noCopy = serviceWithRowCopy(false);
+        when(workItemRepository.findById("issue-1")).thenReturn(Optional.of(testIssue));
+        when(documentRepository.save(any(Document.class))).thenAnswer(inv -> inv.getArgument(0));
+
+        noCopy.createDocument("proj-1", "issue-1", "spec.md", "# Content", null);
+
+        ArgumentCaptor<Document> captor = ArgumentCaptor.forClass(Document.class);
+        verify(documentRepository).save(captor.capture());
+        assertThat(captor.getValue().getContent()).isNull();
+        assertThat(captor.getValue().getStoragePath()).isNotNull();
+    }
+
+    /** Rollback: the release that reads only documents.content must find the text of a row the new code wrote. */
+    @Test
+    void aRowWrittenByTheNewCodeCarriesTheTextForTheOldReadPath() {
+        stubExisting();
+
+        documentService.upsertDocumentByFilename("proj-1", "issue-1", "spec.md", "# New text", null, currentHash());
+
+        assertThat(testDocument.getContent()).as("origin/main reads row.getContent()").isEqualTo("# New text");
+        assertThat(new DocumentContentReader(gcpStorageService).read(testDocument)).isEqualTo("# New text");
+    }
+
+    /** Roll forward again: a row the old code rewrote (text in the row, object bytes differ) never gives a 500. */
+    @Test
+    void aRowRewrittenTheOldWayIsReadFromTheRowEvenWhenTheObjectDiffers() {
+        String oldWayText = "# Rewritten after rollback";
+        for (String hash : new String[] {DocumentContent.sha256Hex(oldWayText),
+                DocumentContent.sha256Hex("# Original Content")}) {
+            Document row = new Document();
+            row.setId("doc-9");
+            row.setWorkItem(testIssue);
+            row.setContent(oldWayText);
+            row.setContentHash(hash);
+            row.setStoragePath("proj-1/issues/issue-1/doc-9/" + DocumentContent.sha256Hex("# Original Content"));
+
+            assertThat(new DocumentContentReader(gcpStorageService).read(row)).isEqualTo(oldWayText);
+        }
+        verifyNoInteractions(gcpStorageService);
     }
 
     private String currentHash() {

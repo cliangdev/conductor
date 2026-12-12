@@ -118,3 +118,20 @@ describe('api error parsing', () => {
     }
   })
 })
+
+describe('X-Conductor-Client', () => {
+  it('is sent on every JSON request as cli/<package version>, so the server holds this client to the base hash', async () => {
+    const { apiPutWithStatus } = await import('../mcp/api.js')
+    const pkg = JSON.parse((await import('node:fs')).readFileSync(new URL('../../package.json', import.meta.url), 'utf8'))
+    const fetchMock = vi.fn(async () => ({ ok: true, status: 200, json: async () => ({}) }))
+    vi.stubGlobal('fetch', fetchMock)
+    try {
+      await apiPutWithStatus('/api/v2/x', { content: 'c' }, config)
+    } finally {
+      vi.unstubAllGlobals()
+    }
+    const headers = (fetchMock.mock.calls[0] as unknown as [string, { headers: Record<string, string> }])[1].headers
+    expect(headers['X-Conductor-Client']).toBe(`cli/${pkg.version}`)
+    expect(headers['X-Conductor-Client']).toMatch(/^cli\/\d+\.\d+\.\d+/)
+  })
+})

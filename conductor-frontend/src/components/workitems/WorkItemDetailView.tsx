@@ -742,7 +742,9 @@ export function WorkItemDetailView({
       await apiPut(
         `/api/v2/projects/${upload.projectId}/work-items/${upload.workItemId}/documents/${encodeURIComponent(filename)}`,
         { content, contentType, ...(baseContentHash ? { baseContentHash } : {}) },
-        accessToken!
+        accessToken!,
+        // Tells the server this client sends the base hash on every overwrite (it is held to it).
+        { 'X-Conductor-Client': 'web' }
       )
     } catch (err) {
       const status = (err as { status?: number }).status

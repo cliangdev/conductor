@@ -8,6 +8,8 @@ How documents attached to a Work Item (`prd.html`, `prd.md`, specs, reports) are
 - Each saved version is an immutable object in cloud storage, named by its SHA-256 hash, under `{projectId}/issues/{workItemId}/{documentId}/`. The database row holds metadata only: filename, type, hash, and a pointer to the current version.
 - Reads verify the hash, so a damaged object is an error, never silently wrong text.
 - A document saved before this change is read from its database row and moves to storage on its next save.
+- Transition (expand/contract): while `conductor.documents.row-copy.enabled` is on (the default), every save also writes the text into the row's `content` column, in the same transaction. The release before cloud storage reads only that column, so a rollback shows no empty documents. Storage stays the source of truth: a read prefers the row text, which is always byte-identical to the object, and a row the old release rewrote is read from its text, never from a mismatched object. Turn it off, then drop the column's use, once rolling back to that release is no longer wanted.
+- An object that is missing or does not match its hash answers 503 "This document's content is temporarily unavailable" (the document id is logged at ERROR); never wrong text.
 - Deleting a document or a Work Item removes all its stored versions. Earlier versions stay in storage until then; there is no history UI yet.
 - The `contentHash` the tools return is the SHA-256 of the current text. It is the version's identity.
 
@@ -25,7 +27,9 @@ Task lists use `set_work_item_tasks` (replace the whole list, last write wins) a
 
 ### Base hashes
 
-Overwriting or editing an existing document requires `baseContentHash`: the `contentHash` you got from `read_document` (or from your last successful edit). The server checks it under a lock, so no client can overwrite blindly. Creating a document needs no hash.
+Overwriting or editing an existing document requires `baseContentHash`: the `contentHash` you got from `read_document` (or from your last successful edit). The server checks it under a lock, so no client can overwrite blindly. Creating a document needs no hash, and neither does the first write to a document created empty (it has no hash, so nothing can be clobbered).
+
+**Transition for older clients.** The CLI 0.71.0 and later and the web app send `X-Conductor-Client` (`cli/<version>`, `web`) on document writes and are held to the rule above. An older client (CLI 0.69 and earlier, whose sync daemon PUTs `{content, contentType}` with no hash) sends no such header: its hash-less overwrite of an existing document is still accepted, last write wins, with response headers `Deprecation: true` and `Warning: 299 - "Update the Conductor CLI: overwrites without baseContentHash will be refused"`, and one `legacy-document-overwrite` WARN log line (project id, document id, User-Agent, never content). A hash that is sent and wrong is a 409 for everyone. In-process callers (the in-app agent tools, accepting a suggestion) are always strict. Enforcement is the property `conductor.documents.require-base-hash-for-legacy-clients` (default `false`); set it to `true`, once the log shows no legacy overwrites, to give header-less clients the 428 too.
 
 If the document changed since you read it, nothing is saved. Read again, redo the change on the new text, resend. There is no automatic rebase.
 
@@ -51,7 +55,7 @@ Wording comes from `DocumentService`, `DocumentEditService`, `GlobalExceptionHan
 
 | Status | Meaning | Fix |
 |---|---|---|
-| 428 | "This document already exists. Read it first, then send its contentHash as baseContentHash." No base hash on an existing document. | Call `read_document`, pass its `contentHash` as `baseContentHash`. |
+| 428 | "This document already exists. Read it first, then send its contentHash as baseContentHash." No base hash on an existing document that has content, from a client that sends `X-Conductor-Client` (or from any client once enforcement is on). `write_document` reports it as "changed hands: read it first". | Call `read_document`, pass its `contentHash` as `baseContentHash`. |
 | 400 | `idempotencyKey` is not 16 to 128 characters of letters, digits, `_` and `-`. | Fix or drop the key. |
 | 409 | Stale base: the document changed since you read it. The body carries `currentContentHash`. It has none when a `write_document` finds the document deleted ("no longer exists") or a create raced ("Another request created this document first"). An `edit_document` on a deleted document is a 404 "Document not found", not a 409. | Read again, redo the edit on the new text, resend. Deleted: create it without a base hash. |
 | 422 | `edit_document` refused; nothing saved. Body may carry `editIndex` and `matchCount`. Causes: no match ("no match for edit N of M", with the closest text near it); several matches ("N matches were found"), including overlapping ones; `oldText` empty; `oldText` equal to `newText`; no edits or more than 50; invalid Unicode; a binary document with no text to edit; an idempotency key reused with different edits ("This idempotency key was already used on this document with different edits…"). | Re-read, then use more surrounding text in `oldText` so it matches once, or set `replaceAll`. Fix the named edit. For a reused key, send a new key for a different edit. |

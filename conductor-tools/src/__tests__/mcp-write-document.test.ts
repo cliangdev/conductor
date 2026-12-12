@@ -68,6 +68,14 @@ describe('write_document', () => {
     await expect(writeDocument({ issueId, filename: 'prd.md', content: 'x', baseContentHash: 'old' }, config)).rejects.toThrow(/read it again/)
   })
 
+  it('turns a 428 into a message that says the document changed hands and to read it first', async () => {
+    mockedPut.mockRejectedValue(Object.assign(new Error('precondition required'), { status: 428 }))
+    const failure = writeDocument({ issueId, filename: 'prd.md', content: 'x' }, config)
+    await expect(failure).rejects.toThrow(/changed hands/)
+    await expect(failure).rejects.toThrow(/read_document/)
+    await expect(failure).rejects.toThrow(/baseContentHash/)
+  })
+
   it('TP-38 uploads the bytes of a path inside the repo (relative to the repo root) and writes no local mirror', async () => {
     fs.writeFileSync(path.join(repo, 'spec.md'), 'file bytes')
     await writeDocument({ issueId, filename: 'prd.md', path: 'spec.md' }, config)

@@ -1280,7 +1280,8 @@ describe('HTML documents', () => {
       expect(apiPut).toHaveBeenCalledWith(
         '/api/v2/projects/proj-1/work-items/wi-1/documents/plan.htm',
         { content: '<p>plan</p>', contentType: 'text/html' },
-        'token'
+        'token',
+        { 'X-Conductor-Client': 'web' }
       )
       expect(await screen.findByRole('tab', { name: 'plan.htm' })).toHaveAttribute('aria-selected', 'true')
 
@@ -1289,7 +1290,8 @@ describe('HTML documents', () => {
       expect(apiPut).toHaveBeenLastCalledWith(
         '/api/v2/projects/proj-1/work-items/wi-1/documents/notes.md',
         { content: '# notes', contentType: 'text/markdown' },
-        'token'
+        'token',
+        { 'X-Conductor-Client': 'web' }
       )
     })
 
@@ -1329,7 +1331,8 @@ describe('HTML documents', () => {
         expect(apiPut).toHaveBeenCalledWith(
           PUT_URL,
           { content: '<p>new</p>', contentType: 'text/html', baseContentHash: 'h1' },
-          'token'
+          'token',
+          { 'X-Conductor-Client': 'web' }
         )
         await waitFor(() => expect(toastSuccessSpy).toHaveBeenCalledWith('Uploaded prd.html'))
         expect(screen.queryByText('Replace current version')).not.toBeInTheDocument()

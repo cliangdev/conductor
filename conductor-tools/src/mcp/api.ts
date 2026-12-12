@@ -1,5 +1,6 @@
 import { Blob } from 'node:buffer'
 import type { Config } from './config.js'
+import { CLIENT_HEADER_NAME, CLIENT_HEADER_VALUE } from '../lib/version.js'
 
 /** One field-scoped validation failure, as a Brand Kit 422 (`FieldValidationProblem`) reports it. */
 export interface ApiFieldError {
@@ -113,6 +114,7 @@ async function requestWithStatus<T>(
   const headers: Record<string, string> = {
     Authorization: `Bearer ${config.apiKey}`,
     'Content-Type': 'application/json',
+    [CLIENT_HEADER_NAME]: CLIENT_HEADER_VALUE,
   }
 
   const response = await fetch(url, {

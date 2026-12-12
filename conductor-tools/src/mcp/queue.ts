@@ -3,6 +3,7 @@ import * as path from 'path'
 import * as os from 'os'
 import { randomUUID } from 'crypto'
 import type { Config } from './config.js'
+import { CLIENT_HEADER_NAME, CLIENT_HEADER_VALUE } from '../lib/version.js'
 import {
   replayQueueEntries, ReplayHttpError, QueueFormatError, isFileSyncEntry, readQueueFileStrict, writeQueueFile, writeFileAtomically,
   SHARED_REPLAY_POLICY, buildReplayUrl, isSafeApiPath, PRIVATE_DIR_MODE, PRIVATE_FILE_MODE, restrictMode, type QueueEntry,
@@ -94,7 +95,11 @@ const REPLAY_TIMEOUT_MS = 30_000
 async function sendEntry(entry: QueueEntry, config: Config): Promise<void> {
   const response = await fetch(buildReplayUrl(config.apiUrl, entry.path), {
     method: entry.method,
-    headers: { Authorization: `Bearer ${config.apiKey}`, 'Content-Type': 'application/json' },
+    headers: {
+      Authorization: `Bearer ${config.apiKey}`,
+      'Content-Type': 'application/json',
+      [CLIENT_HEADER_NAME]: CLIENT_HEADER_VALUE,
+    },
     body: entry.body !== undefined ? JSON.stringify(entry.body) : undefined,
     signal: AbortSignal.timeout(REPLAY_TIMEOUT_MS),
   })

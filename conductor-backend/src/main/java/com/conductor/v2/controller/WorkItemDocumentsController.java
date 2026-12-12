@@ -11,7 +11,13 @@ import com.conductor.service.DocumentEditService;
 import com.conductor.service.DocumentService;
 import com.conductor.service.DocumentWriteResult;
 import com.conductor.service.view.DocumentView;
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
+import org.springframework.beans.factory.annotation.Value;
+import org.springframework.http.HttpHeaders;
 import org.springframework.http.ResponseEntity;
+import org.springframework.web.context.request.RequestContextHolder;
+import org.springframework.web.context.request.ServletRequestAttributes;
 import org.springframework.web.bind.annotation.RestController;
 
 import java.util.List;
@@ -32,10 +38,20 @@ public class WorkItemDocumentsController implements WorkItemDocumentsApi {
 
     private final DocumentService documentService;
     private final DocumentEditService documentEditService;
+    private final boolean requireBaseHashForLegacyClients;
 
-    public WorkItemDocumentsController(DocumentService documentService, DocumentEditService documentEditService) {
+    private static final Logger LOG = LoggerFactory.getLogger(WorkItemDocumentsController.class);
+
+    private static final String LEGACY_WARNING = "299 - \"Update the Conductor CLI: overwrites without "
+            + "baseContentHash will be refused\"";
+
+    public WorkItemDocumentsController(
+            DocumentService documentService, DocumentEditService documentEditService,
+            @Value("${conductor.documents.require-base-hash-for-legacy-clients:false}")
+            boolean requireBaseHashForLegacyClients) {
         this.documentService = documentService;
         this.documentEditService = documentEditService;
+        this.requireBaseHashForLegacyClients = requireBaseHashForLegacyClients;
     }
 
     @Override
@@ -76,16 +92,31 @@ public class WorkItemDocumentsController implements WorkItemDocumentsApi {
     @Override
     public ResponseEntity<DocumentResponse> upsertWorkItemDocumentByFilename(
             String projectId, String workItemId, String filename,
-            UpsertDocumentByFilenameRequest upsertDocumentByFilenameRequest) {
+            UpsertDocumentByFilenameRequest upsertDocumentByFilenameRequest, String xConductorClient) {
+        // Transition (expand/contract): a client that identifies itself sends the base hash on every overwrite and
+        // is held to it; one that does not (CLI 0.69 and older) is let through with a deprecation warning.
+        boolean identified = xConductorClient != null && !xConductorClient.isBlank();
+        boolean allowMissingBase = !identified && !requireBaseHashForLegacyClients;
         DocumentWriteResult saved = documentService.upsertDocumentByFilename(projectId, workItemId, filename,
                 upsertDocumentByFilenameRequest.getContent(), upsertDocumentByFilenameRequest.getContentType(),
-                upsertDocumentByFilenameRequest.getBaseContentHash());
+                upsertDocumentByFilenameRequest.getBaseContentHash(), null, allowMissingBase);
         DocumentResponse body = new DocumentResponse(saved.id(), workItemId, filename, saved.contentType(),
                 saved.createdAt())
                 .content(upsertDocumentByFilenameRequest.getContent())
                 .contentHash(saved.contentHash())
                 .updatedAt(saved.updatedAt());
-        return ResponseEntity.status(saved.created() ? 201 : 200).body(body);
+        ResponseEntity.BodyBuilder response = ResponseEntity.status(saved.created() ? 201 : 200);
+        if (saved.legacyOverwrite()) {
+            LOG.warn("legacy-document-overwrite project={} document={} userAgent={}", projectId, saved.id(),
+                    userAgent());
+            response.header("Deprecation", "true").header(HttpHeaders.WARNING, LEGACY_WARNING);
+        }
+        return response.body(body);
+    }
+
+    private static String userAgent() {
+        return RequestContextHolder.getRequestAttributes() instanceof ServletRequestAttributes attributes
+                ? attributes.getRequest().getHeader(HttpHeaders.USER_AGENT) : null;
     }
 
     @Override

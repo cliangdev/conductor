@@ -132,8 +132,8 @@ class CommentSuggestionsE2ETest extends AbstractE2ETest {
                                     + com.conductor.service.DocumentContent.sha256Hex(other);
                             storage.uploadIfAbsent(path, other.getBytes(java.nio.charset.StandardCharsets.UTF_8),
                                     "text/markdown");
-                            jdbc.update("UPDATE documents SET content_hash = ?, storage_path = ? WHERE id = ?",
-                                    com.conductor.service.DocumentContent.sha256Hex(other), path, docId);
+                            jdbc.update("UPDATE documents SET content = ?, content_hash = ?, storage_path = ? WHERE id = ?",
+                                    other, com.conductor.service.DocumentContent.sha256Hex(other), path, docId);
                         }));
                 holding.await(10, java.util.concurrent.TimeUnit.SECONDS);
                 var accept = pool.submit(() -> decide(sug.get("id"), "ACCEPT", admin, HttpStatus.CONFLICT));

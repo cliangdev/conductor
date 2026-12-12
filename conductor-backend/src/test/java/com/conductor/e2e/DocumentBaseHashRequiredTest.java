@@ -36,7 +36,10 @@ class DocumentBaseHashRequiredTest extends AbstractE2ETest {
 
     @Autowired JdbcTemplate jdbc;
 
+    /** Identifies itself, as CLI 0.71 and the web app do: held to the base hash. */
     HttpHeaders admin;
+    /** Sends no X-Conductor-Client, as CLI 0.69 and older do. */
+    HttpHeaders legacy;
     String projectId;
     String workItemId;
     String documentId;
@@ -47,7 +50,9 @@ class DocumentBaseHashRequiredTest extends AbstractE2ETest {
         String tag = UUID.randomUUID().toString().substring(0, 8);
         var login = rest.postForEntity(url("/api/v1/auth/local"),
                 Map.of("email", "admin-" + tag + "@hash-required.test", "password", "conductor"), Map.class);
+        legacy = bearer((String) login.getBody().get("accessToken"));
         admin = bearer((String) login.getBody().get("accessToken"));
+        admin.set("X-Conductor-Client", "cli/0.71.0");
         projectId = (String) post("/api/v1/projects", Map.of("name", "Hash " + tag, "description", "t")).get("id");
         workItemId = (String) post("/api/v2/projects/" + projectId + "/work-items",
                 Map.of("title", "PRD", "type", "PRD", "workflow", "ENGINEERING")).get("id");
@@ -113,22 +118,63 @@ class DocumentBaseHashRequiredTest extends AbstractE2ETest {
         assertThat(changed.getBody().get("contentHash")).isEqualTo(DocumentContent.sha256Hex("v2"));
     }
 
-    /** TP-14: the old daemon's request exactly as it sends it (content + contentType, no hash), with an API key. */
+    /** TP-14: the old daemon's request exactly as it sends it (content + contentType, no hash, no client header). */
     @Test
     @SuppressWarnings("unchecked")
-    void anOldDaemonsHashlessPutWithAnApiKeyGets428AndTheContentIsUnchanged() {
+    void anOldDaemonsHashlessPutWithAnApiKeyStillWorksWithADeprecationWarning() {
         var key = rest.exchange(url("/api/v1/projects/" + projectId + "/api-keys"), HttpMethod.POST,
                 new HttpEntity<>(Map.of("name", "daemon-" + System.nanoTime()), admin), Map.class);
         assertThat(key.getStatusCode()).isEqualTo(HttpStatus.CREATED);
         HttpHeaders daemon = bearer((String) key.getBody().get("key"));
-        var before = snapshot();
 
-        var refused = put("spec.md", Map.of("content", "edited locally", "contentType", "text/markdown"), daemon);
+        var accepted = put("spec.md", Map.of("content", "edited locally", "contentType", "text/markdown"), daemon);
 
-        assertThat(refused.getStatusCode()).isEqualTo(HttpStatus.PRECONDITION_REQUIRED);
-        assertThat(snapshot()).isEqualTo(before);
+        assertThat(accepted.getStatusCode()).isEqualTo(HttpStatus.OK);
+        assertThat(accepted.getHeaders().getFirst("Deprecation")).isEqualTo("true");
+        assertThat(accepted.getHeaders().getFirst("Warning")).startsWith("299 -").contains("Update the Conductor CLI");
         assertThat(com.conductor.support.StoredDocuments.text(jdbc, "id = ?", documentId))
-                .isEqualTo(V1);
+                .isEqualTo("edited locally");
+    }
+
+    @Test
+    void aClientThatSendsTheHeaderGetsNoWarningAndTheStrictRulesStillHold() {
+        var accepted = put("spec.md", Map.of("content", "v2", "contentType", "text/markdown",
+                "baseContentHash", DocumentContent.sha256Hex(V1)), admin);
+        assertThat(accepted.getStatusCode()).isEqualTo(HttpStatus.OK);
+        assertThat(accepted.getHeaders().containsHeader("Deprecation")).isFalse();
+        assertThat(accepted.getHeaders().containsHeader("Warning")).isFalse();
+    }
+
+    @Test
+    void aLegacyClientWithAWrongHashIsStill409AndNothingChanges() {
+        var before = snapshot();
+        var refused = put("spec.md", Map.of("content", "x", "contentType", "text/markdown",
+                "baseContentHash", DocumentContent.sha256Hex("something older")), legacy);
+        assertThat(refused.getStatusCode()).isEqualTo(HttpStatus.CONFLICT);
+        assertThat(snapshot()).isEqualTo(before);
+    }
+
+    @Test
+    void aLegacyClientCreatingANewDocumentGetsNoWarning() {
+        var created = put("fresh.md", Map.of("content", "hello", "contentType", "text/markdown"), legacy);
+        assertThat(created.getStatusCode()).isEqualTo(HttpStatus.CREATED);
+        assertThat(created.getHeaders().containsHeader("Deprecation")).isFalse();
+    }
+
+    /** CLI 0.69 scaffold_document creates an empty document, then writes the text without any hash. */
+    @Test
+    void anEmptyDocumentTakesTheFirstWriteWithoutAHashFromAnyClient() {
+        jdbc.update("INSERT INTO documents (id, work_item_id, filename, content_type, created_at, updated_at) "
+                + "VALUES (?, ?, 'empty.md', 'text/markdown', now(), now())", UUID.randomUUID().toString(), workItemId);
+
+        var viaLegacy = put("empty.md", Map.of("content", "first", "contentType", "text/markdown"), legacy);
+        assertThat(viaLegacy.getStatusCode()).isEqualTo(HttpStatus.OK);
+        assertThat(viaLegacy.getHeaders().containsHeader("Deprecation")).as("nothing was overwritten").isFalse();
+
+        jdbc.update("UPDATE documents SET content = NULL, content_hash = NULL, storage_path = NULL "
+                + "WHERE work_item_id = ? AND filename = 'empty.md'", workItemId);
+        var viaStrict = put("empty.md", Map.of("content", "second", "contentType", "text/markdown"), admin);
+        assertThat(viaStrict.getStatusCode()).isEqualTo(HttpStatus.OK);
     }
 
     @Test

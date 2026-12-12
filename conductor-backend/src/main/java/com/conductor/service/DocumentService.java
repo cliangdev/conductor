@@ -72,6 +72,15 @@ public class DocumentService {
     private final DocumentContentReader contentReader;
     private final DocumentEditKeyRepository editKeyRepository;
 
+    /**
+     * Expand/contract for rollback safety: the release before cloud storage became the only copy reads document
+     * text from {@code documents.content} alone. While this is on, every save also writes the text there, in the
+     * same transaction as the hash-named object's row switch, so rolling the backend back never shows empty
+     * documents. shortcut: remove the row copy (and drop this switch) once rollback to that release is no longer
+     * wanted; the reader already prefers row text, so removing it later needs a backfill-free flip to false first.
+     */
+    private final boolean rowCopyEnabled;
+
     /** Wraps one short database step; null only in plain unit tests, where the step simply runs. */
     private final TransactionTemplate tx;
     private final TransactionTemplate readTx;
@@ -95,7 +104,7 @@ public class DocumentService {
                            int signedUrlExpiryMinutes) {
         this(documentRepository, workItemRepository, gcpStorageService, commentRepository, projectSecurityService,
                 commentAnchorService, signedUrlExpiryMinutes, new DocumentContentReader(gcpStorageService), null,
-                null);
+                null, true);
     }
 
     @Autowired
@@ -108,7 +117,9 @@ public class DocumentService {
                            @Value("${gcp.signed-url.expiry-minutes:15}") int signedUrlExpiryMinutes,
                            DocumentContentReader contentReader,
                            PlatformTransactionManager transactionManager,
-                           DocumentEditKeyRepository editKeyRepository) {
+                           DocumentEditKeyRepository editKeyRepository,
+                           @Value("${conductor.documents.row-copy.enabled:true}") boolean rowCopyEnabled) {
+        this.rowCopyEnabled = rowCopyEnabled;
         this.documentRepository = documentRepository;
         this.workItemRepository = workItemRepository;
         this.gcpStorageService = gcpStorageService;
@@ -135,7 +146,8 @@ public class DocumentService {
     // Where a version lives
     //
     // Every save writes its content to a new object {projectId}/issues/{workItemId}/{documentId}/{contentHash}
-    // and the row then points at it (storage_path), with content left null. An object is never overwritten, so a
+    // and the row then points at it (storage_path). The row's own text is a temporary copy (rowCopyEnabled), null
+    // when that is off. An object is never overwritten, so a
     // reader never sees half a write, and an upload that is never committed harms nothing. No storage call is
     // made inside a database transaction that holds a row lock: the lock is taken only for the short commit step.
     // ---------------------------------------------------------------------------------------------
@@ -199,6 +211,19 @@ public class DocumentService {
     public DocumentWriteResult upsertDocumentByFilename(String projectId, String workItemId, String filename,
                                                         String content, String requestContentType,
                                                         String baseContentHash, Runnable withinCommit) {
+        return upsertDocumentByFilename(projectId, workItemId, filename, content, requestContentType,
+                baseContentHash, withinCommit, false);
+    }
+
+    /**
+     * As above. {@code allowMissingBase} is the transition for clients that predate the base hash: overwriting an
+     * existing document that has content without a base hash is then accepted (last write wins) and the result
+     * says so ({@link DocumentWriteResult#legacyOverwrite()}). A wrong hash is a 409 either way.
+     */
+    public DocumentWriteResult upsertDocumentByFilename(String projectId, String workItemId, String filename,
+                                                        String content, String requestContentType,
+                                                        String baseContentHash, Runnable withinCommit,
+                                                        boolean allowMissingBase) {
         WorkItem workItem = findWorkItemInProject(projectId, workItemId);
         projectSecurityService.requireProjectEditor(projectId);
         String contentType = requestContentType != null ? requestContentType : "text/markdown";
@@ -209,9 +234,12 @@ public class DocumentService {
         if (seen == null) {
             return create(projectId, workItem, filename, content, contentType, baseContentHash);
         }
-        requireBase(Seen.of(seen).hash(), baseContentHash);
-        return saveOver(projectId, workItemId, filename, seen, baseContentHash, content, contentType, false,
-                withinCommit, null);
+        String seenHash = Seen.of(seen).hash();
+        boolean legacy = allowMissingBase && isBlank(baseContentHash) && seenHash != null;
+        requireBase(seenHash, baseContentHash, allowMissingBase);
+        DocumentWriteResult saved = saveOver(projectId, workItemId, filename, seen, baseContentHash, content,
+                contentType, false, withinCommit, null, allowMissingBase);
+        return legacy ? saved.asLegacyOverwrite() : saved;
     }
 
     /**
@@ -247,7 +275,7 @@ public class DocumentService {
             if (read.key() != null && read.key().getExpiresAt().isAfter(OffsetDateTime.now())) {
                 return new EditOutcome(null, replayOf(read.key(), idempotent));
             }
-            requireBase(Seen.of(seen).hash(), baseContentHash);
+            requireBase(Seen.of(seen).hash(), baseContentHash, false);
             try {
                 text = contentReader.read(seen);
             } catch (DocumentContentMissingException replaced) {
@@ -267,7 +295,7 @@ public class DocumentService {
         Consumer<Document> underLock = idempotent == null ? null : locked -> storeKey(locked, actor, idempotent);
         try {
             return new EditOutcome(saveOver(projectId, workItemId, filename, seen, baseContentHash, edited,
-                    contentType, true, null, underLock), null);
+                    contentType, true, null, underLock, false), null);
         } catch (EditReplayed replayed) {
             return new EditOutcome(null, replayed.response);
         }
@@ -373,9 +401,23 @@ public class DocumentService {
         }
     }
 
-    /** A missing base hash is a 428, a different one a 409 carrying the current hash. */
-    private static void requireBase(String currentHash, String baseContentHash) {
-        if (baseContentHash == null || baseContentHash.isBlank()) {
+    private static boolean isBlank(String s) {
+        return s == null || s.isBlank();
+    }
+
+    /**
+     * A missing base hash is a 428, a different one a 409 carrying the current hash. A document with no content
+     * hash (created empty) has nothing to clobber: any base, or none, is accepted. {@code allowMissingBase} is the
+     * legacy-client transition: a missing base is accepted, a wrong one is still a 409.
+     */
+    private static void requireBase(String currentHash, String baseContentHash, boolean allowMissingBase) {
+        if (currentHash == null) {
+            return;
+        }
+        if (isBlank(baseContentHash)) {
+            if (allowMissingBase) {
+                return;
+            }
             throw new DocumentBaseHashRequiredException();
         }
         if (!baseContentHash.equalsIgnoreCase(currentHash)) {
@@ -392,8 +434,9 @@ public class DocumentService {
     private DocumentWriteResult saveOver(String projectId, String workItemId, String filename, Document seenRow,
                                          String baseContentHash, String content, String contentType,
                                          boolean isEdit, Runnable withinCommit,
-                                         Consumer<Document> underLock) {
+                                         Consumer<Document> underLock, boolean allowMissingBase) {
         Seen seen = Seen.of(seenRow);
+        boolean lastWriteWins = allowMissingBase && isBlank(baseContentHash);
         String newHash = DocumentContent.sha256Hex(content);
         if (newHash != null && newHash.equals(seen.hash()) && contentType.equals(seenRow.getContentType())) {
             if (withinCommit != null) {
@@ -431,8 +474,9 @@ public class DocumentService {
                 }
             }
             String lockedHash = Seen.of(locked).hash();
-            requireBase(lockedHash, baseContentHash);
-            if (!locked.getId().equals(seen.id()) || !Objects.equals(locked.getStoragePath(), seen.storagePath())) {
+            requireBase(lockedHash, baseContentHash, allowMissingBase);
+            boolean movedOn = !Objects.equals(locked.getStoragePath(), seen.storagePath());
+            if (!locked.getId().equals(seen.id()) || (movedOn && !lastWriteWins)) {
                 throw new DocumentConflictException(
                         "Document changed since you read it — read it again before writing.", lockedHash);
             }
@@ -440,7 +484,7 @@ public class DocumentService {
                 withinCommit.run();
             }
             locked.setStoragePath(newPath);
-            locked.setContent(null);
+            locked.setContent(rowCopyEnabled ? content : null);
             locked.setContentHash(newHash);
             locked.setContentType(contentType);
             documentRepository.save(locked);
@@ -491,6 +535,7 @@ public class DocumentService {
         document.setContentHash(hash);
         document.setContentType(contentType);
         document.setStoragePath(path);
+        document.setContent(rowCopyEnabled ? content : null);
         return commit(new VersionCleanup(documentId, null, path), () -> {
             Document saved = documentRepository.save(document);
             flush();

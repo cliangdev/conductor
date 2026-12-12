@@ -293,6 +293,18 @@ public class GlobalExceptionHandler {
         return problem;
     }
 
+    @ExceptionHandler({com.conductor.service.DocumentContentMissingException.class,
+            com.conductor.service.DocumentContentCorruptException.class})
+    public ProblemDetail handleDocumentContentUnavailable(RuntimeException e) {
+        String documentId = e instanceof com.conductor.service.DocumentContentMissingException missing
+                ? missing.documentId() : ((com.conductor.service.DocumentContentCorruptException) e).documentId();
+        log.error("Document {} content unavailable: {}", documentId, e.getClass().getSimpleName());
+        ProblemDetail problem = ProblemDetail.forStatus(HttpStatus.SERVICE_UNAVAILABLE);
+        problem.setType(URI.create("about:blank"));
+        problem.setDetail("This document's content is temporarily unavailable");
+        return problem;
+    }
+
     @ExceptionHandler(ConversationBusyException.class)
     public ProblemDetail handleConversationBusyException(ConversationBusyException e) {
         ProblemDetail problem = ProblemDetail.forStatus(HttpStatus.SERVICE_UNAVAILABLE);

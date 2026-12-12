@@ -66,7 +66,7 @@ class DocumentCloudStorageTest extends AbstractE2ETest {
     // ---- TP-127: every kind of save writes a hash-named object and nulls the row ----
 
     @Test
-    void createWritesAHashNamedObjectAndLeavesTheRowEmpty() {
+    void createWritesAHashNamedObjectAndTheRowCopy() {
         ResponseEntity<Map> created = rest.exchange(url(docsUrl()), HttpMethod.POST, new HttpEntity<>(
                 Map.of("filename", "a.md", "content", "# one", "contentType", "text/markdown"), admin), Map.class);
         assertThat(created.getStatusCode()).isEqualTo(HttpStatus.CREATED);
@@ -281,7 +281,8 @@ class DocumentCloudStorageTest extends AbstractE2ETest {
                     .getStatusCode()).isEqualTo(HttpStatus.OK);
             assertThat(get(byNameUrl("spec.md")).getBody().get("content")).isEqualTo("alpha delta");
 
-            assertThat(probe.calls()).as("the paths were exercised").hasSizeGreaterThanOrEqualTo(6);
+            // reads now come from the row copy, so only the four uploads are left to observe
+            assertThat(probe.calls()).as("the paths were exercised").hasSizeGreaterThanOrEqualTo(4);
             assertThat(probe.callsInsideATransaction()).isEmpty();
         }
     }
@@ -327,6 +328,7 @@ class DocumentCloudStorageTest extends AbstractE2ETest {
     @Test
     void anObjectThatDoesNotMatchTheRowHashIsNeverServed() throws Exception {
         String id = put("spec.md", "genuine", null);
+        dropRowCopy(id);
         Files.writeString(Paths.get(storageRoot, pathOf(id)), "tampered");
         ResponseEntity<String> read = rest.exchange(url(byNameUrl("spec.md")), HttpMethod.GET,
                 new HttpEntity<>(admin), String.class);
@@ -337,6 +339,7 @@ class DocumentCloudStorageTest extends AbstractE2ETest {
     @Test
     void aMissingObjectWithNoRowTextIsAServerErrorNotAnEmptyDocument() {
         String id = put("spec.md", "genuine", null);
+        dropRowCopy(id);
         storage.delete(pathOf(id));
         ResponseEntity<String> read = rest.exchange(url(byNameUrl("spec.md")), HttpMethod.GET,
                 new HttpEntity<>(admin), String.class);
@@ -440,6 +443,28 @@ class DocumentCloudStorageTest extends AbstractE2ETest {
                 .as("the loser's object is gone").isEmpty();
     }
 
+    // ---- rollback, then forward again: the old release rewrote the row's text and left the object alone ----
+
+    @Test
+    void aRowRewrittenTheOldWayIsServedFromTheRowNeverACorruptHash500() {
+        String id = put("spec.md", "from the new code", null);
+        assertThat(jdbc.queryForObject("SELECT content FROM documents WHERE id = ?", String.class, id))
+                .as("the old release reads this column").isEqualTo("from the new code");
+        // The old release: text and hash rewritten in the row, storage_path and the object left as they were.
+        String rewritten = "rewritten while rolled back";
+        jdbc.update("UPDATE documents SET content = ?, content_hash = ? WHERE id = ?", rewritten,
+                DocumentContent.sha256Hex(rewritten), id);
+
+        ResponseEntity<Map> read = get(byNameUrl("spec.md"));
+        assertThat(read.getStatusCode()).isEqualTo(HttpStatus.OK);
+        assertThat(read.getBody().get("content")).isEqualTo(rewritten);
+
+        // Rolled forward: the next save carries on from the rewritten version and brings row and object back in step.
+        assertThat(putResponse("spec.md", "after rollforward", DocumentContent.sha256Hex(rewritten)).getStatusCode())
+                .isEqualTo(HttpStatus.OK);
+        assertStoredAs(id, "after rollforward");
+    }
+
     // ---- TP-130: a document saved before this change ----
 
     @Test
@@ -488,11 +513,17 @@ class DocumentCloudStorageTest extends AbstractE2ETest {
 
     // ---------------------------------------------------------------------------------------------------
 
+    /** A row as saved with row-copy off (or by the release that stores text only in storage). */
+    private void dropRowCopy(String id) {
+        jdbc.update("UPDATE documents SET content = NULL WHERE id = ?", id);
+    }
+
     private void assertStoredAs(String id, String content) {
         String hash = DocumentContent.sha256Hex(content);
         Map<String, Object> row = jdbc.queryForMap(
                 "SELECT content, content_hash, storage_path FROM documents WHERE id = ?", id);
-        assertThat(row.get("content")).as("the row holds no text").isNull();
+        assertThat(row.get("content")).as("the row holds the temporary copy of the text (row-copy on)")
+                .isEqualTo(content);
         assertThat(row.get("content_hash")).isEqualTo(hash);
         assertThat(row.get("storage_path")).isEqualTo(objectPathFor(id, content));
         assertThat(new String(storage.download((String) row.get("storage_path")), StandardCharsets.UTF_8))

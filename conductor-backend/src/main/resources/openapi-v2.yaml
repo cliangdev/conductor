@@ -949,6 +949,18 @@ paths:
           required: true
           schema:
             type: string
+        - name: X-Conductor-Client
+          in: header
+          required: false
+          schema:
+            type: string
+          description: |
+            Identifies a client that sends `baseContentHash` on every overwrite: `cli/<version>` for the
+            Conductor CLI/MCP server (0.71.0 and later) and `web` for the web app. Transition: a request without
+            this header and without `baseContentHash` that overwrites an existing document is still accepted
+            (last write wins) but answers with `Deprecation: true` and a `Warning` header, and will be refused
+            with 428 once enforcement is switched on. With the header, a missing `baseContentHash` is a 428
+            as documented below.
       requestBody:
         required: true
         content:
@@ -990,8 +1002,10 @@ paths:
                 $ref: "#/components/schemas/DocumentConflictResponse"
         "428":
           description: |
-            The document already exists and the request has no baseContentHash. Read the document, then send
-            its `contentHash` as `baseContentHash`. Nothing is written.
+            The document already exists, has content, the request has no baseContentHash and the client sent
+            `X-Conductor-Client`. Read the document, then send its `contentHash` as `baseContentHash`. Nothing
+            is written. Clients that send no `X-Conductor-Client` are accepted during the transition (see the
+            header).
           content:
             application/json:
               schema:
@@ -11391,6 +11405,10 @@ components:
             version of the document the reviewer was looking at.
         storagePath:
           type: string
+          deprecated: true
+          description: |
+            Deprecated: no longer returned. Document content lives in cloud storage under a name the server
+            chooses; use `contentHash` to identify a version and the document's content to read it.
         storageUrl:
           type: string
           description: GCP V4 signed URL (valid for configured expiry, default 15 minutes)
@@ -11433,6 +11451,10 @@ components:
             version of the document the reviewer was looking at.
         storagePath:
           type: string
+          deprecated: true
+          description: |
+            Deprecated: no longer returned. Document content lives in cloud storage under a name the server
+            chooses; use `contentHash` to identify a version and the document's content to read it.
         createdAt:
           type: string
           format: date-time
