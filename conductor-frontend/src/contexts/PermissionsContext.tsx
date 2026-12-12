@@ -25,7 +25,7 @@ const PermissionsContext = createContext<PermissionsContextValue | null>(null)
  * of being re-fetched and re-derived in every page. Mounted per-project in the project layout.
  */
 export function PermissionsProvider({ projectId, children }: { projectId: string; children: ReactNode }) {
-  const { accessToken, user } = useAuth()
+  const { accessToken, user, loading: authLoading } = useAuth()
   const [reloadKey, setReloadKey] = useState(0)
 
   // Seed role synchronously from the members cache (localStorage → module cache) so that
@@ -35,6 +35,8 @@ export function PermissionsProvider({ projectId, children }: { projectId: string
   const [loading, setLoading] = useState(!cachedMember)
 
   useEffect(() => {
+    // The session is still being restored: no token yet is "not known", not "no role".
+    if (authLoading) return
     if (!accessToken || !projectId) {
       setLoading(false)
       return
@@ -57,7 +59,7 @@ export function PermissionsProvider({ projectId, children }: { projectId: string
     return () => {
       cancelled = true
     }
-  }, [projectId, accessToken, user?.id, reloadKey])
+  }, [projectId, accessToken, authLoading, user?.id, reloadKey])
 
   const can = useCallback((capability: Capability) => canFn(roles, capability), [roles])
   // Invalidate the shared cache before re-fetching so the role update is guaranteed fresh.
