@@ -31,6 +31,7 @@ public class DocumentVersionService {
     public static final String API = "api";
     public static final String AGENT = "agent";
     public static final String SUGGESTION = "suggestion";
+    public static final String RESTORE = "restore";
 
     private final DocumentVersionRepository versionRepository;
     private final UserRepository userRepository;

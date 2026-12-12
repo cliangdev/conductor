@@ -41,9 +41,14 @@ public class DocVersionService {
         return version;
     }
 
-    @Transactional
+    /**
+     * Saves an old version's text as a new version (source restore, naming the version it came from). Not
+     * transactional: the old text may come from storage, and the save does its own storage work before its commit.
+     */
     public ProjectDoc restoreVersion(String projectId, String docId, String versionId, ProjectActor actor) {
         DocVersion version = getVersion(projectId, docId, versionId);
-        return projectDocService.updateDoc(projectId, docId, version.getContent(), actor);
+        String text = projectDocService.readContent(version);
+        return projectDocService.updateDoc(projectId, docId, text, actor, null, true,
+                ProjectDocService.SaveOptions.restore(version.getVersionNumber()));
     }
 }

@@ -65,6 +65,8 @@ public interface ProjectDocRepository extends JpaRepository<ProjectDoc, String> 
 
     boolean existsByIdAndProjectId(String id, String projectId);
 
+    boolean existsByStoragePath(String storagePath);
+
     boolean existsByProjectIdAndFolderIsNullAndTitle(String projectId, String title);
 
     boolean existsByProjectIdAndFolderIdAndTitle(String projectId, String folderId, String title);

@@ -98,3 +98,10 @@ Nothing about documents depends on `conductor start`.
 | `conductor status` | Any time | Runner state, queued MCP calls, and unsent local edits from before the upgrade |
 
 Edits that were unsent at upgrade time are kept in `.conductor/unsent/`; `conductor status` lists them. Copy what you still need into a document with `write_document`.
+
+## Project Docs in cloud storage (COND-149)
+
+- A Project Doc save stores the text as an immutable object `{projectId}/docs/{docId}/{sha256}`, uploaded before the short commit transaction (no storage call holds a connection); the doc row and the new `doc_versions` row point at it (`storage_path`, `content_hash`, `size_bytes`). A refused save (409, 428) uploads nothing; a failed commit deletes an object no row points at. A save whose text equals the current text adds no version.
+- Every version records its `source`: `web` (browser session), `api` (bearer token), `agent` (API key or run token, so MCP), `suggestion` (accepted suggested edit) or `restore` (with `restored_from`, the version number it came from). A checkbox toggle now records a version too.
+- Reads prefer row text, else download and verify the hash; a missing object or a mismatch fails with 503 and never returns other content. Docs and versions saved before this have no `storage_path` and are served from their row (backfill: COND-151).
+- Transition: while `conductor.project-docs.row-copy.enabled` is on (default), rows also keep `content`, byte-identical to the object, so a rollback still reads them. The search reconciler skips a doc whose row holds no text; COND-151 must make it read from storage before the row copy goes off.

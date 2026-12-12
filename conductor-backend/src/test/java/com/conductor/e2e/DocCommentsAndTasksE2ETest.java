@@ -122,7 +122,7 @@ class DocCommentsAndTasksE2ETest extends AbstractE2ETest {
 
     @Test
     @SuppressWarnings("unchecked")
-    void tickingACheckboxPersistsWithoutAVersionOrStaleComments() {
+    void tickingACheckboxPersistsAsAVersionWithoutStaleComments() {
         rest.exchange(url(docUrl() + "/comments"), HttpMethod.POST,
                 new HttpEntity<>(Map.of("content", "watch this stay fresh", "lineNumber", 4), authHeaders), Map.class);
 
@@ -139,7 +139,8 @@ class DocCommentsAndTasksE2ETest extends AbstractE2ETest {
 
         int versionsAfter = rest.exchange(url(docUrl() + "/versions"), HttpMethod.GET,
                 new HttpEntity<>(authHeaders), List.class).getBody().size();
-        assertThat(versionsAfter).isEqualTo(versionsBefore);
+        // Intended change (COND-149, TP-51): a tick records a version.
+        assertThat(versionsAfter).isEqualTo(versionsBefore + 1);
 
         // Ticking a box can't move a line, so anchors must not be invalidated.
         assertThat(listComments()).allSatisfy(c -> assertThat(c.get("lineStale")).isEqualTo(false));

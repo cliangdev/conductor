@@ -60,7 +60,15 @@ public class DocumentContentReader {
         if (!isVersioned(document)) {
             return null;
         }
-        String path = document.getStoragePath();
+        return readObject(document.getId(), document.getStoragePath(), document.getContentHash());
+    }
+
+    /**
+     * Downloads the hash-named object at {@code path} and returns its text. Missing throws
+     * {@link DocumentContentMissingException}; bytes that do not hash to {@code expectedHash} throw
+     * {@link DocumentContentCorruptException} and are never returned. {@code ownerId} only names the row in errors.
+     */
+    public String readObject(String ownerId, String path, String expectedHash) {
         byte[] bytes;
         try {
             bytes = storageService.download(path);
@@ -68,15 +76,15 @@ public class DocumentContentReader {
             if (!isNotFound(e)) {
                 throw e;
             }
-            LOG.error("Document {} points at {} but the object is missing", document.getId(), path);
-            throw new DocumentContentMissingException(document.getId(), path, e);
+            LOG.error("Document {} points at {} but the object is missing", ownerId, path);
+            throw new DocumentContentMissingException(ownerId, path, e);
         }
         // The object is named by its hash, so the bytes must hash to it; anything else is never served.
         String actual = DocumentContent.sha256HexOf(bytes);
-        if (!actual.equals(document.getContentHash())) {
+        if (!actual.equals(expectedHash)) {
             LOG.error("Document {} object {} does not match its hash: row has {}, object hashes to {}",
-                    document.getId(), path, document.getContentHash(), actual);
-            throw new DocumentContentCorruptException(document.getId(), path);
+                    ownerId, path, expectedHash, actual);
+            throw new DocumentContentCorruptException(ownerId, path);
         }
         return new String(bytes, StandardCharsets.UTF_8);
     }
