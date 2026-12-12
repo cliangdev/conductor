@@ -45,6 +45,7 @@ import java.util.function.Consumer;
 import java.util.function.Predicate;
 import java.util.function.Supplier;
 import java.util.function.UnaryOperator;
+import java.util.stream.Stream;
 
 @Service
 public class DocumentService {
@@ -206,14 +207,43 @@ public class DocumentService {
         if (hash == null) {
             throw new DocumentContentMissingException(document.getId(), version.storagePath(), null);
         }
-        // A version that is still the current content may live only in the row (a document from before storage).
-        // Any other version is its hash-named object, read and verified against the version's hash.
-        Document source = hash.equals(document.getContentHash()) ? document : versionSource(document, version, hash);
-        String text = contentReader.read(source);
-        if (text == null) {
-            throw new DocumentContentMissingException(document.getId(), version.storagePath(), null);
-        }
+        String text = readVersionText(projectId, workItemId, document, version, hash);
         return new VersionContent(version.summary(), text);
+    }
+
+    /**
+     * The current content is read from the row (its text, or its hash-named object), judged by the row's effective
+     * hash so a document from before storage (text, no hash) still reads. Any other version is read from its
+     * recorded path, then from the hash-named object, always verified against the version's hash: a version that
+     * began at a mutable path or in the row is moved onto the hash-named object by the next save, or by the
+     * storage backfill, so either place may hold it.
+     */
+    private String readVersionText(String projectId, String workItemId, Document document,
+                                    DocumentVersionService.Located version, String hash) {
+        if (hash.equals(Seen.of(document).hash())) {
+            String current = readCurrentOrNull(document);
+            if (current != null) {
+                return current;
+            }
+        }
+        String hashNamed = objectPath(projectId, workItemId, document.getId(), hash);
+        DocumentContentMissingException missing = null;
+        for (String path : Stream.of(version.storagePath(), hashNamed).filter(Objects::nonNull).distinct().toList()) {
+            try {
+                return contentReader.readObject(document.getId(), path, hash);
+            } catch (DocumentContentMissingException e) {
+                missing = e;
+            }
+        }
+        throw missing != null ? missing : new DocumentContentMissingException(document.getId(), hashNamed, null);
+    }
+
+    private String readCurrentOrNull(Document document) {
+        try {
+            return contentReader.read(document);
+        } catch (DocumentContentMissingException e) {
+            return null; // fall through to the other places this content may live
+        }
     }
 
     public record VersionContent(DocumentVersionService.Summary version, String content) { }
@@ -249,14 +279,6 @@ public class DocumentService {
                 contentType, true, null, null, false, stamp, objectExists);
         // The version this restore wrote, not the newest one now: a save that lands after our commit must not be named.
         return new RestoreOutcome(saved.recorded(), false);
-    }
-
-    private static Document versionSource(Document document, DocumentVersionService.Located version, String hash) {
-        Document probe = new Document();
-        probe.setId(document.getId());
-        probe.setStoragePath(version.storagePath());
-        probe.setContentHash(hash);
-        return probe;
     }
 
     @Transactional(readOnly = true)
@@ -565,6 +587,7 @@ public class DocumentService {
             return resultOf(seenRow, false);
         }
 
+        String oldHashNamed = materialisePrevious(projectId, workItemId, seenRow, seen);
         String newPath = content == null ? null : objectPath(projectId, workItemId, seen.id(), newHash);
         if (newPath != null && !objectExists) {
             uploadToGcs(newPath, content.getBytes(StandardCharsets.UTF_8), contentType);
@@ -601,6 +624,10 @@ public class DocumentService {
             if (withinCommit != null) {
                 withinCommit.run();
             }
+            if (oldHashNamed != null && versionService != null) {
+                // Before the row moves on: every version of the replaced content now resolves to its own object.
+                versionService.pointAtHashNamed(seen.id(), seen.hash(), oldHashNamed);
+            }
             locked.setStoragePath(newPath);
             locked.setContent(rowCopyEnabled ? content : null);
             locked.setContentHash(newHash);
@@ -620,6 +647,34 @@ public class DocumentService {
             }
             return resultOf(locked, false).withRecorded(recorded);
         });
+    }
+
+    /**
+     * Before a save replaces content that is not at its hash-named object (text only in the row, or at a legacy
+     * mutable path), writes that content to its hash-named object so the version recorded for it stays readable
+     * after the row and the legacy object are gone. Runs before the transaction: no storage I/O under the lock.
+     * Returns that object's path, or null when nothing needed writing.
+     *
+     * When the old text cannot be obtained (the legacy object is missing or corrupt) the save is refused with the
+     * reader's 503 error rather than going ahead: a save would delete the legacy object and orphan the version
+     * for good. Keeping the object and saving anyway was rejected because the document would then carry a version
+     * nobody can read and the next backfill would trip on it too; refusing leaves everything as it was.
+     */
+    private String materialisePrevious(String projectId, String workItemId, Document row, Seen seen) {
+        if (versionService == null || seen.hash() == null
+                || (seen.storagePath() != null && !isLegacyStoragePath(seen.storagePath(), seen.hash()))) {
+            return null;
+        }
+        String path = objectPath(projectId, workItemId, seen.id(), seen.hash());
+        String text = row.getContent();
+        if (text == null || !seen.hash().equals(DocumentContent.sha256Hex(text))) {
+            if (seen.storagePath() == null) {
+                return null; // no text and no object: there is nothing to preserve
+            }
+            text = contentReader.readObject(seen.id(), seen.storagePath(), seen.hash());
+        }
+        uploadToGcs(path, text.getBytes(StandardCharsets.UTF_8), row.getContentType());
+        return path;
     }
 
     private DocumentWriteResult create(String projectId, WorkItem workItem, String filename, String content,
@@ -823,7 +878,7 @@ public class DocumentService {
         }
         String source = sourceOverride != null ? sourceOverride
                 : DocumentVersionService.sourceFor(projectSecurityService.credentialType());
-                // A user key keeps its owner as the author (so a key name can never stand in for a member); a project key has
+        // A user key keeps its owner as the author (so a key name can never stand in for a member); a project key has
         // no one behind it, so its name is the only identity.
         String keyName = projectSecurityService.credentialName();
         if (keyName != null) {

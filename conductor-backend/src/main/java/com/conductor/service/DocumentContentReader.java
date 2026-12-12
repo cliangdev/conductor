@@ -60,7 +60,15 @@ public class DocumentContentReader {
         if (!isVersioned(document)) {
             return null;
         }
-        String path = document.getStoragePath();
+        return readObject(document.getId(), document.getStoragePath(), document.getContentHash());
+    }
+
+    /**
+     * The text at {@code path}, which must hash to {@code hash}. The path need not be hash-named: a version made
+     * before storage became immutable may still point at a mutable object. Missing throws
+     * {@link DocumentContentMissingException}; bytes that do not match throw {@link DocumentContentCorruptException}.
+     */
+    public String readObject(String documentId, String path, String hash) {
         byte[] bytes;
         try {
             bytes = storageService.download(path);
@@ -68,15 +76,15 @@ public class DocumentContentReader {
             if (!isNotFound(e)) {
                 throw e;
             }
-            LOG.error("Document {} points at {} but the object is missing", document.getId(), path);
-            throw new DocumentContentMissingException(document.getId(), path, e);
+            LOG.error("Document {} points at {} but the object is missing", documentId, path);
+            throw new DocumentContentMissingException(documentId, path, e);
         }
-        // The object is named by its hash, so the bytes must hash to it; anything else is never served.
+        // The bytes must hash to the version's hash; anything else is never served.
         String actual = DocumentContent.sha256HexOf(bytes);
-        if (!actual.equals(document.getContentHash())) {
-            LOG.error("Document {} object {} does not match its hash: row has {}, object hashes to {}",
-                    document.getId(), path, document.getContentHash(), actual);
-            throw new DocumentContentCorruptException(document.getId(), path);
+        if (!actual.equals(hash)) {
+            LOG.error("Document {} object {} does not match its hash: expected {}, object hashes to {}",
+                    documentId, path, hash, actual);
+            throw new DocumentContentCorruptException(documentId, path);
         }
         return new String(bytes, StandardCharsets.UTF_8);
     }
