@@ -129,8 +129,9 @@ class DocImagesE2ETest extends AbstractE2ETest {
         var versions = rest.exchange(url(docUrl() + "/versions"), HttpMethod.GET,
                 new HttpEntity<>(authHeaders), List.class);
         List<Map<String, Object>> body = (List<Map<String, Object>>) versions.getBody();
+        // The doc was created with no text, which records no version, so the image save is version 1.
         String versionWithImage = body.stream()
-                .filter(v -> ((Number) v.get("versionNumber")).intValue() == 2)
+                .filter(v -> ((Number) v.get("versionNumber")).intValue() == 1)
                 .map(v -> (String) v.get("id"))
                 .findFirst()
                 .orElseThrow();
