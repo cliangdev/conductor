@@ -231,6 +231,34 @@ describe('CommentableDocument', () => {
     expect(cardFor('c1')).toHaveAttribute('data-active', 'true')
   })
 
+  it('counts and steps through Whole document threads too, before the placed ones', async () => {
+    await renderDoc([
+      comment({ id: 'd1' }),
+      comment({ id: 'c1', anchor: { exact: 'Ship the thing' } }),
+      comment({ id: 'c2', anchor: { exact: 'Second paragraph' } }),
+      comment({ id: 'r1', anchor: { exact: 'Second paragraph' }, status: 'RESOLVED', resolvedAt: '2026-10-02T00:00:00Z' }),
+    ])
+    expect(screen.getByRole('heading', { name: 'Comments · 3' })).toBeInTheDocument()
+    expect(screen.getByTestId('rail-position')).toHaveTextContent('– of 3')
+    fireEvent.keyDown(document, { key: 'j' })
+    expect(cardFor('d1')).toHaveAttribute('data-active', 'true')
+    expect(screen.getByTestId('rail-position')).toHaveTextContent('1 of 3')
+    fireEvent.keyDown(document, { key: 'j' })
+    expect(cardFor('c1')).toHaveAttribute('data-active', 'true')
+    expect(screen.getByTestId('rail-position')).toHaveTextContent('2 of 3')
+  })
+
+  it('folds the Whole document cards away, and opens them again when one is stepped to', async () => {
+    await renderDoc([comment({ id: 'd1' }), comment({ id: 'c1', anchor: { exact: 'Ship the thing' } })])
+    const toggle = screen.getByRole('button', { name: /Whole document · 1/ })
+    fireEvent.click(toggle)
+    expect(toggle).toHaveAttribute('aria-expanded', 'false')
+    expect(cardFor('d1')).toBeNull()
+    fireEvent.keyDown(document, { key: 'j' })
+    expect(toggle).toHaveAttribute('aria-expanded', 'true')
+    expect(cardFor('d1')).toHaveAttribute('data-active', 'true')
+  })
+
   it('puts a thread whose text is gone under Whole document, with its original quote', async () => {
     await renderDoc([comment({ id: 'c1', anchor: { exact: 'text that was deleted' } })])
     const section = screen.getByRole('region', { name: 'Whole document' })

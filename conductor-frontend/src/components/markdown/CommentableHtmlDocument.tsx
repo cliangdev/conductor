@@ -351,15 +351,16 @@ function HtmlDocumentFrame({
     return { placed, whole, resolvedStack, unreported }
   }, [comments, docPending, placement, layout.tops, inFilter, filter])
 
-  const total = comments.length + docPending.length
+  // Open threads (and drafts): the same threads ‹ › steps through, so "Comments · N" and "x of N" agree.
+  const total = comments.filter((c) => !isResolved(c)).length + docPending.length
 
-  // Open, placed threads in reading order: what ‹ › and j / k step through.
+  // Open threads in reading order, Whole document first: what ‹ › and j / k step through.
   const navIds = useMemo(
     () =>
-      placed
+      [...whole, ...placed]
         .filter((e) => e.kind === 'draft' || !isResolved(e.comment))
         .map((e) => e.id),
-    [placed]
+    [whole, placed]
   )
   const navIndex = activeId && navIds.includes(activeId) ? navIds.indexOf(activeId) + 1 : null
 
@@ -593,24 +594,25 @@ function HtmlDocumentFrame({
     count: e.kind === 'draft' ? 1 : 1 + e.comment.replies.length,
   }))
 
+  const wholeActiveId = activeId && whole.some((e) => e.id === activeId) ? activeId : null
   const wholeSection = (
-    <div className="max-h-64 overflow-y-auto">
-      <WholeDocumentSection
-        onCreate={
-          reviewMode
-            ? undefined
-            : async (text) => {
-                const created = await api.create({
-                  content: text,
-                  ...(contentHash ? { documentHash: contentHash } : {}),
-                })
-                if (created) setActiveId(created.id)
-              }
-        }
-      >
-        {whole.map(renderEntry)}
-      </WholeDocumentSection>
-    </div>
+    <WholeDocumentSection
+      count={whole.length}
+      activeId={wholeActiveId}
+      onCreate={
+        reviewMode
+          ? undefined
+          : async (text) => {
+              const created = await api.create({
+                content: text,
+                ...(contentHash ? { documentHash: contentHash } : {}),
+              })
+              if (created) setActiveId(created.id)
+            }
+      }
+    >
+      {whole.map(renderEntry)}
+    </WholeDocumentSection>
   )
 
   const railFilters = (
@@ -626,7 +628,7 @@ function HtmlDocumentFrame({
 
   const railBody = (
     <>
-      <div ref={railTopRef} className="shrink-0 space-y-3 pb-3">
+      <div ref={railTopRef} className="shrink-0 space-y-3 border-b border-border-strong pb-3">
         <h2 className="text-[11.5px] font-semibold uppercase tracking-[0.06em] text-muted-foreground">
           Comments · {total}
         </h2>
@@ -634,8 +636,8 @@ function HtmlDocumentFrame({
         {wholeSection}
       </div>
 
-      <div ref={alignedRef} className="relative min-h-0 flex-1">
-        <MarginRail items={railNodes} activeId={activeId} offset={layout.scrollY + railOffset} />
+      <div ref={alignedRef} className="relative mt-4 min-h-0 flex-1">
+        <MarginRail items={railNodes} activeId={activeId} offset={layout.scrollY + railOffset} fadeTop={16} />
         {/* Until the frame has said it is ready there is nothing to line up with, so threads are just listed. */}
         {readyCount === 0 && unreported.length > 0 && (
           <div className="absolute inset-0 space-y-2 overflow-y-auto bg-background">
