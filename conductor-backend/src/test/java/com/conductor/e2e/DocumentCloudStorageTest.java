@@ -373,7 +373,7 @@ class DocumentCloudStorageTest extends AbstractE2ETest {
     }
 
     @Test
-    void aWriterThatLosesAfterUploadingLeavesThePreviousVersionCurrentAndRemovesItsObject() throws Exception {
+    void aWriterThatLosesAfterUploadingLeavesThePreviousVersionCurrentAndItsObjectAsAnOrphan() throws Exception {
         String id = put("spec.md", "v1", null);
         String winnerHash = DocumentContent.sha256Hex("winner");
         String winnerPath = objectPathFor(id, "winner");
@@ -410,7 +410,7 @@ class DocumentCloudStorageTest extends AbstractE2ETest {
             release.countDown();
             pool.shutdownNow();
         }
-        assertThat(storage.objectSize(loserPath)).as("the loser's object is cleaned up").isEmpty();
+        assertThat(storage.objectSize(loserPath)).as("the loser's object is left, never deleted on a refused save").isPresent();
         assertThat(pathOf(id)).isEqualTo(winnerPath);
         assertThat(new String(storage.download(winnerPath), StandardCharsets.UTF_8)).isEqualTo("winner");
     }
@@ -440,7 +440,7 @@ class DocumentCloudStorageTest extends AbstractE2ETest {
         assertThat(current).isIn("A two", "B two");
         assertStoredAs(id, current);
         assertThat(storage.objectSize(objectPathFor(id, current.equals("A two") ? "B two" : "A two")))
-                .as("the loser's object is gone").isEmpty();
+                .as("the loser's object is left, never deleted on a refused save").isPresent();
     }
 
     // ---- rollback, then forward again: the old release rewrote the row's text and left the object alone ----
