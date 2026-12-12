@@ -24,7 +24,7 @@ export const SCROLL_TO_CHANGE = 'conductor:scroll-to-change'
 const FRAME_STYLE = `<style>ins{background:rgba(34,160,90,.18);text-decoration:none}del,[data-cdr-change-block]{background:rgba(220,60,60,.16);text-decoration:line-through}[${CHANGE_ATTR}][data-active]{outline:2px solid #3b82f6;outline-offset:1px}</style>`
 
 // Runs inside the sandboxed frame: outlines and scrolls to the change the parent names.
-const FRAME_SCRIPT = `window.addEventListener('message',function(e){var d=e.data;if(e.source!==window.parent||!d||d.type!=='${SCROLL_TO_CHANGE}')return;var old=document.querySelector('[${CHANGE_ATTR}][data-active]');if(old)old.removeAttribute('data-active');var el=document.querySelector('[${CHANGE_ATTR}="'+Number(d.index)+'"]');if(el){el.setAttribute('data-active','');el.scrollIntoView({block:'center'});}});`
+const FRAME_SCRIPT = `window.addEventListener('message',function(e){var d=e.data;if(e.source!==window.parent||!d||d.type!=='${SCROLL_TO_CHANGE}')return;var olds=document.querySelectorAll('[${CHANGE_ATTR}][data-active]');for(var i=0;i<olds.length;i++)olds[i].removeAttribute('data-active');var els=document.querySelectorAll('[${CHANGE_ATTR}="'+Number(d.index)+'"]');for(var j=0;j<els.length;j++)els[j].setAttribute('data-active','');if(els[0])els[0].scrollIntoView({block:'center'});});`
 
 const MARKDOWN_CLASSES = [
   '[&_ins]:bg-suggest-ins [&_ins]:no-underline',
@@ -88,12 +88,11 @@ function MarkdownChanges({ html, activeChange }: { html: string; activeChange?: 
   useEffect(() => {
     const root = ref.current
     if (!root) return
-    root.querySelector('[data-active]')?.removeAttribute('data-active')
+    root.querySelectorAll('[data-active]').forEach((n) => n.removeAttribute('data-active'))
     if (activeChange === undefined) return
-    const el = root.querySelector(`[${CHANGE_ATTR}="${Math.trunc(activeChange)}"]`)
-    if (!el) return
-    el.setAttribute('data-active', '')
-    el.scrollIntoView?.({ block: 'center' })
+    const els = root.querySelectorAll(`[${CHANGE_ATTR}="${Math.trunc(activeChange)}"]`)
+    els.forEach((n) => n.setAttribute('data-active', ''))
+    els[0]?.scrollIntoView?.({ block: 'center' })
   }, [html, activeChange])
   // Safe to insert: `html` is react-dom's escaped output for markdown, which has no raw-HTML plugin (no
   // rehype-raw), so author markup never reaches it; the only elements diffHtml adds are <ins>/<del>.

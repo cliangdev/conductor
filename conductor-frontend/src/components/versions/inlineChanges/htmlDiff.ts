@@ -82,8 +82,23 @@ function tagEnd(src: string, start: number, spent: { chars: number }): number {
   return -1
 }
 
-/** End index (exclusive) of the element opened by the tag ending at `from`, counting nested same-name elements. */
+/** Elements whose content is text up to the first closer; the browser never nests them. */
+const RAW_TEXT_ELEMENTS = new Set(['script', 'style', 'title', 'textarea', 'xmp', 'noscript', 'noembed', 'iframe'])
+
+/**
+ * End index (exclusive) of the element opened by the tag ending at `from`. Raw-text and RCDATA elements end at
+ * the first closer, `plaintext` never ends, and the rest (svg, template, head) count nested same-name elements.
+ */
 function elementEnd(src: string, lower: string, name: string, from: number, spent: { chars: number }): number {
+  if (name === 'plaintext') return src.length
+  if (RAW_TEXT_ELEMENTS.has(name)) {
+    const first = new RegExp(`</${name}(?=[\\s/>])`, 'g')
+    first.lastIndex = from
+    const m = first.exec(lower)
+    if (!m) return src.length
+    const close = tagEnd(src, m.index, spent)
+    return close === -1 ? src.length : close
+  }
   const re = new RegExp(`<(/?)${name}(?=[\\s/>])`, 'g')
   re.lastIndex = from
   let depth = 1

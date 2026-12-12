@@ -122,5 +122,20 @@ describe('diffHtml', () => {
       const r = ok(`<p>x</p><${el}>old text</${el}>`, `<p>x</p><${el}>new text</${el}>`)
       expect(r).toEqual({ html: `<p>x</p><${el}>new text</${el}>`, changes: 0 })
     })
+    it('does not nest raw-text elements, so later edits stay visible', () => {
+      const r = ok('<textarea><textarea></textarea> edited <p>x</p>', '<textarea><textarea></textarea> changed <p>x</p>')
+      expect(r.changes).toBe(2)
+      expect(r.html).toContain('<del data-cdr-change="0">edited</del>')
+      expect(r.html).toContain('<ins data-cdr-change="1">changed</ins>')
+    })
+    it('treats <plaintext> as opaque to the end of input', () => {
+      expect(ok('<p>x</p><plaintext>old <b>text', '<p>x</p><plaintext>new <b>text'))
+        .toEqual({ html: '<p>x</p><plaintext>new <b>text', changes: 0 })
+    })
+  })
+
+  it('keeps the attributes of a removed block open tag as-is', () => {
+    const r = ok('<p>a</p><p class="x">gone</p>', '<p>a</p>')
+    expect(r.html).toBe('<p>a</p><p class="x" data-cdr-change-block><del data-cdr-change="0">gone</del></p>')
   })
 })

@@ -23,6 +23,12 @@ describe('InlineChanges markdown', () => {
     const { container } = render(<InlineChanges kind="markdown" previous={vc(1, 'a b')} current={vc(2, 'a c b')} activeChange={0} />)
     expect(container.querySelector('[data-cdr-change="0"]')).toHaveAttribute('data-active')
   })
+  it('marks every element of a multi-block removal as active', () => {
+    const { container } = render(<InlineChanges kind="markdown" previous={vc(1, 'keep\n\ngone one\n\ngone two\n\ntail')} current={vc(2, 'keep\n\ntail')} activeChange={0} />)
+    const active = container.querySelectorAll('[data-cdr-change="0"][data-active]')
+    expect(active.length).toBe(container.querySelectorAll('[data-cdr-change="0"]').length)
+    expect(active.length).toBeGreaterThan(1)
+  })
   it('renders raw HTML in markdown as inert text, not elements', () => {
     const { container } = render(<InlineChanges kind="markdown" previous={vc(1, 'a')} current={vc(2, 'a <img src=x onerror=alert(1)>')} />)
     expect(container.querySelector('img')).toBeNull()
@@ -87,5 +93,21 @@ describe('InlineChanges html', () => {
     const doc = container.querySelector('iframe')!.getAttribute('srcdoc')!
     expect(doc).toContain('[data-cdr-change-block]{background')
     expect(doc).toContain('<p data-cdr-change-block><del data-cdr-change="0">b</del></p>')
+  })
+  it('marks every element of a change as active in the frame script', () => {
+    const { container } = render(<InlineChanges kind="html" previous={vc(1, '<p>a</p><p>b</p><p>c</p>')} current={vc(2, '<p>a</p>')} />)
+    const srcdoc = container.querySelector('iframe')!.getAttribute('srcdoc')!
+    const script = /<script>([\s\S]*?)<\/script>/.exec(srcdoc)![1]!
+    document.body.innerHTML = '<p data-cdr-change-block><del data-cdr-change="0">b</del></p><p data-cdr-change-block><del data-cdr-change="0">c</del></p>'
+    const dels = document.querySelectorAll('del')
+    dels[0]!.scrollIntoView = vi.fn()
+    dels[1]!.scrollIntoView = vi.fn()
+    new Function(script)()
+    window.dispatchEvent(new MessageEvent('message', { data: { type: 'conductor:scroll-to-change', index: 0 }, source: window.parent }))
+    expect(dels[0]).toHaveAttribute('data-active')
+    expect(dels[1]).toHaveAttribute('data-active')
+    expect(dels[0]!.scrollIntoView).toHaveBeenCalled()
+    expect(dels[1]!.scrollIntoView).not.toHaveBeenCalled()
+    document.body.innerHTML = ''
   })
 })
