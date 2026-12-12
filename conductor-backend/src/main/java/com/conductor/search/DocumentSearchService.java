@@ -72,7 +72,7 @@ public class DocumentSearchService {
         List<Row> rows = jdbc.query("""
                 SELECT i.kind, i.document_id, i.title,
                        ts_headline('english', i.plain_text, websearch_to_tsquery('english', ?),
-                                   'MaxFragments=1, MaxWords=35, MinWords=15') AS snippet,
+                                   'StartSel=, StopSel=, MaxFragments=1, MaxWords=35, MinWords=15') AS snippet,
                        pd.folder_id, kp.path AS wiki_path, d.filename, d.work_item_id
                 FROM document_search_index i
                 LEFT JOIN project_docs pd ON i.kind = 'project_doc' AND pd.id = i.document_id AND pd.project_id = ?

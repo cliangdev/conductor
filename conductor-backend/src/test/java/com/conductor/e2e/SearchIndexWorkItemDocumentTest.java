@@ -121,6 +121,8 @@ class SearchIndexWorkItemDocumentTest extends AbstractE2ETest {
                     assertThat(h.get("location")).isEqualTo("notes/quokka.md");
                     assertThat((String) h.get("link")).contains("/knowledge/page?path=notes%2Fquokka.md");
                 });
+        assertThat(all).extracting(h -> (String) h.get("snippet")).allSatisfy(snippet -> assertThat(snippet)
+                .containsIgnoringCase("quokka").doesNotContain("<b>").doesNotContain("</b>"));
         assertThat(search(projectA, "quokka", "project_doc", memberA)).hasSize(1);
 
         var legacy = rest.exchange(url("/api/v1/projects/" + projectA + "/docs/search?q=quokka"), HttpMethod.GET,

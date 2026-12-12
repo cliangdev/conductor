@@ -62,26 +62,29 @@ public class SearchIndexReconciler {
                        d.storage_path, d.content_hash
                 FROM project_docs d
                 LEFT JOIN document_search_index i ON i.kind = 'project_doc' AND i.document_id = d.id
-                WHERE d.deleted_at IS NULL AND d.id > ? AND (i.document_id IS NULL OR d.updated_at > i.updated_at)
+                WHERE d.deleted_at IS NULL AND d.id > ? AND (i.document_id IS NULL OR d.updated_at > i.updated_at
+                       OR i.extractor_version < %d)
                 ORDER BY d.id LIMIT ?
-                """);
+                """.formatted(SearchIndexWriter.EXTRACTOR_VERSION));
         changed += reconcile(SearchIndexWriter.KIND_WIKI_PAGE, """
                 SELECT p.id, p.project_id, p.title, p.description, p.body, p.updated_at,
                        p.storage_path, p.content_hash
                 FROM knowledge_pages p
                 LEFT JOIN document_search_index i ON i.kind = 'wiki_page' AND i.document_id = p.id
-                WHERE p.deleted = false AND p.id > ? AND (i.document_id IS NULL OR p.updated_at > i.updated_at)
+                WHERE p.deleted = false AND p.id > ? AND (i.document_id IS NULL OR p.updated_at > i.updated_at
+                       OR i.extractor_version < %d)
                 ORDER BY p.id LIMIT ?
-                """);
+                """.formatted(SearchIndexWriter.EXTRACTOR_VERSION));
         changed += reconcile(SearchIndexWriter.KIND_WORK_ITEM_DOCUMENT, """
                 SELECT d.id, w.project_id, d.filename AS title, NULL AS description, d.content AS body, d.updated_at,
                        d.storage_path, d.content_hash
                 FROM documents d
                 JOIN work_items w ON w.id = d.work_item_id
                 LEFT JOIN document_search_index i ON i.kind = 'work_item_document' AND i.document_id = d.id
-                WHERE d.id > ? AND (i.document_id IS NULL OR d.updated_at > i.updated_at)
+                WHERE d.id > ? AND (i.document_id IS NULL OR d.updated_at > i.updated_at
+                       OR i.extractor_version < %d)
                 ORDER BY d.id LIMIT ?
-                """);
+                """.formatted(SearchIndexWriter.EXTRACTOR_VERSION));
         LOG.info("search-index-reconcile: changed={}", changed);
         return changed;
     }

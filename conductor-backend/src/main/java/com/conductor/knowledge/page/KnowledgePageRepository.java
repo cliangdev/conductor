@@ -44,7 +44,7 @@ public interface KnowledgePageRepository extends JpaRepository<KnowledgePage, St
     @Query(value = """
             SELECT p.path AS path, p.page_type AS type, p.title AS title, p.description AS description,
                    ts_headline('english', i.plain_text, websearch_to_tsquery('english', :q),
-                               'MaxFragments=1, MaxWords=35, MinWords=15') AS snippet,
+                               'StartSel=, StopSel=, MaxFragments=1, MaxWords=35, MinWords=15') AS snippet,
                    ts_rank(i.search_vector, websearch_to_tsquery('english', :q)) AS rank
             FROM document_search_index i
             JOIN knowledge_pages p ON p.id = i.document_id
