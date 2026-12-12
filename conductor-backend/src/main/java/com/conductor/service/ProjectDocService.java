@@ -219,7 +219,9 @@ public class ProjectDocService {
             doc = projectDocRepository.save(doc);
         }
 
-        recordVersion(doc, 1, staged, actor, SaveOptions.DEFAULT);
+        if (DocumentVersionService.hasContent(staged.hash(), staged.size())) {
+            recordVersion(doc, 1, staged, actor, SaveOptions.DEFAULT);
+        }
         return doc;
     }
 
@@ -354,10 +356,13 @@ public class ProjectDocService {
         applyEditor(doc, actor);
         projectDocRepository.save(doc);
 
-        int nextVersion = docVersionRepository.findTopByDocIdOrderByVersionNumberDesc(docId)
-                .map(v -> v.getVersionNumber() + 1)
-                .orElse(1);
-        DocVersion recorded = recordVersion(doc, nextVersion, staged, actor, options);
+        DocVersion recorded = null;
+        if (DocumentVersionService.hasContent(staged.hash(), staged.size())) {
+            int nextVersion = docVersionRepository.findTopByDocIdOrderByVersionNumberDesc(docId)
+                    .map(v -> v.getVersionNumber() + 1)
+                    .orElse(1);
+            recorded = recordVersion(doc, nextVersion, staged, actor, options);
+        }
 
         // Open comments follow their text to its new place, or are orphaned / flagged stale (CommentAnchorService).
         if (options.reanchor()) {

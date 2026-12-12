@@ -212,8 +212,9 @@ public class DocumentService {
         DocumentVersionService.Located version = versionService.find(document.getId(), number)
                 .orElseThrow(() -> new EntityNotFoundException("Version not found"));
         String hash = version.summary().contentHash();
-        if (hash == null) {
-            throw new DocumentContentMissingException(document.getId(), version.storagePath(), null);
+        if (hash == null || Long.valueOf(0).equals(version.summary().sizeBytes())) {
+            // Contentless or empty: never recorded now, but an old link may point at one. It reads as empty text.
+            return new VersionContent(version.summary(), "");
         }
         String text = readVersionText(projectId, workItemId, document, version, hash);
         return new VersionContent(version.summary(), text);
@@ -274,12 +275,17 @@ public class DocumentService {
                 .orElseThrow(() -> new EntityNotFoundException("Document not found"));
         String seenHash = Seen.of(seen).hash();
         requireBase(seenHash, baseContentHash, false);
-        if (old.version().contentHash().equals(seenHash)) {
+        if (old.version().contentHash() == null) {
+            // A contentless version reads as empty text but holds nothing to restore.
+            throw new DocumentContentMissingException(seen.getId(), null, null);
+        }
+        String oldHash = old.version().contentHash();
+        if (oldHash.equals(seenHash)) {
             return new RestoreOutcome(null, true);
         }
         checkSize(old.content());
         String contentType = seen.getContentType() != null ? seen.getContentType() : "text/markdown";
-        String hashNamed = objectPath(projectId, workItemId, seen.getId(), old.version().contentHash());
+        String hashNamed = objectPath(projectId, workItemId, seen.getId(), oldHash);
         boolean objectExists = versionService.find(seen.getId(), number)
                 .map(v -> hashNamed.equals(v.storagePath())).orElse(false);
         DocumentVersionService.Stamp stamp = versionStamp(actor, null).restoring(number);

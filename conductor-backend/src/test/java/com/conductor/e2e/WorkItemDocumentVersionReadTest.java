@@ -124,10 +124,12 @@ class WorkItemDocumentVersionReadTest extends AbstractE2ETest {
         Files.delete(file);
         assertThat(get("spec.md", 1, "", admin).getStatusCode().is5xxServerError()).isTrue();
 
-        // No hash on the version.
+        // No hash on the version (COND-168): it holds no content, so it reads as empty text, never a 503.
         jdbc.update("UPDATE document_versions SET content_hash = NULL WHERE document_id = ? AND version_number = 2",
                 docId);
-        assertThat(get("spec.md", 2, "", admin).getStatusCode().is5xxServerError()).isTrue();
+        var contentless = get("spec.md", 2, "", admin);
+        assertThat(contentless.getStatusCode()).isEqualTo(HttpStatus.OK);
+        assertThat(contentless.getBody().get("content")).isEqualTo("");
     }
 
     @Test

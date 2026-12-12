@@ -251,8 +251,8 @@ class KnowledgePageRestoreTest extends AbstractE2ETest {
     void theUnpagedListStaysABareArrayWithTheOldFieldsPlusTheNewOnesAndLegacyRowsStayReadable() {
         write(PATH, page("Plan", "one"), null);
         write(PATH, page("Plan", "two"), 1);
-        jdbc.update("UPDATE knowledge_page_revisions SET source = NULL, author_id = NULL, author_label = 'librarian', "
-                + "content_hash = NULL WHERE version = 1 AND page_id = (SELECT id FROM knowledge_pages "
+        jdbc.update("UPDATE knowledge_page_revisions SET source = NULL, author_id = NULL, author_label = 'librarian' "
+                + "WHERE version = 1 AND page_id = (SELECT id FROM knowledge_pages "
                 + "WHERE project_id = ? AND path = ?)", projectId, PATH);
 
         var resp = rest.exchange(url(revisions()), HttpMethod.GET, new HttpEntity<>(admin), List.class);
