@@ -1,7 +1,7 @@
 'use client'
 
 import { useCallback, useEffect, useRef, useState } from 'react'
-import { ChevronRight, Clock, Eye, RotateCcw, X } from 'lucide-react'
+import { ChevronRight, Clock, Eye, GitCompare, RotateCcw, X } from 'lucide-react'
 import { apiErrorMessage } from '@/lib/api'
 import type { RestoreResult, VersionContent, VersionPage, VersionSummary } from '@/lib/document-versions-api'
 import { Alert } from '@/components/ui/alert'
@@ -13,6 +13,7 @@ import { EmptyState } from '@/components/ui/empty-state'
 import { HistoryListSkeleton } from '@/components/ui/history-list-skeleton'
 import { Skeleton } from '@/components/ui/skeleton'
 import { groupVersions } from './groupVersions'
+import { VersionCompare } from './VersionCompare'
 
 export interface VersionHistoryPanelProps {
   /** One page of versions, newest first; `cursor` is null for the first page. */
@@ -21,6 +22,8 @@ export interface VersionHistoryPanelProps {
   /** Renders one version's content the way that kind's viewer renders a document, without comments. */
   renderVersion: (read: VersionContent) => React.ReactNode
   onClose: () => void
+  /** The document's content type; anything that is not text is not diffed in Compare. */
+  contentType?: string | null
   /**
    * Offered only to people who may edit; without it no Restore button is shown. `run` saves the version as a new
    * one against the hash the page holds; `onDone` runs after the document changed (or a conflict showed it had),
@@ -49,7 +52,7 @@ function sizeOf(bytes?: number | null): string | null {
  * banner; the current document is never touched.
  */
 export function VersionHistoryPanel({
-  listVersions, readVersion, renderVersion, onClose, restore, children,
+  listVersions, readVersion, renderVersion, onClose, contentType, restore, children,
 }: VersionHistoryPanelProps) {
   const [versions, setVersions] = useState<VersionSummary[]>([])
   const [nextCursor, setNextCursor] = useState<string | null>(null)
@@ -60,6 +63,7 @@ export function VersionHistoryPanel({
   const [viewing, setViewing] = useState<
     { number: number; state: 'loading' | 'error' | 'ready'; read?: VersionContent; message?: string } | null
   >(null)
+  const [comparing, setComparing] = useState<{ from: number; to: number } | null>(null)
   const [open, setOpen] = useState<Set<number>>(new Set())
   const [confirming, setConfirming] = useState<number | null>(null)
   const [restoring, setRestoring] = useState(false)
@@ -115,6 +119,7 @@ export function VersionHistoryPanel({
   }, [nextCursor, moreError, loadMore, versions.length])
 
   const view = useCallback((number: number) => {
+    setComparing(null)
     setViewing({ number, state: 'loading' })
     readVersion(number)
       .then((read) => setViewing((v) => (v?.number === number ? { number, state: 'ready', read } : v)))
@@ -156,6 +161,7 @@ export function VersionHistoryPanel({
   function reloadAfterConflict() {
     setConflict(false)
     setViewing(null)
+    setComparing(null)
     loadFirst()
     restore?.onDone()
   }
@@ -188,6 +194,13 @@ export function VersionHistoryPanel({
             aria-label={`View version ${v.number}`}>
             <Eye className="h-3.5 w-3.5 mr-1" />View
           </Button>
+          {v.number !== currentNumber && currentNumber != null && (
+            <Button size="sm" variant="outline" className="h-7 px-2 text-xs"
+              onClick={() => { setViewing(null); setComparing({ from: v.number, to: currentNumber }) }}
+              aria-label={`Compare version ${v.number} with current`}>
+              <GitCompare className="h-3.5 w-3.5 mr-1" />Compare
+            </Button>
+          )}
           {restoreButton(v.number)}
         </div>
       </div>
@@ -203,7 +216,18 @@ export function VersionHistoryPanel({
     </>
   )
 
-  const left = viewing ? (
+  const left = comparing ? (
+    <div className="flex flex-col min-w-0 flex-1">
+      <Alert variant="warning" className="mb-3 items-center">
+        <div className="flex flex-1 items-center justify-between gap-3">
+          <span>Comparing versions, not current</span>
+          <Button size="sm" variant="outline" onClick={() => setComparing(null)}>Back to current</Button>
+        </div>
+      </Alert>
+      <VersionCompare versions={versions} initialFrom={comparing.from} initialTo={comparing.to}
+        readVersion={readVersion} contentType={contentType} onOpenVersion={view} />
+    </div>
+  ) : viewing ? (
     <div className="flex flex-col min-w-0 flex-1">
       <Alert variant="warning" className="mb-3 items-center">
         <div className="flex flex-1 items-center justify-between gap-3">

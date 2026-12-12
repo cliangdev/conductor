@@ -6,6 +6,7 @@ import { prepareHtmlDocument } from '@/components/markdown/htmlDocument'
 import {
   listWorkItemDocumentVersions, readWorkItemDocumentVersion, restoreWorkItemDocumentVersion, type VersionContent,
 } from '@/lib/document-versions-api'
+import { contentTypeFromFilename } from './compareGuard'
 import { VersionHistoryPanel } from './VersionHistoryPanel'
 
 interface Props {
@@ -53,6 +54,7 @@ export function WorkItemDocumentHistory({
 
   return (
     <VersionHistoryPanel listVersions={list} readVersion={read} renderVersion={render} onClose={onClose}
+      contentType={contentTypeFromFilename(filename)}
       restore={restoreProps}>
       {children}
     </VersionHistoryPanel>
