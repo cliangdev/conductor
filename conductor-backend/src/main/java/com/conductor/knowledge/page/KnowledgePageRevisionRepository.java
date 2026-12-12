@@ -64,10 +64,17 @@ public interface KnowledgePageRevisionRepository extends JpaRepository<Knowledge
         KnowledgePageRevision.ChangeKind getChangeKind();
         java.util.Map<String, Object> getActor();
         OffsetDateTime getCreatedAt();
+        String getSource();
+        Long getSizeBytes();
+        String getName();
+        Integer getRestoredFrom();
     }
 
+    boolean existsByStoragePath(String storagePath);
+
     @Query("SELECT r.id AS id, r.version AS version, r.changeKind AS changeKind, r.actor AS actor, "
-            + "r.createdAt AS createdAt FROM KnowledgePageRevision r WHERE r.page.id = :pageId ORDER BY r.version DESC")
+            + "r.createdAt AS createdAt, r.source AS source, r.sizeBytes AS sizeBytes, r.name AS name, "
+            + "r.restoredFrom AS restoredFrom FROM KnowledgePageRevision r WHERE r.page.id = :pageId ORDER BY r.version DESC")
     List<HistoryRow> findHistoryByPageId(@Param("pageId") String pageId);
 
     interface RevisionSourceRef {

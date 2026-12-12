@@ -32,7 +32,8 @@ public class SearchIndexEntityListener {
                 writer.remove(SearchIndexWriter.KIND_WIKI_PAGE, page.getId());
             } else {
                 writer.upsert(SearchIndexWriter.KIND_WIKI_PAGE, page.getId(), page.getProjectId(),
-                        page.getTitle(), page.getDescription(), page.getBody(), page.getUpdatedAt());
+                        page.getTitle(), page.getDescription(),
+                        page.getBody() != null ? page.getBody() : page.getSearchText(), page.getUpdatedAt());
             }
         }
     }

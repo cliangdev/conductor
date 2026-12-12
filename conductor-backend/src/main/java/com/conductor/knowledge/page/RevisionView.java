@@ -10,6 +10,10 @@ public record RevisionView(
         KnowledgePageRevision.ChangeKind changeKind,
         Actor actor,
         OffsetDateTime createdAt,
-        List<String> sourceRefs
+        List<String> sourceRefs,
+        String source,
+        Long sizeBytes,
+        String name,
+        Integer restoredFrom
 ) {
 }
