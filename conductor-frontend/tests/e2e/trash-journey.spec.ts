@@ -101,7 +101,7 @@ test.describe('TP-204 Trash: delete, restore, delete, purge (AC-P0-8, AC-P1-1)',
 
     const docTexts = [`TRASH-DOC-ONE first draft ${stamp}`, `TRASH-DOC-TWO second draft ${stamp}`]
     const docTitle = `Trash runbook ${stamp}`
-    let created = await (await request.post(`${BACKEND}/api/v1/projects/${projectId}/docs`, {
+    const created = await (await request.post(`${BACKEND}/api/v1/projects/${projectId}/docs`, {
       data: { title: docTitle, content: docTexts[0] }, headers: authHeaders(t),
     })).json() as { id: string; contentHash: string }
     const docId = created.id
