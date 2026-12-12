@@ -4,6 +4,7 @@ import com.conductor.entity.Document;
 import com.conductor.entity.DocumentVersion;
 import com.conductor.entity.User;
 import com.conductor.exception.BusinessException;
+import com.conductor.exception.UnprocessableEntityException;
 import com.conductor.repository.DocumentVersionRepository;
 import com.conductor.repository.UserRepository;
 import org.springframework.data.domain.PageRequest;
@@ -88,6 +89,11 @@ public class DocumentVersionService {
 
     /** Newest first. The cursor is the last number of the previous page. */
     public Page list(String documentId, Integer limit, String cursor) {
+        return list(documentId, limit, cursor, false);
+    }
+
+    /** As {@link #list(String, Integer, String)}; {@code namedOnly} filters in SQL, before paging. */
+    public Page list(String documentId, Integer limit, String cursor, boolean namedOnly) {
         int size = limit == null ? DEFAULT_LIMIT : Math.max(1, Math.min(limit, MAX_LIMIT));
         int before = Integer.MAX_VALUE;
         if (cursor != null && !cursor.isBlank()) {
@@ -97,12 +103,37 @@ public class DocumentVersionService {
                 throw new BusinessException("cursor is not one this endpoint returned");
             }
         }
-        List<DocumentVersion> rows = versionRepository.findPage(documentId, before, PageRequest.of(0, size + 1));
+        PageRequest window = PageRequest.of(0, size + 1);
+        List<DocumentVersion> rows = namedOnly ? versionRepository.findNamedPage(documentId, before, window)
+                : versionRepository.findPage(documentId, before, window);
         boolean more = rows.size() > size;
         List<DocumentVersion> page = more ? rows.subList(0, size) : rows;
         List<Summary> summaries = summariesOf(page);
         String next = more ? String.valueOf(page.get(page.size() - 1).getVersionNumber()) : null;
         return new Page(summaries, next);
+    }
+
+    public static final int MAX_NAME_LENGTH = 100;
+
+    /**
+     * Sets, changes or clears (blank) a version's name. Trimmed; over 100 characters or any control character
+     * (newlines included) is a 422. Returns the updated summary, or empty when there is no such version.
+     */
+    @org.springframework.transaction.annotation.Transactional
+    public java.util.Optional<Summary> rename(String documentId, int number, String rawName) {
+        String name = rawName == null ? "" : rawName.strip();
+        if (name.length() > MAX_NAME_LENGTH) {
+            throw new UnprocessableEntityException("A version name is at most " + MAX_NAME_LENGTH + " characters.");
+        }
+        if (name.codePoints().anyMatch(Character::isISOControl)) {
+            throw new UnprocessableEntityException("A version name cannot contain control characters or line breaks.");
+        }
+        int changed = versionRepository.updateName(documentId, number, name.isEmpty() ? null : name);
+        if (changed == 0) {
+            return java.util.Optional.empty();
+        }
+        return versionRepository.findByDocumentIdAndVersionNumber(documentId, number)
+                .map(v -> summariesOf(List.of(v)).get(0));
     }
 
     /** One version with the storage object its text lives in. */

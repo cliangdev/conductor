@@ -8,6 +8,7 @@ import com.conductor.generated.v2.model.DocumentVersionContent;
 import com.conductor.generated.v2.model.DocumentVersionPage;
 import com.conductor.generated.v2.model.EditDocumentRequest;
 import com.conductor.generated.v2.model.EditDocumentResponse;
+import com.conductor.generated.v2.model.NameVersionRequest;
 import com.conductor.generated.v2.model.RestoreVersionRequest;
 import com.conductor.generated.v2.model.RestoreVersionResponse;
 import com.conductor.generated.v2.model.UpsertDocumentByFilenameRequest;
@@ -125,9 +126,9 @@ public class WorkItemDocumentsController implements WorkItemDocumentsApi {
     @Override
     public ResponseEntity<DocumentVersionPage> listWorkItemDocumentVersions(String projectId, String workItemId,
                                                                             String filename, Integer limit,
-                                                                            String cursor) {
+                                                                            String cursor, Boolean named) {
         DocumentVersionService.Page page = documentService.listVersions(projectId, workItemId, filename, limit,
-                cursor);
+                cursor, Boolean.TRUE.equals(named));
         List<VersionSummary> versions = page.versions().stream()
                 .map(WorkItemDocumentsController::toVersionSummary)
                 .toList();
@@ -160,6 +161,14 @@ public class WorkItemDocumentsController implements WorkItemDocumentsApi {
             body.version(toVersionSummary(outcome.version()));
         }
         return ResponseEntity.ok(body);
+    }
+
+    @Override
+    public ResponseEntity<VersionSummary> nameWorkItemDocumentVersion(String projectId, String workItemId,
+                                                                      String filename, Integer number,
+                                                                      NameVersionRequest nameVersionRequest) {
+        return ResponseEntity.ok(toVersionSummary(documentService.nameVersion(projectId, workItemId, filename,
+                number, nameVersionRequest.getName())));
     }
 
     private static VersionSummary toVersionSummary(DocumentVersionService.Summary v) {

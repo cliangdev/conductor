@@ -4,7 +4,7 @@ import { useCallback } from 'react'
 import { MarkdownRenderer } from '@/components/markdown/MarkdownRenderer'
 import { OldHtmlFrame } from '@/components/markdown/OldHtmlFrame'
 import {
-  listWorkItemDocumentVersions, readWorkItemDocumentVersion, restoreWorkItemDocumentVersion, type VersionContent,
+  listWorkItemDocumentVersions, nameWorkItemDocumentVersion, readWorkItemDocumentVersion, restoreWorkItemDocumentVersion, type VersionContent,
 } from '@/lib/document-versions-api'
 import { contentTypeFromFilename } from './compareGuard'
 import { VersionHistoryPanel } from './VersionHistoryPanel'
@@ -26,11 +26,16 @@ interface Props {
 export function WorkItemDocumentHistory({
   projectId, workItemId, filename, isHtml, token, onClose, restore, children,
 }: Props) {
-  const list = useCallback((cursor: string | null) =>
-    listWorkItemDocumentVersions(projectId, workItemId, filename, token, cursor),
+  const list = useCallback((cursor: string | null, namedOnly?: boolean) =>
+    listWorkItemDocumentVersions(projectId, workItemId, filename, token, cursor, namedOnly),
   [projectId, workItemId, filename, token])
   const read = useCallback((n: number) =>
     readWorkItemDocumentVersion(projectId, workItemId, filename, n, token),
+  [projectId, workItemId, filename, token])
+
+  // Naming is offered to the same people who may restore.
+  const rename = useCallback((n: number, name: string) =>
+    nameWorkItemDocumentVersion(projectId, workItemId, filename, n, name, token),
   [projectId, workItemId, filename, token])
 
   const restoreProps = restore && {
@@ -49,7 +54,7 @@ export function WorkItemDocumentHistory({
   return (
     <VersionHistoryPanel listVersions={list} readVersion={read} renderVersion={render} onClose={onClose}
       contentType={contentTypeFromFilename(filename)}
-      restore={restoreProps}>
+      restore={restoreProps} namedFilter renameVersion={restore ? rename : undefined}>
       {children}
     </VersionHistoryPanel>
   )

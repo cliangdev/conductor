@@ -11,7 +11,8 @@ const authorKey = (v: VersionSummary) => v.author.userId ?? `label:${v.author.la
 
 /**
  * Folds a newest-first list into display entries: consecutive saves by the same author with no more than ten
- * minutes between one and the next are one group. Display only; every version stays reachable on its own.
+ * minutes between one and the next are one group. A named version always stands alone (it is a landmark), and
+ * ends the run on either side. Display only; every version stays reachable on its own.
  */
 export function groupVersions(versions: VersionSummary[]): VersionEntry[] {
   const entries: VersionEntry[] = []
@@ -22,6 +23,11 @@ export function groupVersions(versions: VersionSummary[]): VersionEntry[] {
     run = []
   }
   for (const v of versions) {
+    if (v.name) {
+      flush()
+      entries.push({ kind: 'single', version: v })
+      continue
+    }
     const last = run[run.length - 1]
     const joins = last
       && authorKey(last) === authorKey(v)
