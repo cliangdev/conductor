@@ -17,13 +17,13 @@ public interface ProjectDocRepository extends JpaRepository<ProjectDoc, String> 
 
     // LEFT JOIN FETCH, not JOIN FETCH: an agent-authored doc has no createdBy/updatedBy user, and an
     // inner join would silently drop it from every listing.
-    @Query("SELECT DISTINCT d FROM ProjectDoc d LEFT JOIN FETCH d.createdBy LEFT JOIN FETCH d.updatedBy WHERE d.project.id = :projectId AND d.folder IS NULL")
+    @Query("SELECT DISTINCT d FROM ProjectDoc d LEFT JOIN FETCH d.createdBy LEFT JOIN FETCH d.updatedBy WHERE d.project.id = :projectId AND d.folder IS NULL AND d.deletedAt IS NULL")
     List<ProjectDoc> findByProjectIdAndFolderIsNull(@Param("projectId") String projectId);
 
-    @Query("SELECT DISTINCT d FROM ProjectDoc d LEFT JOIN FETCH d.createdBy LEFT JOIN FETCH d.updatedBy WHERE d.project.id = :projectId AND d.folder.id = :folderId")
+    @Query("SELECT DISTINCT d FROM ProjectDoc d LEFT JOIN FETCH d.createdBy LEFT JOIN FETCH d.updatedBy WHERE d.project.id = :projectId AND d.folder.id = :folderId AND d.deletedAt IS NULL")
     List<ProjectDoc> findByProjectIdAndFolderId(@Param("projectId") String projectId, @Param("folderId") String folderId);
 
-    @Query("SELECT DISTINCT d FROM ProjectDoc d LEFT JOIN FETCH d.createdBy LEFT JOIN FETCH d.updatedBy WHERE d.project.id = :projectId")
+    @Query("SELECT DISTINCT d FROM ProjectDoc d LEFT JOIN FETCH d.createdBy LEFT JOIN FETCH d.updatedBy WHERE d.project.id = :projectId AND d.deletedAt IS NULL")
     List<ProjectDoc> findAllByProjectId(@Param("projectId") String projectId);
 
     /** A project doc without its {@code content}, plus the author names the list shows. */
@@ -54,27 +54,37 @@ public interface ProjectDocRepository extends JpaRepository<ProjectDoc, String> 
             FROM ProjectDoc d LEFT JOIN d.folder f LEFT JOIN d.createdBy cb LEFT JOIN d.updatedBy ub
             """;
 
-    @Query(SUMMARY_SELECT + " WHERE d.project.id = :projectId AND d.folder IS NULL")
+    @Query(SUMMARY_SELECT + " WHERE d.project.id = :projectId AND d.folder IS NULL AND d.deletedAt IS NULL")
     List<Summary> findSummariesByProjectIdAndFolderIsNull(@Param("projectId") String projectId);
 
-    @Query(SUMMARY_SELECT + " WHERE d.project.id = :projectId AND d.folder.id = :folderId")
+    @Query(SUMMARY_SELECT + " WHERE d.project.id = :projectId AND d.folder.id = :folderId AND d.deletedAt IS NULL")
     List<Summary> findSummariesByProjectIdAndFolderId(@Param("projectId") String projectId, @Param("folderId") String folderId);
 
-    @Query(SUMMARY_SELECT + " WHERE d.project.id = :projectId")
+    @Query(SUMMARY_SELECT + " WHERE d.project.id = :projectId AND d.deletedAt IS NULL")
     List<Summary> findSummariesByProjectId(@Param("projectId") String projectId);
 
-    boolean existsByIdAndProjectId(String id, String projectId);
+    boolean existsByIdAndProjectIdAndDeletedAtIsNull(String id, String projectId);
+
+    Optional<ProjectDoc> findByIdAndDeletedAtIsNull(String id);
+
+    /** The Workspace trash: a project's trashed docs, newest first. */
+    @Query("SELECT d FROM ProjectDoc d LEFT JOIN FETCH d.folder LEFT JOIN FETCH d.deletedBy "
+            + "WHERE d.project.id = :projectId AND d.deletedAt IS NOT NULL ORDER BY d.deletedAt DESC")
+    List<ProjectDoc> findTrashedByProjectId(@Param("projectId") String projectId);
+
+    @Query("SELECT d FROM ProjectDoc d LEFT JOIN FETCH d.folder WHERE d.id = :docId AND d.deletedAt IS NOT NULL")
+    Optional<ProjectDoc> findTrashedById(@Param("docId") String docId);
 
 
-    boolean existsByProjectIdAndFolderIsNullAndTitle(String projectId, String title);
+    boolean existsByProjectIdAndFolderIsNullAndTitleAndDeletedAtIsNull(String projectId, String title);
 
-    boolean existsByProjectIdAndFolderIdAndTitle(String projectId, String folderId, String title);
+    boolean existsByProjectIdAndFolderIdAndTitleAndDeletedAtIsNull(String projectId, String folderId, String title);
 
     // ...AndIdNot variants: a relocate re-checks uniqueness for a doc that may not be moving, so the
     // doc must not collide with itself.
-    boolean existsByProjectIdAndFolderIsNullAndTitleAndIdNot(String projectId, String title, String id);
+    boolean existsByProjectIdAndFolderIsNullAndTitleAndIdNotAndDeletedAtIsNull(String projectId, String title, String id);
 
-    boolean existsByProjectIdAndFolderIdAndTitleAndIdNot(String projectId, String folderId, String title, String id);
+    boolean existsByProjectIdAndFolderIdAndTitleAndIdNotAndDeletedAtIsNull(String projectId, String folderId, String title, String id);
 
     /**
      * Locks the doc's row (SELECT ... FOR UPDATE) until the transaction ends, so concurrent updates, with or
@@ -85,7 +95,7 @@ public interface ProjectDocRepository extends JpaRepository<ProjectDoc, String> 
     @Query("SELECT d FROM ProjectDoc d WHERE d.id = :docId")
     Optional<ProjectDoc> lockById(@Param("docId") String docId);
 
-    @Query("SELECT d FROM ProjectDoc d LEFT JOIN FETCH d.createdBy LEFT JOIN FETCH d.updatedBy WHERE d.id = :docId")
+    @Query("SELECT d FROM ProjectDoc d LEFT JOIN FETCH d.createdBy LEFT JOIN FETCH d.updatedBy WHERE d.id = :docId AND d.deletedAt IS NULL")
     Optional<ProjectDoc> findByIdWithUsers(@Param("docId") String docId);
 
     /**
@@ -108,6 +118,7 @@ public interface ProjectDocRepository extends JpaRepository<ProjectDoc, String> 
             JOIN document_search_index i ON i.kind = 'project_doc' AND i.document_id = d.id
             WHERE i.project_id = :projectId
               AND d.project_id = :projectId
+              AND d.deleted_at IS NULL
               AND i.search_vector @@ websearch_to_tsquery('english', :q)
             ORDER BY ts_rank(i.search_vector, websearch_to_tsquery('english', :q)) DESC
             LIMIT :limit

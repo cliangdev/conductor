@@ -292,7 +292,7 @@ describe('project docs MCP tools', () => {
       const result = await deleteProjectDoc({ path: 'Plans/Notes' }, config)
 
       expect(mockDelete).toHaveBeenCalledWith(`${BASE}/doc-2`, config)
-      expect(result).toEqual({ docId: 'doc-2', deleted: true })
+      expect(result).toMatchObject({ docId: 'doc-2', deleted: true, trashed: true })
     })
   })
 

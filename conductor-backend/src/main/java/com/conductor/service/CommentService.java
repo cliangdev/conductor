@@ -1153,7 +1153,7 @@ public class CommentService {
     }
 
     private ProjectDoc findProjectDocInProject(String projectId, String docId) {
-        ProjectDoc doc = projectDocRepository.findById(docId)
+        ProjectDoc doc = projectDocRepository.findByIdAndDeletedAtIsNull(docId)
                 .orElseThrow(() -> new EntityNotFoundException("Document not found: " + docId));
         if (!doc.getProject().getId().equals(projectId)) {
             throw new EntityNotFoundException("Document not found: " + docId);
@@ -1162,7 +1162,7 @@ public class CommentService {
     }
 
     private void requireProjectDoc(String projectId, String docId) {
-        if (!projectDocRepository.existsByIdAndProjectId(docId, projectId)) {
+        if (!projectDocRepository.existsByIdAndProjectIdAndDeletedAtIsNull(docId, projectId)) {
             throw new EntityNotFoundException("Document not found: " + docId);
         }
     }

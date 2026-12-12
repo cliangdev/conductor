@@ -595,13 +595,22 @@ export async function deleteProjectFolder(
   return { folderId, deleted: true }
 }
 
+/** How long a trashed doc stays restorable (the backend's TrashService.RETENTION_DAYS). */
+const TRASH_RESTORE_DAYS = 30
+
 export async function deleteProjectDoc(
   params: { path?: string; docId?: string },
   config: Config
 ): Promise<Record<string, unknown>> {
   const docId = await requireDocId(params, config)
   await apiDelete(`${docsBase(config)}/${docId}`, config)
-  return { docId, deleted: true }
+  return {
+    docId,
+    deleted: true,
+    trashed: true,
+    restorableDays: TRASH_RESTORE_DAYS,
+    message: `Moved to the Workspace trash with its versions and comments. It can be restored from the Trash page for ${TRASH_RESTORE_DAYS} days.`,
+  }
 }
 
 /**

@@ -244,8 +244,8 @@ public class ProjectDocsController implements ProjectDocsApi {
 
     @Override
     public ResponseEntity<Void> deleteProjectDoc(String projectId, String docId) {
-        requireDocEditor(projectId);
-        projectDocService.deleteDoc(projectId, docId);
+        ProjectActor actor = requireDocEditor(projectId);
+        projectDocService.deleteDoc(projectId, docId, actor);
         return ResponseEntity.noContent().build();
     }
 
