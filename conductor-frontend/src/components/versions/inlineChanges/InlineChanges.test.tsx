@@ -1,0 +1,59 @@
+import { describe, it, expect, vi } from 'vitest'
+import { render, screen } from '@testing-library/react'
+import type { VersionContent, VersionSummary } from '@/lib/document-versions-api'
+import { HTML_FRAME_SANDBOX } from '@/components/markdown/htmlDocument'
+import { InlineChanges } from './InlineChanges'
+
+vi.mock('@/components/markdown/MermaidDiagram', () => ({ MermaidDiagram: () => null }))
+
+const vc = (number: number, content: string): VersionContent => ({
+  version: { number, sizeBytes: content.length, contentHash: `h${number}`, author: { label: 'A' }, source: 'web', createdAt: '2026-12-01T12:00:00Z' } as VersionSummary,
+  content,
+})
+
+describe('InlineChanges markdown', () => {
+  it('renders insertions and deletions and reports the count', () => {
+    const onCount = vi.fn()
+    const { container } = render(<InlineChanges kind="markdown" previous={vc(1, 'Hello old world')} current={vc(2, 'Hello new world')} onCount={onCount} />)
+    expect(container.querySelector('del[data-change="0"]')?.textContent).toBe('old')
+    expect(container.querySelector('ins[data-change="1"]')?.textContent).toBe('new')
+    expect(onCount).toHaveBeenCalledWith(2)
+  })
+  it('marks the active change', () => {
+    const { container } = render(<InlineChanges kind="markdown" previous={vc(1, 'a b')} current={vc(2, 'a c b')} activeChange={0} />)
+    expect(container.querySelector('[data-change="0"]')).toHaveAttribute('data-active')
+  })
+  it('renders raw HTML in markdown as inert text, not elements', () => {
+    const { container } = render(<InlineChanges kind="markdown" previous={vc(1, 'a')} current={vc(2, 'a <img src=x onerror=alert(1)>')} />)
+    expect(container.querySelector('img')).toBeNull()
+  })
+  it('renders unmarked with count 0 when there is no previous version', () => {
+    const onCount = vi.fn()
+    const { container } = render(<InlineChanges kind="markdown" previous={null} current={vc(1, 'First')} onCount={onCount} />)
+    expect(screen.getByText('First')).toBeInTheDocument()
+    expect(container.querySelector('ins,del')).toBeNull()
+    expect(onCount).toHaveBeenCalledWith(0)
+  })
+  it('reports 0 for identical versions', () => {
+    const onCount = vi.fn()
+    const { container } = render(<InlineChanges kind="markdown" previous={vc(1, 'Same')} current={vc(2, 'Same')} onCount={onCount} />)
+    expect(container.querySelector('ins,del')).toBeNull()
+    expect(onCount).toHaveBeenCalledWith(0)
+  })
+  it('shows a note and reports -1 when too large', () => {
+    const onCount = vi.fn()
+    const big = 'word '.repeat(70000)
+    render(<InlineChanges kind="markdown" previous={vc(1, big)} current={vc(2, big + 'x')} onCount={onCount} />)
+    expect(screen.getByText('Too large to highlight changes. Use Source to compare.')).toBeInTheDocument()
+    expect(onCount).toHaveBeenCalledWith(-1)
+  })
+})
+
+describe('InlineChanges html', () => {
+  it('renders a sandboxed frame whose document marks the change', () => {
+    const { container } = render(<InlineChanges kind="html" previous={vc(1, '<p>a b</p>')} current={vc(2, '<p>a new b</p>')} />)
+    const frame = container.querySelector('iframe')!
+    expect(frame.getAttribute('sandbox')).toBe(HTML_FRAME_SANDBOX)
+    expect(frame.getAttribute('srcdoc')).toContain('<ins data-change="0">new </ins>')
+  })
+})
