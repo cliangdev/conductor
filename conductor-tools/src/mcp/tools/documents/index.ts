@@ -9,7 +9,7 @@ import * as versions from './versions.js'
 type Handler = (params: Record<string, unknown>, config: Config) => Promise<Record<string, unknown>>
 
 /** Document tool definitions, in the order they are listed to MCP clients. Add a tool by adding its module here. */
-export const DOCUMENT_TOOLS = [read.definition, scaffold.definition, write.definition, edit.definition, del.definition, versions.listDefinition, versions.readDefinition]
+export const DOCUMENT_TOOLS = [read.definition, scaffold.definition, write.definition, edit.definition, del.definition, versions.listDefinition, versions.readDefinition, versions.compareDefinition, versions.restoreDefinition, versions.nameDefinition]
 
 export const DOCUMENT_HANDLERS: Record<string, Handler> = {
   [read.definition.name]: read.handler,
@@ -19,6 +19,9 @@ export const DOCUMENT_HANDLERS: Record<string, Handler> = {
   [del.definition.name]: del.handler,
   [versions.listDefinition.name]: versions.listHandler,
   [versions.readDefinition.name]: versions.readHandler,
+  [versions.compareDefinition.name]: versions.compareHandler,
+  [versions.restoreDefinition.name]: versions.restoreHandler,
+  [versions.nameDefinition.name]: versions.nameHandler,
 }
 
 /** The handler for a document tool name, or undefined. Own keys only, so `constructor`/`toString` are not tools. */
