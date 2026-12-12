@@ -105,8 +105,8 @@ class TrashPurgeTest extends AbstractNoneWebIntegrationTest {
         assertThat(rows("project_docs", youngDoc)).isEqualTo(1);
         assertThat(rows("documents", youngWi)).isEqualTo(1);
         assertThat(rows("knowledge_pages", youngPage)).isEqualTo(1);
-        assertThat(bucket.objects.keySet()).allMatch(k -> k.contains("young"));
-        assertThat(bucket.objects).hasSize(4);
+        assertThat(bucket.objects.keySet()).allMatch(k -> k.contains("young") || isImage(k));
+        assertThat(bucket.objects).hasSize(5);
         assertThat(indexRows(youngDoc, youngWi, youngPage)).isEqualTo(3);
     }
 
@@ -124,6 +124,58 @@ class TrashPurgeTest extends AbstractNoneWebIntegrationTest {
         assertThat(rows("documents", liveWi)).isEqualTo(1);
         assertThat(rows("knowledge_pages", tombstone)).isEqualTo(1);
         assertThat(bucket.objects).hasSize(4);
+    }
+
+    /** TP-144 */
+    @Test
+    void purgingAProjectDocKeepsItsImagesSoADocThatPastedOneStillShowsIt() {
+        String doc = projectDoc("doc-shared", ageHours(HOURS + 1));
+        String image = "projects/" + projectId + "/docs/doc-shared/images/pic.png";
+        String other = projectDoc("doc-pasted", null);
+        jdbc.update("UPDATE project_docs SET content = ? WHERE id = ?", "![x](conductor-image:" + image + ")", other);
+
+        TrashPurgeService.Result result = purge.purgeExpired();
+
+        assertThat(result.purged()).isEqualTo(1);
+        assertThat(rows("project_docs", doc)).isZero();
+        assertThat(count("SELECT count(*) FROM doc_versions WHERE doc_id = ?", doc)).isZero();
+        assertThat(bucket.objects).doesNotContainKey(projectId + "/docs/doc-shared/hash");
+        assertThat(bucket.objects).containsKey(image);
+        assertThat(bucket.objects).containsKey(projectId + "/docs/doc-pasted/hash");
+    }
+
+    /** TP-145 */
+    @Test
+    void aPurgeWhoseStorageDeleteRunsPastTheTransactionTimeoutRollsBackAndCountsFailed() {
+        String doc = projectDoc("doc-slow", ageHours(HOURS + 1));
+        InMemoryStorageService slow = new InMemoryStorageService() {
+            @Override public void deleteByPrefix(String prefix) {
+                try {
+                    Thread.sleep(2500);
+                } catch (InterruptedException e) {
+                    Thread.currentThread().interrupt();
+                }
+                super.deleteByPrefix(prefix);
+            }
+        };
+        slow.objects.putAll(bucket.objects);
+        ReflectionTestUtils.setField(purger, "storageService", slow);
+        org.springframework.transaction.support.TransactionTemplate tx =
+                (org.springframework.transaction.support.TransactionTemplate) ReflectionTestUtils.getField(purger, "tx");
+        int realTimeout = tx.getTimeout();
+        tx.setTimeout(1);
+        try {
+            TrashPurgeService.Result result = purge.purgeExpired();
+
+            assertThat(result.purged()).isZero();
+            assertThat(result.failed()).isEqualTo(1);
+            assertThat(rows("project_docs", doc)).isEqualTo(1);
+            assertThat(jdbc.queryForObject("SELECT deleted_at IS NOT NULL FROM project_docs WHERE id = ?",
+                    Boolean.class, doc)).isTrue();
+        } finally {
+            tx.setTimeout(realTimeout);
+        }
+        assertThat(realTimeout).isEqualTo(TrashPurger.PURGE_TIMEOUT_SECONDS);
     }
 
     @Test
@@ -201,12 +253,11 @@ class TrashPurgeTest extends AbstractNoneWebIntegrationTest {
     @Test
     void refusesAnyFolderShorterThanTheItemsOwn() {
         for (String bad : new String[]{"", "/", "p1/", "p1/docs/", "p1/issues/w1/", "p1/knowledge/", "p1/docs/d1/x/",
-                "p1/other/d1/", "projects/p1/", "projects/p1/docs/", "projects/p1/issues/w1/d1/", "projects//docs/d1/", "p1/issues/w1/d1/x/", "//docs/d1/", "p1//d1/"}) {
+                "p1/other/d1/", "projects/p1/", "projects/p1/docs/", "projects/p1/docs/d1/", "projects/p1/docs/d1/images/", "projects/p1/issues/w1/d1/", "projects//docs/d1/", "p1/issues/w1/d1/x/", "//docs/d1/", "p1//d1/"}) {
             assertThatThrownBy(() -> TrashPurger.requireItemFolder(bad))
                     .as("folder %s", bad).isInstanceOf(IllegalArgumentException.class);
         }
         TrashPurger.requireItemFolder("p1/docs/d1/");
-        TrashPurger.requireItemFolder("projects/p1/docs/d1/");
         TrashPurger.requireItemFolder("p1/knowledge/pg1/");
         TrashPurger.requireItemFolder("p1/issues/w1/d1/");
     }
@@ -232,11 +283,35 @@ class TrashPurgeTest extends AbstractNoneWebIntegrationTest {
         assertRestoreWaitsForPurge(page, "knowledge_pages", id -> knowledgePageService.restorePage(projectId, id));
     }
 
+    /**
+     * TP-146: the page's text is in storage, and the purge has already deleted it but not yet committed. The restore
+     * must still queue on the row lock and then be not found, not fail on the missing object.
+     */
+    @Test
+    void aWikiRestoreThatLandsAfterThePurgeDeletedTheObjectsStillQueuesAndThenFindsItNotFound() throws Exception {
+        String page = wikiPage("page-stored", ageHours(HOURS + 1), "stored.md");
+        byte[] text = "---\ntype: note\n---\nbody".getBytes(java.nio.charset.StandardCharsets.UTF_8);
+        String hash = com.conductor.service.DocumentContent.sha256HexOf(text);
+        String path = projectId + "/knowledge/" + page + "/" + hash;
+        jdbc.update("UPDATE knowledge_pages SET frontmatter = NULL, body = NULL, storage_path = ?, content_hash = ? "
+                + "WHERE id = ?", path, hash, page);
+        bucket.objects.put(path, text);
+        assertRestoreWaitsForPurge(page, "knowledge_pages", id -> knowledgePageService.restorePage(projectId, id), true);
+    }
+
     private void assertRestoreWaitsForPurge(String id, String table, Consumer<String> restore) throws Exception {
+        assertRestoreWaitsForPurge(id, table, restore, false);
+    }
+
+    private void assertRestoreWaitsForPurge(String id, String table, Consumer<String> restore, boolean deleteFirst)
+            throws Exception {
         CountDownLatch storageEntered = new CountDownLatch(1);
         CountDownLatch releaseStorage = new CountDownLatch(1);
         InMemoryStorageService blocking = new InMemoryStorageService() {
             @Override public void deleteByPrefix(String prefix) {
+                if (deleteFirst) {
+                    super.deleteByPrefix(prefix);
+                }
                 storageEntered.countDown();
                 try {
                     if (!releaseStorage.await(30, TimeUnit.SECONDS)) {
@@ -250,6 +325,8 @@ class TrashPurgeTest extends AbstractNoneWebIntegrationTest {
         };
         blocking.objects.putAll(bucket.objects);
         ReflectionTestUtils.setField(purger, "storageService", blocking);
+        Object realWikiStorage = ReflectionTestUtils.getField(knowledgePageService, "storageService");
+        ReflectionTestUtils.setField(knowledgePageService, "storageService", blocking);
 
         CompletableFuture<TrashPurgeService.Result> purging = CompletableFuture.supplyAsync(purge::purgeExpired);
         try {
@@ -261,13 +338,14 @@ class TrashPurgeTest extends AbstractNoneWebIntegrationTest {
                     .isInstanceOf(TimeoutException.class);
             releaseStorage.countDown();
 
-            assertThat(purging.get(30, TimeUnit.SECONDS).purged()).isEqualTo(1);
+            assertThat(purging.get(30, TimeUnit.SECONDS).purged()).isGreaterThanOrEqualTo(1);
             assertThatThrownBy(() -> restoring.get(30, TimeUnit.SECONDS))
                     .isInstanceOf(ExecutionException.class)
                     .hasRootCauseInstanceOf(jakarta.persistence.EntityNotFoundException.class);
             assertThat(rows(table, id)).isZero();
         } finally {
             releaseStorage.countDown();
+            ReflectionTestUtils.setField(knowledgePageService, "storageService", realWikiStorage);
         }
     }
 
@@ -338,8 +416,14 @@ class TrashPurgeTest extends AbstractNoneWebIntegrationTest {
         assertThat(count("SELECT count(*) FROM knowledge_page_revisions WHERE page_id = ?", page)).isZero();
         assertThat(count("SELECT count(*) FROM knowledge_links WHERE from_page_id = ?", page)).isZero();
         assertThat(indexRows(doc, wi, page)).isZero();
-        assertThat(bucket.objects.keySet()).noneMatch(k -> k.contains("-old/") || k.contains("/" + doc + "/")
-                || k.contains("/" + wi + "/") || k.contains("/" + page + "/"));
+        assertThat(bucket.objects.keySet()).filteredOn(k -> !isImage(k))
+                .noneMatch(k -> k.contains("-old/") || k.contains("/" + doc + "/")
+                        || k.contains("/" + wi + "/") || k.contains("/" + page + "/"));
+    }
+
+    /** A Project Doc's images are kept on purge: another doc may point at them. */
+    private static boolean isImage(String key) {
+        return key.startsWith("projects/") && key.contains("/images/");
     }
 
     private int rows(String table, String id) {

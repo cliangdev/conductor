@@ -87,15 +87,21 @@ public class ProjectDocTrashSource implements TrashSource {
         return paths;
     }
 
-    /** A doc's content lives under {projectId}/docs/{id}/, its uploaded images under projects/{projectId}/docs/{id}/. */
+    /**
+     * A doc's content and version objects live under {projectId}/docs/{id}/ and go with it. Its uploaded images live
+     * under projects/{projectId}/docs/{id}/images/ and are deliberately kept: another doc, or an old version of one,
+     * may hold a marker that points at them (copy and paste between docs), and that text is in storage, so a purge
+     * cannot check references.
+     * shortcut: images of a purged doc are never removed; sweep unreferenced images when bucket growth from them
+     * matters or when someone asks for a deleted doc's images to go.
+     */
     @Override
     public TrashPurgeService.Result purgeOlderThan(OffsetDateTime cutoff, int limit) {
         List<TrashPurger.Expired> batch = jdbc.query(
                 "SELECT id, project_id FROM project_docs WHERE deleted_at IS NOT NULL AND deleted_at <= ? "
                         + "ORDER BY deleted_at LIMIT ?",
                 (rs, n) -> new TrashPurger.Expired(rs.getString("id"), List.of(
-                        rs.getString("project_id") + "/docs/" + rs.getString("id") + "/",
-                        "projects/" + rs.getString("project_id") + "/docs/" + rs.getString("id") + "/")),
+                        rs.getString("project_id") + "/docs/" + rs.getString("id") + "/")),
                 cutoff, limit);
         return purger.purgeBatch(KIND, batch,
                 id -> locked("SELECT 1 FROM project_docs WHERE id = ? AND deleted_at IS NOT NULL AND deleted_at <= ? FOR UPDATE", id, cutoff),
@@ -116,8 +122,7 @@ public class ProjectDocTrashSource implements TrashSource {
         Optional<TrashPurger.Expired> item = jdbc.query(
                 "SELECT id, project_id FROM project_docs WHERE id = ? AND project_id = ? AND deleted_at IS NOT NULL",
                 (rs, n) -> new TrashPurger.Expired(rs.getString("id"), List.of(
-                        rs.getString("project_id") + "/docs/" + rs.getString("id") + "/",
-                        "projects/" + rs.getString("project_id") + "/docs/" + rs.getString("id") + "/")),
+                        rs.getString("project_id") + "/docs/" + rs.getString("id") + "/")),
                 id, projectId).stream().findFirst();
         purger.purgeNow(KIND, id, item,
                 docId -> locked("SELECT 1 FROM project_docs WHERE id = ? AND project_id = ? AND deleted_at IS NOT NULL FOR UPDATE",

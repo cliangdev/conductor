@@ -32,13 +32,20 @@ public class TrashPurger {
 
     /**
      * An item's own folder and nothing wider: {@code {projectId}/docs/{id}/}, {@code {projectId}/knowledge/{id}/},
-     * {@code {projectId}/issues/{workItemId}/{id}/}, or the {@code projects/}-prefixed image folder of a Project Doc.
+     * or {@code {projectId}/issues/{workItemId}/{id}/}. Never the {@code projects/}-prefixed image folder of a Project Doc:
+     * images are kept on purge (see {@link ProjectDocTrashSource}).
      */
     private static final Pattern ITEM_FOLDER = Pattern.compile(
-            "^(?:projects/)?[^/\\s]+/(?:docs|knowledge)/[^/\\s]+/$|^[^/\\s]+/issues/[^/\\s]+/[^/\\s]+/$");
+            "^[^/\\s]+/(?:docs|knowledge)/[^/\\s]+/$|^[^/\\s]+/issues/[^/\\s]+/[^/\\s]+/$");
 
     /** One item due for purging, and every storage folder that holds its files. */
     public record Expired(String id, List<String> folders) { }
+
+    /**
+     * Longest one item's purge transaction may run. Bounds how long a storage brownout can hold a pooled connection and
+     * the row lock (a restore queues behind that lock); past it the purge rolls back and counts as failed.
+     */
+    static final int PURGE_TIMEOUT_SECONDS = 60;
 
     private StorageService storageService;
     private final TransactionTemplate tx;
@@ -46,6 +53,7 @@ public class TrashPurger {
     public TrashPurger(StorageService storageService, PlatformTransactionManager transactionManager) {
         this.storageService = storageService;
         this.tx = new TransactionTemplate(transactionManager);
+        this.tx.setTimeout(PURGE_TIMEOUT_SECONDS);
     }
 
     /** Throws unless {@code folder} names exactly one item's folder: never a project root, a kind root or a stem. */

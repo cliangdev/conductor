@@ -975,13 +975,17 @@ public class KnowledgePageService {
      * Takes a page out of the trash: back at its path or, when a page has taken that path since, at "{stem}-restored.md",
      * then "{stem}-restored-2.md" and so on (a wiki path allows no spaces or brackets). Not a write: no revision or
      * version is added, so the next save continues the numbering. Links out of the page are rebuilt and links that
-     * pointed at its path resolve to it again, and the search row is written from its text, read before the
-     * transaction opens because it may be in storage.
+     * pointed at its path resolve to it again, and the search row is written from its text, read (it may be in
+     * storage) under the page's row lock, before the write transaction opens.
      */
     public KnowledgePage restorePage(String projectId, String pageId) {
-        KnowledgePage seen = inTransaction(() -> pageRepository.findTrashedById(pageId, projectId)
-                .orElseThrow(() -> new EntityNotFoundException("Not in the trash: " + pageId)));
-        FrontmatterParser.Parsed parsed = frontmatterParser.parse(renderedContent(seen));
+        // Lock first, then read: a purge holding the page makes this wait and then find it gone (404), never read
+        // objects the purge has already deleted. The lock is released before the second transaction takes it again.
+        FrontmatterParser.Parsed parsed = inTransaction(() -> {
+            KnowledgePage seen = pageRepository.lockTrashedById(pageId, projectId)
+                    .orElseThrow(() -> new EntityNotFoundException("Not in the trash: " + pageId));
+            return frontmatterParser.parse(renderedContent(seen));
+        });
         return inTransaction(() -> {
             KnowledgePage page = pageRepository.lockTrashedById(pageId, projectId)
                     .orElseThrow(() -> new EntityNotFoundException("Not in the trash: " + pageId));
