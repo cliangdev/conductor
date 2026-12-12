@@ -174,11 +174,89 @@ public class DocumentService {
 
     /** A document's versions, newest first. A non-member, a missing Work Item or a missing document is a 404. */
     public DocumentVersionService.Page listVersions(String projectId, String workItemId, String filename,
-                                                    Integer limit, String cursor) {
+                                                    Integer limit, String cursor, boolean namedOnly) {
         findWorkItemInProject(projectId, workItemId);
         String documentId = inReadTx(() -> documentRepository.findByWorkItemIdAndFilename(workItemId, filename))
                 .orElseThrow(() -> new EntityNotFoundException("Document not found")).getId();
-        return versionService.list(documentId, limit, cursor);
+        return versionService.list(documentId, limit, cursor, namedOnly);
+    }
+
+    /**
+     * Names, renames or clears a version. Metadata only: one UPDATE of the version row, no document lock, no
+     * content, no new version. A non-member is a 404, a member who may not edit a 403, an unknown version a 404.
+     */
+    public DocumentVersionService.Summary nameVersion(String projectId, String workItemId, String filename,
+                                                      int number, String name) {
+        requireEditorHidingProject(projectId);
+        findWorkItemInProject(projectId, workItemId);
+        String documentId = inReadTx(() -> documentRepository.findByWorkItemIdAndFilename(workItemId, filename))
+                .orElseThrow(() -> new EntityNotFoundException("Document not found")).getId();
+        return versionService.rename(documentId, number, name)
+                .orElseThrow(() -> new EntityNotFoundException("Version not found"));
+    }
+
+    /** One version's text, hash-verified, with the summary. A non-member or a missing document or version is a 404. */
+    public VersionContent readVersion(String projectId, String workItemId, String filename, int number) {
+        findWorkItemInProject(projectId, workItemId);
+        Document document = inReadTx(() -> documentRepository.findByWorkItemIdAndFilename(workItemId, filename))
+                .orElseThrow(() -> new EntityNotFoundException("Document not found"));
+        DocumentVersionService.Located version = versionService.find(document.getId(), number)
+                .orElseThrow(() -> new EntityNotFoundException("Version not found"));
+        String hash = version.summary().contentHash();
+        if (hash == null) {
+            throw new DocumentContentMissingException(document.getId(), version.storagePath(), null);
+        }
+        // A version that is still the current content may live only in the row (a document from before storage).
+        // Any other version is its hash-named object, read and verified against the version's hash.
+        Document source = hash.equals(document.getContentHash()) ? document : versionSource(document, version, hash);
+        String text = contentReader.read(source);
+        if (text == null) {
+            throw new DocumentContentMissingException(document.getId(), version.storagePath(), null);
+        }
+        return new VersionContent(version.summary(), text);
+    }
+
+    public record VersionContent(DocumentVersionService.Summary version, String content) { }
+
+    /** The outcome of a restore: the version it made, or none when the content was already current. */
+    public record RestoreOutcome(DocumentVersionService.Summary version, boolean alreadyCurrent) { }
+
+    /**
+     * Restores version {@code number} as a new version: a save like any other (base hash, locked commit, comment
+     * re-anchoring) whose content is the old version's text. Nothing is deleted. The old text is read and verified
+     * before the transaction, so no storage read happens under the lock. A non-member is a 404, a member who may not
+     * edit a 403, a stale base a 409 with the current hash, a missing base a 428. Content equal to the current
+     * content succeeds and adds no version.
+     */
+    public RestoreOutcome restoreVersion(String projectId, String workItemId, String filename, int number,
+                                         String baseContentHash) {
+        ProjectActor actor = requireEditorHidingProject(projectId);
+        VersionContent old = readVersion(projectId, workItemId, filename, number);
+        Document seen = inReadTx(() -> documentRepository.findByWorkItemIdAndFilename(workItemId, filename))
+                .orElseThrow(() -> new EntityNotFoundException("Document not found"));
+        String seenHash = Seen.of(seen).hash();
+        requireBase(seenHash, baseContentHash, false);
+        if (old.version().contentHash().equals(seenHash)) {
+            return new RestoreOutcome(null, true);
+        }
+        checkSize(old.content());
+        String contentType = seen.getContentType() != null ? seen.getContentType() : "text/markdown";
+        String hashNamed = objectPath(projectId, workItemId, seen.getId(), old.version().contentHash());
+        boolean objectExists = versionService.find(seen.getId(), number)
+                .map(v -> hashNamed.equals(v.storagePath())).orElse(false);
+        DocumentVersionService.Stamp stamp = versionStamp(actor, null).restoring(number);
+        DocumentWriteResult saved = saveOver(projectId, workItemId, filename, seen, baseContentHash, old.content(),
+                contentType, true, null, null, false, stamp, objectExists);
+        // The version this restore wrote, not the newest one now: a save that lands after our commit must not be named.
+        return new RestoreOutcome(saved.recorded(), false);
+    }
+
+    private static Document versionSource(Document document, DocumentVersionService.Located version, String hash) {
+        Document probe = new Document();
+        probe.setId(document.getId());
+        probe.setStoragePath(version.storagePath());
+        probe.setContentHash(hash);
+        return probe;
     }
 
     @Transactional(readOnly = true)
@@ -269,7 +347,7 @@ public class DocumentService {
         boolean legacy = allowMissingBase && isBlank(baseContentHash) && seenHash != null;
         requireBase(seenHash, baseContentHash, allowMissingBase);
         DocumentWriteResult saved = saveOver(projectId, workItemId, filename, seen, baseContentHash, content,
-                contentType, false, withinCommit, null, allowMissingBase, stamp);
+                contentType, false, withinCommit, null, allowMissingBase, stamp, false);
         return legacy ? saved.asLegacyOverwrite() : saved;
     }
 
@@ -327,7 +405,7 @@ public class DocumentService {
         Consumer<Document> underLock = idempotent == null ? null : locked -> storeKey(locked, actor, idempotent);
         try {
             return new EditOutcome(saveOver(projectId, workItemId, filename, seen, baseContentHash, edited,
-                    contentType, true, null, underLock, false, stamp), null);
+                    contentType, true, null, underLock, false, stamp, false), null);
         } catch (EditReplayed replayed) {
             return new EditOutcome(null, replayed.response);
         }
@@ -467,7 +545,7 @@ public class DocumentService {
                                          String baseContentHash, String content, String contentType,
                                          boolean isEdit, Runnable withinCommit,
                                          Consumer<Document> underLock, boolean allowMissingBase,
-                                         DocumentVersionService.Stamp stamp) {
+                                         DocumentVersionService.Stamp stamp, boolean objectExists) {
         Seen seen = Seen.of(seenRow);
         boolean lastWriteWins = allowMissingBase && isBlank(baseContentHash);
         String newHash = DocumentContent.sha256Hex(content);
@@ -488,12 +566,13 @@ public class DocumentService {
         }
 
         String newPath = content == null ? null : objectPath(projectId, workItemId, seen.id(), newHash);
-        if (newPath != null) {
+        if (newPath != null && !objectExists) {
             uploadToGcs(newPath, content.getBytes(StandardCharsets.UTF_8), contentType);
         }
         // A hash-named earlier version is never deleted by a save (see VersionCleanup); only a legacy mutable path is.
         boolean previousIsLegacy = isLegacyStoragePath(seen.storagePath(), seen.hash());
-        VersionCleanup cleanup = new VersionCleanup(seen.id(), previousIsLegacy ? seen.storagePath() : null, newPath);
+        VersionCleanup cleanup = new VersionCleanup(seen.id(), previousIsLegacy ? seen.storagePath() : null,
+                objectExists ? null : newPath); // an earlier version's object is never ours to remove
         // In a transaction of our own the lock query reads the row fresh; only a caller's transaction may hold a stale copy.
         boolean inCallersTransaction = TransactionSynchronizationManager.isActualTransactionActive();
         return commit(cleanup, () -> {
@@ -529,8 +608,9 @@ public class DocumentService {
             documentRepository.save(locked);
             flush();
             // Same transaction as the row switch; identical content (a type-only change) adds no version.
+            DocumentVersionService.Summary recorded = null;
             if (stamp != null && !Objects.equals(newHash, lockedHash)) {
-                versionService.record(locked, newHash, sizeOf(content), stamp);
+                recorded = versionService.record(locked, newHash, sizeOf(content), stamp);
             }
             // After the save: each open comment moves with its text, or is orphaned (CommentAnchorService).
             if (content != null) {
@@ -538,7 +618,7 @@ public class DocumentService {
                         new CommentTarget.WorkItemDocument(workItemId, locked.getId()),
                         content, locked.getContentHash(), contentType);
             }
-            return resultOf(locked, false);
+            return resultOf(locked, false).withRecorded(recorded);
         });
     }
 
@@ -743,6 +823,12 @@ public class DocumentService {
         }
         String source = sourceOverride != null ? sourceOverride
                 : DocumentVersionService.sourceFor(projectSecurityService.credentialType());
+                // A user key keeps its owner as the author (so a key name can never stand in for a member); a project key has
+        // no one behind it, so its name is the only identity.
+        String keyName = projectSecurityService.credentialName();
+        if (keyName != null) {
+            return new DocumentVersionService.Stamp(actor.userId(), keyName, source);
+        }
         return new DocumentVersionService.Stamp(actor.userId(), actor.isMachine() ? actor.label() : null, source);
     }
 

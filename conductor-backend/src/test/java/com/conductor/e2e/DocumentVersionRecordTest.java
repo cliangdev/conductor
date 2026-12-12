@@ -95,8 +95,10 @@ class DocumentVersionRecordTest extends AbstractE2ETest {
                 afterAccept.length(), afterEdit.length(), MD.length());
         assertThat(((Map<String, Object>) versions.get(0).get("author")).get("userId"))
                 .as("the accepter, not the suggester or the agent").isEqualTo(adminUserId);
-        assertThat(((Map<String, Object>) versions.get(1).get("author")).get("userId")).isNull();
-        assertThat(((Map<String, Object>) versions.get(1).get("author")).get("label")).isEqualTo("Agent");
+        assertThat(((Map<String, Object>) versions.get(1).get("author")).get("userId"))
+                .as("a project key has no user behind it").isNull();
+        assertThat(((Map<String, Object>) versions.get(1).get("author")).get("label")).asString()
+                .as("the project key's name (COND-154)").startsWith("agent-");
         assertThat(((Map<String, Object>) versions.get(2).get("author")).get("userId")).isEqualTo(adminUserId);
         versions.forEach(v -> assertThat(v.get("createdAt")).isNotNull());
         versions.forEach(v -> assertThat(v).doesNotContainKey("content"));

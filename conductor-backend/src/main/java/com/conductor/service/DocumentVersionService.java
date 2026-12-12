@@ -4,6 +4,7 @@ import com.conductor.entity.Document;
 import com.conductor.entity.DocumentVersion;
 import com.conductor.entity.User;
 import com.conductor.exception.BusinessException;
+import com.conductor.exception.UnprocessableEntityException;
 import com.conductor.repository.DocumentVersionRepository;
 import com.conductor.repository.UserRepository;
 import org.springframework.data.domain.PageRequest;
@@ -42,7 +43,19 @@ public class DocumentVersionService {
     }
 
     /** Who saved and how: an author (a user id, or a label for a machine) and a source. */
-    public record Stamp(String authorId, String authorLabel, String source) { }
+    public record Stamp(String authorId, String authorLabel, String source, Integer restoredFrom) {
+        public Stamp(String authorId, String authorLabel, String source) {
+            this(authorId, authorLabel, source, null);
+        }
+
+        /**
+         * A restore of version {@code number}: source {@code restore} for a person, but an agent's credential keeps
+         * {@code agent} so History shows who really did it; {@code restoredFrom} says it was a restore either way.
+         */
+        public Stamp restoring(int number) {
+            return new Stamp(authorId, authorLabel, AGENT.equals(source) ? AGENT : RESTORE, number);
+        }
+    }
 
     public record Summary(int number, String contentHash, Long sizeBytes, String authorUserId, String authorLabel,
                           String source, String name, Integer restoredFrom, OffsetDateTime createdAt) { }
@@ -65,15 +78,32 @@ public class DocumentVersionService {
      * Adds the next version of {@code locked}. Call it only in the transaction that holds the document row's lock
      * (the save's commit step): the lock is what makes the next number safe, and the unique (document, number)
      * constraint is the backstop. Numbers are never reused because versions are only removed with their document.
+     * Returns the new version's summary for a restore, null for any other save.
      */
-    public void record(Document locked, String contentHash, Long sizeBytes, Stamp stamp) {
-        versionRepository.insertNext(UUID.randomUUID().toString(), locked.getId(), contentHash, sizeBytes,
+    public Summary record(Document locked, String contentHash, Long sizeBytes, Stamp stamp) {
+        String id = UUID.randomUUID().toString();
+        versionRepository.insertNext(id, locked.getId(), contentHash, sizeBytes,
                 locked.getContentType(), locked.getStoragePath(), stamp.authorId(), stamp.authorLabel(),
-                stamp.source(), OffsetDateTime.now());
+                stamp.source(), stamp.restoredFrom(), OffsetDateTime.now());
+        // Only a restore answers with the version it made, so only a restore pays for reading it back (every save
+        // is held to a small query budget).
+        return stamp.restoredFrom() == null ? null
+                : versionRepository.findById(id).map(v -> summariesOf(List.of(v)).get(0)).orElse(null);
+    }
+
+    /** The newest version of a document, or empty. */
+    public java.util.Optional<Summary> latest(String documentId) {
+        return versionRepository.findPage(documentId, Integer.MAX_VALUE, PageRequest.of(0, 1)).stream().findFirst()
+                .map(v -> summariesOf(List.of(v)).get(0));
     }
 
     /** Newest first. The cursor is the last number of the previous page. */
     public Page list(String documentId, Integer limit, String cursor) {
+        return list(documentId, limit, cursor, false);
+    }
+
+    /** As {@link #list(String, Integer, String)}; {@code namedOnly} filters in SQL, before paging. */
+    public Page list(String documentId, Integer limit, String cursor, boolean namedOnly) {
         int size = limit == null ? DEFAULT_LIMIT : Math.max(1, Math.min(limit, MAX_LIMIT));
         int before = Integer.MAX_VALUE;
         if (cursor != null && !cursor.isBlank()) {
@@ -83,16 +113,64 @@ public class DocumentVersionService {
                 throw new BusinessException("cursor is not one this endpoint returned");
             }
         }
-        List<DocumentVersion> rows = versionRepository.findPage(documentId, before, PageRequest.of(0, size + 1));
+        PageRequest window = PageRequest.of(0, size + 1);
+        List<DocumentVersion> rows = namedOnly ? versionRepository.findNamedPage(documentId, before, window)
+                : versionRepository.findPage(documentId, before, window);
         boolean more = rows.size() > size;
         List<DocumentVersion> page = more ? rows.subList(0, size) : rows;
-        Map<String, String> names = namesOf(page);
-        List<Summary> summaries = page.stream().map(v -> new Summary(v.getVersionNumber(), v.getContentHash(),
-                v.getSizeBytes(), v.getAuthorId(),
-                v.getAuthorId() != null ? names.getOrDefault(v.getAuthorId(), "Unknown") : v.getAuthorLabel(),
-                v.getSource(), v.getName(), v.getRestoredFrom(), v.getCreatedAt())).toList();
+        List<Summary> summaries = summariesOf(page);
         String next = more ? String.valueOf(page.get(page.size() - 1).getVersionNumber()) : null;
         return new Page(summaries, next);
+    }
+
+    public static final int MAX_NAME_LENGTH = 100;
+
+    /**
+     * Sets, changes or clears (blank) a version's name. Trimmed; over 100 characters or any control character
+     * (newlines included) is a 422. Returns the updated summary, or empty when there is no such version.
+     */
+    @org.springframework.transaction.annotation.Transactional
+    public java.util.Optional<Summary> rename(String documentId, int number, String rawName) {
+        String name = rawName == null ? "" : rawName.strip();
+        if (name.length() > MAX_NAME_LENGTH) {
+            throw new UnprocessableEntityException("A version name is at most " + MAX_NAME_LENGTH + " characters.");
+        }
+        if (name.codePoints().anyMatch(Character::isISOControl)) {
+            throw new UnprocessableEntityException("A version name cannot contain control characters or line breaks.");
+        }
+        int changed = versionRepository.updateName(documentId, number, name.isEmpty() ? null : name);
+        if (changed == 0) {
+            return java.util.Optional.empty();
+        }
+        return versionRepository.findByDocumentIdAndVersionNumber(documentId, number)
+                .map(v -> summariesOf(List.of(v)).get(0));
+    }
+
+    /** One version with the storage object its text lives in. */
+    public record Located(Summary summary, String storagePath) { }
+
+    /** One version by number, or empty. */
+    public java.util.Optional<Located> find(String documentId, int number) {
+        return versionRepository.findByDocumentIdAndVersionNumber(documentId, number)
+                .map(v -> new Located(summariesOf(List.of(v)).get(0), v.getStoragePath()));
+    }
+
+    private List<Summary> summariesOf(List<DocumentVersion> page) {
+        Map<String, String> names = namesOf(page);
+        return page.stream().map(v -> new Summary(v.getVersionNumber(), v.getContentHash(),
+                v.getSizeBytes(), v.getAuthorId(),
+                authorText(v, names),
+                v.getSource(), v.getName(), v.getRestoredFrom(), v.getCreatedAt())).toList();
+    }
+
+    /** The owner's name; a key's name alone; or both, "key (owner)", for a save made with a user's key. */
+    private static String authorText(DocumentVersion v, Map<String, String> names) {
+        String label = v.getAuthorLabel();
+        if (v.getAuthorId() == null) {
+            return label;
+        }
+        String owner = names.getOrDefault(v.getAuthorId(), "Unknown");
+        return label == null || label.isBlank() ? owner : label + " (" + owner + ")";
     }
 
     private Map<String, String> namesOf(List<DocumentVersion> versions) {

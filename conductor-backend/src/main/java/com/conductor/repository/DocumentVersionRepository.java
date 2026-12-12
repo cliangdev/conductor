@@ -8,6 +8,7 @@ import org.springframework.data.jpa.repository.Query;
 import org.springframework.data.repository.query.Param;
 
 import java.util.List;
+import java.util.Optional;
 
 public interface DocumentVersionRepository extends JpaRepository<DocumentVersion, String> {
 
@@ -19,20 +20,36 @@ public interface DocumentVersionRepository extends JpaRepository<DocumentVersion
     @Modifying
     @Query(nativeQuery = true, value = """
             INSERT INTO document_versions (id, document_id, version_number, content_hash, size_bytes, content_type,
-                                           storage_path, author_id, author_label, source, created_at)
+                                           storage_path, author_id, author_label, source, restored_from, created_at)
             SELECT :id, :documentId, COALESCE(MAX(version_number), 0) + 1, :contentHash, :sizeBytes, :contentType,
-                   :storagePath, :authorId, :authorLabel, :source, :createdAt
+                   :storagePath, :authorId, :authorLabel, :source, :restoredFrom, :createdAt
             FROM document_versions WHERE document_id = :documentId
             """)
     void insertNext(@Param("id") String id, @Param("documentId") String documentId,
                     @Param("contentHash") String contentHash, @Param("sizeBytes") Long sizeBytes,
                     @Param("contentType") String contentType, @Param("storagePath") String storagePath,
                     @Param("authorId") String authorId, @Param("authorLabel") String authorLabel,
-                    @Param("source") String source, @Param("createdAt") java.time.OffsetDateTime createdAt);
+                    @Param("source") String source, @Param("restoredFrom") Integer restoredFrom,
+                    @Param("createdAt") java.time.OffsetDateTime createdAt);
 
     /** Newest first; {@code before} is exclusive (pass Integer.MAX_VALUE for the first page). */
     @Query("select v from DocumentVersion v where v.documentId = :documentId and v.versionNumber < :before "
             + "order by v.versionNumber desc")
     List<DocumentVersion> findPage(@Param("documentId") String documentId, @Param("before") int before,
                                    Pageable page);
+
+    /** Like {@link #findPage} but only versions that have a name, so a page is always full. */
+    @Query("select v from DocumentVersion v where v.documentId = :documentId and v.versionNumber < :before "
+            + "and v.name is not null order by v.versionNumber desc")
+    List<DocumentVersion> findNamedPage(@Param("documentId") String documentId, @Param("before") int before,
+                                        Pageable page);
+
+    /** One UPDATE of the name column: never touches content, and takes no document lock. Returns rows changed. */
+    @Modifying
+    @Query("update DocumentVersion v set v.name = :name where v.documentId = :documentId "
+            + "and v.versionNumber = :number")
+    int updateName(@Param("documentId") String documentId, @Param("number") int number,
+                   @Param("name") String name);
+
+    Optional<DocumentVersion> findByDocumentIdAndVersionNumber(String documentId, int versionNumber);
 }

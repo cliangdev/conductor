@@ -1168,6 +1168,13 @@ paths:
           description: Opaque `nextCursor` of a previous page; returns the versions after it.
           schema:
             type: string
+        - name: named
+          in: query
+          required: false
+          description: When true, only versions that have a name. Filtered before paging, so every page is full.
+          schema:
+            type: boolean
+            default: false
       responses:
         "200":
           description: One page of versions, newest first.
@@ -1189,6 +1196,244 @@ paths:
                 $ref: "#/components/schemas/ErrorResponse"
         "404":
           description: Work Item or document not found, or the caller is not a member
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorResponse"
+
+  /projects/{projectId}/work-items/{workItemId}/documents/{filename}/versions/{number}:
+    get:
+      tags:
+        - work-item-documents
+      summary: Read one version of a Work Item document
+      description: |
+        The text of one version, verified against the version's content hash (a missing object or a hash that
+        does not match is an error, never other content). Without `offset` and `limit` the whole text is returned
+        raw, like the current document. With either, the read is windowed for an agent's context budget: numbered
+        lines (`%6d<TAB>line`, 1-based, a line over 10,000 characters cut), at most 150,000 characters of serialized
+        result, with `partial` and `nextOffset` when the cap cut it short. Viewing a version never changes the
+        current document.
+      operationId: getWorkItemDocumentVersion
+      security:
+        - bearerAuth: []
+        - apiKeyAuth: []
+      parameters:
+        - name: projectId
+          in: path
+          required: true
+          schema:
+            type: string
+        - name: workItemId
+          in: path
+          required: true
+          schema:
+            type: string
+        - name: filename
+          in: path
+          required: true
+          schema:
+            type: string
+        - name: number
+          in: path
+          required: true
+          schema:
+            type: integer
+            minimum: 1
+        - name: offset
+          in: query
+          required: false
+          schema:
+            type: integer
+            minimum: 1
+        - name: limit
+          in: query
+          required: false
+          schema:
+            type: integer
+            minimum: 1
+      responses:
+        "200":
+          description: The version and its content
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/DocumentVersionContent"
+        "401":
+          description: Not authenticated
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorResponse"
+        "404":
+          description: Work Item, document or version not found, or the caller is not a member
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorResponse"
+        "503":
+          description: The version's content is missing from storage, has no hash, or does not match its hash
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorResponse"
+
+  /projects/{projectId}/work-items/{workItemId}/documents/{filename}/versions/{number}/name:
+    put:
+      tags:
+        - work-item-documents
+      summary: Name, rename or clear the name of a version
+      description: |
+        Metadata only: no version is created and no content changes. The name is trimmed and must then be 1 to 100
+        characters without control characters or line breaks (422 otherwise, the old name stays). An empty or
+        blank name clears it. Names may repeat. Requires the Editor role (or Admin).
+      operationId: nameWorkItemDocumentVersion
+      security:
+        - bearerAuth: []
+        - apiKeyAuth: []
+      parameters:
+        - name: projectId
+          in: path
+          required: true
+          schema:
+            type: string
+        - name: workItemId
+          in: path
+          required: true
+          schema:
+            type: string
+        - name: filename
+          in: path
+          required: true
+          schema:
+            type: string
+        - name: number
+          in: path
+          required: true
+          schema:
+            type: integer
+            minimum: 1
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/NameVersionRequest"
+      responses:
+        "200":
+          description: The version with its new name
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/VersionSummary"
+        "401":
+          description: Not authenticated
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorResponse"
+        "403":
+          description: The caller is a member but may not edit
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorResponse"
+        "404":
+          description: Work Item, document or version not found, or the caller is not a member
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorResponse"
+        "422":
+          description: The name is longer than 100 characters after trimming, or has control characters
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorResponse"
+
+  /projects/{projectId}/work-items/{workItemId}/documents/{filename}/versions/{number}/restore:
+    post:
+      tags:
+        - work-item-documents
+      summary: Restore a version of a Work Item document
+      description: |
+        Saves the text of version `number` as a new current version (source `restore`, `restoredFrom` the number).
+        It is a save like any other: `baseContentHash` is the hash the caller last saw, a different one is a 409
+        with `currentContentHash` and nothing is restored, and open comments re-anchor as on any save. Nothing is
+        deleted: the versions in between stay in history. Restoring content equal to the current content succeeds,
+        adds no version and returns `alreadyCurrent: true`. Requires the Editor role (or Admin).
+      operationId: restoreWorkItemDocumentVersion
+      security:
+        - bearerAuth: []
+        - apiKeyAuth: []
+      parameters:
+        - name: projectId
+          in: path
+          required: true
+          schema:
+            type: string
+        - name: workItemId
+          in: path
+          required: true
+          schema:
+            type: string
+        - name: filename
+          in: path
+          required: true
+          schema:
+            type: string
+        - name: number
+          in: path
+          required: true
+          schema:
+            type: integer
+            minimum: 1
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/RestoreVersionRequest"
+      responses:
+        "200":
+          description: Restored (or already current)
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/RestoreVersionResponse"
+        "401":
+          description: Not authenticated
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorResponse"
+        "403":
+          description: The caller is a member but may not edit
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorResponse"
+        "404":
+          description: Work Item, document or version not found, or the caller is not a member
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorResponse"
+        "409":
+          description: |
+            baseContentHash is not the current hash: the document changed since it was read. Nothing is restored.
+            `currentContentHash` is the hash to read against.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/DocumentConflictResponse"
+        "428":
+          description: baseContentHash is missing
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorResponse"
+        "503":
+          description: The version's content is missing from storage, has no hash, or does not match its hash
           content:
             application/json:
               schema:
@@ -11658,6 +11903,54 @@ components:
         createdAt:
           type: string
           format: date-time
+
+    NameVersionRequest:
+      type: object
+      required:
+        - name
+      properties:
+        name:
+          type: string
+          description: Up to 100 characters after trimming. Empty or blank clears the name.
+
+    RestoreVersionRequest:
+      type: object
+      required:
+        - baseContentHash
+      properties:
+        baseContentHash:
+          type: string
+          description: The `contentHash` of the document the caller last saw. Absent or blank -> 428.
+
+    RestoreVersionResponse:
+      type: object
+      required:
+        - alreadyCurrent
+      properties:
+        version:
+          allOf:
+            - $ref: "#/components/schemas/VersionSummary"
+          nullable: true
+          description: The new version; null when the content was already current.
+        alreadyCurrent:
+          type: boolean
+
+    DocumentVersionContent:
+      type: object
+      required:
+        - version
+        - content
+      properties:
+        version:
+          $ref: "#/components/schemas/VersionSummary"
+        content:
+          type: string
+        partial:
+          type: boolean
+          description: Set to true only when the size cap cut the content short.
+        nextOffset:
+          type: integer
+          description: The line to pass as `offset` to continue a partial read.
 
     VersionAuthor:
       type: object

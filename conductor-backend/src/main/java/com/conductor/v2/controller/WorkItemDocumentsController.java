@@ -4,14 +4,19 @@ import com.conductor.generated.v2.api.WorkItemDocumentsApi;
 import com.conductor.generated.v2.model.CreateDocumentRequest;
 import com.conductor.generated.v2.model.DocumentResponse;
 import com.conductor.generated.v2.model.DocumentSummaryResponse;
+import com.conductor.generated.v2.model.DocumentVersionContent;
 import com.conductor.generated.v2.model.DocumentVersionPage;
 import com.conductor.generated.v2.model.EditDocumentRequest;
 import com.conductor.generated.v2.model.EditDocumentResponse;
+import com.conductor.generated.v2.model.NameVersionRequest;
+import com.conductor.generated.v2.model.RestoreVersionRequest;
+import com.conductor.generated.v2.model.RestoreVersionResponse;
 import com.conductor.generated.v2.model.UpsertDocumentByFilenameRequest;
 import com.conductor.generated.v2.model.VersionAuthor;
 import com.conductor.generated.v2.model.VersionSummary;
 import com.conductor.service.DocumentEditService;
 import com.conductor.service.DocumentService;
+import com.conductor.service.DocumentTextWindow;
 import com.conductor.service.DocumentVersionService;
 import com.conductor.service.DocumentWriteResult;
 import com.conductor.service.view.DocumentView;
@@ -121,20 +126,58 @@ public class WorkItemDocumentsController implements WorkItemDocumentsApi {
     @Override
     public ResponseEntity<DocumentVersionPage> listWorkItemDocumentVersions(String projectId, String workItemId,
                                                                             String filename, Integer limit,
-                                                                            String cursor) {
+                                                                            String cursor, Boolean named) {
         DocumentVersionService.Page page = documentService.listVersions(projectId, workItemId, filename, limit,
-                cursor);
+                cursor, Boolean.TRUE.equals(named));
         List<VersionSummary> versions = page.versions().stream()
-                .map(v -> new VersionSummary(v.number(),
-                        new VersionAuthor(v.authorLabel()).userId(v.authorUserId()),
-                        VersionSummary.SourceEnum.fromValue(v.source()),
-                        v.createdAt())
-                        .contentHash(v.contentHash())
-                        .sizeBytes(v.sizeBytes())
-                        .name(v.name())
-                        .restoredFrom(v.restoredFrom()))
+                .map(WorkItemDocumentsController::toVersionSummary)
                 .toList();
         return ResponseEntity.ok(new DocumentVersionPage(versions).nextCursor(page.nextCursor()));
+    }
+
+    @Override
+    public ResponseEntity<DocumentVersionContent> getWorkItemDocumentVersion(String projectId, String workItemId,
+                                                                             String filename, Integer number,
+                                                                             Integer offset, Integer limit) {
+        DocumentService.VersionContent read = documentService.readVersion(projectId, workItemId, filename, number);
+        VersionSummary summary = toVersionSummary(read.version());
+        // A generous allowance for the summary and field names around the content.
+        DocumentTextWindow.Window window = DocumentTextWindow.of(read.content(), offset, limit, 1_000);
+        DocumentVersionContent body = new DocumentVersionContent(summary, window.content());
+        if (window.partial()) {
+            body.partial(true).nextOffset(window.nextOffset());
+        }
+        return ResponseEntity.ok(body);
+    }
+
+    @Override
+    public ResponseEntity<RestoreVersionResponse> restoreWorkItemDocumentVersion(
+            String projectId, String workItemId, String filename, Integer number,
+            RestoreVersionRequest restoreVersionRequest) {
+        DocumentService.RestoreOutcome outcome = documentService.restoreVersion(projectId, workItemId, filename,
+                number, restoreVersionRequest.getBaseContentHash());
+        RestoreVersionResponse body = new RestoreVersionResponse(outcome.alreadyCurrent());
+        if (outcome.version() != null) {
+            body.version(toVersionSummary(outcome.version()));
+        }
+        return ResponseEntity.ok(body);
+    }
+
+    @Override
+    public ResponseEntity<VersionSummary> nameWorkItemDocumentVersion(String projectId, String workItemId,
+                                                                      String filename, Integer number,
+                                                                      NameVersionRequest nameVersionRequest) {
+        return ResponseEntity.ok(toVersionSummary(documentService.nameVersion(projectId, workItemId, filename,
+                number, nameVersionRequest.getName())));
+    }
+
+    private static VersionSummary toVersionSummary(DocumentVersionService.Summary v) {
+        return new VersionSummary(v.number(), new VersionAuthor(v.authorLabel()).userId(v.authorUserId()),
+                VersionSummary.SourceEnum.fromValue(v.source()), v.createdAt())
+                .contentHash(v.contentHash())
+                .sizeBytes(v.sizeBytes())
+                .name(v.name())
+                .restoredFrom(v.restoredFrom());
     }
 
     private static String userAgent() {
