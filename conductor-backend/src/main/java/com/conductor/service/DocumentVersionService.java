@@ -48,8 +48,12 @@ public class DocumentVersionService {
             this(authorId, authorLabel, source, null);
         }
 
+        /**
+         * A restore of version {@code number}: source {@code restore} for a person, but an agent's credential keeps
+         * {@code agent} so History shows who really did it; {@code restoredFrom} says it was a restore either way.
+         */
         public Stamp restoring(int number) {
-            return new Stamp(authorId, authorLabel, RESTORE, number);
+            return new Stamp(authorId, authorLabel, AGENT.equals(source) ? AGENT : RESTORE, number);
         }
     }
 
@@ -74,11 +78,17 @@ public class DocumentVersionService {
      * Adds the next version of {@code locked}. Call it only in the transaction that holds the document row's lock
      * (the save's commit step): the lock is what makes the next number safe, and the unique (document, number)
      * constraint is the backstop. Numbers are never reused because versions are only removed with their document.
+     * Returns the new version's summary for a restore, null for any other save.
      */
-    public void record(Document locked, String contentHash, Long sizeBytes, Stamp stamp) {
-        versionRepository.insertNext(UUID.randomUUID().toString(), locked.getId(), contentHash, sizeBytes,
+    public Summary record(Document locked, String contentHash, Long sizeBytes, Stamp stamp) {
+        String id = UUID.randomUUID().toString();
+        versionRepository.insertNext(id, locked.getId(), contentHash, sizeBytes,
                 locked.getContentType(), locked.getStoragePath(), stamp.authorId(), stamp.authorLabel(),
                 stamp.source(), stamp.restoredFrom(), OffsetDateTime.now());
+        // Only a restore answers with the version it made, so only a restore pays for reading it back (every save
+        // is held to a small query budget).
+        return stamp.restoredFrom() == null ? null
+                : versionRepository.findById(id).map(v -> summariesOf(List.of(v)).get(0)).orElse(null);
     }
 
     /** The newest version of a document, or empty. */
@@ -149,8 +159,18 @@ public class DocumentVersionService {
         Map<String, String> names = namesOf(page);
         return page.stream().map(v -> new Summary(v.getVersionNumber(), v.getContentHash(),
                 v.getSizeBytes(), v.getAuthorId(),
-                v.getAuthorId() != null ? names.getOrDefault(v.getAuthorId(), "Unknown") : v.getAuthorLabel(),
+                authorText(v, names),
                 v.getSource(), v.getName(), v.getRestoredFrom(), v.getCreatedAt())).toList();
+    }
+
+    /** The owner's name; a key's name alone; or both, "key (owner)", for a save made with a user's key. */
+    private static String authorText(DocumentVersion v, Map<String, String> names) {
+        String label = v.getAuthorLabel();
+        if (v.getAuthorId() == null) {
+            return label;
+        }
+        String owner = names.getOrDefault(v.getAuthorId(), "Unknown");
+        return label == null || label.isBlank() ? owner : label + " (" + owner + ")";
     }
 
     private Map<String, String> namesOf(List<DocumentVersion> versions) {

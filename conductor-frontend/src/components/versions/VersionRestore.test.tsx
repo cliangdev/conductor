@@ -90,4 +90,16 @@ describe('restoring a version', () => {
     )
     expect(await screen.findByText('Restored from version 3')).toBeInTheDocument()
   })
+
+  it('labels an agent restore (source agent) "Restored from version 3" too', async () => {
+    render(
+      <VersionHistoryPanel
+        listVersions={async () => ({ versions: [v(10, { source: 'agent', restoredFrom: 3 }), v(9)] })}
+        readVersion={async (n) => ({ version: v(n), content: '' })}
+        renderVersion={() => null}
+        onClose={() => {}}
+      ><div /></VersionHistoryPanel>,
+    )
+    expect(await screen.findByText('Restored from version 3')).toBeInTheDocument()
+  })
 })

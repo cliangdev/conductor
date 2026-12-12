@@ -221,6 +221,26 @@ public class ProjectSecurityService {
         return "UNKNOWN";
     }
 
+    /** The name of the API key the request authenticated with, or null for a session, a run token or no key. */
+    public String credentialName() {
+        Authentication auth = SecurityContextHolder.getContext().getAuthentication();
+        String name = null;
+        if (auth instanceof UserApiKeyAuthenticationToken key) {
+            name = key.getKeyName();
+        } else if (auth instanceof com.conductor.security.ApiKeyAuthenticationToken key) {
+            name = key.getKeyName();
+        }
+        if (name == null) {
+            return null;
+        }
+        // Shown in History as a label: no control characters, trimmed, at most 100 characters.
+        String clean = name.replaceAll("\\p{Cntrl}", "").strip();
+        if (clean.length() > 100) {
+            clean = clean.substring(0, 100).strip();
+        }
+        return clean.isEmpty() ? null : clean;
+    }
+
     /** Byline for a machine actor — the run id when there is one, so writes stay traceable to a run. */
     private String agentLabel(Authentication auth) {
         if (auth instanceof WorkflowRunAuthenticationToken run && run.getRunId() != null) {

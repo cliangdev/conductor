@@ -457,6 +457,39 @@
       ]
     },
     {
+      "name": "compare_document_versions",
+      "description": "Compare two saved versions of a Work Item document: a unified diff (cut at 50,000 characters) with total added and removed line counts.",
+      "category": "documents",
+      "requiredParams": [
+        "issueId",
+        "filename",
+        "from",
+        "to"
+      ]
+    },
+    {
+      "name": "restore_document_version",
+      "description": "Restore an earlier version of a Work Item document as a new version; needs the document's current contentHash.",
+      "category": "documents",
+      "requiredParams": [
+        "issueId",
+        "filename",
+        "version",
+        "baseContentHash"
+      ]
+    },
+    {
+      "name": "name_document_version",
+      "description": "Name, rename or clear the name of a saved version of a Work Item document.",
+      "category": "documents",
+      "requiredParams": [
+        "issueId",
+        "filename",
+        "version",
+        "name"
+      ]
+    },
+    {
       "name": "list_comments",
       "description": "List comment threads on a Work Item document or project doc — open by default, each with its quote or line, author, body and replies.",
       "category": "comments"

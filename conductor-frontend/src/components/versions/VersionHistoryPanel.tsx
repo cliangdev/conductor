@@ -337,7 +337,7 @@ export function VersionHistoryPanel({
         <p className="text-[11px] text-foreground-subtle mt-0.5">
           {[v.author.label, timeOf(v.createdAt), size].filter(Boolean).join(' · ')}
         </p>
-        {v.source === 'restore' && v.restoredFrom != null && (
+        {v.restoredFrom != null && (
           <p className="text-[11px] text-foreground-subtle">Restored from version {v.restoredFrom}</p>
         )}
         <div className="mt-1.5 flex gap-1.5">
