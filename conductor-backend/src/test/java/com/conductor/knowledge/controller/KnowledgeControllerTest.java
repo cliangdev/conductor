@@ -87,7 +87,7 @@ class KnowledgeControllerTest {
     @Test
     void batchWrite_happyPath_returns200WithResults() throws Exception {
         when(projectMemberRepository.existsByProjectIdAndUserId(PROJECT_ID, "user-1")).thenReturn(true);
-        when(pageService.batchWrite(eq(PROJECT_ID), anyList(), any(), any(), any()))
+        when(pageService.batchWrite(eq(PROJECT_ID), anyList(), any(), any(), any(), any()))
                 .thenReturn(List.of(new PageWriteResult("dir/page.md", 1, "abc123")));
 
         String body = """
@@ -108,7 +108,7 @@ class KnowledgeControllerTest {
     @Test
     void batchWrite_conflict_returns409WithConflictsArray() throws Exception {
         when(projectMemberRepository.existsByProjectIdAndUserId(PROJECT_ID, "user-1")).thenReturn(true);
-        when(pageService.batchWrite(eq(PROJECT_ID), anyList(), any(), any(), any()))
+        when(pageService.batchWrite(eq(PROJECT_ID), anyList(), any(), any(), any(), any()))
                 .thenThrow(new KnowledgeConflictException(List.of(
                         new KnowledgeConflictException.Conflict("dir/page.md", 3, "---\ntype: doc\n---\n\nold"))));
 
@@ -130,7 +130,7 @@ class KnowledgeControllerTest {
     @Test
     void batchWrite_invalidFrontmatter_returns422() throws Exception {
         when(projectMemberRepository.existsByProjectIdAndUserId(PROJECT_ID, "user-1")).thenReturn(true);
-        when(pageService.batchWrite(eq(PROJECT_ID), anyList(), any(), any(), any()))
+        when(pageService.batchWrite(eq(PROJECT_ID), anyList(), any(), any(), any(), any()))
                 .thenThrow(new FrontmatterException("Document is empty -- every page needs a frontmatter 'type'"));
 
         String body = """
@@ -162,7 +162,7 @@ class KnowledgeControllerTest {
     @Test
     void batchWrite_acceptsAndForwardsSkipped() throws Exception {
         when(projectMemberRepository.existsByProjectIdAndUserId(PROJECT_ID, "user-1")).thenReturn(true);
-        when(pageService.batchWrite(eq(PROJECT_ID), anyList(), any(), anyList(), any()))
+        when(pageService.batchWrite(eq(PROJECT_ID), anyList(), any(), anyList(), any(), any()))
                 .thenReturn(List.of());
 
         String body = """
@@ -180,7 +180,7 @@ class KnowledgeControllerTest {
         org.mockito.ArgumentCaptor<List<com.conductor.knowledge.page.SkippedSource>> skippedCaptor =
                 org.mockito.ArgumentCaptor.forClass(List.class);
         org.mockito.Mockito.verify(pageService)
-                .batchWrite(eq(PROJECT_ID), anyList(), any(), skippedCaptor.capture(), any());
+                .batchWrite(eq(PROJECT_ID), anyList(), any(), skippedCaptor.capture(), any(), any());
         assertThat(skippedCaptor.getValue()).containsExactly(
                 new com.conductor.knowledge.page.SkippedSource("src-1", "not material"));
     }
@@ -188,7 +188,7 @@ class KnowledgeControllerTest {
     @Test
     void batchWrite_sourceIdInBothListsReturns400() throws Exception {
         when(projectMemberRepository.existsByProjectIdAndUserId(PROJECT_ID, "user-1")).thenReturn(true);
-        when(pageService.batchWrite(eq(PROJECT_ID), anyList(), any(), anyList(), any()))
+        when(pageService.batchWrite(eq(PROJECT_ID), anyList(), any(), anyList(), any(), any()))
                 .thenThrow(new com.conductor.exception.BusinessException(
                         "Source src-1 appears in both sourceIds and skipped"));
 

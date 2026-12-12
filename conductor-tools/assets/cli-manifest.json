@@ -760,6 +760,53 @@
       ]
     },
     {
+      "name": "list_knowledge_page_revisions",
+      "description": "List the saved revisions of a wiki page, newest first, 50 per page: version, author, source, size, hash, name. Metadata only.",
+      "category": "knowledge",
+      "requiredParams": [
+        "path"
+      ]
+    },
+    {
+      "name": "read_knowledge_page_revision",
+      "description": "Read the text of one earlier revision of a wiki page, with read_document's size cap and line ranges.",
+      "category": "knowledge",
+      "requiredParams": [
+        "path",
+        "version"
+      ]
+    },
+    {
+      "name": "compare_knowledge_page_revisions",
+      "description": "Compare two saved revisions of a wiki page: a unified diff (cut at 50,000 characters) with total added and removed line counts.",
+      "category": "knowledge",
+      "requiredParams": [
+        "path",
+        "from",
+        "to"
+      ]
+    },
+    {
+      "name": "restore_knowledge_page_revision",
+      "description": "Roll a wiki page back to an earlier revision, appended as a new revision rather than a rewind; needs the page's current version.",
+      "category": "knowledge",
+      "requiredParams": [
+        "path",
+        "version",
+        "baseVersion"
+      ]
+    },
+    {
+      "name": "name_knowledge_page_revision",
+      "description": "Give a saved revision of a wiki page a name, rename it, or clear it. Changes only the name.",
+      "category": "knowledge",
+      "requiredParams": [
+        "path",
+        "version",
+        "name"
+      ]
+    },
+    {
       "name": "list_knowledge_domains",
       "description": "List this project's knowledge domains — slug, displayName, description, pathPrefix, filing conventions.",
       "category": "knowledge"

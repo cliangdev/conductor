@@ -12,6 +12,7 @@ import com.conductor.service.DocumentContent;
 import com.conductor.service.DocumentContentCorruptException;
 import com.conductor.service.DocumentContentMissingException;
 import com.conductor.service.DocumentContentReader;
+import com.conductor.service.DocumentVersionService;
 import com.conductor.service.StorageService;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import jakarta.persistence.EntityNotFoundException;
@@ -166,6 +167,15 @@ public class KnowledgePageService {
      */
     public List<PageWriteResult> batchWrite(String projectId, List<PageWrite> writes, List<String> sourceIds,
                                             List<SkippedSource> skipped, Actor actor) {
+        return batchWrite(projectId, writes, sourceIds, skipped, actor, null);
+    }
+
+    /**
+     * As above, recording {@code stamp} on each revision written: who saved (a user id and/or a label) and how it
+     * arrived. Null stamps the revision from {@code actor} alone, as callers without a request credential always did.
+     */
+    public List<PageWriteResult> batchWrite(String projectId, List<PageWrite> writes, List<String> sourceIds,
+                                            List<SkippedSource> skipped, Actor actor, DocumentVersionService.Stamp stamp) {
         List<SkippedSource> normalizedSkips = validateAndNormalizeSkips(sourceIds, skipped);
 
         if (writes == null || writes.isEmpty()) {
@@ -177,17 +187,19 @@ public class KnowledgePageService {
 
         // A batch that would conflict uploads nothing: this read-only pass throws before any storage write.
         Map<String, Staged> staged = stage(projectId, classify(projectId, writes));
-        return inTransaction(() -> applyBatch(projectId, writes, sourceIds, normalizedSkips, actor, staged));
+        DocumentVersionService.Stamp recorded = stamp != null ? stamp : stampOf(actor);
+        return inTransaction(() -> applyBatch(projectId, writes, sourceIds, normalizedSkips, actor, recorded, staged));
     }
 
     private List<PageWriteResult> applyBatch(String projectId, List<PageWrite> writes, List<String> sourceIds,
-                                             List<SkippedSource> skipped, Actor actor, Map<String, Staged> staged) {
+                                             List<SkippedSource> skipped, Actor actor,
+                                             DocumentVersionService.Stamp stamp, Map<String, Staged> staged) {
         List<Prepared> prepared = classify(projectId, writes);
         Map<String, Object> actorMap = toMap(actor);
         List<PageWriteResult> results = new ArrayList<>();
         for (Prepared p : prepared) {
-            results.add(p.delete() ? applyDelete(p, sourceIds, actor, actorMap)
-                    : applyUpsert(projectId, p, staged.get(p.path()), sourceIds, actor, actorMap));
+            results.add(p.delete() ? applyDelete(p, sourceIds, stamp, actorMap)
+                    : applyUpsert(projectId, p, staged.get(p.path()), sourceIds, stamp, actorMap));
         }
         markSources(projectId, sourceIds, skipped);
         return results;
@@ -536,7 +548,7 @@ public class KnowledgePageService {
     }
 
     private PageWriteResult applyUpsert(String projectId, Prepared p, Staged staged, List<String> sourceIds,
-                                        Actor actor, Map<String, Object> actorMap) {
+                                        DocumentVersionService.Stamp stamp, Map<String, Object> actorMap) {
         FrontmatterParser.Parsed parsed = p.parsed();
         String hash = staged.hash();
 
@@ -573,7 +585,7 @@ public class KnowledgePageService {
         saveRevision(page, newVersion, rowCopyEnabled ? parsed.frontmatter() : null, rowCopyEnabled ? parsed.body() : null,
                 hash, staged.storagePath(), staged.size(),
                 p.create() ? KnowledgePageRevision.ChangeKind.CREATE : KnowledgePageRevision.ChangeKind.UPDATE,
-                actor, actorMap, sourceIds);
+                stamp, actorMap, sourceIds);
 
         rebuildLinks(projectId, page, parsed.body());
         linkRepository.resolveDangling(projectId, p.path(), page.getId());
@@ -581,7 +593,8 @@ public class KnowledgePageService {
         return new PageWriteResult(p.path(), newVersion, hash);
     }
 
-    private PageWriteResult applyDelete(Prepared p, List<String> sourceIds, Actor actor, Map<String, Object> actorMap) {
+    private PageWriteResult applyDelete(Prepared p, List<String> sourceIds, DocumentVersionService.Stamp stamp,
+                                        Map<String, Object> actorMap) {
         KnowledgePage page = p.current();
         int newVersion = page.getVersion() + 1;
         page.setVersion(newVersion);
@@ -589,7 +602,7 @@ public class KnowledgePageService {
         page = pageRepository.save(page);
 
         saveRevision(page, newVersion, null, null, null, null, null, KnowledgePageRevision.ChangeKind.DELETE,
-                actor, actorMap, sourceIds);
+                stamp, actorMap, sourceIds);
 
         linkRepository.deleteByFromPageId(page.getId());
         linkRepository.unresolveLinksTo(page.getId());
@@ -600,8 +613,8 @@ public class KnowledgePageService {
     // Deliberately takes sourceIds only, never skipped -- knowledge_revision_sources means "this source
     // fed this edit", and a skipped source fed nothing into the page it was reviewed alongside.
     private void saveRevision(KnowledgePage page, int version, Map<String, Object> frontmatter, String body, String hash,
-                              String storagePath, Long size, KnowledgePageRevision.ChangeKind changeKind, Actor actor,
-                              Map<String, Object> actorMap, List<String> sourceIds) {
+                              String storagePath, Long size, KnowledgePageRevision.ChangeKind changeKind,
+                              DocumentVersionService.Stamp stamp, Map<String, Object> actorMap, List<String> sourceIds) {
         KnowledgePageRevision revision = new KnowledgePageRevision();
         revision.setPage(page);
         revision.setVersion(version);
@@ -612,10 +625,10 @@ public class KnowledgePageService {
         revision.setSizeBytes(size);
         revision.setChangeKind(changeKind);
         revision.setActor(actorMap);
-        revision.setSource(sourceOf(actor));
-        // shortcut: the label is the actor kind, never a user id (an actor id is not guaranteed to be a users row);
-        // upgrade when a History UI needs a person's name (COND-160) by resolving user actors to author_id.
-        revision.setAuthorLabel(actor == null || actor.kind() == null ? "Conductor" : actor.kind());
+        revision.setSource(stamp.source());
+        revision.setRestoredFrom(stamp.restoredFrom());
+        revision.setAuthorId(stamp.authorId());
+        revision.setAuthorLabel(stamp.authorLabel());
         revision = revisionRepository.save(revision);
 
         if (sourceIds != null) {
@@ -625,9 +638,14 @@ public class KnowledgePageService {
         }
     }
 
-    /** How the write arrived: a person editing in the app is "web"; librarians, workflows and agents are "agent". */
-    private static String sourceOf(Actor actor) {
-        return actor != null && "user".equals(actor.kind()) ? "web" : "agent";
+    /**
+     * The stamp of a write whose caller named no credential: a person editing in the app is "web", librarians,
+     * workflows and agents are "agent". The label is the actor kind, and no author id is recorded, because an actor
+     * id is not guaranteed to be a users row.
+     */
+    static DocumentVersionService.Stamp stampOf(Actor actor) {
+        String source = actor != null && "user".equals(actor.kind()) ? DocumentVersionService.WEB : DocumentVersionService.AGENT;
+        return new DocumentVersionService.Stamp(null, actor == null || actor.kind() == null ? "Conductor" : actor.kind(), source);
     }
 
     /** Deletes and re-extracts every outgoing link for a just-written page from its (new) body. */
@@ -757,13 +775,16 @@ public class KnowledgePageService {
      * hash to the row's hash.
      */
     private String renderedContent(KnowledgePage page) {
-        if (page.getBody() != null && page.getFrontmatter() != null) {
-            return frontmatterParser.render(page.getFrontmatter(), page.getBody());
+        return renderedContent(page.getId(), page.getFrontmatter(), page.getBody(), page.getStoragePath(), page.getContentHash());
+    }
+
+    /** As {@link #renderedContent(KnowledgePage)} for any row (page or revision) that holds the same text fields. */
+    private String renderedContent(String rowId, Map<String, Object> frontmatter, String body, String path, String expected) {
+        if (body != null && frontmatter != null) {
+            return frontmatterParser.render(frontmatter, body);
         }
-        String path = page.getStoragePath();
-        String expected = page.getContentHash();
         if (path == null || expected == null || !path.endsWith("/" + expected)) {
-            throw new DocumentContentMissingException(page.getId(), path, null);
+            throw new DocumentContentMissingException(rowId, path, null);
         }
         byte[] bytes;
         try {
@@ -772,14 +793,14 @@ public class KnowledgePageService {
             if (!DocumentContentReader.isNotFound(e)) {
                 throw e;
             }
-            log.error("Wiki page {} points at {} but the object is missing", page.getId(), path);
-            throw new DocumentContentMissingException(page.getId(), path, e);
+            log.error("Wiki row {} points at {} but the object is missing", rowId, path);
+            throw new DocumentContentMissingException(rowId, path, e);
         }
         String actual = DocumentContent.sha256HexOf(bytes);
         if (!actual.equals(expected)) {
-            log.error("Wiki page {} object {} does not match its hash: row has {}, object hashes to {}",
-                    page.getId(), path, expected, actual);
-            throw new DocumentContentCorruptException(page.getId(), path);
+            log.error("Wiki row {} object {} does not match its hash: row has {}, object hashes to {}",
+                    rowId, path, expected, actual);
+            throw new DocumentContentCorruptException(rowId, path);
         }
         return new String(bytes, StandardCharsets.UTF_8);
     }
@@ -849,21 +870,148 @@ public class KnowledgePageService {
     /** Revision history for one path, newest first, with actor + linked-source provenance. */
     @Transactional(readOnly = true)
     public List<RevisionView> getRevisions(String projectId, String path) {
-        String p = normalizeForRead(path);
-        KnowledgePage page = pageRepository.findByProjectIdAndPath(projectId, p).orElse(null);
+        KnowledgePage page = pageRepository.findByProjectIdAndPath(projectId, normalizeForRead(path)).orElse(null);
         if (page == null) {
             return List.of();
         }
-        List<KnowledgePageRevisionRepository.HistoryRow> revisions = revisionRepository.findHistoryByPageId(page.getId());
+        return viewsOf(revisionRepository.findHistoryByPageId(page.getId()));
+    }
+
+    public record RevisionPage(List<RevisionView> revisions, String nextCursor) { }
+
+    /** Newest first. The cursor is the last version number of the previous page; {@code namedOnly} filters before paging. */
+    @Transactional(readOnly = true)
+    public RevisionPage getRevisionPage(String projectId, String path, Integer limit, String cursor, boolean namedOnly) {
+        KnowledgePage page = pageRepository.findByProjectIdAndPath(projectId, normalizeForRead(path)).orElse(null);
+        if (page == null) {
+            return new RevisionPage(List.of(), null);
+        }
+        int size = DocumentVersionService.pageSize(limit);
+        int before = DocumentVersionService.beforeNumber(cursor);
+        PageRequest window = PageRequest.of(0, size + 1);
+        List<KnowledgePageRevisionRepository.HistoryRow> rows = namedOnly
+                ? revisionRepository.findNamedHistoryPage(page.getId(), before, window)
+                : revisionRepository.findHistoryPage(page.getId(), before, window);
+        boolean more = rows.size() > size;
+        List<KnowledgePageRevisionRepository.HistoryRow> shown = more ? rows.subList(0, size) : rows;
+        String next = more ? String.valueOf(shown.get(shown.size() - 1).getVersion()) : null;
+        return new RevisionPage(viewsOf(shown), next);
+    }
+
+    /** One revision with its rendered text (frontmatter and body), verified against its hash. */
+    public record RevisionContent(RevisionView revision, String content) { }
+
+    /**
+     * Reads one revision of the page at {@code path}. A path or version that does not exist in this project is a 404; so
+     * is a revision that deleted the page, which has no text. Not transactional: the text may come from storage, and a
+     * download must not hold a connection. A missing or mismatching object fails the read (503), never returns text.
+     */
+    public RevisionContent readRevision(String projectId, String path, int version) {
+        KnowledgePage page = requirePage(projectId, path);
+        KnowledgePageRevision revision = requireRevision(page, version);
+        return new RevisionContent(viewOf(page, version), textOf(page, revision));
+    }
+
+    /** The outcome of a restore: the version the page is at now, and the revision it wrote (null when already current). */
+    public record RestoreResult(String path, int version, String contentHash, boolean alreadyCurrent, RevisionView revision) { }
+
+    /**
+     * Restores revision {@code version} as a new one: an ordinary {@link #batchWrite} of the old text with
+     * {@code baseVersion} (the page version the caller last saw), so links rebuild, the search index updates, storage is
+     * staged and a stale base is a {@link KnowledgeConflictException} (409 with the current text) that restores nothing.
+     * Text equal to the current text writes nothing and answers {@code alreadyCurrent}. The old text is read before any
+     * transaction. A page that has since been deleted is brought back when the base is its deleting version.
+     */
+    public RestoreResult restoreRevision(String projectId, String path, int version, Integer baseVersion,
+                                         Actor actor, DocumentVersionService.Stamp stamp) {
+        if (baseVersion == null) {
+            throw new BusinessException("baseVersion is required: the page version you last read");
+        }
+        KnowledgePage page = requirePage(projectId, path);
+        KnowledgePageRevision revision = requireRevision(page, version);
+        String text = textOf(page, revision);
+        Integer writeBase = page.isDeleted() && baseVersion == page.getVersion() ? null : baseVersion;
+        List<PageWriteResult> written = batchWrite(projectId,
+                List.of(new PageWrite(page.getPath(), text, writeBase, false)), List.of(), List.of(), actor,
+                stamp.restoring(version));
+        PageWriteResult result = written.get(0);
+        boolean alreadyCurrent = writeBase != null && result.version() == baseVersion;
+        RevisionView view = alreadyCurrent ? null : viewOf(page, result.version());
+        return new RestoreResult(page.getPath(), result.version(), result.contentHash(), alreadyCurrent, view);
+    }
+
+    /**
+     * Sets, changes or clears (blank) a revision's name: metadata only, one UPDATE, no content, no new version. Over
+     * 100 characters or any control character is a 422 (the rules every kind of document shares).
+     */
+    @Transactional
+    public RevisionView nameRevision(String projectId, String path, int version, String rawName) {
+        KnowledgePage page = requirePage(projectId, path);
+        String name = DocumentVersionService.normalizeName(rawName);
+        if (revisionRepository.updateName(page.getId(), version, name) == 0) {
+            throw new EntityNotFoundException("No revision " + version + " of knowledge page: " + page.getPath());
+        }
+        return viewOf(page, version);
+    }
+
+    private KnowledgePage requirePage(String projectId, String path) {
+        String p = normalizeForRead(path);
+        if (p == null || p.isEmpty()) {
+            throw new BusinessException("Path is required");
+        }
+        return pageRepository.findByProjectIdAndPath(projectId, p)
+                .orElseThrow(() -> new EntityNotFoundException("No knowledge page at path: " + path));
+    }
+
+    private KnowledgePageRevision requireRevision(KnowledgePage page, int version) {
+        return revisionRepository.findByPage_IdAndVersion(page.getId(), version)
+                .orElseThrow(() -> new EntityNotFoundException(
+                        "No revision " + version + " of knowledge page: " + page.getPath()));
+    }
+
+    private String textOf(KnowledgePage page, KnowledgePageRevision revision) {
+        if (revision.getChangeKind() == KnowledgePageRevision.ChangeKind.DELETE) {
+            throw new EntityNotFoundException("Revision " + revision.getVersion() + " of " + page.getPath()
+                    + " deleted the page, so it has no text");
+        }
+        return renderedContent(revision.getId(), revision.getFrontmatter(), revision.getBody(),
+                revision.getStoragePath(), revision.getContentHash());
+    }
+
+    private RevisionView viewOf(KnowledgePage page, int version) {
+        return viewsOf(List.of(revisionRepository.findHistoryRow(page.getId(), version).orElseThrow(
+                () -> new EntityNotFoundException("No revision " + version + " of knowledge page: " + page.getPath())))).get(0);
+    }
+
+    private List<RevisionView> viewsOf(List<KnowledgePageRevisionRepository.HistoryRow> revisions) {
         Map<String, List<String>> refsByRevisionId = groupSourceRefs(revisions.stream().map(KnowledgePageRevisionRepository.HistoryRow::getId).toList());
         List<RevisionView> views = new ArrayList<>();
         for (KnowledgePageRevisionRepository.HistoryRow revision : revisions) {
             List<String> refs = refsByRevisionId.getOrDefault(revision.getId(), List.of());
             Actor actor = revision.getActor() == null ? null : objectMapper.convertValue(revision.getActor(), Actor.class);
+            // A row from before history fields existed has no source until the backfill fills it.
+            String source = revision.getSource() == null ? "migration" : revision.getSource();
             views.add(new RevisionView(revision.getVersion(), revision.getChangeKind(), actor, revision.getCreatedAt(), refs,
-                    revision.getSource(), revision.getSizeBytes(), revision.getName(), revision.getRestoredFrom()));
+                    source, revision.getSizeBytes(), revision.getName(), revision.getRestoredFrom(),
+                    revision.getContentHash(), revision.getAuthorId(), authorText(revision)));
         }
         return views;
+    }
+
+    /** The byline: the owner's name, a key's name alone, or "key (owner)"; a legacy row shows the label it was given. */
+    private static String authorText(KnowledgePageRevisionRepository.HistoryRow revision) {
+        String owner = revision.getAuthorId() == null ? null
+                : firstNonBlank(revision.getAuthorDisplayName(), revision.getAuthorName(), revision.getAuthorEmail());
+        return DocumentVersionService.attribution(revision.getAuthorId(), revision.getAuthorLabel(), owner);
+    }
+
+    private static String firstNonBlank(String... values) {
+        for (String value : values) {
+            if (value != null && !value.isBlank()) {
+                return value;
+            }
+        }
+        return null;
     }
 
     /** One query for every revision's source refs, grouped by revision id -- instead of one query per

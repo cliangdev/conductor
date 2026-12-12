@@ -10,7 +10,12 @@ import com.conductor.generated.model.KnowledgePageBatchWriteRequest;
 import com.conductor.generated.model.KnowledgePageBatchWriteResponse;
 import com.conductor.generated.model.KnowledgePageDismissRequest;
 import com.conductor.generated.model.KnowledgePageDismissResponse;
+import com.conductor.generated.model.KnowledgePageRevisionDetail;
+import com.conductor.generated.model.KnowledgePageRevisionPage;
 import com.conductor.generated.model.KnowledgePageRevisionView;
+import com.conductor.generated.model.NameKnowledgePageRevisionRequest;
+import com.conductor.generated.model.RestoreKnowledgePageRevisionRequest;
+import com.conductor.generated.model.RestoreKnowledgePageRevisionResponse;
 import com.conductor.generated.model.KnowledgePageView;
 import com.conductor.generated.model.KnowledgePageWrite;
 import com.conductor.generated.model.KnowledgePageWriteResult;
@@ -39,8 +44,12 @@ import com.conductor.knowledge.page.PageWriteResult;
 import com.conductor.knowledge.page.RevisionView;
 import com.conductor.knowledge.page.SearchHit;
 import com.conductor.knowledge.page.SkippedSource;
+import com.conductor.exception.ForbiddenException;
+import com.conductor.service.DocumentTextWindow;
+import com.conductor.service.DocumentVersionService;
 import com.conductor.service.ProjectActor;
 import com.conductor.service.ProjectSecurityService;
+import jakarta.persistence.EntityNotFoundException;
 import org.springframework.http.ResponseEntity;
 import org.springframework.web.bind.annotation.RestController;
 
@@ -179,8 +188,8 @@ public class KnowledgeController implements KnowledgeApi {
                 .toList();
         List<SkippedSource> skipped = request.getSkipped() == null ? List.of()
                 : request.getSkipped().stream().map(this::toDomain).toList();
-        List<PageWriteResult> results =
-                pageService.batchWrite(projectId, writes, request.getSourceIds(), skipped, caller.actor());
+        List<PageWriteResult> results = pageService.batchWrite(projectId, writes, request.getSourceIds(), skipped,
+                caller.actor(), caller.stamp());
 
         KnowledgePageBatchWriteResponse response = new KnowledgePageBatchWriteResponse();
         response.setResults(results.stream().map(this::toDto).toList());
@@ -225,10 +234,59 @@ public class KnowledgeController implements KnowledgeApi {
     }
 
     @Override
-    public ResponseEntity<List<KnowledgePageRevisionView>> listKnowledgePageRevisions(String projectId, String path) {
-        requireProjectAccess(projectId);
-        List<RevisionView> revisions = pageService.getRevisions(projectId, path);
-        return ResponseEntity.ok(revisions.stream().map(this::toDto).toList());
+    public ResponseEntity<Object> listKnowledgePageRevisions(String projectId, String path, Integer limit,
+                                                              String cursor, Boolean named) {
+        requireVersionAccess(projectId);
+        // Expand/contract: with no paging parameter the answer is the bare array older clients (CLI 0.71) expect.
+        boolean paged = limit != null || (cursor != null && !cursor.isBlank()) || named != null;
+        if (!paged) {
+            return ResponseEntity.ok(pageService.getRevisions(projectId, path).stream().map(this::toDto).toList());
+        }
+        KnowledgePageService.RevisionPage page =
+                pageService.getRevisionPage(projectId, path, limit, cursor, Boolean.TRUE.equals(named));
+        KnowledgePageRevisionPage body = new KnowledgePageRevisionPage(page.revisions().stream().map(this::toDto).toList());
+        body.setNextCursor(page.nextCursor());
+        return ResponseEntity.ok(body);
+    }
+
+    @Override
+    public ResponseEntity<KnowledgePageRevisionDetail> getKnowledgePageRevision(String projectId, Integer version,
+                                                                                String path, Integer offset,
+                                                                                Integer limit) {
+        requireVersionAccess(projectId);
+        KnowledgePageService.RevisionContent read = pageService.readRevision(projectId, path, version);
+        // With neither offset nor limit the whole text; the read cap applies to a windowed read.
+        DocumentTextWindow.Window window = DocumentTextWindow.of(read.content(), offset, limit, 1_000);
+        KnowledgePageRevisionDetail body = toDetail(read.revision());
+        body.setPath(path);
+        body.setContent(window.content());
+        if (window.partial()) {
+            body.setPartial(true);
+            body.setNextOffset(window.nextOffset());
+        }
+        return ResponseEntity.ok(body);
+    }
+
+    @Override
+    public ResponseEntity<RestoreKnowledgePageRevisionResponse> restoreKnowledgePageRevision(
+            String projectId, Integer version, String path, RestoreKnowledgePageRevisionRequest request) {
+        Caller caller = requireVersionEditor(projectId);
+        KnowledgePageService.RestoreResult result = pageService.restoreRevision(projectId, path, version,
+                request.getBaseVersion(), caller.actor(), caller.stamp());
+        RestoreKnowledgePageRevisionResponse body = new RestoreKnowledgePageRevisionResponse(
+                result.path(), result.version(), result.alreadyCurrent());
+        body.setContentHash(result.contentHash());
+        if (result.revision() != null) {
+            body.setRevision(toDto(result.revision()));
+        }
+        return ResponseEntity.ok(body);
+    }
+
+    @Override
+    public ResponseEntity<KnowledgePageRevisionView> nameKnowledgePageRevision(
+            String projectId, Integer version, String path, NameKnowledgePageRevisionRequest request) {
+        requireVersionEditor(projectId);
+        return ResponseEntity.ok(toDto(pageService.nameRevision(projectId, path, version, request.getName())));
     }
 
     // ---- auth ----
@@ -240,7 +298,8 @@ public class KnowledgeController implements KnowledgeApi {
      * useless in human-facing text, so {@link #dismissKnowledgePage} uses it in the Markdown bullet it
      * appends to {@code _curation.md}.
      */
-    private record Caller(Actor actor, KnowledgeSubmission.Origin origin, String label) {
+    private record Caller(Actor actor, KnowledgeSubmission.Origin origin, String label,
+                          DocumentVersionService.Stamp stamp) {
     }
 
     /**
@@ -250,13 +309,40 @@ public class KnowledgeController implements KnowledgeApi {
      * one is labelled the way the frontend would render them.
      */
     private Caller requireProjectAccess(String projectId) {
-        ProjectActor actor = projectSecurityService.requireProjectAccess(projectId);
+        return callerOf(projectId, projectSecurityService.requireProjectAccess(projectId));
+    }
+
+    private Caller callerOf(String projectId, ProjectActor actor) {
+        String keyName = projectSecurityService.credentialName();
+        // Who a revision shows as: the person (with the key's name beside them for a user's key), or the key's name.
+        DocumentVersionService.Stamp stamp = new DocumentVersionService.Stamp(actor.userId(),
+                keyName != null ? keyName : actor.label(),
+                DocumentVersionService.sourceFor(projectSecurityService.credentialType()));
         if (actor.isMachine()) {
             return new Caller(new Actor("agent", projectId, null),
-                    new KnowledgeSubmission.Origin("API_KEY", projectId), actor.label());
+                    new KnowledgeSubmission.Origin("API_KEY", projectId), actor.label(), stamp);
         }
         return new Caller(new Actor("user", actor.userId(), null),
-                new KnowledgeSubmission.Origin("USER", actor.userId()), displayLabel(actor.user()));
+                new KnowledgeSubmission.Origin("USER", actor.userId()), displayLabel(actor.user()), stamp);
+    }
+
+    /** Revision endpoints hide the Workspace from a non-member: the same 404 a missing page gets. */
+    private Caller requireVersionAccess(String projectId) {
+        try {
+            return requireProjectAccess(projectId);
+        } catch (ForbiddenException notAMember) {
+            throw new EntityNotFoundException("Knowledge page not found");
+        }
+    }
+
+    /** As {@link #requireVersionAccess} for a write: a non-member gets the 404, a member who may not edit the 403. */
+    private Caller requireVersionEditor(String projectId) {
+        try {
+            return callerOf(projectId, projectSecurityService.requireProjectEditor(projectId));
+        } catch (ForbiddenException refused) {
+            requireVersionAccess(projectId);
+            throw refused;
+        }
     }
 
     /** Best available human-readable name for {@code user}: displayName, then name, then email --
@@ -396,14 +482,44 @@ public class KnowledgeController implements KnowledgeApi {
         dto.setVersion(v.version());
         dto.setChangeKind(KnowledgePageRevisionView.ChangeKindEnum.valueOf(v.changeKind().name()));
         if (v.actor() != null) {
-            KnowledgeActor actor = new KnowledgeActor();
-            actor.setKind(v.actor().kind());
-            actor.setId(v.actor().id());
-            actor.setWorkflowRunId(v.actor().workflowRunId());
-            dto.setActor(actor);
+            dto.setActor(toDto(v.actor()));
         }
         dto.setCreatedAt(v.createdAt());
         dto.setSourceRefs(v.sourceRefs());
+        dto.setSource(KnowledgePageRevisionView.SourceEnum.fromValue(v.source()));
+        dto.setAuthor(v.author());
+        dto.setAuthorId(v.authorId());
+        dto.setContentHash(v.contentHash());
+        dto.setSizeBytes(v.sizeBytes());
+        dto.setName(v.name());
+        dto.setRestoredFrom(v.restoredFrom());
+        return dto;
+    }
+
+    private KnowledgeActor toDto(Actor a) {
+        KnowledgeActor actor = new KnowledgeActor();
+        actor.setKind(a.kind());
+        actor.setId(a.id());
+        actor.setWorkflowRunId(a.workflowRunId());
+        return actor;
+    }
+
+    private KnowledgePageRevisionDetail toDetail(RevisionView v) {
+        KnowledgePageRevisionDetail dto = new KnowledgePageRevisionDetail();
+        dto.setVersion(v.version());
+        dto.setChangeKind(KnowledgePageRevisionDetail.ChangeKindEnum.valueOf(v.changeKind().name()));
+        if (v.actor() != null) {
+            dto.setActor(toDto(v.actor()));
+        }
+        dto.setCreatedAt(v.createdAt());
+        dto.setSourceRefs(v.sourceRefs());
+        dto.setSource(KnowledgePageRevisionDetail.SourceEnum.fromValue(v.source()));
+        dto.setAuthor(v.author());
+        dto.setAuthorId(v.authorId());
+        dto.setContentHash(v.contentHash());
+        dto.setSizeBytes(v.sizeBytes());
+        dto.setName(v.name());
+        dto.setRestoredFrom(v.restoredFrom());
         return dto;
     }
 }
