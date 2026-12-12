@@ -56,4 +56,14 @@ describe('InlineChanges html', () => {
     expect(frame.getAttribute('sandbox')).toBe(HTML_FRAME_SANDBOX)
     expect(frame.getAttribute('srcdoc')).toContain('<ins data-change="0">new </ins>')
   })
+  it('injects the change style and scroll listener only when marks are shown', () => {
+    const marked = render(<InlineChanges kind="html" previous={vc(1, '<p>a</p>')} current={vc(2, '<p>b</p>')} />)
+    const doc = marked.container.querySelector('iframe')!.getAttribute('srcdoc')!
+    expect(doc).toContain('ins{background')
+    expect(doc).toContain('conductor:scroll-to-change')
+    const plain = render(<InlineChanges kind="html" previous={null} current={vc(1, '<p>a</p>')} />)
+    const doc2 = plain.container.querySelector('iframe')!.getAttribute('srcdoc')!
+    expect(doc2).not.toContain('ins{background')
+    expect(doc2).not.toContain('conductor:scroll-to-change')
+  })
 })

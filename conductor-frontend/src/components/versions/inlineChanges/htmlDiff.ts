@@ -7,22 +7,28 @@ type TokenKind = 'tag' | 'text' | 'space' | 'opaque'
 interface Token { kind: TokenKind; text: string }
 
 const DEFAULT_MAX_TOKENS = 60000
+/** Longest edit script jsdiff may search for; a near-total rewrite exceeds it and is reported as skipped. */
+const MAX_EDIT_LENGTH = 3000
+/** A tag longer than this is treated as text, so a stray `<` costs a bounded scan. */
+const MAX_TAG_LENGTH = 20000
 /** Elements whose content is not prose: kept exactly as the new side has them. */
 const OPAQUE_ELEMENTS = new Set(['script', 'style', 'head', 'svg', 'template'])
 
 /** End index (exclusive) of the tag starting at `start`, honouring quoted attribute values; -1 if unterminated. */
-function tagEnd(src: string, start: number): number {
+function tagEnd(src: string, start: number, spent: { chars: number }): number {
   let quote = ''
-  for (let i = start + 1; i < src.length; i++) {
+  const limit = Math.min(src.length, start + MAX_TAG_LENGTH)
+  for (let i = start + 1; i < limit; i++) {
     const c = src[i]!
     if (quote) { if (c === quote) quote = '' } else if (c === '"' || c === "'") quote = c
     else if (c === '>') return i + 1
   }
+  spent.chars += limit - start
   return -1
 }
 
 /** End index (exclusive) of the element opened by the tag ending at `from`, counting nested same-name elements. */
-function elementEnd(src: string, lower: string, name: string, from: number): number {
+function elementEnd(src: string, lower: string, name: string, from: number, spent: { chars: number }): number {
   const re = new RegExp(`<(/?)${name}(?=[\\s/>])`, 'g')
   re.lastIndex = from
   let depth = 1
@@ -30,7 +36,7 @@ function elementEnd(src: string, lower: string, name: string, from: number): num
   while ((m = re.exec(lower)) !== null) {
     depth += m[1] ? -1 : 1
     if (depth === 0) {
-      const close = tagEnd(src, m.index)
+      const close = tagEnd(src, m.index, spent)
       return close === -1 ? src.length : close
     }
   }
@@ -40,6 +46,10 @@ function elementEnd(src: string, lower: string, name: string, from: number): num
 /** Splits serialized HTML into tokens that are exact substrings of the input; joining them returns the input. */
 function tokenize(src: string): Token[] {
   const lower = src.toLowerCase()
+  const lastGt = src.lastIndexOf('>')
+  // Work spent on tags that never closed; past this budget a stray `<` is text, so tokenising stays linear.
+  const spent = { chars: 0 }
+  const budget = 4 * src.length + 100000
   const out: Token[] = []
   let i = 0
   while (i < src.length) {
@@ -52,13 +62,13 @@ function tokenize(src: string): Token[] {
         i = end
         continue
       }
-      if (/[a-zA-Z/!?]/.test(src[i + 1] ?? '')) {
-        const end = tagEnd(src, i)
+      if (i < lastGt && spent.chars < budget && /[a-zA-Z/!?]/.test(src[i + 1] ?? '')) {
+        const end = tagEnd(src, i, spent)
         if (end !== -1) {
           const tag = src.slice(i, end)
           const name = /^<([a-zA-Z][a-zA-Z0-9-]*)/.exec(tag)?.[1]?.toLowerCase()
           if (name && OPAQUE_ELEMENTS.has(name) && !tag.endsWith('/>')) {
-            const elEnd = elementEnd(src, lower, name, end)
+            const elEnd = elementEnd(src, lower, name, end, spent)
             out.push({ kind: 'opaque', text: src.slice(i, elEnd) })
             i = elEnd
           } else {
@@ -99,10 +109,12 @@ export function diffHtml(oldHtml: string, newHtml: string, opts: { maxTokens?: n
   if (oldTokens.length > maxTokens || newTokens.length > maxTokens) return { skipped: true }
 
   // Tokens are compared by kind and text; one string per token keeps jsdiff's comparison a plain ===.
-  const key = (t: Token) => `${t.kind[0]}${t.text}`
+  const PREFIX: Record<TokenKind, string> = { tag: 'g', text: 't', space: 's', opaque: 'o' }
+  const key = (t: Token) => `${PREFIX[t.kind]}${t.text}`
   const byKey = new Map<string, Token>()
   const keyed = (tokens: Token[]) => tokens.map((t) => { const k = key(t); byKey.set(k, t); return k })
-  const parts = diffArrays(keyed(oldTokens), keyed(newTokens))
+  const parts = diffArrays(keyed(oldTokens), keyed(newTokens), { maxEditLength: MAX_EDIT_LENGTH })
+  if (!parts) return { skipped: true }
 
   let html = ''
   let changes = 0

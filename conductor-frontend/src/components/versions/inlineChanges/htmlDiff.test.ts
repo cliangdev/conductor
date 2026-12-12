@@ -59,4 +59,24 @@ describe('diffHtml', () => {
   it('skips when an input is over 2 MB', () => {
     expect(diffHtml('<p>x</p>', 'a'.repeat(2 * 1024 * 1024 + 1))).toEqual({ skipped: true })
   })
+  it('skips quickly on a near-total rewrite', () => {
+    const words = (p: string) => Array.from({ length: 10000 }, (_, i) => `${p}${i}`).join(' ')
+    const start = Date.now()
+    expect(diffHtml(`<p>${words('a')}</p>`, `<p>${words('b')}</p>`)).toEqual({ skipped: true })
+    expect(Date.now() - start).toBeLessThan(2000)
+  })
+  it('tokenises unterminated tags in linear time', () => {
+    const start = Date.now()
+    expect(diffHtml('<a '.repeat(50000), '<a '.repeat(50000) + 'x', { maxTokens: 1e6 })).not.toBeNull()
+    expect(diffHtml('<a "'.repeat(50000) + '>', '<a "'.repeat(50000) + '>', { maxTokens: 1e6 })).not.toBeNull()
+    expect(Date.now() - start).toBeLessThan(1000)
+  })
+  it('keeps an HTML comment atomic', () => {
+    const r = ok('<p>a</p>', '<!-- x y --><p>a</p>')
+    expect(r).toEqual({ html: '<!-- x y --><p>a</p>', changes: 0 })
+  })
+  it('treats a lone < in text as text', () => {
+    const r = ok('<p>a</p>', '<p>a < b</p>')
+    expect(r.html).toContain('<ins data-change="0"> < b</ins>')
+  })
 })
