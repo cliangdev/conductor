@@ -2,12 +2,14 @@ package com.conductor.entity;
 
 import jakarta.persistence.Column;
 import jakarta.persistence.Entity;
+import jakarta.persistence.EntityListeners;
 import jakarta.persistence.FetchType;
 import jakarta.persistence.Id;
 import jakarta.persistence.JoinColumn;
 import jakarta.persistence.ManyToOne;
 import jakarta.persistence.PrePersist;
 import jakarta.persistence.PreUpdate;
+import jakarta.persistence.Transient;
 import jakarta.persistence.Table;
 import jakarta.persistence.UniqueConstraint;
 
@@ -15,6 +17,7 @@ import java.time.OffsetDateTime;
 import java.util.UUID;
 
 @Entity
+@EntityListeners(com.conductor.search.SearchIndexEntityListener.class)
 @Table(
     name = "documents",
     uniqueConstraints = @UniqueConstraint(columnNames = {"work_item_id", "filename"})
@@ -44,6 +47,10 @@ public class Document {
     /** SHA-256 hex of the UTF-8 {@link #content}; null when the document has no inline content. */
     @Column(name = "content_hash", length = 64)
     private String contentHash;
+
+    /** Text for the search index listener when the row keeps no copy of it; never persisted. */
+    @Transient
+    private String searchText;
 
     @Column(name = "created_at", nullable = false, updatable = false)
     private OffsetDateTime createdAt;
@@ -98,6 +105,9 @@ public class Document {
 
     public String getStoragePath() { return storagePath; }
     public void setStoragePath(String storagePath) { this.storagePath = storagePath; }
+
+    public String getSearchText() { return searchText; }
+    public void setSearchText(String searchText) { this.searchText = searchText; }
 
     public OffsetDateTime getCreatedAt() { return createdAt; }
     public void setCreatedAt(OffsetDateTime createdAt) { this.createdAt = createdAt; }

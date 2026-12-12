@@ -194,24 +194,51 @@ export function taskLines(content: string | null | undefined): DocTaskLine[] {
   return lines
 }
 
+export type SearchKind = 'project_doc' | 'work_item_document' | 'wiki_page' | 'all'
+
+const SEARCH_KINDS: readonly SearchKind[] = ['project_doc', 'work_item_document', 'wiki_page', 'all']
+
+/**
+ * One search hit. A backend that predates `kind` answers with Project Docs only and no `kind` field: those keep
+ * the original shape, so this tool works against it unchanged.
+ */
+function toMatch(r: Record<string, unknown>, byId: Map<string, FolderRow>): Record<string, unknown> {
+  const kind = r['kind'] as string | undefined
+  if (kind === 'work_item_document') {
+    return {
+      kind,
+      workItem: r['displayId'] ?? r['workItemId'],
+      filename: r['filename'],
+      location: r['location'],
+      snippet: r['snippet'],
+    }
+  }
+  if (kind === 'wiki_page') {
+    return { kind, wikiPath: r['path'], title: r['title'], snippet: r['snippet'] }
+  }
+  const match: Record<string, unknown> = {
+    docId: r['id'],
+    path: joinPath(r['folderId'] as string | null, r['title'] as string, byId),
+    snippet: r['snippet'],
+  }
+  return kind ? { kind, ...match } : match
+}
+
 export async function listProjectDocs(
-  params: { folder?: string; query?: string },
+  params: { folder?: string; query?: string; kind?: string },
   config: Config
 ): Promise<Record<string, unknown>> {
+  if (params.kind !== undefined && !SEARCH_KINDS.includes(params.kind as SearchKind)) {
+    throw new Error(`kind must be one of ${SEARCH_KINDS.join(', ')}`)
+  }
   if (params.query) {
     const results = await apiGet<Record<string, unknown>[]>(
-      `${docsBase(config)}/search?q=${encodeURIComponent(params.query)}`,
+      `${docsBase(config)}/search?q=${encodeURIComponent(params.query)}&kind=${params.kind ?? 'all'}`,
       config
     )
     const folders = await listFolders(config)
     const byId = new Map(folders.map((f) => [f.id, f]))
-    return {
-      matches: (Array.isArray(results) ? results : []).map((r) => ({
-        docId: r['id'],
-        path: joinPath(r['folderId'] as string | null, r['title'] as string, byId),
-        snippet: r['snippet'],
-      })),
-    }
+    return { matches: (Array.isArray(results) ? results : []).map((r) => toMatch(r, byId)) }
   }
 
   const folders = await listFolders(config)

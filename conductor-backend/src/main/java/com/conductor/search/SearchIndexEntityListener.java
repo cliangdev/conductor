@@ -1,5 +1,6 @@
 package com.conductor.search;
 
+import com.conductor.entity.Document;
 import com.conductor.entity.ProjectDoc;
 import com.conductor.knowledge.page.KnowledgePage;
 import jakarta.persistence.PostPersist;
@@ -8,9 +9,11 @@ import jakarta.persistence.PostUpdate;
 import org.springframework.stereotype.Component;
 
 /**
- * Keeps {@code document_search_index} in step with every Project Doc and wiki page write, inside the
- * writer's own transaction. Hooking the entities (rather than each service) covers every writer,
- * including ones added later. A tombstoned wiki page leaves the index.
+ * Keeps {@code document_search_index} in step with every Project Doc, Work Item document and wiki page write, inside the
+ * writer's own transaction. Hooking the entities (rather than each service) covers every writer, including ones
+ * added later. A tombstoned wiki page leaves the index. A Work Item document's row is removed by
+ * {@code DocumentService.deleteDocument}, not here (see the lock-order note there); a document removed any other
+ * way (its Work Item deleted) is left to the reconciler.
  */
 @Component
 public class SearchIndexEntityListener {
@@ -34,6 +37,16 @@ public class SearchIndexEntityListener {
             }
             writer.upsert(SearchIndexWriter.KIND_PROJECT_DOC, doc.getId(), doc.getProject().getId(),
                     doc.getTitle(), null, text, doc.getUpdatedAt());
+        } else if (entity instanceof Document doc) {
+            String text = doc.getContent() != null ? doc.getContent() : doc.getSearchText();
+            if (text == null && doc.getStoragePath() != null) {
+                // The row keeps no copy of the text (cloud storage is the only one): the index row keeps what it has.
+                // A document the index has never seen is picked up by the reconciler, which reads the object.
+                writer.retitle(SearchIndexWriter.KIND_WORK_ITEM_DOCUMENT, doc.getId(), doc.getFilename(), doc.getUpdatedAt());
+                return;
+            }
+            writer.upsertForWorkItem(SearchIndexWriter.KIND_WORK_ITEM_DOCUMENT, doc.getId(), doc.getWorkItem().getId(),
+                    doc.getFilename(), text, doc.getUpdatedAt());
         } else if (entity instanceof KnowledgePage page) {
             if (page.isDeleted()) {
                 writer.remove(SearchIndexWriter.KIND_WIKI_PAGE, page.getId());

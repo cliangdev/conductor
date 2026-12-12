@@ -29,6 +29,7 @@ import com.conductor.generated.model.RestoreDocVersionResponse;
 import com.conductor.generated.model.SetDocTaskStateRequest;
 import com.conductor.generated.model.UpdateDocRequest;
 import com.conductor.repository.ProjectDocRepository;
+import com.conductor.search.DocumentSearchService;
 import com.conductor.service.ProjectActor;
 import com.conductor.service.DocCommentService;
 import com.conductor.service.view.CommentReplyView;
@@ -79,6 +80,7 @@ public class ProjectDocsController implements ProjectDocsApi {
     private final DocCommentService docCommentService;
     private final StorageService storageService;
     private final ProjectSecurityService projectSecurityService;
+    private final DocumentSearchService documentSearchService;
     /** Doc images are display-only and embedded in Markdown; a longer, stable URL keeps them browser-cacheable. */
     private static final int DOC_IMAGE_URL_EXPIRY_MINUTES = 60;
 
@@ -97,6 +99,7 @@ public class ProjectDocsController implements ProjectDocsApi {
             DocCommentService docCommentService,
             StorageService storageService,
             ProjectSecurityService projectSecurityService,
+            DocumentSearchService documentSearchService,
             @Value("${gcp.signed-url.expiry-minutes:15}") int signedUrlExpiryMinutes,
             @Value("${conductor.documents.require-base-hash-for-legacy-clients:false}")
             boolean requireBaseHashForLegacyClients) {
@@ -107,6 +110,7 @@ public class ProjectDocsController implements ProjectDocsApi {
         this.docCommentService = docCommentService;
         this.storageService = storageService;
         this.projectSecurityService = projectSecurityService;
+        this.documentSearchService = documentSearchService;
         this.signedUrlExpiryMinutes = signedUrlExpiryMinutes;
     }
 
@@ -246,8 +250,19 @@ public class ProjectDocsController implements ProjectDocsApi {
     }
 
     @Override
-    public ResponseEntity<List<ProjectDocSearchResult>> searchProjectDocs(String projectId, String q) {
+    public ResponseEntity<List<ProjectDocSearchResult>> searchProjectDocs(String projectId, String q, String kind) {
         requireDocAccess(projectId);
+        if (kind != null) {
+            // Additive (CLI 0.71 sends no kind and keeps today's Project-Docs-only answer): a client that asks for
+            // kinds understands the extra fields. Unknown kinds are a 400, not an empty list.
+            try {
+                return ResponseEntity.ok(documentSearchService.search(projectId, q, kind, SEARCH_RESULT_LIMIT).stream()
+                        .map(ProjectDocsController::toSearchResult)
+                        .collect(Collectors.toList()));
+            } catch (IllegalArgumentException e) {
+                throw new BusinessException(e.getMessage());
+            }
+        }
         List<ProjectDoc> docs = projectDocService.searchDocs(projectId, q, SEARCH_RESULT_LIMIT);
         List<ProjectDocSearchResult> results = docs.stream()
                 .map(doc -> toSearchResult(doc, q))
@@ -499,6 +514,22 @@ public class ProjectDocsController implements ProjectDocsApi {
         result.setTitle(doc.getTitle());
         result.setFolderId(doc.getFolder() != null ? doc.getFolder().getId() : null);
         result.setSnippet(ProjectDocService.extractSnippet(projectDocService.readContentOrEmpty(doc), query));
+        return result;
+    }
+
+    private static ProjectDocSearchResult toSearchResult(DocumentSearchService.Hit hit) {
+        ProjectDocSearchResult result = new ProjectDocSearchResult();
+        result.setId(hit.id());
+        result.setTitle(hit.title());
+        result.setFolderId(hit.folderId());
+        result.setSnippet(hit.snippet() == null ? "" : hit.snippet());
+        result.setKind(ProjectDocSearchResult.KindEnum.fromValue(hit.kind()));
+        result.setLocation(hit.location());
+        result.setLink(hit.link());
+        result.setWorkItemId(hit.workItemId());
+        result.setDisplayId(hit.displayId());
+        result.setFilename(hit.filename());
+        result.setPath(hit.path());
         return result;
     }
 

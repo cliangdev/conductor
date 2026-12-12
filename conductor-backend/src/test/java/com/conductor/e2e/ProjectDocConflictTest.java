@@ -155,7 +155,8 @@ class ProjectDocConflictTest extends AbstractE2ETest {
         when(service.updateDoc(any(), any(), any(), any(), any(), org.mockito.ArgumentMatchers.eq(false)))
                 .thenThrow(new PreconditionRequiredException("update"));
         var controller = new ProjectDocsController(mock(DocFolderService.class), service, mock(DocVersionService.class),
-                mock(DocCommentService.class), mock(StorageService.class), security, 15, true);
+                mock(DocCommentService.class), mock(StorageService.class), security,
+                mock(com.conductor.search.DocumentSearchService.class), 15, true);
 
         assertThatThrownBy(() -> controller.updateProjectDoc("p", "d", new UpdateDocRequest().content("x"), "web"))
                 .isInstanceOf(PreconditionRequiredException.class);

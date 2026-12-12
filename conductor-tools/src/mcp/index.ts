@@ -1023,12 +1023,13 @@ export const TOOLS = [
   // --- Project Docs (the project's own document tree, not Work Item documents) ---
   {
     name: 'list_project_docs',
-    description: "Map the project's Docs section: every document as a \"Folder/Title\" path with its docId, plus each folder with its docCount and lastUpdatedAt so you can judge which parts of the tree carry weight or have gone stale. Pass query to full-text search instead. Call this first to orient before reading or writing project docs.",
+    description: "Map the project's Docs section: every document as a \"Folder/Title\" path with its docId, plus each folder with its docCount and lastUpdatedAt so you can judge which parts of the tree carry weight or have gone stale. Pass query to full-text search instead (Project Docs, Work Item documents and wiki pages; narrow with kind). Call this first to orient before reading or writing project docs.",
     inputSchema: {
       type: 'object',
       properties: {
         folder: { type: 'string', description: 'Limit to one folder path, e.g. "Plans/Q3" (omit for the whole tree)' },
         query: { type: 'string', description: 'Full-text search over titles and content; returns matches with snippets instead of the tree' },
+        kind: { type: 'string', enum: ['project_doc', 'work_item_document', 'wiki_page', 'all'], description: 'With query: which kinds to search (default all). Work Item document matches name the Work Item and filename; wiki matches name the wiki path.' },
       },
       required: [],
     },
@@ -3053,6 +3054,7 @@ export async function runMcpServer(): Promise<void> {
             {
               folder: params['folder'] as string | undefined,
               query: params['query'] as string | undefined,
+              kind: params['kind'] as string | undefined,
             },
             config
           )
