@@ -4,6 +4,7 @@ import os from 'node:os'
 import path from 'node:path'
 import { test, expect, type APIRequestContext, type Locator, type Page } from '@playwright/test'
 import { setActiveProjectInStorage } from './helpers'
+import { expectViewing, goBack, pickRowAction, versionRow, viewVersion } from './history-ui'
 
 /**
  * COND-138 journeys over a live stack: Work Item document history (TP-200) and the sandbox that keeps an old
@@ -64,7 +65,7 @@ async function openDocument(page: Page, ids: { projectId: string; issueId: strin
 /** Saves by one author within ten minutes fold into one collapsed group; open every group so each version has its buttons. */
 async function expandGroups(panel: Locator) {
   await expect(panel.getByRole('status', { name: 'Loading history' })).toBeHidden()
-  await expect(panel.getByRole('button', { name: /View version|\d+ saves/ }).first()).toBeVisible()
+  await expect(panel.locator('[data-version]').or(panel.getByRole('button', { name: /\d+ saves/ })).first()).toBeVisible()
   const groups = panel.getByRole('button', { name: /\d+ saves/, expanded: false })
   while ((await groups.count()) > 0) await groups.first().click()
 }
@@ -115,23 +116,26 @@ test.describe('TP-200 document history journey', () => {
     const panel = page.getByRole('complementary', { name: 'Version history' })
     await expect(panel).toBeVisible()
     await expandGroups(panel)
-    for (const n of [1, 2, 3, 4]) await expect(panel.getByRole('button', { name: `View version ${n}` })).toBeVisible()
+    for (const n of [1, 2, 3, 4]) await expect(versionRow(panel, n)).toBeVisible()
     await expect(panel.getByText('Current')).toBeVisible()
     await page.screenshot({ path: test.info().outputPath('tp200-1-history.png') })
 
-    // View v1: banner, the old text, a shareable link; the current document is untouched.
-    await panel.getByRole('button', { name: 'View version 1' }).click()
-    await expect(page.getByText('Viewing version 1, not current')).toBeVisible()
+    // View v1 by clicking its row: the header names it, the old text shows, a shareable link; the current document is untouched.
+    await viewVersion(panel, 1)
+    await expectViewing(page, 1)
     await expect(page.getByText('five minutes')).toBeVisible()
     await expect(page).toHaveURL(/version=1/)
     await page.screenshot({ path: test.info().outputPath('tp200-2-view-v1.png') })
-    await page.getByRole('button', { name: 'Back to current' }).click()
+    await goBack(page, 'history')
+    await expect(panel).toBeHidden()
     await expect(page.getByText('three minutes')).toBeVisible()
+    await page.locator('#wi-history-button').click()
+    await expect(panel).toBeVisible()
     await expandGroups(panel)
 
-    // Compare v1 with current: source diff, then rendered side by side.
-    await panel.getByRole('button', { name: 'Compare version 1 with current' }).click()
-    await expect(page.getByText('Comparing versions, not current')).toBeVisible()
+    // Compare v1 with current from the row's ⋮ menu: source diff, then rendered side by side.
+    await pickRowAction(panel, page, 1, 'Compare with current')
+    await expect(page.getByRole('heading', { level: 2, name: 'Comparing v1 → v4' })).toBeVisible()
     await expect(page).toHaveURL(/compare=1\.\.4/)
     await expect(page.locator('.monaco-diff-editor')).toBeVisible({ timeout: 30000 })
     await expect(page.getByLabel('Lines changed')).toContainText(/\+\d+/)
@@ -143,31 +147,32 @@ test.describe('TP-200 document history journey', () => {
     await expect(rendered).toContainText('three minutes')
     await expect(page).toHaveURL(/view=rendered/)
     await page.screenshot({ path: test.info().outputPath('tp200-4-compare-rendered.png') })
-    await page.getByRole('button', { name: 'Back to current' }).click()
+    await goBack(page, 'compare')
+    await expectViewing(page, 1)
 
     // Name v1.
-    await expandGroups(panel)
-    await panel.getByRole('button', { name: 'Name version 1' }).click()
+    await pickRowAction(panel, page, 1, 'Name version')
     await page.getByLabel('Name', { exact: true }).fill('First draft')
     await page.getByRole('button', { name: 'Save', exact: true }).click()
     await expect(panel.getByText('First draft')).toBeVisible()
     await page.screenshot({ path: test.info().outputPath('tp200-5-named.png') })
 
     // Restore v1: a new version 5, now current, text back to v1, nothing deleted.
-    await panel.getByRole('button', { name: 'Restore version 1' }).click()
+    await pickRowAction(panel, page, 1, 'Restore this version')
     await expect(page.getByText('It becomes version 5.')).toBeVisible()
     await page.getByRole('button', { name: 'Restore', exact: true }).click()
-    await expect(page.getByText('five minutes')).toBeVisible({ timeout: 15000 })
     await expandGroups(panel)
-    await expect(panel.getByRole('button', { name: 'View version 5' })).toBeVisible({ timeout: 15000 })
+    await expect(versionRow(panel, 5)).toBeVisible({ timeout: 15000 })
+    await expect(versionRow(panel, 5).getByText('Current')).toBeVisible()
     await expect(panel.getByText('Restored from version 1')).toBeVisible()
-    await expect(page.getByText('three minutes')).toHaveCount(0)
-    for (const n of [1, 2, 3, 4]) await expect(panel.getByRole('button', { name: `View version ${n}` })).toBeVisible()
+    for (const n of [1, 2, 3, 4]) await expect(versionRow(panel, n)).toBeVisible()
     await page.screenshot({ path: test.info().outputPath('tp200-6-restored.png') })
 
     // Comments re-anchored: the thread is still on its words after the text moved.
-    await page.locator('#wi-history-button').click()
+    await goBack(page, 'history')
     await expect(panel).toBeHidden()
+    await expect(page.getByText('five minutes')).toBeVisible({ timeout: 15000 })
+    await expect(page.getByText('three minutes')).toHaveCount(0)
     await expect(page.getByRole('button', { name: /Comments · 1/ })).toBeVisible()
     await page.getByRole('button', { name: /Comments · 1/ }).click()
     await expect(page.getByText('Anchored thread')).toBeVisible({ timeout: 10000 })
@@ -208,7 +213,7 @@ document.getElementById('out').textContent = JSON.stringify(r)
     await saveAsWeb(request, t, ids, 'prd.html', PROBE('Version two'), 'text/html', first.contentHash)
 
     await openDocument(page, ids, 'prd.html', '&compare=1..2&view=rendered')
-    await expect(page.getByText('Comparing versions, not current')).toBeVisible({ timeout: 20000 })
+    await expect(page.getByRole('heading', { level: 2, name: 'Comparing v1 → v2' })).toBeVisible({ timeout: 20000 })
     const rendered = page.getByTestId('rendered-compare')
     await expect(rendered).toBeVisible()
 
