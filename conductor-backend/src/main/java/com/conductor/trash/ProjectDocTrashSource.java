@@ -5,6 +5,8 @@ import com.conductor.entity.ProjectDoc;
 import com.conductor.entity.User;
 import com.conductor.service.DocFolderService;
 import com.conductor.service.ProjectDocService;
+import org.springframework.jdbc.core.JdbcTemplate;
+import com.conductor.search.SearchIndexWriter;
 import org.springframework.stereotype.Component;
 
 import java.time.OffsetDateTime;
@@ -22,10 +24,17 @@ public class ProjectDocTrashSource implements TrashSource {
 
     private final ProjectDocService docs;
     private final DocFolderService folders;
+    private final JdbcTemplate jdbc;
+    private final SearchIndexWriter searchIndex;
+    private final TrashPurger purger;
 
-    public ProjectDocTrashSource(ProjectDocService docs, DocFolderService folders) {
+    public ProjectDocTrashSource(ProjectDocService docs, DocFolderService folders, JdbcTemplate jdbc,
+                                 SearchIndexWriter searchIndex, TrashPurger purger) {
         this.docs = docs;
         this.folders = folders;
+        this.jdbc = jdbc;
+        this.searchIndex = searchIndex;
+        this.purger = purger;
     }
 
     @Override
@@ -75,5 +84,38 @@ public class ProjectDocTrashSource implements TrashSource {
             paths.put(folder.getId(), String.join("/", names));
         }
         return paths;
+    }
+
+    /** A doc's content lives under {projectId}/docs/{id}/, its uploaded images under projects/{projectId}/docs/{id}/. */
+    @Override
+    public TrashPurgeService.Result purgeOlderThan(OffsetDateTime cutoff, int limit) {
+        List<TrashPurger.Expired> batch = jdbc.query(
+                "SELECT id, project_id FROM project_docs WHERE deleted_at IS NOT NULL AND deleted_at <= ? "
+                        + "ORDER BY deleted_at LIMIT ?",
+                (rs, n) -> new TrashPurger.Expired(rs.getString("id"), List.of(
+                        rs.getString("project_id") + "/docs/" + rs.getString("id") + "/",
+                        "projects/" + rs.getString("project_id") + "/docs/" + rs.getString("id") + "/")),
+                cutoff, limit);
+        return purger.purgeBatch(KIND, batch,
+                id -> exists("SELECT count(*) FROM project_docs WHERE id = ? AND deleted_at IS NOT NULL AND deleted_at <= ?", id, cutoff),
+                id -> {
+                    // Versions, comments and their replies go with the row (ON DELETE CASCADE).
+                    boolean deleted = jdbc.update(
+                            "DELETE FROM project_docs WHERE id = ? AND deleted_at IS NOT NULL AND deleted_at <= ?", id, cutoff) == 1;
+                    if (deleted) {
+                        searchIndex.remove(SearchIndexWriter.KIND_PROJECT_DOC, id);
+                    }
+                    return deleted;
+                },
+                () -> count("SELECT count(*) FROM project_docs WHERE deleted_at IS NOT NULL AND deleted_at <= ?", cutoff));
+    }
+
+    private boolean exists(String sql, String id, OffsetDateTime cutoff) {
+        return count(sql, id, cutoff) > 0;
+    }
+
+    private long count(String sql, Object... args) {
+        Long n = jdbc.queryForObject(sql, Long.class, args);
+        return n == null ? 0 : n;
     }
 }

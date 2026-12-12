@@ -140,3 +140,7 @@ The backfill moves text that rows still hold (docs and versions here, wiki pages
 5. A later PR drops the content columns. Until then a rolled-back older backend still reads moved rows as empty, so do not roll back after step 3.
 
 Legacy versions and revisions keep a null `source` and their original author: the backfill moves text only, so the History UI shows them without a source badge. The backfill hashes the row's current text (a stored hash is never trusted) and clears it only if the row is unchanged since the upload.
+
+## Trash purge (COND-163)
+
+A deleted document, Project Doc or wiki page stays restorable for 30 days. The daily `trash-purge` scheduler job then removes every item trashed 720 hours ago or longer, at most 200 per kind per run: first its content folder in storage (`{projectId}/docs/{docId}/` and the image folder `projects/{projectId}/docs/{docId}/` for a Project Doc, `{projectId}/issues/{workItemId}/{docId}/` for a Work Item document, `{projectId}/knowledge/{pageId}/` for a wiki page), then the row, its versions or revisions, comments, links and search entry. A failed storage delete or row delete leaves the row, and the next run retries it. See [the runbook](workflows.md#operator-runbook-cloud-scheduler) (step 9).

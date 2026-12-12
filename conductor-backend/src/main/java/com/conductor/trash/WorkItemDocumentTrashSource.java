@@ -4,6 +4,8 @@ import com.conductor.entity.Document;
 import com.conductor.entity.User;
 import com.conductor.search.DocumentSearchService;
 import com.conductor.service.DocumentService;
+import org.springframework.jdbc.core.JdbcTemplate;
+import com.conductor.search.SearchIndexWriter;
 import org.springframework.stereotype.Component;
 
 import java.time.OffsetDateTime;
@@ -17,10 +19,17 @@ public class WorkItemDocumentTrashSource implements TrashSource {
 
     private final DocumentService documents;
     private final DocumentSearchService search;
+    private final JdbcTemplate jdbc;
+    private final SearchIndexWriter searchIndex;
+    private final TrashPurger purger;
 
-    public WorkItemDocumentTrashSource(DocumentService documents, DocumentSearchService search) {
+    public WorkItemDocumentTrashSource(DocumentService documents, DocumentSearchService search, JdbcTemplate jdbc,
+                                       SearchIndexWriter searchIndex, TrashPurger purger) {
         this.documents = documents;
         this.search = search;
+        this.jdbc = jdbc;
+        this.searchIndex = searchIndex;
+        this.purger = purger;
     }
 
     @Override
@@ -50,5 +59,35 @@ public class WorkItemDocumentTrashSource implements TrashSource {
     private static String locationOf(DocumentSearchService.WorkItemRef item, Document doc) {
         String label = item.displayId() != null ? item.displayId() : doc.getWorkItem().getId();
         return label + " / " + doc.getFilename();
+    }
+
+    /** Only the document's own folder, {projectId}/issues/{workItemId}/{documentId}/, never the Work Item's whole prefix. */
+    @Override
+    public TrashPurgeService.Result purgeOlderThan(OffsetDateTime cutoff, int limit) {
+        List<TrashPurger.Expired> batch = jdbc.query(
+                "SELECT d.id, d.work_item_id, w.project_id FROM documents d JOIN work_items w ON w.id = d.work_item_id "
+                        + "WHERE d.deleted_at IS NOT NULL AND d.deleted_at <= ? ORDER BY d.deleted_at LIMIT ?",
+                (rs, n) -> new TrashPurger.Expired(rs.getString("id"), List.of(
+                        rs.getString("project_id") + "/issues/" + rs.getString("work_item_id") + "/"
+                                + rs.getString("id") + "/")),
+                cutoff, limit);
+        return purger.purgeBatch(KIND, batch,
+                id -> count("SELECT count(*) FROM documents WHERE id = ? AND deleted_at IS NOT NULL AND deleted_at <= ?",
+                        id, cutoff) > 0,
+                id -> {
+                    // Versions, edit keys, comments and their replies go with the row (ON DELETE CASCADE).
+                    boolean deleted = jdbc.update(
+                            "DELETE FROM documents WHERE id = ? AND deleted_at IS NOT NULL AND deleted_at <= ?", id, cutoff) == 1;
+                    if (deleted) {
+                        searchIndex.remove(SearchIndexWriter.KIND_WORK_ITEM_DOCUMENT, id);
+                    }
+                    return deleted;
+                },
+                () -> count("SELECT count(*) FROM documents WHERE deleted_at IS NOT NULL AND deleted_at <= ?", cutoff));
+    }
+
+    private long count(String sql, Object... args) {
+        Long n = jdbc.queryForObject(sql, Long.class, args);
+        return n == null ? 0 : n;
     }
 }
