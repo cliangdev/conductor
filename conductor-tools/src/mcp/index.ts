@@ -1046,13 +1046,13 @@ export const TOOLS = [
   },
   {
     name: 'write_project_doc',
-    description: 'Create or replace a project document at a path, creating any missing folders (upsert). Replaces the whole document, records a version, and marks unresolved line comments stale — to tick a checkbox use set_project_doc_task instead, which does none of that. Pass baseContentHash (from read_project_doc) when revising. Verify with read_project_doc.',
+    description: 'Create or replace a project document at a path, creating any missing folders (upsert). Replaces the whole document, records a version, and marks unresolved line comments stale — to tick a checkbox use set_project_doc_task instead, which does none of that. Overwriting an existing doc requires baseContentHash (from read_project_doc; the server answers 428 without it); creating one does not. Verify with read_project_doc.',
     inputSchema: {
       type: 'object',
       properties: {
         path: { type: 'string', description: 'Destination path, e.g. "Plans/Q3 Roadmap" — folder segments are created if missing' },
         content: { type: 'string', description: 'Full Markdown content' },
-        baseContentHash: { type: 'string', description: 'contentHash from read_project_doc. If the doc changed since, the write is refused (409) — read again and redo' },
+        baseContentHash: { type: 'string', description: 'contentHash from read_project_doc. Required to overwrite an existing doc (428 without it); not needed to create one. If the doc changed since, the write is refused (409) — read again and redo' },
       },
       required: ['path', 'content'],
     },

@@ -36,7 +36,13 @@ import com.conductor.service.DocVersionService;
 import com.conductor.service.ProjectDocService;
 import com.conductor.service.ProjectSecurityService;
 import com.conductor.service.StorageService;
+import com.conductor.service.ClientVersion;
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
 import org.springframework.beans.factory.annotation.Value;
+import org.springframework.http.HttpHeaders;
+import org.springframework.web.context.request.RequestContextHolder;
+import org.springframework.web.context.request.ServletRequestAttributes;
 import org.springframework.http.HttpStatus;
 import org.springframework.http.ResponseEntity;
 import org.springframework.web.bind.annotation.RestController;
@@ -71,6 +77,12 @@ public class ProjectDocsController implements ProjectDocsApi {
     private static final int DOC_IMAGE_URL_EXPIRY_MINUTES = 60;
 
     private final int signedUrlExpiryMinutes;
+    private final boolean requireBaseHashForLegacyClients;
+
+    private static final Logger LOG = LoggerFactory.getLogger(ProjectDocsController.class);
+
+    private static final String LEGACY_WARNING = "299 - \"Update the Conductor CLI: overwrites without "
+            + "baseContentHash will be refused\"";
 
     public ProjectDocsController(
             DocFolderService docFolderService,
@@ -79,7 +91,10 @@ public class ProjectDocsController implements ProjectDocsApi {
             DocCommentService docCommentService,
             StorageService storageService,
             ProjectSecurityService projectSecurityService,
-            @Value("${gcp.signed-url.expiry-minutes:15}") int signedUrlExpiryMinutes) {
+            @Value("${gcp.signed-url.expiry-minutes:15}") int signedUrlExpiryMinutes,
+            @Value("${conductor.documents.require-base-hash-for-legacy-clients:false}")
+            boolean requireBaseHashForLegacyClients) {
+        this.requireBaseHashForLegacyClients = requireBaseHashForLegacyClients;
         this.docFolderService = docFolderService;
         this.projectDocService = projectDocService;
         this.docVersionService = docVersionService;
@@ -166,11 +181,29 @@ public class ProjectDocsController implements ProjectDocsApi {
     }
 
     @Override
-    public ResponseEntity<ProjectDocResponse> updateProjectDoc(String projectId, String docId, UpdateDocRequest updateDocRequest) {
+    public ResponseEntity<ProjectDocResponse> updateProjectDoc(String projectId, String docId,
+                                                               UpdateDocRequest updateDocRequest,
+                                                               String xConductorClient) {
         ProjectActor actor = requireDocEditor(projectId);
-        ProjectDoc doc = projectDocService.updateDoc(projectId, docId, updateDocRequest.getContent(), actor,
-                updateDocRequest.getBaseContentHash());
-        return ResponseEntity.ok(toDocResponse(doc));
+        // Transition (expand/contract): CLI 0.72.0 and later are held to the base hash; older clients and the web
+        // app of an older tab, which send none, are let through with a deprecation warning.
+        boolean strict = requireBaseHashForLegacyClients || ClientVersion.isCliAtLeast(xConductorClient, 0, 72, 0);
+        String base = updateDocRequest.getBaseContentHash();
+        boolean legacyOverwrite = !strict && (base == null || base.isBlank());
+        ProjectDoc doc = projectDocService.updateDoc(projectId, docId, updateDocRequest.getContent(), actor, base,
+                !strict);
+        ResponseEntity.BodyBuilder response = ResponseEntity.ok();
+        if (legacyOverwrite) {
+            LOG.warn("legacy-project-doc-overwrite project={} doc={} client={} userAgent={}", projectId, docId,
+                    xConductorClient, userAgent());
+            response.header("Deprecation", "true").header(HttpHeaders.WARNING, LEGACY_WARNING);
+        }
+        return response.body(toDocResponse(doc));
+    }
+
+    private static String userAgent() {
+        return RequestContextHolder.getRequestAttributes() instanceof ServletRequestAttributes attributes
+                ? attributes.getRequest().getHeader(HttpHeaders.USER_AGENT) : null;
     }
 
     @Override

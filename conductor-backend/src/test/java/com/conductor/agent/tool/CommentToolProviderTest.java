@@ -375,6 +375,17 @@ class CommentToolProviderTest {
     }
 
     @Test
+    void overwritingAProjectDocWithoutABaseHashIsRefusedAndWritesNothing() {
+        when(projectDocService.getDoc(PROJECT, "pd-1")).thenReturn(projectDoc("pd-1", "Roadmap", "x"));
+
+        ToolResult result = call("write_project_doc", Map.of("docId", "pd-1", "content", "y"));
+
+        assertThat(result.ok()).isFalse();
+        assertThat(result.payload()).isEqualTo(CommentToolProvider.READ_PROJECT_DOC_FIRST_MESSAGE);
+        verify(projectDocService, never()).updateDoc(any(), anyString(), any(), any(), any());
+    }
+
+    @Test
     void writeProjectDocNeedsAPathOrDocIdAndContent() {
         assertThat(call("write_project_doc", Map.of("content", "x")).payload()).contains("path or docId");
         assertThat(call("write_project_doc", Map.of("docId", "pd-1")).payload()).contains("content is required");

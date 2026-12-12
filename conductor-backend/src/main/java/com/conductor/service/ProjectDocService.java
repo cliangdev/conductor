@@ -8,6 +8,8 @@ import com.conductor.entity.Project;
 import com.conductor.entity.ProjectDoc;
 import com.conductor.exception.BusinessException;
 import com.conductor.exception.ConflictException;
+import com.conductor.exception.DocumentConflictException;
+import com.conductor.exception.PreconditionRequiredException;
 import com.conductor.repository.DocVersionRepository;
 import com.conductor.repository.ProjectDocRepository;
 import com.conductor.repository.ProjectRepository;
@@ -162,9 +164,20 @@ public class ProjectDocService {
         return doc;
     }
 
+    /**
+     * Overwrites without a base hash: for in-process callers that replace the text on purpose (restoring a
+     * version). A caller acting on text it read passes the hash it read.
+     */
     @Transactional
     public ProjectDoc updateDoc(String projectId, String docId, String content, ProjectActor actor) {
-        return updateDoc(projectId, docId, content, actor, null);
+        return updateDoc(projectId, docId, content, actor, null, true);
+    }
+
+    /** Strict: the base hash is required (428 without it) and must be the current one (409 otherwise). */
+    @Transactional
+    public ProjectDoc updateDoc(String projectId, String docId, String content, ProjectActor actor,
+                                String baseContentHash) {
+        return updateDoc(projectId, docId, content, actor, baseContentHash, false);
     }
 
     /** SHA-256 hex of the stored content — what clients pass back as {@code baseContentHash}. */
@@ -172,18 +185,29 @@ public class ProjectDocService {
         return com.conductor.service.DocumentContent.sha256Hex(doc.getContent() == null ? "" : doc.getContent());
     }
 
+    /**
+     * {@code allowMissingBase} is the transition for clients that predate the base hash (COND-145): a missing
+     * base is accepted and the write wins, but a wrong one is still a 409.
+     */
     @Transactional
     public ProjectDoc updateDoc(String projectId, String docId, String content, ProjectActor actor,
-                                String baseContentHash) {
+                                String baseContentHash, boolean allowMissingBase) {
         // Lock the row first so concurrent updates run one after the other and the hash check sees the current text.
         projectDocRepository.lockById(docId);
         ProjectDoc doc = getDoc(projectId, docId);
         if (entityManager != null) {
             entityManager.refresh(doc);
         }
-        if (baseContentHash != null && !baseContentHash.equalsIgnoreCase(contentHash(doc))) {
-            throw new com.conductor.exception.ConflictException(
-                    "Document changed since you read it — read it again before writing.");
+        boolean missingBase = baseContentHash == null || baseContentHash.isBlank();
+        if (missingBase && !allowMissingBase) {
+            throw new PreconditionRequiredException(
+                    "This doc already exists, so nothing was saved. Update your Conductor client (CLI 0.72.0 or "
+                            + "later), or read the doc and send its contentHash as baseContentHash.");
+        }
+        String currentHash = contentHash(doc);
+        if (!missingBase && !baseContentHash.equalsIgnoreCase(currentHash)) {
+            throw new DocumentConflictException(
+                    "Document changed since you read it — read it again before writing.", currentHash);
         }
 
         // Signed image URLs never reach the database: a client that read this doc got freshly signed
