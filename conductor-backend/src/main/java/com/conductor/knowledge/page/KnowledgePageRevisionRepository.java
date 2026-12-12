@@ -87,7 +87,8 @@ public interface KnowledgePageRevisionRepository extends JpaRepository<Knowledge
             FROM KnowledgePageRevision r LEFT JOIN User a ON a.id = r.authorId
             WHERE r.page.id = :pageId AND (r.changeKind = com.conductor.knowledge.page.KnowledgePageRevision.ChangeKind.DELETE
                  OR ((r.sizeBytes IS NULL OR r.sizeBytes > 0)
-                     AND (r.contentHash IS NOT NULL OR r.storagePath IS NOT NULL OR (r.body IS NOT NULL AND r.body <> ''))))
+                     AND (r.contentHash IS NOT NULL OR r.storagePath IS NOT NULL OR (r.body IS NOT NULL AND r.body <> '')
+                          OR (r.frontmatter IS NOT NULL AND CAST(r.frontmatter AS string) <> '{}'))))
             ORDER BY r.version DESC""")
     List<HistoryRow> findHistoryByPageId(@Param("pageId") String pageId);
 
@@ -101,7 +102,8 @@ public interface KnowledgePageRevisionRepository extends JpaRepository<Knowledge
             FROM KnowledgePageRevision r LEFT JOIN User a ON a.id = r.authorId
             WHERE r.page.id = :pageId AND r.version < :before AND (r.changeKind = com.conductor.knowledge.page.KnowledgePageRevision.ChangeKind.DELETE
                  OR ((r.sizeBytes IS NULL OR r.sizeBytes > 0)
-                     AND (r.contentHash IS NOT NULL OR r.storagePath IS NOT NULL OR (r.body IS NOT NULL AND r.body <> ''))))
+                     AND (r.contentHash IS NOT NULL OR r.storagePath IS NOT NULL OR (r.body IS NOT NULL AND r.body <> '')
+                          OR (r.frontmatter IS NOT NULL AND CAST(r.frontmatter AS string) <> '{}'))))
             ORDER BY r.version DESC""")
     List<HistoryRow> findHistoryPage(@Param("pageId") String pageId, @Param("before") int before, Pageable page);
 
@@ -115,7 +117,8 @@ public interface KnowledgePageRevisionRepository extends JpaRepository<Knowledge
             FROM KnowledgePageRevision r LEFT JOIN User a ON a.id = r.authorId
             WHERE r.page.id = :pageId AND r.version < :before AND r.name IS NOT NULL AND (r.changeKind = com.conductor.knowledge.page.KnowledgePageRevision.ChangeKind.DELETE
                  OR ((r.sizeBytes IS NULL OR r.sizeBytes > 0)
-                     AND (r.contentHash IS NOT NULL OR r.storagePath IS NOT NULL OR (r.body IS NOT NULL AND r.body <> ''))))
+                     AND (r.contentHash IS NOT NULL OR r.storagePath IS NOT NULL OR (r.body IS NOT NULL AND r.body <> '')
+                          OR (r.frontmatter IS NOT NULL AND CAST(r.frontmatter AS string) <> '{}'))))
             ORDER BY r.version DESC""")
     List<HistoryRow> findNamedHistoryPage(@Param("pageId") String pageId, @Param("before") int before, Pageable page);
 

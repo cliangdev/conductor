@@ -805,8 +805,9 @@ public class KnowledgePageService {
 
     /** As {@link #renderedContent(KnowledgePage)} for any row (page or revision) that holds the same text fields. */
     private String renderedContent(String rowId, Map<String, Object> frontmatter, String body, String path, String expected) {
-        if (body != null && frontmatter != null) {
-            return frontmatterParser.render(frontmatter, body);
+        if (frontmatter != null && (body != null || path == null)) {
+            // A frontmatter-only row (no body, no object) renders as its frontmatter alone.
+            return frontmatterParser.render(frontmatter, body == null ? "" : body);
         }
         if (path == null || expected == null || !path.endsWith("/" + expected)) {
             throw new DocumentContentMissingException(rowId, path, null);

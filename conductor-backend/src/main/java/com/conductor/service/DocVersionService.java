@@ -108,10 +108,13 @@ public class DocVersionService {
                             + "restored.");
         }
         String text = projectDocService.readContent(version);
+        // A save of empty text records no version, so a missing version no longer means "already current".
+        String hashBefore = ProjectDocService.contentHash(projectDocService.getDoc(projectId, docId));
         ProjectDocService.Saved saved = projectDocService.save(projectId, docId, text, actor, baseContentHash,
                 allowMissingBase, ProjectDocService.SaveOptions.restore(version.getVersionNumber()));
         if (saved.version() == null) {
-            return new RestoreOutcome(saved.doc(), null, true);
+            boolean alreadyCurrent = hashBefore.equals(ProjectDocService.contentHash(saved.doc()));
+            return new RestoreOutcome(saved.doc(), null, alreadyCurrent);
         }
         // The version this restore wrote, not the newest one now: a save that lands after our commit must not be named.
         Entry written = entryOf(docVersionRepository.findSummaryById(saved.version().getId()).orElseThrow());

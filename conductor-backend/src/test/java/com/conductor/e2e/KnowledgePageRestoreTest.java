@@ -286,6 +286,31 @@ class KnowledgePageRestoreTest extends AbstractE2ETest {
     }
 
     @Test
+    void aFrontmatterOnlyRevisionStaysListedAndReadsAsItsFrontmatter() {
+        write(PATH, page("Plan", "text"), null);
+        write(PATH, page("Plan", "more"), 1);
+        jdbc.update("UPDATE knowledge_page_revisions SET frontmatter = CAST(? AS jsonb), body = NULL, content_hash = NULL, "
+                + "storage_path = NULL, size_bytes = NULL WHERE version = 1 AND page_id = "
+                + "(SELECT id FROM knowledge_pages WHERE project_id = ? AND path = ?)",
+                "{\"title\": \"Plan\"}", projectId, PATH);
+
+        assertThat(numbers(getMap(revisions() + "&limit=10"))).containsExactly(2, 1);
+        String content = (String) getMap(revision(1)).get("content");
+        assertThat(content).contains("title: Plan").doesNotContain("text").doesNotContain("more");
+    }
+
+    @Test
+    void aRevisionWithNoHashNoBodyAndEmptyFrontmatterIsHidden() {
+        write(PATH, page("Plan", "text"), null);
+        write(PATH, page("Plan", "more"), 1);
+        jdbc.update("UPDATE knowledge_page_revisions SET frontmatter = CAST('{}' AS jsonb), body = '', content_hash = NULL, "
+                + "storage_path = NULL, size_bytes = NULL WHERE version = 1 AND page_id = "
+                + "(SELECT id FROM knowledge_pages WHERE project_id = ? AND path = ?)", projectId, PATH);
+
+        assertThat(numbers(getMap(revisions() + "&limit=10"))).containsExactly(2);
+    }
+
+    @Test
     void aRevisionBiggerThanTheReadCapIsCutWithANextOffset() {
         write(PATH, page("Plan", ("x".repeat(99) + "\n").repeat(2_000)), null);
 
