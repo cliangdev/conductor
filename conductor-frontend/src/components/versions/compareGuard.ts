@@ -46,3 +46,16 @@ export function isRenderableType(contentType: string | null | undefined): boolea
   const type = contentType?.split(';')[0]!.trim().toLowerCase()
   return type === 'text/html' || type === 'text/markdown'
 }
+
+const SHOW_CHANGES_KEY = 'conductor.versions.showChanges'
+
+/** Whether history mode draws changes inline; on unless the reader switched it off in this browser. */
+export function readShowChanges(): boolean {
+  try {
+    return window.localStorage.getItem(SHOW_CHANGES_KEY) !== 'off'
+  } catch { return true }
+}
+
+export function saveShowChanges(on: boolean): void {
+  try { window.localStorage.setItem(SHOW_CHANGES_KEY, on ? 'on' : 'off') } catch { /* not kept; the switch still works */ }
+}

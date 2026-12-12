@@ -737,7 +737,8 @@ export function WorkItemDetailView({
     const previousOverflow = document.body.style.overflow
     document.body.style.overflow = 'hidden'
     function onKeyDown(e: KeyboardEvent) {
-      if (e.key !== 'Escape' || e.defaultPrevented) return
+      // History mode inside full view takes the first Escape (it leaves history, back to full view).
+      if (e.key !== 'Escape' || e.defaultPrevented || historyOpen) return
       const target = e.target as HTMLElement | null
       if (target?.closest('textarea,input,[contenteditable="true"]')) return
       setFullView(false)
@@ -748,7 +749,7 @@ export function WorkItemDetailView({
       document.body.style.overflow = previousOverflow
       window.removeEventListener('keydown', onKeyDown)
     }
-  }, [fullViewOpen])
+  }, [fullViewOpen, historyOpen])
 
   // ── History links: `?doc=<filename>&version=7` or `?doc=<filename>&compare=3..9&view=source` ──────
   // Read once on arrival, applied when the documents have loaded (access is the page's own: a member who cannot
@@ -1349,7 +1350,6 @@ export function WorkItemDetailView({
             closeHistory()
             return
           }
-          if (fullViewOpen) closeFullView()
           setHistoryDocId(selectedDoc?.id ?? null)
         }}
       >
@@ -1497,7 +1497,9 @@ export function WorkItemDetailView({
     mainContent = <p className="text-sm text-muted-foreground">Select a document to view its contents.</p>
   }
 
-  if (documentShown && historyOpen && !fullViewOpen && selectedDoc) {
+  // History mode takes over the document area, in full view too: leaving it returns to where it was opened.
+  const historyMode = documentShown && historyOpen && !!selectedDoc
+  if (historyMode && selectedDoc) {
     mainContent = (
       <WorkItemDocumentHistory
         key={selectedDoc.id}
@@ -1512,9 +1514,8 @@ export function WorkItemDetailView({
         onSelectionChange={(selection) => writeHistoryParams(selectedDoc.filename, selection)}
         linkFor={historyLinkFor(selectedDoc.filename)}
         restore={canEdit ? { currentHash: selectedDoc.contentHash, onDone: () => void refreshAfterRestore(selectedDoc.id) } : undefined}
-      >
-        {mainContent}
-      </WorkItemDocumentHistory>
+        className={fullViewOpen ? 'rounded-none border-0' : 'md:h-[calc(100dvh-11rem)] md:min-h-[30rem]'}
+      />
     )
   }
 
@@ -1690,6 +1691,7 @@ export function WorkItemDetailView({
             doesn't model. Revisit if Tabs grows multi-panel support.
             Documents that don't fit collapse into a "+N more" tab (DocumentTabs); Activity is pinned
             after them so it never scrolls out of sight, and the actions sit behind a divider. */}
+        {!historyMode && (
         <div className="flex items-stretch mb-4">
         <div
           ref={tabStripRef}
@@ -1778,6 +1780,7 @@ export function WorkItemDetailView({
           </div>
         )}
         </div>
+        )}
 
         <div className="flex gap-6 items-start max-md:pb-[var(--fixed-bar-h,0px)]">
           <div
@@ -1823,7 +1826,7 @@ export function WorkItemDetailView({
               {/* A Post: where it goes and where each destination is, then what it says and shows.
                   Everything Post-specific lives in PostDetailBody; the engineering column below is
                   untouched by it. */}
-              {activeTab !== 'activity' && !onPlan && publishing && (
+              {activeTab !== 'activity' && !onPlan && publishing && !historyMode && (
                 <PostDetailBody
                   projectId={projectId}
                   workItemId={issueId}
@@ -1867,7 +1870,7 @@ export function WorkItemDetailView({
               {/* The description, and the file assets that live with the copy they ship alongside — offered
                   only where the bound Workflow declares asset types, since the mint validates `type`
                   against exactly that list. */}
-              {activeTab !== 'activity' && !onPlan && !publishing && (
+              {activeTab !== 'activity' && !onPlan && !publishing && !historyMode && (
                 <>
                   <WorkItemDescriptionCard
                     projectId={projectId}
@@ -1932,7 +1935,8 @@ export function WorkItemDetailView({
             aria-labelledby={tabButtonId('details')}
             className={cn(
               'w-full lg:w-64 lg:shrink-0 border-border lg:border-l lg:pl-6',
-              activeTab === 'details' ? 'block' : 'hidden lg:block'
+              activeTab === 'details' ? 'block' : 'hidden lg:block',
+              historyMode && 'hidden lg:hidden'
             )}
           >
             <WorkItemPropertiesPanel
@@ -1988,7 +1992,7 @@ export function WorkItemDetailView({
           </aside>
         </div>
 
-        {reviewMode && !fullViewOpen && reviewBar}
+        {reviewMode && !fullViewOpen && !historyMode && reviewBar}
 
         {fullViewOpen && (
           <div
@@ -1997,6 +2001,7 @@ export function WorkItemDetailView({
             aria-label={`${selectedDoc!.filename}, full view`}
             className="fixed inset-0 z-50 flex flex-col bg-background"
           >
+            {!historyMode && (
             <div className="flex items-stretch gap-3 border-b border-border px-4">
               <span className="self-center text-sm text-muted-foreground shrink-0">{issue.displayId}</span>
               <div
@@ -2028,14 +2033,15 @@ export function WorkItemDetailView({
                 </Button>
               )}
             </div>
+            )}
             <div
               id="wi-fullview-panel"
               role="tabpanel"
               aria-labelledby={fullViewTabId(selectedDoc!.id)}
-              className="flex-1 overflow-y-auto px-4 md:px-8 py-6"
+              className={cn('flex-1 overflow-y-auto', historyMode ? 'min-h-0' : 'px-4 md:px-8 py-6')}
             >
               {mainContent}
-              {reviewMode && reviewBar}
+              {reviewMode && !historyMode && reviewBar}
             </div>
           </div>
         )}

@@ -32,6 +32,8 @@ export interface VersionCompareProps {
   initialMode?: 'source' | 'rendered'
   /** Called with the two versions and the view whenever one of them changes, including once on mount. */
   onChange?: (state: { from: number; to: number; mode: 'source' | 'rendered' }) => void
+  /** Embedded in history mode: no From/To pickers and no Rendered/Source switch (the host owns both), source diff only. */
+  hideControls?: boolean
 }
 
 type State =
@@ -45,7 +47,7 @@ const sizeLabel = (bytes?: number | null) =>
 
 /** Compares two versions of a document as a source diff; nothing over 2 MB, and nothing that is not text, is diffed. */
 export function VersionCompare({
-  versions, initialFrom, initialTo, readVersion, renderVersion, contentType, onOpenVersion, initialMode, onChange,
+  versions, initialFrom, initialTo, readVersion, renderVersion, contentType, onOpenVersion, initialMode, onChange, hideControls,
 }: VersionCompareProps) {
   const { resolvedTheme } = useTheme()
   const [from, setFrom] = useState(initialFrom)
@@ -116,7 +118,7 @@ export function VersionCompare({
     unsubscribe.current = () => sub.dispose()
   }
   const canRender = !!renderVersion && isRenderableType(contentType)
-  const rendered = mode === 'rendered' && canRender
+  const rendered = mode === 'rendered' && canRender && !hideControls
   const identical = state.kind === 'ready' && state.from === state.to
 
   const picker = (label: string, value: number, set: (n: number) => void) => (
@@ -145,15 +147,15 @@ export function VersionCompare({
   return (
     <section aria-label="Compare versions" className="min-w-0 flex-1">
       <div className="mb-3 flex flex-wrap items-center gap-3">
-        {picker('From version', from, setFrom)}
-        {picker('To version', to, setTo)}
-        <div role="group" aria-label="Compare mode" className="flex gap-1.5">
+        {!hideControls && picker('From version', from, setFrom)}
+        {!hideControls && picker('To version', to, setTo)}
+        {!hideControls && <div role="group" aria-label="Compare mode" className="flex gap-1.5">
           <Button size="sm" variant={rendered ? 'outline' : 'default'} className="h-7 px-2 text-xs"
             aria-pressed={!rendered} onClick={() => setMode('source')}>Source</Button>
           <Button size="sm" variant={rendered ? 'default' : 'outline'} className="h-7 px-2 text-xs"
             disabled={!canRender} aria-pressed={rendered} onClick={() => setMode('rendered')}
             title={canRender ? undefined : 'Rendered view is only available for HTML and markdown'}>Rendered</Button>
-        </div>
+        </div>}
         {!rendered && (
           <div role="group" aria-label="Diff layout" className="flex gap-1.5">
             {layoutButton('side-by-side', 'Side by side')}

@@ -7,7 +7,7 @@ import {
 } from '@/lib/knowledge-api'
 import type { VersionContent } from '@/lib/document-versions-api'
 import type { HistorySelection } from './historyLink'
-import { VersionHistoryPanel } from './VersionHistoryPanel'
+import { VersionHistoryPanel, type VersionHistoryPanelProps } from './VersionHistoryPanel'
 
 interface Props {
   projectId: string
@@ -21,8 +21,10 @@ interface Props {
   onSelectionChange?: (selection: HistorySelection | null) => void
   linkFor?: (selection: HistorySelection) => string
   onInitialApplied?: () => void
-  /** The current page, shown until a version is chosen. */
-  children: React.ReactNode
+  /** Inline changes (see VersionHistoryPanel); the diff renderer is the owner's to supply. */
+  renderChanges?: VersionHistoryPanelProps['renderChanges']
+  /** Sizing for history mode. */
+  className?: string
 }
 
 /**
@@ -31,7 +33,7 @@ interface Props {
  * panel's "hash" and is read back here.
  */
 export function KnowledgePageHistory({
-  projectId, path, token, onClose, restore, initialSelection, onSelectionChange, linkFor, onInitialApplied, children,
+  projectId, path, token, onClose, restore, initialSelection, onSelectionChange, linkFor, onInitialApplied, renderChanges, className,
 }: Props) {
   const list = useCallback((cursor: string | null, namedOnly?: boolean) =>
     listKnowledgeRevisionPage(projectId, path, token, cursor, namedOnly), [projectId, path, token])
@@ -45,6 +47,7 @@ export function KnowledgePageHistory({
   const written = useRef(0)
   const restoreProps = restore && {
     currentHash: String(restore.currentVersion),
+    currentNumber: restore.currentVersion,
     onDone: restore.onDone,
     run: async (n: number, base: string) => {
       const result = await restoreKnowledgeRevision(projectId, path, n, Math.max(Number(base), written.current), token)
@@ -59,9 +62,8 @@ export function KnowledgePageHistory({
     <VersionHistoryPanel listVersions={list} readVersion={read} renderVersion={render} onClose={onClose}
       contentType="text/markdown" restore={restoreProps} namedFilter initialSelection={initialSelection}
       onSelectionChange={onSelectionChange} linkFor={linkFor} onInitialApplied={onInitialApplied}
-      renameVersion={restore ? rename : undefined}>
-      {children}
-    </VersionHistoryPanel>
+      renameVersion={restore ? rename : undefined}
+      renderChanges={renderChanges} className={className} />
   )
 }
 
