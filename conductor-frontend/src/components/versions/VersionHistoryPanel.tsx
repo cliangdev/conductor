@@ -81,6 +81,8 @@ export interface VersionHistoryPanelProps {
   className?: string
 }
 
+const EARLIER_FAILED = 'Couldn’t load earlier versions'
+
 /** Matches the server's limit, so the dialog can refuse before asking. */
 const MAX_VERSION_NAME_LENGTH = 100
 
@@ -134,7 +136,8 @@ export function VersionHistoryPanel({
   const [loading, setLoading] = useState(true)
   const [loadingMore, setLoadingMore] = useState(false)
   const [error, setError] = useState<string | null>(null)
-  const [moreError, setMoreError] = useState(false)
+  // Which list a failed (or fruitless) page load belongs to, so one list's failure never reads as the other's.
+  const [moreFailed, setMoreFailed] = useState<'full' | 'named' | null>(null)
   const [viewing, setViewing] = useState<
     { number: number; state: 'loading' | 'error' | 'ready'; read?: VersionContent; message?: string } | null
   >(null)
@@ -230,16 +233,20 @@ export function VersionHistoryPanel({
 
   const shown = namedOnly ? named?.versions ?? [] : versions
   const shownCursor = namedOnly ? named?.nextCursor ?? null : nextCursor
+  const moreError = moreFailed === (namedOnly ? 'named' : 'full')
 
   const fetchMore = useCallback((onNamed: boolean) => {
     const cursor = onNamed ? named?.nextCursor : nextCursor
     if (!cursor || inFlight.current) return
     inFlight.current = true
     setLoadingMore(true)
-    setMoreError(false)
+    setMoreFailed(null)
+    const failed = onNamed ? 'named' : 'full'
     const request = onNamed ? listVersions(cursor, true) : listVersions(cursor)
     request
       .then((page) => {
+        // A page with no rows and the same cursor would be asked for again forever: treat it as a failed load.
+        if (page.versions.length === 0 && (page.nextCursor ?? null) === cursor) { setMoreFailed(failed); return }
         if (onNamed) {
           setNamed((n) => n && { versions: [...n.versions, ...page.versions], nextCursor: page.nextCursor ?? null })
         } else {
@@ -247,7 +254,7 @@ export function VersionHistoryPanel({
           setNextCursor(page.nextCursor ?? null)
         }
       })
-      .catch(() => setMoreError(true))
+      .catch(() => setMoreFailed(failed))
       .finally(() => { inFlight.current = false; setLoadingMore(false) })
   }, [listVersions, nextCursor, named])
   const loadMore = useCallback(() => fetchMore(namedOnly), [fetchMore, namedOnly])
@@ -464,14 +471,14 @@ export function VersionHistoryPanel({
   const summaryOf = (n: number) => summaries.find((x) => x.number === n)
   const selectedSummary = viewing ? summaryOf(viewing.number) ?? viewing.read?.version : undefined
   const selectedIsCurrent = viewing?.number === currentNumber
-  const canRestoreSelected = !!restore && !!viewing && !selectedIsCurrent && !unreadable(viewing.number)
+  const canRestoreSelected = !!restore && viewing?.state === 'ready' && !selectedIsCurrent && !unreadable(viewing.number)
 
   // The nearest older LISTED version. When the loaded pages hold none but more pages exist, the next page is loaded
   // first: the number just below may be a hidden (empty) version, so it is never guessed.
   const olderListed = viewing ? versions.find((x) => x.number < viewing.number && !x.unavailableReason) : undefined
   const previousNumber = olderListed?.number ?? null
   const previousStatus: 'known' | 'none' | 'pending' | 'unknown' = !viewing ? 'none'
-    : olderListed ? 'known' : !nextCursor ? 'none' : moreError ? 'unknown' : 'pending'
+    : olderListed ? 'known' : !nextCursor ? 'none' : moreFailed === 'full' ? 'unknown' : 'pending'
   useEffect(() => {
     if (previousStatus === 'pending' && !loadingMore) fetchMore(false)
   }, [previousStatus, loadingMore, fetchMore, versions.length])
@@ -541,6 +548,14 @@ export function VersionHistoryPanel({
         </div>
       )
     }
+    if (previousStatus === 'unknown') {
+      return (
+        <>
+          <p className="mb-3 text-sm text-foreground-subtle">{EARLIER_FAILED}</p>
+          {renderVersion(viewing.read)}
+        </>
+      )
+    }
     if (view === 'source') {
       return previousNumber === null ? (
         <p className="text-sm text-foreground-subtle">This is the first version, so there is nothing to compare it with.</p>
@@ -596,12 +611,15 @@ export function VersionHistoryPanel({
   ) : showStrip && (
     <div className="flex shrink-0 items-center gap-2 border-b border-border px-4 py-2 text-sm text-foreground-subtle md:px-8">
       <span>
-        {previousStatus === 'unknown' ? 'Couldn’t load earlier versions'
+        {previousStatus === 'unknown' ? EARLIER_FAILED
           : previousNumber === null ? 'First version'
           : inlineChanges && previousReady && changeCount === 0 ? `No changes from v${previousNumber}`
             : `Changes from v${previousNumber}`}
         {inlineChanges && previousNumber !== null && previousReady && changeCount !== null && changeCount > 0 && <> · {edits}</>}
       </span>
+      {previousStatus === 'unknown' && (
+        <Button variant="link" size="sm" className="h-auto p-0" onClick={() => fetchMore(false)}>Retry</Button>
+      )}
       {inlineChanges && previousNumber !== null && changeCount !== null && changeCount >= 0 && (
         <span className="flex items-center">
           <Button variant="ghost" size="icon" className="h-7 w-7 max-md:h-11 max-md:w-11" aria-label="Previous change"
@@ -613,7 +631,7 @@ export function VersionHistoryPanel({
       <div role="group" aria-label="View" className="ml-auto flex rounded-md border border-border-strong p-0.5">
         {(['rendered', 'source'] as const).map((mode) => (
           <button key={mode} type="button" aria-pressed={view === mode}
-            disabled={mode === 'source' && previousNumber === null}
+            disabled={mode === 'source' && (previousNumber === null || previousStatus === 'unknown')}
             onClick={() => setView(mode)}
             className={cn('rounded px-2.5 py-1 text-xs font-medium max-md:min-h-9 disabled:opacity-50',
               view === mode ? 'bg-accent/15 text-foreground' : 'text-foreground-subtle hover:text-foreground')}>
@@ -646,7 +664,7 @@ export function VersionHistoryPanel({
 
   const filter = namedFilter && (
     <Select aria-label="Show versions" value={namedOnly ? 'named' : 'all'}
-      onChange={(e) => { setNamedOnly(e.target.value === 'named'); setMoreError(false) }}>
+      onChange={(e) => { setNamedOnly(e.target.value === 'named') }}>
       <option value="all">All versions</option>
       <option value="named">Named versions</option>
     </Select>

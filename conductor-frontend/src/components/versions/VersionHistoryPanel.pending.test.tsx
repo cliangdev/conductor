@@ -43,6 +43,56 @@ describe('previous version across a page boundary', () => {
   })
 })
 
+describe('when the next page cannot supply the previous version', () => {
+  const failing = (next: (cursor: string | null) => Promise<VersionPage>) => {
+    const listVersions = vi.fn(next)
+    render(
+      <VersionHistoryPanel listVersions={listVersions} readVersion={async (n) => ({ version: v(n, 0), content: `t${n}` })}
+        renderVersion={(r) => <article data-testid="doc">{r.content}</article>}
+        renderChanges={(prev, cur) => <article data-testid="doc">{prev ? 'diff ' : 'added '}{cur.content}</article>}
+        onClose={() => {}} />,
+    )
+    return listVersions
+  }
+  const page1 = { versions: [v(3, 20), v(2, 10)], nextCursor: 'p2' }
+
+  it('says it could not load earlier versions after a failed page, without retrying in a loop', async () => {
+    const list = failing(async (c) => { if (c) throw new Error('boom'); return page1 })
+    await userEvent.click(await row(2))
+    expect(await screen.findAllByText(/Couldn.t load earlier versions/)).toHaveLength(2) // strip and body
+    await new Promise((r) => setTimeout(r, 100))
+    expect(list.mock.calls.filter(([c]) => c === 'p2')).toHaveLength(1)
+    expect(screen.queryByText('First version')).not.toBeInTheDocument()
+    // Plain version, not the whole document marked as added; Source is off.
+    expect(screen.getByTestId('doc')).toHaveTextContent('t2')
+    expect(screen.getByTestId('doc')).not.toHaveTextContent('added')
+    expect(screen.getByRole('button', { name: 'Source' })).toBeDisabled()
+  })
+
+  it('treats an empty page with an unchanged cursor as a failed load, not a loop', async () => {
+    const list = failing(async (c) => (c ? { versions: [], nextCursor: 'p2' } : page1))
+    await userEvent.click(await row(2))
+    expect(await screen.findAllByText(/Couldn.t load earlier versions/)).toHaveLength(2)
+    await new Promise((r) => setTimeout(r, 100))
+    expect(list.mock.calls.filter(([c]) => c === 'p2')).toHaveLength(1)
+  })
+
+  it('offers Retry in the strip, which asks for the page again', async () => {
+    let fail = true
+    const list = failing(async (c) => {
+      if (!c) return page1
+      if (fail) throw new Error('boom')
+      return { versions: [v(1, 0)] }
+    })
+    await userEvent.click(await row(2))
+    await screen.findAllByText(/Couldn.t load earlier versions/)
+    fail = false
+    await userEvent.click(screen.getByRole('button', { name: 'Retry' }))
+    expect(await screen.findByText('Changes from v1')).toBeInTheDocument()
+    expect(list.mock.calls.filter(([c]) => c === 'p2')).toHaveLength(2)
+  })
+})
+
 describe('keeping the old version on screen while the next loads', () => {
   type Read = (n: number) => Promise<VersionContent>
   const setup = (readVersion: Read) => render(
@@ -89,5 +139,23 @@ describe('keeping the old version on screen while the next loads', () => {
     expect(await screen.findByText('content unavailable')).toBeInTheDocument()
     expect(screen.queryByTestId('stale-version')).not.toBeInTheDocument()
     expect(screen.queryByTestId('doc')).not.toBeInTheDocument()
+  })
+
+  it('hides Restore while the selected version loads behind the dimmed one, then shows it', async () => {
+    let release!: (r: VersionContent) => void
+    render(
+      <VersionHistoryPanel
+        listVersions={async () => ({ versions: [v(8, 50), v(7, 20), v(6, 0)] })}
+        readVersion={async (n) => (n === 7 ? new Promise((r) => { release = r }) : { version: v(n, 0), content: `text ${n}` })}
+        renderVersion={(r) => <article data-testid="doc">{r.content}</article>}
+        restore={{ currentHash: 'h', run: vi.fn(), onDone: vi.fn() }}
+        onClose={() => {}} />,
+    )
+    await screen.findByTestId('doc')
+    await userEvent.click(await row(7))
+    await screen.findByTestId('stale-version')
+    expect(screen.queryByRole('button', { name: 'Restore this version' })).not.toBeInTheDocument()
+    release({ version: v(7, 20), content: 'text 7' })
+    expect(await screen.findByRole('button', { name: 'Restore this version' })).toBeInTheDocument()
   })
 })
