@@ -37,12 +37,16 @@ export function resolveLinkedDoc<D extends { id: string; filename: string; conte
   return found
 }
 
-export type TabLinkState = { doc: string } | { tab: LinkedTab }
+/** A document, a linkable tab, or `null` for a tab with no link of its own (both parameters cleared). */
+export type TabLinkState = { doc: string } | { tab: LinkedTab } | null
 
 /** `href` with `doc`/`tab` set for `state`; every other parameter and the hash are kept. */
 export function tabLinkUrl(href: string, state: TabLinkState): string {
   const url = new URL(href)
-  if ('doc' in state) {
+  if (state === null) {
+    url.searchParams.delete('doc')
+    url.searchParams.delete('tab')
+  } else if ('doc' in state) {
     url.searchParams.set('doc', state.doc)
     url.searchParams.delete('tab')
   } else {

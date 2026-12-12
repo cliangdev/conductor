@@ -1915,6 +1915,26 @@ describe('tab links: the open tab is in the address bar', () => {
     await waitFor(() => expect(window.location.search).toBe('?doc=notes.md'))
   })
 
+  it('names the selected document on Details, not a tab left over from before', async () => {
+    await renderView()
+    await screen.findByText('line one', { exact: false })
+    await userEvent.click(screen.getByRole('tab', { name: /design\.md/ }))
+    await userEvent.click(screen.getByRole('tab', { name: /activity/i }))
+    await waitFor(() => expect(window.location.search).toBe('?tab=activity'))
+    await userEvent.click(screen.getByRole('tab', { name: 'Details' }))
+    await waitFor(() => expect(window.location.search).toBe('?doc=design.md'))
+  })
+
+  it('clears ?tab= when an item with no documents goes back to its Content tab', async () => {
+    DOCS = []
+    ISSUE = { ...ISSUE, type: 'TASK', childCount: 0 }
+    await renderView()
+    await userEvent.click(await screen.findByRole('tab', { name: /activity/i }))
+    await waitFor(() => expect(window.location.search).toBe('?tab=activity'))
+    await userEvent.click(screen.getByRole('tab', { name: 'PRD' }))
+    await waitFor(() => expect(window.location.search).toBe(''))
+  })
+
   it('writes nothing for an item with no documents (B16)', async () => {
     DOCS = []
     ISSUE = { ...ISSUE, type: 'TASK', childCount: 0 }

@@ -75,6 +75,16 @@ describe('tabLinkUrl', () => {
   })
 })
 
+describe('tabLinkUrl with no link', () => {
+  it('clears doc and tab and keeps the rest', () => {
+    const parsed = new URL(tabLinkUrl(`${BASE}?doc=a.md&tab=activity&utm_source=x#h`, null), BASE)
+    expect(parsed.searchParams.has('doc')).toBe(false)
+    expect(parsed.searchParams.has('tab')).toBe(false)
+    expect(parsed.searchParams.get('utm_source')).toBe('x')
+    expect(parsed.hash).toBe('#h')
+  })
+})
+
 describe('writeTabLink', () => {
   it('replaces the URL in place and never pushes a history entry', () => {
     window.history.replaceState(null, '', '/app/projects/p1/engineering/issues/ENG-1')

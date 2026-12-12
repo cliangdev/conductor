@@ -683,16 +683,18 @@ export function WorkItemDetailView({
 
   // The open tab goes in the address bar (replaced, not pushed: Back still leaves the Work Item), so the
   // URL can be shared. Not while documents load, so an unresolved `?doc=` is not overwritten. The Content
-  // and mobile Details tabs leave the URL alone.
+  // tab has no link of its own, so it clears the parameters; the mobile Details tab names the document
+  // still selected under it, which is what the page shows again on a wider screen.
   useEffect(() => {
-    if (documentsLoading) return
+    if (documentsLoading || !activeTab) return
     if (activeTab === 'activity' || activeTab === 'plan') {
       writeTabLink({ tab: activeTab })
       return
     }
-    const doc = documents.find((d) => d.id === activeTab)
-    if (doc) writeTabLink({ doc: doc.filename })
-  }, [activeTab, documents, documentsLoading])
+    const docId = activeTab === 'details' ? selectedDocId : activeTab
+    const doc = documents.find((d) => d.id === docId)
+    writeTabLink(doc ? { doc: doc.filename } : null)
+  }, [activeTab, selectedDocId, documents, documentsLoading])
 
   const selectedDoc = documents.find((d) => d.id === selectedDocId) ?? null
   const fullViewOpen = fullView && !!selectedDoc && activeTab === selectedDoc.id
