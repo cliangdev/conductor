@@ -777,6 +777,16 @@ paths:
           required: true
           schema:
             type: string
+        - name: kind
+          in: query
+          required: false
+          description: >
+            Which kinds of document to search: project_doc, work_item_document, wiki_page, or all. Omitted keeps
+            the original behaviour (Project Docs only, results without the additive kind fields), so older clients
+            see what they always saw.
+          schema:
+            type: string
+            enum: [project_doc, work_item_document, wiki_page, all]
       responses:
         "200":
           description: Search results
@@ -9169,6 +9179,31 @@ components:
           nullable: true
         snippet:
           type: string
+        kind:
+          type: string
+          enum: [project_doc, work_item_document, wiki_page]
+          description: Present when the request named a kind.
+        location:
+          type: string
+          description: >
+            Where the result lives, for a person to read: a Project Doc's folder path and title, a Work Item
+            document's display id and filename ("PRJ-12 / prd.md"), or a wiki page's path.
+        link:
+          type: string
+          description: App path that opens the result, e.g. /app/projects/{id}/docs/{docId}.
+        workItemId:
+          type: string
+          nullable: true
+        displayId:
+          type: string
+          nullable: true
+        filename:
+          type: string
+          nullable: true
+        path:
+          type: string
+          nullable: true
+          description: A wiki page's path.
 
     DocVersionSummaryResponse:
       type: object

@@ -39,6 +39,7 @@ export default function DocsLayout({
                   projectId={projectId}
                   token={accessToken}
                   onResultSelect={(docId) => router.push(`/app/projects/${projectId}/docs/${docId}`)}
+                  onOpenLink={(link) => router.push(link)}
                 />
                 <DocTree
                   projectId={projectId}

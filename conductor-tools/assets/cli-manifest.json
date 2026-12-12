@@ -828,7 +828,7 @@
     },
     {
       "name": "list_project_docs",
-      "description": "Map the project's Docs section — folder paths and every document as a \"Folder/Title\" path, or full-text search with query.",
+      "description": "Map the project's Docs section — folder paths and every document as a \"Folder/Title\" path, or full-text search with query across Project Docs, Work Item documents and wiki pages (filter with kind).",
       "category": "project-docs"
     },
     {

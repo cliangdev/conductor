@@ -191,20 +191,30 @@ export async function nameDocVersion(
   return toSummary(await apiPut<DocVersionRow>(`${versionsPath(projectId, docId)}/${versionId}/name`, { name }, token))
 }
 
+export type DocSearchKind = 'project_doc' | 'work_item_document' | 'wiki_page'
+
 export interface DocSearchResult {
   id: string
   title: string
   folderId: string | null
   snippet: string
+  /** Present when the search named a kind. */
+  kind?: DocSearchKind
+  /** Where it lives: a doc's folder path, "PRJ-12 / prd.md", or a wiki path. */
+  location?: string
+  /** App path that opens the result. */
+  link?: string
 }
 
+/** Searches Project Docs, Work Item documents and wiki pages; `kind` narrows to one (default: all three). */
 export function searchDocs(
   projectId: string,
   q: string,
   token: string,
+  kind: DocSearchKind | 'all' = 'all',
 ): Promise<DocSearchResult[]> {
   return apiGet<DocSearchResult[]>(
-    `/api/v1/projects/${projectId}/docs/search?q=${encodeURIComponent(q)}`,
+    `/api/v1/projects/${projectId}/docs/search?q=${encodeURIComponent(q)}&kind=${kind}`,
     token,
   )
 }

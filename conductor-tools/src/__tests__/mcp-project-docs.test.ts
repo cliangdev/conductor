@@ -150,7 +150,7 @@ describe('project docs MCP tools', () => {
 
     it('searches instead of listing when query is given', async () => {
       routeGet({
-        [`${BASE}/search?q=roadmap`]: [{ id: 'doc-1', folderId: 'f-q3', title: 'Roadmap', snippet: '...' }],
+        [`${BASE}/search?q=roadmap&kind=all`]: [{ id: 'doc-1', folderId: 'f-q3', title: 'Roadmap', snippet: '...' }],
         [`${BASE}/folders`]: FOLDERS,
       })
 

@@ -66,6 +66,7 @@ class ProjectDocsControllerTest {
     private MockMvc mockMvc;
 
     @MockitoBean private DocFolderService docFolderService;
+    @MockitoBean private com.conductor.search.DocumentSearchService documentSearchService;
     @MockitoBean private ProjectDocService projectDocService;
     @MockitoBean private DocVersionService docVersionService;
     @MockitoBean private DocCommentService docCommentService;
