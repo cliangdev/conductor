@@ -48,8 +48,12 @@ public class DocumentVersionService {
             this(authorId, authorLabel, source, null);
         }
 
+        /**
+         * A restore of version {@code number}: source {@code restore} for a person, but an agent's credential keeps
+         * {@code agent} so History shows who really did it; {@code restoredFrom} says it was a restore either way.
+         */
         public Stamp restoring(int number) {
-            return new Stamp(authorId, authorLabel, RESTORE, number);
+            return new Stamp(authorId, authorLabel, AGENT.equals(source) ? AGENT : RESTORE, number);
         }
     }
 
@@ -75,10 +79,16 @@ public class DocumentVersionService {
      * (the save's commit step): the lock is what makes the next number safe, and the unique (document, number)
      * constraint is the backstop. Numbers are never reused because versions are only removed with their document.
      */
-    public void record(Document locked, String contentHash, Long sizeBytes, Stamp stamp) {
-        versionRepository.insertNext(UUID.randomUUID().toString(), locked.getId(), contentHash, sizeBytes,
+    /** Returns the new version's summary for a restore, null for any other save. */
+    public Summary record(Document locked, String contentHash, Long sizeBytes, Stamp stamp) {
+        String id = UUID.randomUUID().toString();
+        versionRepository.insertNext(id, locked.getId(), contentHash, sizeBytes,
                 locked.getContentType(), locked.getStoragePath(), stamp.authorId(), stamp.authorLabel(),
                 stamp.source(), stamp.restoredFrom(), OffsetDateTime.now());
+        // Only a restore answers with the version it made, so only a restore pays for reading it back (every save
+        // is held to a small query budget).
+        return stamp.restoredFrom() == null ? null
+                : versionRepository.findById(id).map(v -> summariesOf(List.of(v)).get(0)).orElse(null);
     }
 
     /** The newest version of a document, or empty. */

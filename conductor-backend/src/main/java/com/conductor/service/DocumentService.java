@@ -245,9 +245,10 @@ public class DocumentService {
         boolean objectExists = versionService.find(seen.getId(), number)
                 .map(v -> hashNamed.equals(v.storagePath())).orElse(false);
         DocumentVersionService.Stamp stamp = versionStamp(actor, null).restoring(number);
-        saveOver(projectId, workItemId, filename, seen, baseContentHash, old.content(), contentType, true,
-                null, null, false, stamp, objectExists);
-        return new RestoreOutcome(versionService.latest(seen.getId()).orElse(null), false);
+        DocumentWriteResult saved = saveOver(projectId, workItemId, filename, seen, baseContentHash, old.content(),
+                contentType, true, null, null, false, stamp, objectExists);
+        // The version this restore wrote, not the newest one now: a save that lands after our commit must not be named.
+        return new RestoreOutcome(saved.recorded(), false);
     }
 
     private static Document versionSource(Document document, DocumentVersionService.Located version, String hash) {
@@ -607,8 +608,9 @@ public class DocumentService {
             documentRepository.save(locked);
             flush();
             // Same transaction as the row switch; identical content (a type-only change) adds no version.
+            DocumentVersionService.Summary recorded = null;
             if (stamp != null && !Objects.equals(newHash, lockedHash)) {
-                versionService.record(locked, newHash, sizeOf(content), stamp);
+                recorded = versionService.record(locked, newHash, sizeOf(content), stamp);
             }
             // After the save: each open comment moves with its text, or is orphaned (CommentAnchorService).
             if (content != null) {
@@ -616,7 +618,7 @@ public class DocumentService {
                         new CommentTarget.WorkItemDocument(workItemId, locked.getId()),
                         content, locked.getContentHash(), contentType);
             }
-            return resultOf(locked, false);
+            return resultOf(locked, false).withRecorded(recorded);
         });
     }
 
@@ -821,6 +823,11 @@ public class DocumentService {
         }
         String source = sourceOverride != null ? sourceOverride
                 : DocumentVersionService.sourceFor(projectSecurityService.credentialType());
+        // A key is named by the person who made it; History shows that name, not the key's owner or a generic kind.
+        String keyName = projectSecurityService.credentialName();
+        if (keyName != null) {
+            return new DocumentVersionService.Stamp(null, keyName, source);
+        }
         return new DocumentVersionService.Stamp(actor.userId(), actor.isMachine() ? actor.label() : null, source);
     }
 
