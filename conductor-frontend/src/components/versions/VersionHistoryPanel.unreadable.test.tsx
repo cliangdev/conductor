@@ -46,4 +46,38 @@ describe('VersionHistoryPanel unreadable versions (TP-142)', () => {
     expect(await screen.findByRole('button', { name: 'Restore version 6' })).toBeInTheDocument()
     expect(screen.queryByRole('button', { name: 'Restore version 7' })).not.toBeInTheDocument()
   })
+
+  it('keeps Restore on v6 after switching from the failed v7, and keeps v7 without Restore after Back to current', async () => {
+    const read = vi.fn()
+      .mockRejectedValueOnce({ status: 503, detail: 'temporarily unavailable' })
+      .mockResolvedValueOnce({ version: v(6, 0), content: 'six' })
+    setup(read)
+    await userEvent.click(await screen.findByRole('button', { name: 'View version 7' }))
+    expect(await screen.findByText(/temporarily unavailable/)).toBeInTheDocument()
+
+    await userEvent.click(screen.getByRole('button', { name: 'View version 6' }))
+    expect(await screen.findByTestId('old-version')).toHaveTextContent('six')
+    expect(screen.getAllByRole('button', { name: 'Restore version 6' }).length).toBeGreaterThan(0)
+    expect(screen.queryByRole('button', { name: 'Restore version 7' })).not.toBeInTheDocument()
+
+    await userEvent.click(screen.getByRole('button', { name: 'Back to current' }))
+    expect(screen.getByTestId('current')).toBeInTheDocument()
+    expect(screen.getByRole('button', { name: 'Restore version 6' })).toBeInTheDocument()
+    expect(screen.queryByRole('button', { name: 'Restore version 7' })).not.toBeInTheDocument()
+  })
+
+  it('does not flash Restore back while a Retry is loading', async () => {
+    let resolve!: (r: { version: VersionSummary; content: string }) => void
+    const read = vi.fn()
+      .mockRejectedValueOnce({ status: 503, detail: 'temporarily unavailable' })
+      .mockReturnValueOnce(new Promise((r) => { resolve = r }))
+    setup(read)
+    await userEvent.click(await screen.findByRole('button', { name: 'View version 7' }))
+    await userEvent.click(await screen.findByRole('button', { name: 'Retry' }))
+    expect(await screen.findByLabelText('Loading version')).toBeInTheDocument()
+    expect(screen.queryByRole('button', { name: 'Restore version 7' })).not.toBeInTheDocument()
+    resolve({ version: v(7, 20), content: 'ok' })
+    expect(await screen.findByTestId('old-version')).toBeInTheDocument()
+    expect(screen.getAllByRole('button', { name: 'Restore version 7' }).length).toBeGreaterThan(0)
+  })
 })

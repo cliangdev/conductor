@@ -10,7 +10,7 @@ export interface VersionSummary {
   source: 'web' | 'api' | 'agent' | 'suggestion' | 'restore' | 'migration'
   name?: string | null
   restoredFrom?: number | null
-  /** Set when the stored text can't be read (missing or corrupt); such a version can't be restored. */
+  /** Set when this version has no text to show, view, compare or restore (e.g. it deleted the document); the row says why. */
   unavailableReason?: string | null
   createdAt: string
 }

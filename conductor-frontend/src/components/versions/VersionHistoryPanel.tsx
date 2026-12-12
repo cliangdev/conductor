@@ -96,6 +96,7 @@ export function VersionHistoryPanel({
   const [open, setOpen] = useState<Set<number>>(new Set())
   const [confirming, setConfirming] = useState<number | null>(null)
   const [restoring, setRestoring] = useState(false)
+  const [failedReads, setFailedReads] = useState<ReadonlySet<number>>(new Set())
   const [restoreError, setRestoreError] = useState<string | null>(null)
   const [conflict, setConflict] = useState(false)
   const [alreadyCurrent, setAlreadyCurrent] = useState(false)
@@ -188,13 +189,19 @@ export function VersionHistoryPanel({
     setComparing(null)
     setViewing({ number, state: 'loading' })
     readVersion(number)
-      .then((read) => setViewing((v) => (v?.number === number ? { number, state: 'ready', read } : v)))
-      .catch((err) => setViewing((v) => (v?.number === number
+      .then((read) => {
+        setFailedReads((s) => { const n = new Set(s); n.delete(number); return n })
+        setViewing((v) => (v?.number === number ? { number, state: 'ready', read } : v))
+      })
+      .catch((err) => {
+        setFailedReads((s) => new Set(s).add(number))
+        setViewing((v) => (v?.number === number
         ? {
           number, state: 'error',
           message: (err as { status?: number }).status === 404
             ? `Version ${number} not found.` : apiErrorMessage(err, 'Couldn’t load this version.'),
-        } : v)))
+        } : v))
+      })
   }, [readVersion])
 
   const currentNumber = latestNumber
@@ -293,7 +300,7 @@ export function VersionHistoryPanel({
     restore?.onDone()
   }
 
-  const unreadable = (number: number) => (viewing?.number === number && viewing.state === 'error')
+  const unreadable = (number: number) => failedReads.has(number)
     || versions.some((x) => x.number === number && !!x.unavailableReason)
   const restoreButton = (number: number, className = '') => restore && number !== currentNumber && !unreadable(number) ? (
     <Button size="sm" variant="outline" className={`h-7 px-2 text-xs ${className}`} onClick={() => setConfirming(number)}
