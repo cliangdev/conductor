@@ -986,7 +986,7 @@ paths:
             type: string
           description: |
             Identifies the client: `cli/<version>` for the Conductor CLI/MCP server, `web` for the web app.
-            `cli/0.72.0` and later must send `baseContentHash` (a missing one is a 428). Older clients and the
+            `cli/0.73.0` and later must send `baseContentHash` (a missing one is a 428). Older clients and the
             web app of an older tab are accepted without it during the transition (last write wins) and
             answered with `Deprecation: true` and a `Warning` header. A stale `baseContentHash` is always a 409.
       requestBody:
@@ -1034,7 +1034,7 @@ paths:
                 $ref: "#/components/schemas/DocConflictResponse"
         "428":
           description: |
-            The request has no `baseContentHash` and the client is held to the rule (`cli/0.72.0` or later).
+            The request has no `baseContentHash` and the client is held to the rule (`cli/0.73.0` or later).
             Nothing is saved. Read the doc and send its `contentHash` as `baseContentHash`.
           content:
             application/json:

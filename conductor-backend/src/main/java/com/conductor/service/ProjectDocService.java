@@ -359,7 +359,7 @@ public class ProjectDocService {
         boolean missingBase = baseContentHash == null || baseContentHash.isBlank();
         if (missingBase && !allowMissingBase) {
             throw new PreconditionRequiredException(
-                    "This doc already exists, so nothing was saved. Update your Conductor client (CLI 0.72.0 or "
+                    "This doc already exists, so nothing was saved. Update your Conductor client (CLI 0.73.0 or "
                             + "later), or read the doc and send its contentHash as baseContentHash.");
         }
         String currentHash = contentHash(doc);

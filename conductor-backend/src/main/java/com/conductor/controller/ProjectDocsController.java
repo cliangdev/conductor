@@ -185,9 +185,9 @@ public class ProjectDocsController implements ProjectDocsApi {
                                                                UpdateDocRequest updateDocRequest,
                                                                String xConductorClient) {
         ProjectActor actor = requireDocEditor(projectId);
-        // Transition (expand/contract): CLI 0.72.0 and later are held to the base hash; older clients and the web
+        // Transition (expand/contract): CLI 0.73.0 and later are held to the base hash; older clients and the web
         // app of an older tab, which send none, are let through with a deprecation warning.
-        boolean strict = requireBaseHashForLegacyClients || ClientVersion.isCliAtLeast(xConductorClient, 0, 72, 0);
+        boolean strict = requireBaseHashForLegacyClients || ClientVersion.isCliAtLeast(xConductorClient, 0, 73, 0);
         String base = updateDocRequest.getBaseContentHash();
         boolean legacyOverwrite = !strict && (base == null || base.isBlank());
         ProjectDoc doc = projectDocService.updateDoc(projectId, docId, updateDocRequest.getContent(), actor, base,

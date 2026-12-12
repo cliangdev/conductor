@@ -35,7 +35,7 @@ import static org.mockito.Mockito.when;
 
 /**
  * Overwriting a Project Doc needs the hash of the version the writer started from (COND-145): a stale one is a
- * 409 carrying the current hash, a missing one a 428 for clients held to the rule (CLI 0.72.0 and later, or
+ * 409 carrying the current hash, a missing one a 428 for clients held to the rule (CLI 0.73.0 and later, or
  * everyone when the legacy switch is on). Older clients and the web app of an older tab are let through with a
  * deprecation warning. Creates need no hash. Everything but the switch runs over HTTP against real Postgres.
  */
@@ -51,7 +51,7 @@ class ProjectDocConflictTest extends AbstractE2ETest {
         String tag = UUID.randomUUID().toString().substring(0, 8);
         var login = rest.postForEntity(url("/api/v1/auth/local"),
                 Map.of("email", "admin-" + tag + "@doc-conflict.test", "password", "conductor"), Map.class);
-        strict = headers((String) login.getBody().get("accessToken"), "cli/0.72.0");
+        strict = headers((String) login.getBody().get("accessToken"), "cli/0.73.0");
         projectId = (String) post("/api/v1/projects", Map.of("name", "Docs " + tag, "description", "t")).get("id");
         docId = (String) post(docs(), Map.of("title", "Plan", "content", "version one")).get("id");
     }

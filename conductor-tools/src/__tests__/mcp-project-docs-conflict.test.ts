@@ -62,8 +62,8 @@ describe('write_project_doc base hash', () => {
     )
   })
 
-  it('identifies itself as a client the server holds to the base hash (0.72.0 or later)', () => {
+  it('identifies itself as a client the server holds to the base hash (0.73.0 or later)', () => {
     expect(CLIENT_HEADER_VALUE).toBe(`cli/${CLI_VERSION}`)
-    expect(compareVersions(CLI_VERSION, '0.72.0')).toBeGreaterThanOrEqual(0)
+    expect(compareVersions(CLI_VERSION, '0.73.0')).toBeGreaterThanOrEqual(0)
   })
 })

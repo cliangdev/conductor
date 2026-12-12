@@ -38,7 +38,7 @@ class ProjectDocImageReadTest extends AbstractE2ETest {
         auth = new HttpHeaders();
         auth.setBearerAuth((String) login.getBody().get("accessToken"));
         auth.setContentType(MediaType.APPLICATION_JSON);
-        auth.set("X-Conductor-Client", "cli/0.72.0");
+        auth.set("X-Conductor-Client", "cli/0.73.0");
         projectId = (String) post("/api/v1/projects", Map.of("name", "Imgs " + tag, "description", "t")).get("id");
     }
 
