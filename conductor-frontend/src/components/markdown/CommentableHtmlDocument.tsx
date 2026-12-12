@@ -13,7 +13,7 @@ import { CommentSheet, type CommentSheetView } from '@/components/comments/Comme
 import { CountBubbles, type CountBubbleItem } from '@/components/comments/CountBubbles'
 import { SelectionCommentButton } from '@/components/comments/SelectionCommentButton'
 import { ThreadMarkers } from '@/components/comments/ThreadMarkers'
-import { revealInList } from '@/components/comments/revealInList'
+import { useRevealActive } from '@/components/comments/revealInList'
 import { RailHeader, type RailFilter } from '@/components/comments/RailHeader'
 import { WholeDocumentSection, legacyLineNote, unplacedNote } from '@/components/comments/WholeDocumentSection'
 import { useComments } from '@/components/comments/useComments'
@@ -598,11 +598,10 @@ function HtmlDocumentFrame({
 
   const listEntries = [...placed, ...unreported, ...resolvedStack]
 
-  // Focusing a thread scrolls the docked list to its card.
+  // Focusing a thread scrolls the docked list to its card, and keeps it in view while the list settles.
   const railListRef = useRef<HTMLDivElement>(null)
-  useEffect(() => {
-    if (activeId) revealInList(railListRef.current, activeId)
-  }, [activeId])
+  const listLayoutKey = [docked ? 'docked' : 'sheet', filter, ...whole.map((e) => e.id), '|', ...listEntries.map((e) => e.id)].join(' ')
+  useRevealActive(railListRef, activeId, listLayoutKey)
 
   // The docked rail: title and filters, then one scrolling list: Whole document, then every thread in
   // reading order. Clicking a card takes the document to its words; focusing a thread (a click on its

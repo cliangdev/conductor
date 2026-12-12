@@ -14,7 +14,7 @@ import { CountBubbles, type CountBubbleItem } from './CountBubbles'
 import { SelectionCommentButton } from './SelectionCommentButton'
 import { docPaneClasses } from './docPane'
 import { ThreadMarkers } from './ThreadMarkers'
-import { revealInList } from './revealInList'
+import { useRevealActive } from './revealInList'
 import { RailHeader, type RailFilter } from './RailHeader'
 import { WholeDocumentSection, legacyLineNote, unplacedNote } from './WholeDocumentSection'
 import { useComments, type CommentTarget } from './useComments'
@@ -597,11 +597,10 @@ export function CommentableDocument({
 
   const listEntries = [...placed, ...unreported, ...resolvedStack]
 
-  // Focusing a thread scrolls the docked list to its card.
+  // Focusing a thread scrolls the docked list to its card, and keeps it in view while the list settles.
   const railListRef = useRef<HTMLDivElement>(null)
-  useEffect(() => {
-    if (activeId) revealInList(railListRef.current, activeId)
-  }, [activeId])
+  const listLayoutKey = [docked ? 'docked' : 'sheet', filter, ...whole.map((e) => e.id), '|', ...listEntries.map((e) => e.id)].join(' ')
+  useRevealActive(railListRef, activeId, listLayoutKey)
 
   // The docked rail: title and filters, then one scrolling list: Whole document, then every thread in
   // reading order. Clicking a card takes the document to its words; focusing a thread (a click on its
