@@ -438,6 +438,25 @@
       ]
     },
     {
+      "name": "list_document_versions",
+      "description": "List the saved versions of a Work Item document, newest first, 50 per page, metadata only.",
+      "category": "documents",
+      "requiredParams": [
+        "issueId",
+        "filename"
+      ]
+    },
+    {
+      "name": "read_document_version",
+      "description": "Read the text of one earlier version of a Work Item document, with read_document's size cap and line ranges.",
+      "category": "documents",
+      "requiredParams": [
+        "issueId",
+        "filename",
+        "version"
+      ]
+    },
+    {
       "name": "list_comments",
       "description": "List comment threads on a Work Item document or project doc — open by default, each with its quote or line, author, body and replies.",
       "category": "comments"
