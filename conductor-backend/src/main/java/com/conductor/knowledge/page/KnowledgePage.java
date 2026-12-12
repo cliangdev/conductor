@@ -2,6 +2,7 @@ package com.conductor.knowledge.page;
 
 import jakarta.persistence.Column;
 import jakarta.persistence.Entity;
+import jakarta.persistence.EntityListeners;
 import jakarta.persistence.Id;
 import jakarta.persistence.Index;
 import jakarta.persistence.PrePersist;
@@ -22,6 +23,7 @@ import java.util.UUID;
  * mapped here -- {@link KnowledgePageRepository#search} queries it natively.
  */
 @Entity
+@EntityListeners(com.conductor.search.SearchIndexEntityListener.class)
 @Table(name = "knowledge_pages",
         indexes = {
             @Index(name = "idx_knowledge_pages_project_type", columnList = "project_id, page_type")
