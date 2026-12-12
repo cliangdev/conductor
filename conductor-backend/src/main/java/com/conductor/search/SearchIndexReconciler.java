@@ -31,8 +31,12 @@ public class SearchIndexReconciler {
 
     static final int BATCH_SIZE = 200;
     static final int MAX_BATCHES_PER_KIND = 50;
-    /** shortcut: failed downloads count against this too, so 200+ unreadable rows starve the rest; split by id range if that happens. */
+    /** Failed downloads count against this too, but the cursor moves past them, so they cannot starve later rows. */
     static final int MAX_DOWNLOADS_PER_KIND = 200;
+
+    private final Map<String, String> cursors = new java.util.concurrent.ConcurrentHashMap<>();
+    /** Package-private so a test can use a small cap. */
+    int maxDownloadsPerKind = MAX_DOWNLOADS_PER_KIND;
 
     private final JdbcTemplate jdbc;
     private final SearchIndexWriter writer;
@@ -92,21 +96,28 @@ public class SearchIndexReconciler {
                 """);
     }
 
+    /**
+     * One slice of a kind's rows, resuming after the last id the previous run tried (the cursor) and wrapping to the
+     * start when a pass reaches the end. A row that can never be indexed (its file is missing) is therefore retried once
+     * per full pass, not on every run, and cannot starve the rows after it. The cursor lives in memory: a restart
+     * starts a pass over, which only costs the retries.
+     */
     private int reconcile(String kind, String sql) {
         int changed = 0;
         int downloads = 0;
-        String after = "";
+        String after = cursors.getOrDefault(kind, "");
+        boolean passComplete = false;
+        batches:
         for (int batch = 0; batch < MAX_BATCHES_PER_KIND; batch++) {
             List<Map<String, Object>> rows = jdbc.queryForList(sql, after, BATCH_SIZE);
             for (Map<String, Object> row : rows) {
                 String id = (String) row.get("id");
-                after = id;
                 try {
                     String body = (String) row.get("body");
                     String path = (String) row.get("storage_path");
                     if (body == null && path != null) {
-                        if (downloads >= MAX_DOWNLOADS_PER_KIND) {
-                            continue;
+                        if (downloads >= maxDownloadsPerKind) {
+                            break batches; // this row is the first of the next run
                         }
                         downloads++;
                         body = storedBody(kind, id, path, (String) row.get("content_hash"));
@@ -118,12 +129,20 @@ public class SearchIndexReconciler {
                 } catch (RuntimeException e) {
                     LOG.warn("search-index-reconcile: {} {} skipped: {}", kind, id, e.toString());
                 }
+                after = id;
             }
             if (rows.size() < BATCH_SIZE) {
+                passComplete = true;
                 break;
             }
         }
+        cursors.put(kind, passComplete ? "" : after);
         return changed;
+    }
+
+    /** Forgets where each kind's pass stopped (tests). */
+    void resetCursors() {
+        cursors.clear();
     }
 
     /** The searchable text of a row that keeps none: the stored doc text, or the body of the stored wiki page. */

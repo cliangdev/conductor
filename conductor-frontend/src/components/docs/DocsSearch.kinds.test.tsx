@@ -39,10 +39,10 @@ describe('DocSearch kinds', () => {
     await typeQuery('idempotency')
     await screen.findByText('prd.md')
 
-    fireEvent.click(screen.getByRole('button', { name: 'Work Items' }))
+    fireEvent.click(screen.getByRole('tab', { name: 'Work Items' }))
 
     await waitFor(() => expect(searchDocs).toHaveBeenLastCalledWith('proj-1', 'idempotency', 't', 'work_item_document'))
-    expect(screen.getByRole('button', { name: 'Work Items' }).getAttribute('aria-pressed')).toBe('true')
+    expect(screen.getByRole('tab', { name: 'Work Items' }).getAttribute('aria-selected')).toBe('true')
   })
 
   it('opens a Project Doc by id and a Work Item document or wiki page by its link', async () => {

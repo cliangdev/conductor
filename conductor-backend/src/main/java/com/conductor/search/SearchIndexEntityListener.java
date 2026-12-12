@@ -32,7 +32,7 @@ public class SearchIndexEntityListener {
             if (text == null && doc.getStoragePath() != null) {
                 // A rename or move of a doc whose row keeps no copy of its text: the text is only in storage, so
                 // the index row keeps the text it has and takes the new title.
-                writer.retitle(SearchIndexWriter.KIND_PROJECT_DOC, doc.getId(), doc.getTitle(), doc.getUpdatedAt());
+                writer.retitle(SearchIndexWriter.KIND_PROJECT_DOC, doc.getId(), doc.getTitle());
                 return;
             }
             writer.upsert(SearchIndexWriter.KIND_PROJECT_DOC, doc.getId(), doc.getProject().getId(),
@@ -42,7 +42,7 @@ public class SearchIndexEntityListener {
             if (text == null && doc.getStoragePath() != null) {
                 // The row keeps no copy of the text (cloud storage is the only one): the index row keeps what it has.
                 // A document the index has never seen is picked up by the reconciler, which reads the object.
-                writer.retitle(SearchIndexWriter.KIND_WORK_ITEM_DOCUMENT, doc.getId(), doc.getFilename(), doc.getUpdatedAt());
+                writer.retitle(SearchIndexWriter.KIND_WORK_ITEM_DOCUMENT, doc.getId(), doc.getFilename());
                 return;
             }
             writer.upsertForWorkItem(SearchIndexWriter.KIND_WORK_ITEM_DOCUMENT, doc.getId(), doc.getWorkItem().getId(),

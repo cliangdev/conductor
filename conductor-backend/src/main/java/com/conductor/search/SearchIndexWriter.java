@@ -89,11 +89,14 @@ public class SearchIndexWriter {
         });
     }
 
-    /** Changes only the title and stamp of an existing index row, keeping its text (a source whose text is not at hand). */
-    public void retitle(String kind, String documentId, String title, OffsetDateTime sourceUpdatedAt) {
-        Timestamp stamp = Timestamp.from((sourceUpdatedAt != null ? sourceUpdatedAt : OffsetDateTime.now()).toInstant());
-        jdbc.update("UPDATE document_search_index SET title = ?, updated_at = ? WHERE kind = ? AND document_id = ?",
-                title, stamp, kind, documentId);
+    /**
+     * Changes only the title of an existing index row, keeping its text (a source whose text is not at hand). The row's
+     * {@code updated_at} is left alone: it records which source revision the text came from, and a retitle did not
+     * read the text, so moving the stamp forward would hide a stale text from the reconciler.
+     */
+    public void retitle(String kind, String documentId, String title) {
+        jdbc.update("UPDATE document_search_index SET title = ? WHERE kind = ? AND document_id = ?",
+                title, kind, documentId);
     }
 
     public void remove(String kind, String documentId) {

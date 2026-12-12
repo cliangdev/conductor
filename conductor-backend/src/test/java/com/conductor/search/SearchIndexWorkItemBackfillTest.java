@@ -27,6 +27,7 @@ import static org.assertj.core.api.Assertions.assertThat;
 class SearchIndexWorkItemBackfillTest extends AbstractNoneWebIntegrationTest {
 
     @Autowired private SearchIndexReconciler reconciler;
+    @Autowired private SearchIndexWriter writer;
     @Autowired private DocumentContentReader contentReader;
     @Autowired private DocumentSearchService search;
     @Autowired private ProjectRepository projectRepository;
@@ -40,6 +41,7 @@ class SearchIndexWorkItemBackfillTest extends AbstractNoneWebIntegrationTest {
 
     @BeforeEach
     void setUp() {
+        reconciler.resetCursors();
         realStorage = ReflectionTestUtils.getField(contentReader, "storageService");
         ReflectionTestUtils.setField(contentReader, "storageService", bucket);
         User user = new User();
@@ -59,6 +61,8 @@ class SearchIndexWorkItemBackfillTest extends AbstractNoneWebIntegrationTest {
 
     @AfterEach
     void restore() {
+        reconciler.maxDownloadsPerKind = SearchIndexReconciler.MAX_DOWNLOADS_PER_KIND;
+        reconciler.resetCursors();
         ReflectionTestUtils.setField(contentReader, "storageService", realStorage);
     }
 
@@ -107,6 +111,43 @@ class SearchIndexWorkItemBackfillTest extends AbstractNoneWebIntegrationTest {
 
         assertThat(jdbc.queryForObject("SELECT count(*) FROM document_search_index WHERE document_id = 'd-gone'",
                 Integer.class)).isZero();
+    }
+
+    @Test
+    void unreadableDocumentsAheadOfGoodOnesDoNotStarveThemWhenTheDownloadCapIsSmaller() {
+        reconciler.maxDownloadsPerKind = 2;
+        for (int i = 1; i <= 3; i++) {
+            String hash = DocumentContent.sha256Hex("lost" + i);
+            insertDocument("00-bad-" + i, "bad" + i + ".md", null, projectId + "/documents/00-bad-" + i + "/" + hash, hash);
+        }
+        for (int i = 1; i <= 3; i++) {
+            String text = "sturdy marmot " + i;
+            String hash = DocumentContent.sha256Hex(text);
+            String path = projectId + "/documents/01-good-" + i + "/" + hash;
+            bucket.objects.put(path, text.getBytes(StandardCharsets.UTF_8));
+            insertDocument("01-good-" + i, "good" + i + ".md", null, path, hash);
+        }
+
+        for (int run = 0; run < 4; run++) {
+            reconciler.run();
+        }
+
+        assertThat(search.search(projectId, "marmot", "work_item_document", 10)).hasSize(3);
+    }
+
+    @Test
+    void aRetitleDoesNotHideATextAnOlderRevisionChangedFromTheReconciler() {
+        insertDocument("d-retitle", "t.md", "original wombat", null, null);
+        reconciler.run();
+        // An older backend revision edits the text (no index write) and moves updated_at forward.
+        jdbc.update("UPDATE documents SET content = 'edited platypus', updated_at = now() + interval '1 minute' WHERE id = 'd-retitle'");
+
+        // A newer-revision save that only retitles: the text is not at hand.
+        writer.retitle(SearchIndexWriter.KIND_WORK_ITEM_DOCUMENT, "d-retitle", "t.md");
+        reconciler.run();
+
+        assertThat(search.search(projectId, "platypus", "work_item_document", 10)).hasSize(1);
+        assertThat(search.search(projectId, "wombat", "work_item_document", 10)).isEmpty();
     }
 
     private void insertDocument(String id, String filename, String content, String path, String hash) {

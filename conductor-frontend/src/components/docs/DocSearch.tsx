@@ -2,6 +2,7 @@
 
 import { useEffect, useRef, useState } from 'react'
 import { searchDocs } from '@/lib/docs-api'
+import { Tabs } from '@/components/ui/tabs'
 import type { DocSearchKind, DocSearchResult } from '@/lib/docs-api'
 
 interface DocSearchProps {
@@ -97,23 +98,13 @@ export function DocSearch({ projectId, token, onResultSelect, onOpenLink }: DocS
         className="w-full px-2 py-1 text-sm rounded border border-border bg-background placeholder:text-muted-foreground focus:outline-none focus:ring-1 focus:ring-ring"
       />
       {query.length >= 3 && (
-        <div role="group" aria-label="Search in" className="mt-1.5 flex flex-wrap gap-1">
-          {KIND_FILTERS.map((f) => (
-            <button
-              key={f.value}
-              type="button"
-              aria-pressed={kind === f.value}
-              onClick={() => setKind(f.value)}
-              className={`rounded-full border px-2 py-0.5 text-xs ${
-                kind === f.value
-                  ? 'border-transparent bg-accent text-foreground font-medium'
-                  : 'border-border text-muted-foreground hover:bg-accent/50'
-              }`}
-            >
-              {f.label}
-            </button>
-          ))}
-        </div>
+        <Tabs
+          ariaLabel="Search in"
+          items={KIND_FILTERS}
+          value={kind}
+          onValueChange={(v) => setKind(v as DocSearchKind | 'all')}
+          className="mt-1.5"
+        />
       )}
       {searching && (
         <p className="text-xs text-muted-foreground mt-1 px-1">Searching...</p>
