@@ -2,7 +2,7 @@ import { execFileSync } from 'node:child_process'
 import { existsSync, readdirSync, readFileSync, rmSync } from 'node:fs'
 import path from 'node:path'
 import { test, expect, type APIRequestContext, type Locator, type Page } from '@playwright/test'
-import { setActiveProjectInStorage } from './helpers'
+import { createProjectWithRetry, setActiveProjectInStorage } from './helpers'
 import { expectViewing, versionRow, viewVersion } from './history-ui'
 
 /**
@@ -39,11 +39,7 @@ async function token(page: Page): Promise<string> {
 }
 
 async function createProject(request: APIRequestContext, t: string, label: string): Promise<string> {
-  const res = await request.post(`${BACKEND}/api/v1/projects`, {
-    data: { name: `${label} ${Date.now()}`, description: 'COND-138 journey' }, headers: authHeaders(t),
-  })
-  expect(res.ok(), await res.text()).toBeTruthy()
-  return (await res.json()).id as string
+  return (await createProjectWithRetry(request, authHeaders(t), BACKEND, `${label} ${Date.now()}`)).id as string
 }
 
 interface Doc { id: string; contentHash: string }
@@ -154,7 +150,8 @@ test.describe('TP-202 Project Doc open in two tabs (AC-P0-3)', () => {
       for (const n of [1, 2, 3]) await expect(versionRow(panel, n)).toBeVisible()
       await expect(panel.getByText('Current')).toBeVisible()
       // Each version row carries its author, the signed-in user, and a clock time ("v<n> · <time>").
-      await expect(panel.getByText('playwright@example.com', { exact: true })).toHaveCount(3)
+      // (The collapsed-group header repeats the author too, so count inside the version rows only.)
+      for (const n of [1, 2, 3]) await expect(versionRow(panel, n).getByText('playwright@example.com', { exact: true })).toHaveCount(1)
       for (const n of [1, 2, 3]) await expect(versionRow(panel, n)).toContainText(/v\d+ · \d{1,2}:\d{2}/)
       await other.page.screenshot({ path: test.info().outputPath('tp202-2-history.png') })
 

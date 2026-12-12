@@ -1,4 +1,4 @@
-import { expect, type Page } from '@playwright/test'
+import { expect, type APIRequestContext, type Page } from '@playwright/test'
 
 /**
  * Set the active project in localStorage so the navbar project selector reflects it.
@@ -21,4 +21,21 @@ export async function expectActiveProject(page: Page, projectName: string) {
 export async function selectProject(page: Page, projectName: string) {
   await page.getByTestId('project-selector').click()
   await page.getByRole('menuitem', { name: projectName, exact: true }).click()
+}
+
+/**
+ * Creates a project, retrying a 500. Two spec files running on parallel workers can ask for the same derived project
+ * key in the same instant; the backend's key check-then-insert then loses the race (unique constraint, HTTP 500).
+ */
+export async function createProjectWithRetry(
+  request: APIRequestContext, headers: Record<string, string>, backend: string, name: string,
+) {
+  let last = ''
+  for (let attempt = 0; attempt < 4; attempt++) {
+    const res = await request.post(`${backend}/api/v1/projects`, { data: { name, description: 'COND-138 journey' }, headers })
+    if (res.ok()) return res.json()
+    last = `${res.status()} ${await res.text()}`
+    if (res.status() < 500) break
+  }
+  throw new Error(`create project failed: ${last}`)
 }
