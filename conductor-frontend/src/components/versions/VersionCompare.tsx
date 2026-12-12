@@ -28,6 +28,10 @@ export interface VersionCompareProps {
   contentType?: string | null
   /** Opens one version on its own (the link shown when no diff is drawn). */
   onOpenVersion: (number: number) => void
+  /** Which view to open in (a shared link carries it); the layout stays a per-browser preference. */
+  initialMode?: 'source' | 'rendered'
+  /** Called with the two versions and the view whenever one of them changes, including once on mount. */
+  onChange?: (state: { from: number; to: number; mode: 'source' | 'rendered' }) => void
 }
 
 type State =
@@ -41,17 +45,21 @@ const sizeLabel = (bytes?: number | null) =>
 
 /** Compares two versions of a document as a source diff; nothing over 2 MB, and nothing that is not text, is diffed. */
 export function VersionCompare({
-  versions, initialFrom, initialTo, readVersion, renderVersion, contentType, onOpenVersion,
+  versions, initialFrom, initialTo, readVersion, renderVersion, contentType, onOpenVersion, initialMode, onChange,
 }: VersionCompareProps) {
   const { resolvedTheme } = useTheme()
   const [from, setFrom] = useState(initialFrom)
   const [to, setTo] = useState(initialTo)
-  const [mode, setMode] = useState<'source' | 'rendered'>('source')
+  const [mode, setMode] = useState<'source' | 'rendered'>(initialMode ?? 'source')
   const [layout, setLayout] = useState<DiffLayout>('side-by-side')
   const [state, setState] = useState<State>({ kind: 'loading' })
   const [attempt, setAttempt] = useState(0)
   const [counts, setCounts] = useState<LineDiffCount | null>(null)
   const unsubscribe = useRef<(() => void) | null>(null)
+
+  const changed = useRef(onChange)
+  useEffect(() => { changed.current = onChange })
+  useEffect(() => changed.current?.({ from, to, mode }), [from, to, mode])
 
   // Read after mount so the server and first client render agree.
   useEffect(() => setLayout(readDiffLayout()), [])

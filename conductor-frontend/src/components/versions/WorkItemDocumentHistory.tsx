@@ -7,6 +7,7 @@ import {
   listWorkItemDocumentVersions, nameWorkItemDocumentVersion, readWorkItemDocumentVersion, restoreWorkItemDocumentVersion, type VersionContent,
 } from '@/lib/document-versions-api'
 import { contentTypeFromFilename } from './compareGuard'
+import type { HistorySelection } from './historyLink'
 import { VersionHistoryPanel } from './VersionHistoryPanel'
 
 interface Props {
@@ -18,13 +19,17 @@ interface Props {
   onClose: () => void
   /** Present only for someone who may edit: the hash of the document as the page holds it, and a reload. */
   restore?: { currentHash: string | null | undefined; onDone: () => void }
+  /** From a shared link: what to open, and the owner's mirror of what is open (for its URL). */
+  initialSelection?: HistorySelection | null
+  onSelectionChange?: (selection: HistorySelection | null) => void
+  linkFor?: (selection: HistorySelection) => string
   /** The current document, shown until a version is chosen. */
   children: React.ReactNode
 }
 
 /** The shared history panel wired to a Work Item document: its version calls and its two viewers. */
 export function WorkItemDocumentHistory({
-  projectId, workItemId, filename, isHtml, token, onClose, restore, children,
+  projectId, workItemId, filename, isHtml, token, onClose, restore, initialSelection, onSelectionChange, linkFor, children,
 }: Props) {
   const list = useCallback((cursor: string | null, namedOnly?: boolean) =>
     listWorkItemDocumentVersions(projectId, workItemId, filename, token, cursor, namedOnly),
@@ -54,7 +59,8 @@ export function WorkItemDocumentHistory({
   return (
     <VersionHistoryPanel listVersions={list} readVersion={read} renderVersion={render} onClose={onClose}
       contentType={contentTypeFromFilename(filename)}
-      restore={restoreProps} namedFilter renameVersion={restore ? rename : undefined}>
+      restore={restoreProps} namedFilter initialSelection={initialSelection}
+      onSelectionChange={onSelectionChange} linkFor={linkFor} renameVersion={restore ? rename : undefined}>
       {children}
     </VersionHistoryPanel>
   )

@@ -13,6 +13,7 @@ import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { SCROLL_FADE_CLASS, useScrollFade } from '@/lib/useScrollFade'
 import { markPageReady } from '@/lib/perf'
 import { useRouter } from 'next/navigation'
+import { applySelection, parseSelection, type HistorySelection } from '@/components/versions/historyLink'
 import { useAuth } from '@/contexts/AuthContext'
 import { apiGet, apiPost, apiPut, apiPatch, apiDelete, apiErrorMessage } from '@/lib/api'
 import { Alert } from '@/components/ui/alert'
@@ -101,6 +102,19 @@ const isHtml = isHtmlDocument
 // Scoped to both the Work Item and the signed-in user — a shared browser (or a handoff between
 // accounts) must never surface one reviewer's drafted comments to another. No migration/cleanup of
 // the old unscoped key is needed: it simply stops being read, and stays silently orphaned.
+/** Mirrors the history panel into the address bar; no selection (or no document) removes the history parameters. */
+function writeHistoryParams(filename: string | null, selection: HistorySelection | null) {
+  const url = new URL(window.location.href)
+  const before = url.search
+  url.searchParams.delete('doc')
+  applySelection(url.searchParams, null)
+  if (filename && selection) {
+    url.searchParams.set('doc', filename)
+    applySelection(url.searchParams, selection)
+  }
+  if (url.search !== before) window.history.replaceState(window.history.state, '', url.pathname + url.search + url.hash)
+}
+
 function reviewDraftKey(workItemId: string, userId: string): string {
   return `wi_review_${workItemId}_${userId}`
 }
@@ -699,8 +713,45 @@ export function WorkItemDetailView({
     }
   }, [fullViewOpen])
 
+  // ── History links: `?doc=<filename>&version=7` or `?doc=<filename>&compare=3..9&view=source` ──────
+  // Read once on arrival, applied when the documents have loaded (access is the page's own: a member who cannot
+  // load the item or its documents never reaches this). Afterwards the panel's selection is mirrored into the
+  // address with history.replaceState, as the comment deep link does, so clicking around adds no history entries.
+  const [historyLink, setHistoryLink] = useState<{ doc: string; selection: HistorySelection | null } | null>(null)
+  useEffect(() => {
+    const p = new URLSearchParams(window.location.search)
+    const doc = p.get('doc')
+    const selection = parseSelection(p)
+    if (doc && selection) setHistoryLink({ doc, selection })
+  }, [])
+  const historyLinkApplied = useRef(false)
+  useEffect(() => {
+    if (!historyLink || historyLinkApplied.current || documentsLoading) return
+    historyLinkApplied.current = true
+    // The documentId an existing link carries is accepted too; a filename is what Copy link writes.
+    const doc = documents.find((d) => d.id === historyLink.doc || d.filename === historyLink.doc)
+    if (doc && (isMarkdown(doc) || isHtml(doc))) {
+      setSelectedDocId(doc.id)
+      setActiveTab(doc.id)
+      setHistoryDocId(doc.id)
+    } else {
+      writeHistoryParams(null, null)
+      setHistoryLink(null)
+    }
+  }, [historyLink, documents, documentsLoading])
+
+  const historyLinkFor = useCallback((filename: string) => (selection: HistorySelection) => {
+    const url = new URL(window.location.href)
+    url.search = ''
+    url.hash = ''
+    url.searchParams.set('doc', filename)
+    applySelection(url.searchParams, selection)
+    return url.toString()
+  }, [])
+
   const closeHistory = useCallback(() => {
     setHistoryDocId(null)
+    writeHistoryParams(null, null)
     // The button the panel was opened from is a new element once the document is back; focus it there.
     setTimeout(() => document.getElementById('wi-history-button')?.focus(), 0)
   }, [])
@@ -1413,6 +1464,9 @@ export function WorkItemDetailView({
         isHtml={isHtml(selectedDoc)}
         token={accessToken!}
         onClose={closeHistory}
+        initialSelection={historyLink?.selection}
+        onSelectionChange={(selection) => writeHistoryParams(selectedDoc.filename, selection)}
+        linkFor={historyLinkFor(selectedDoc.filename)}
         restore={canEdit ? { currentHash: selectedDoc.contentHash, onDone: () => void refreshAfterRestore(selectedDoc.id) } : undefined}
       >
         {mainContent}
