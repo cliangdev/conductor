@@ -257,7 +257,9 @@ public class KnowledgeToolProvider implements AgentToolProvider {
                     + "exactly one — the same id in both is rejected. `writes` may be empty when "
                     + "`sourceIds`/`skipped` cover the batch, to settle sources with no page change. A "
                     + "stale write (baseVersion mismatch) returns {conflict: true, conflicts: [...]} "
-                    + "instead of throwing — merge and retry once. Verify with read_knowledge_sources.";
+                    + "instead of throwing — merge and retry once. A delete moves the page to the "
+                    + "Workspace trash (an editor can restore it for 30 days); a later write to that "
+                    + "path makes a new page. Verify with read_knowledge_sources.";
         }
 
         @Override

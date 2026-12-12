@@ -96,7 +96,8 @@ class CommentServiceMentionsTest {
         when(projects.existsById(any())).thenReturn(true);
         when(members.existsByProjectIdAndUserId(any(), any())).thenReturn(true);
         when(workItems.findById("wi-1")).thenReturn(Optional.of(workItem));
-        when(documents.findByIdAndWorkItemId("d-1", "wi-1")).thenReturn(Optional.of(document));
+        when(documents.findByIdAndWorkItemIdAndDeletedAtIsNull("d-1", "wi-1")).thenReturn(Optional.of(document));
+        org.mockito.Mockito.lenient().when(documents.existsByIdAndWorkItemIdAndDeletedAtIsNull("d-1", "wi-1")).thenReturn(true);
         when(projectDocs.findByIdAndDeletedAtIsNull("pd-1")).thenReturn(Optional.of(projectDoc));
         when(comments.save(any(Comment.class))).thenAnswer(inv -> {
             Comment c = inv.getArgument(0);

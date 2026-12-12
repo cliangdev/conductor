@@ -81,6 +81,17 @@ public class WorkItemService {
 
     private final StorageService storageService;
 
+    /** With {@link #searchIndex}: removes the search rows of the Work Item's documents; both null in plain unit tests. */
+    private com.conductor.repository.DocumentRepository documentRepository;
+    private com.conductor.search.SearchIndexWriter searchIndex;
+
+    @org.springframework.beans.factory.annotation.Autowired(required = false)
+    void setDocumentSearchCleanup(com.conductor.repository.DocumentRepository documentRepository,
+                                  com.conductor.search.SearchIndexWriter searchIndex) {
+        this.documentRepository = documentRepository;
+        this.searchIndex = searchIndex;
+    }
+
     public WorkItemService(
             WorkItemRepository workItemRepository,
             ProjectRepository projectRepository,
@@ -1335,8 +1346,18 @@ public class WorkItemService {
         publishTargetService.deleteAllForWorkItem(workItem.getId());
         // The document rows go with the Work Item (ON DELETE CASCADE); every version of every document goes once
         // that has committed. The folder is built from server ids only and ends in '/'.
+        // Trashed documents go with it too (COND-162): the cascade takes every row, the folder every object.
         String documentsFolder = workItem.getProject().getId() + "/issues/" + workItem.getId() + "/";
+        List<String> documentIds = documentRepository != null && searchIndex != null
+                ? documentRepository.findAllIdsByWorkItemId(workItem.getId()) : List.of();
         workItemRepository.delete(workItem);
+        if (!documentIds.isEmpty()) {
+            // After the document rows are gone (the cascade runs at the flush), the order a save also takes: the
+            // document row, then its index row.
+            workItemRepository.flush();
+            documentIds.forEach(id ->
+                    searchIndex.remove(com.conductor.search.SearchIndexWriter.KIND_WORK_ITEM_DOCUMENT, id));
+        }
         com.conductor.creative.AfterCommitStorageCleanup.deletePrefixesAfterCommit(storageService,
                 List.of(documentsFolder), org.slf4j.LoggerFactory.getLogger(WorkItemService.class));
     }

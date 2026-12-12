@@ -430,7 +430,7 @@
     },
     {
       "name": "delete_document",
-      "description": "Delete a document from a Work Item in Conductor. Returns {success: true}; verify with get_work_item.",
+      "description": "Move a document of a Work Item to the Workspace trash (restorable for 30 days), with its version history. Returns {success: true, trashed: true}; verify with get_work_item.",
       "category": "documents",
       "requiredParams": [
         "issueId",
@@ -753,7 +753,7 @@
     },
     {
       "name": "write_knowledge_pages",
-      "description": "Create, update, or delete wiki pages atomically. Updating requires the page's current version as baseVersion.",
+      "description": "Create, update, or delete (move to the Workspace trash, restorable for 30 days) wiki pages atomically. Updating requires the page's current version as baseVersion.",
       "category": "knowledge",
       "requiredParams": [
         "writes"

@@ -38,6 +38,9 @@ public class SearchIndexEntityListener {
             writer.upsert(SearchIndexWriter.KIND_PROJECT_DOC, doc.getId(), doc.getProject().getId(),
                     doc.getTitle(), null, text, doc.getUpdatedAt());
         } else if (entity instanceof Document doc) {
+            if (doc.getDeletedAt() != null) {
+                return; // a trashed document is not searchable (COND-162); a restore writes its row again
+            }
             String text = doc.getContent() != null ? doc.getContent() : doc.getSearchText();
             if (text == null && doc.getStoragePath() != null) {
                 // The row keeps no copy of the text (cloud storage is the only one): the index row keeps what it has.

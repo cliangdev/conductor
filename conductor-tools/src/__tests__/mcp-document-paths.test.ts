@@ -194,7 +194,7 @@ describe('MCP work item tools write no local files', () => {
 })
 
 describe('deleteDocument', () => {
-  it('deletes in Conductor only and leaves a local file alone', async () => {
+  it('moves the document to the trash in Conductor only and leaves a local file alone', async () => {
     const issueDir = path.join(tmpRoot, '.conductor', 'issues', 'iss_d')
     fs.mkdirSync(issueDir, { recursive: true })
     const file = path.join(issueDir, 'prd.md')
@@ -204,7 +204,9 @@ describe('deleteDocument', () => {
     const result = await deleteDocument({ issueId: 'iss_d', documentId: 'doc_1', filename: 'prd.md' }, baseConfig)
 
     expect(mockedApiDelete).toHaveBeenCalledWith('/api/v2/projects/proj_test/work-items/iss_d/documents/doc_1', baseConfig)
-    expect(result).toEqual({ success: true })
+    expect(result).toMatchObject({ success: true, trashed: true, restorableDays: 30 })
+    expect(String(result.message)).toMatch(/trash/i)
+    expect(String(result.message)).toMatch(/30 days/)
     expect(fs.readFileSync(file, 'utf8')).toBe('keep me')
   })
 

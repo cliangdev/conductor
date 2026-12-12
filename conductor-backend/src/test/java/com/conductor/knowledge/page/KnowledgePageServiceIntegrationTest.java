@@ -361,8 +361,12 @@ class KnowledgePageServiceIntegrationTest extends AbstractNoneWebIntegrationTest
         assertThat(result.path()).isEqualTo("engineering/work-items/cx-14.md");
         assertThat(result.curationPath()).isEqualTo("engineering/_curation.md");
 
-        KnowledgePage page = pageRepository.findByProjectIdAndPath(projectId, "engineering/work-items/cx-14.md").orElseThrow();
+        // Dismissed pages go to the trash (COND-162): out of reach by path, in the trash with the delete stamped.
+        assertThat(pageRepository.findByProjectIdAndPath(projectId, "engineering/work-items/cx-14.md")).isEmpty();
+        KnowledgePage page = pageRepository.findTrashedByProjectId(projectId).stream()
+                .filter(p -> p.getPath().equals("engineering/work-items/cx-14.md")).findFirst().orElseThrow();
         assertThat(page.isDeleted()).isTrue();
+        assertThat(page.getDeletedAt()).isNotNull();
         assertThat(page.getVersion()).isEqualTo(2);
 
         KnowledgePage curation = pageRepository.findByProjectIdAndPathAndDeletedFalse(projectId, "engineering/_curation.md").orElseThrow();

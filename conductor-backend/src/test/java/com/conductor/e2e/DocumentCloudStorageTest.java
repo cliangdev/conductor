@@ -133,10 +133,14 @@ class DocumentCloudStorageTest extends AbstractE2ETest {
     }
 
     @Test
-    void deletingADocumentDeletesItsObject() {
+    void deletingADocumentKeepsItsObjectInTheTrashAndDeletingTheWorkItemRemovesIt() {
         String id = put("spec.md", "bye", null);
         String path = pathOf(id);
         rest.exchange(url(docsUrl() + "/" + id), HttpMethod.DELETE, new HttpEntity<>(admin), Void.class);
+        assertThat(storage.objectSize(path)).as("a trashed document keeps its object (COND-162)").isPresent();
+
+        rest.exchange(url("/api/v2/projects/" + projectId + "/work-items/" + workItemId), HttpMethod.DELETE,
+                new HttpEntity<>(admin), Void.class);
         assertThat(storage.objectSize(path)).isEmpty();
     }
 
@@ -157,7 +161,7 @@ class DocumentCloudStorageTest extends AbstractE2ETest {
     }
 
     @Test
-    void deletingADocumentRemovesItsObjectOnlyAfterTheCommit() {
+    void trashingADocumentLeavesItsObjectBeforeAndAfterTheCommit() {
         String id = put("spec.md", "bye", null);
         String path = pathOf(id);
         boolean[] stillThereInside = new boolean[1];
@@ -169,7 +173,7 @@ class DocumentCloudStorageTest extends AbstractE2ETest {
             return null;
         });
         assertThat(stillThereInside[0]).as("object still there before the commit").isTrue();
-        assertThat(storage.objectSize(path)).as("object gone after the commit").isEmpty();
+        assertThat(storage.objectSize(path)).as("a trashed document keeps its object after the commit").isPresent();
     }
 
     /** Saves keep earlier versions, so a delete must remove every one of them (a pasted secret edited out). */
@@ -186,7 +190,7 @@ class DocumentCloudStorageTest extends AbstractE2ETest {
     }
 
     @Test
-    void deletingADocumentRemovesEveryVersionButNotASiblingsObjects() {
+    void deletingADocumentKeepsEveryVersionInTheTrash() {
         List<String> versions = threeVersions("spec.md");
         String sibling = put("other.md", "stay", null);
         String id = jdbc.queryForObject("SELECT id FROM documents WHERE work_item_id = ? AND filename = 'spec.md'",
@@ -194,7 +198,7 @@ class DocumentCloudStorageTest extends AbstractE2ETest {
 
         rest.exchange(url(docsUrl() + "/" + id), HttpMethod.DELETE, new HttpEntity<>(admin), Void.class);
 
-        versions.forEach(p -> assertThat(storage.objectSize(p)).as(p).isEmpty());
+        versions.forEach(p -> assertThat(storage.objectSize(p)).as(p).isPresent());
         assertThat(storage.objectSize(pathOf(sibling))).isPresent();
     }
 

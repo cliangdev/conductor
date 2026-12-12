@@ -234,7 +234,7 @@ describe('Knowledge page view', () => {
       fireEvent.click(screen.getByRole('button', { name: /not worth filing/i }))
       await screen.findByTestId('modal')
 
-      const confirmButton = screen.getByRole('button', { name: /^remove page$/i })
+      const confirmButton = screen.getByRole('button', { name: /^move to trash$/i })
       expect(confirmButton).toBeDisabled()
 
       fireEvent.change(screen.getByLabelText(/reason/i), { target: { value: 'Nothing happened here.' } })
@@ -248,7 +248,7 @@ describe('Knowledge page view', () => {
       await screen.findByTestId('modal')
       fireEvent.change(screen.getByLabelText(/reason/i), { target: { value: 'Nothing happened here.' } })
 
-      fireEvent.click(screen.getByRole('button', { name: /^remove page$/i }))
+      fireEvent.click(screen.getByRole('button', { name: /^move to trash$/i }))
 
       await waitFor(() => expect(dismissKnowledgePageCalls).toHaveLength(1))
       const [projectId, body, token] = dismissKnowledgePageCalls[0]
@@ -267,7 +267,7 @@ describe('Knowledge page view', () => {
       fireEvent.click(screen.getByRole('button', { name: /not worth filing/i }))
       await screen.findByTestId('modal')
       fireEvent.change(screen.getByLabelText(/reason/i), { target: { value: 'Nothing happened here.' } })
-      fireEvent.click(screen.getByRole('button', { name: /^remove page$/i }))
+      fireEvent.click(screen.getByRole('button', { name: /^move to trash$/i }))
 
       await waitFor(() => expect(push).toHaveBeenCalledWith('/app/projects/proj-1/knowledge'))
       expect(showToast).toHaveBeenCalledWith(expect.stringContaining('engineering/_curation.md'))
@@ -283,7 +283,7 @@ describe('Knowledge page view', () => {
       fireEvent.click(screen.getByRole('button', { name: /not worth filing/i }))
       await screen.findByTestId('modal')
       fireEvent.change(screen.getByLabelText(/reason/i), { target: { value: 'Nothing happened here.' } })
-      fireEvent.click(screen.getByRole('button', { name: /^remove page$/i }))
+      fireEvent.click(screen.getByRole('button', { name: /^move to trash$/i }))
 
       await waitFor(() =>
         expect(showToast).toHaveBeenCalledWith(

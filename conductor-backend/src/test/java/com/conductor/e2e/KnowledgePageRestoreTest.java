@@ -310,15 +310,19 @@ class KnowledgePageRestoreTest extends AbstractE2ETest {
     void aRevisionThatDeletedThePageHasNoTextAndCannotBeRestored() {
         write(PATH, page("Plan", "one"), null);
         delete(PATH, 1);
+        jdbc.update("UPDATE knowledge_pages SET deleted_at = NULL WHERE project_id = ? AND path = ?", projectId, PATH);
 
         assertThat(status(HttpMethod.GET, revision(2), admin)).isEqualTo(HttpStatus.NOT_FOUND);
         assertThat(restore(2, 2, admin).getStatusCode()).isEqualTo(HttpStatus.NOT_FOUND);
     }
 
+    /** A page tombstoned before the trash existed (deleted, not trashed) keeps this way back (COND-162 leaves it as is). */
     @Test
     void aDeletedPageIsBroughtBackByRestoringAnEarlierRevisionWithTheDeletingVersionAsBase() {
         write(PATH, page("Plan", "one"), null);
         delete(PATH, 1);
+        jdbc.update("UPDATE knowledge_pages SET deleted_at = NULL, deleted_by = NULL, deleted_by_label = NULL "
+                + "WHERE project_id = ? AND path = ?", projectId, PATH);
 
         var resp = restore(1, 2, admin);
 

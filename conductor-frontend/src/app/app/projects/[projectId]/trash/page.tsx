@@ -3,6 +3,7 @@
 export const dynamic = 'force-dynamic'
 
 import { useCallback, useEffect, useState } from 'react'
+import Link from 'next/link'
 import { useParams } from 'next/navigation'
 import { Trash2Icon } from 'lucide-react'
 import { PageContainer } from '@/components/layout/PageContainer'
@@ -36,6 +37,17 @@ function kindLabel(kind: string): string {
 
 function daysLeftLabel(days: number): string {
   return `${days} ${days === 1 ? 'day' : 'days'} left`
+}
+
+/** Where it lived; a link to its Work Item or the Knowledge Center when the item has one. */
+function locationCell(item: TrashItem) {
+  return item.link ? (
+    <Link href={item.link} className="hover:underline">
+      {item.location}
+    </Link>
+  ) : (
+    item.location
+  )
 }
 
 function itemKey(item: TrashItem): string {
@@ -132,7 +144,7 @@ export default function TrashPage() {
           <EmptyState
             icon={Trash2Icon}
             title="Trash is empty"
-            description={`When you delete a doc it waits here for ${retentionDays} days before it is gone for good.`}
+            description={`When you delete a doc, a Work Item document or a wiki page, it waits here for ${retentionDays} days before it is gone for good.`}
           />
         </Card>
       ) : (
@@ -143,7 +155,7 @@ export default function TrashPage() {
             columns={[
               { key: 'name', role: 'primary', render: (i) => i.name },
               { key: 'kind', role: 'badge', render: (i) => kindLabel(i.kind) },
-              { key: 'location', header: 'Location', render: (i) => i.location },
+              { key: 'location', header: 'Location', render: locationCell },
               { key: 'by', header: 'Deleted by', render: (i) => i.deletedBy?.name ?? 'Unknown' },
               { key: 'on', header: 'Deleted', render: (i) => timeAgo(i.deletedAt) },
               { key: 'left', header: 'Time left', render: (i) => daysLeftLabel(i.daysLeft) },
@@ -167,7 +179,7 @@ export default function TrashPage() {
                   <tr key={itemKey(item)} className="h-[38px]">
                     <td className="px-3 py-2 text-sm text-muted-foreground">{kindLabel(item.kind)}</td>
                     <td className="px-3 py-2 text-sm font-medium text-foreground">{item.name}</td>
-                    <td className="px-3 py-2 text-sm text-muted-foreground">{item.location}</td>
+                    <td className="px-3 py-2 text-sm text-muted-foreground">{locationCell(item)}</td>
                     <td className="px-3 py-2 text-sm text-foreground">{item.deletedBy?.name ?? 'Unknown'}</td>
                     <td className="px-3 py-2 text-sm text-muted-foreground">{timeAgo(item.deletedAt)}</td>
                     <td className="px-3 py-2 text-sm text-muted-foreground">{daysLeftLabel(item.daysLeft)}</td>

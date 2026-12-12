@@ -139,7 +139,7 @@ function KnowledgePageContent() {
         { path: page.path, baseVersion: page.version, reason },
         accessToken,
       )
-      showToast(`Removed — rule added to ${result.curationPagePath}`)
+      showToast(`Moved to the trash — rule added to ${result.curationPagePath}`)
       // Navigate away rather than re-rendering in place: the page this view was showing no longer
       // exists, so staying here would flash a not-found state.
       router.push(`/app/projects/${projectId}/knowledge`)
@@ -215,10 +215,12 @@ function KnowledgePageContent() {
               </p>
             </div>
             <div className="flex items-center gap-2 shrink-0">
-              <Button variant="ghost" size="sm" onClick={() => setShowDismiss(true)}>
-                <Ban className="h-3.5 w-3.5 mr-1.5" />
-                Not worth filing
-              </Button>
+              {canEdit && (
+                <Button variant="ghost" size="sm" onClick={() => setShowDismiss(true)}>
+                  <Ban className="h-3.5 w-3.5 mr-1.5" />
+                  Not worth filing
+                </Button>
+              )}
               <Button variant="outline" size="sm" onClick={() => setShowHistory(true)}>
                 <History className="h-3.5 w-3.5 mr-1.5" />
                 History
@@ -251,9 +253,9 @@ function KnowledgePageContent() {
       <ConfirmModal
         open={showDismiss}
         title="Not worth filing"
-        description="Removes this page and records why, so the librarian doesn't refile something like it."
-        confirmLabel="Remove page"
-        busyLabel="Removing…"
+        description="Moves this page to the Trash (you can restore it there for 30 days) and records why, so the librarian doesn't refile something like it."
+        confirmLabel="Move to trash"
+        busyLabel="Moving…"
         busy={dismissing}
         confirmDisabled={!dismissReason.trim()}
         onConfirm={handleDismiss}

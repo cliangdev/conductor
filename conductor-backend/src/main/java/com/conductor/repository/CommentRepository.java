@@ -23,10 +23,12 @@ public interface CommentRepository extends JpaRepository<Comment, String> {
 
     List<Comment> findAllByDocumentId(String documentId);
 
-    @Query("SELECT c.workItem.id, COUNT(c) FROM Comment c WHERE c.workItem.id IN :workItemIds AND c.resolvedAt IS NULL GROUP BY c.workItem.id")
+    @Query("SELECT c.workItem.id, COUNT(c) FROM Comment c LEFT JOIN c.document d WHERE c.workItem.id IN :workItemIds AND c.resolvedAt IS NULL"
+            + " AND (d IS NULL OR d.deletedAt IS NULL) GROUP BY c.workItem.id")
     List<Object[]> countUnresolvedByWorkItemIds(@Param("workItemIds") List<String> workItemIds);
 
-    @Query("SELECT COUNT(c) FROM Comment c WHERE c.workItem.id = :workItemId AND c.resolvedAt IS NULL")
+    @Query("SELECT COUNT(c) FROM Comment c LEFT JOIN c.document d WHERE c.workItem.id = :workItemId AND c.resolvedAt IS NULL"
+            + " AND (d IS NULL OR d.deletedAt IS NULL)")
     long countUnresolvedByWorkItemId(@Param("workItemId") String workItemId);
 
     /**
@@ -34,13 +36,13 @@ public interface CommentRepository extends JpaRepository<Comment, String> {
      * joined, since {@code documents.content} would come with it; callers take {@code getDocument().getId()}
      * (a proxy id, no query) and look filenames up with {@link #findDocumentFilenames}.
      */
-    @Query("SELECT c FROM Comment c LEFT JOIN FETCH c.author LEFT JOIN FETCH c.resolvedBy WHERE c.workItem.id = :workItemId ORDER BY c.createdAt")
+    @Query("SELECT c FROM Comment c LEFT JOIN FETCH c.author LEFT JOIN FETCH c.resolvedBy LEFT JOIN c.document d WHERE c.workItem.id = :workItemId AND (d IS NULL OR d.deletedAt IS NULL) ORDER BY c.createdAt")
     List<Comment> findListByWorkItemId(@Param("workItemId") String workItemId);
 
-    @Query("SELECT c FROM Comment c LEFT JOIN FETCH c.author LEFT JOIN FETCH c.resolvedBy WHERE c.workItem.id = :workItemId AND c.resolvedAt IS NOT NULL ORDER BY c.createdAt")
+    @Query("SELECT c FROM Comment c LEFT JOIN FETCH c.author LEFT JOIN FETCH c.resolvedBy LEFT JOIN c.document d WHERE c.workItem.id = :workItemId AND c.resolvedAt IS NOT NULL AND (d IS NULL OR d.deletedAt IS NULL) ORDER BY c.createdAt")
     List<Comment> findListByWorkItemIdResolved(@Param("workItemId") String workItemId);
 
-    @Query("SELECT c FROM Comment c LEFT JOIN FETCH c.author LEFT JOIN FETCH c.resolvedBy WHERE c.workItem.id = :workItemId AND c.resolvedAt IS NULL ORDER BY c.createdAt")
+    @Query("SELECT c FROM Comment c LEFT JOIN FETCH c.author LEFT JOIN FETCH c.resolvedBy LEFT JOIN c.document d WHERE c.workItem.id = :workItemId AND c.resolvedAt IS NULL AND (d IS NULL OR d.deletedAt IS NULL) ORDER BY c.createdAt")
     List<Comment> findListByWorkItemIdUnresolved(@Param("workItemId") String workItemId);
 
     /** One document's comments on a Work Item, oldest first, authors fetch-joined. */
@@ -78,6 +80,7 @@ public interface CommentRepository extends JpaRepository<Comment, String> {
      * {@code FetchType.LAZY}, so a naive {@code findAllByWorkItemId} would cost 2N extra selects across a
      * comment list. Backs {@link com.conductor.service.WorkItemSnapshotService}.
      */
-    @Query("SELECT c FROM Comment c LEFT JOIN FETCH c.author LEFT JOIN FETCH c.document WHERE c.workItem.id = :workItemId")
+    @Query("SELECT c FROM Comment c LEFT JOIN FETCH c.author LEFT JOIN FETCH c.document d WHERE c.workItem.id = :workItemId"
+            + " AND (d IS NULL OR d.deletedAt IS NULL)")
     List<Comment> findAllByWorkItemIdWithAuthorAndDocument(@Param("workItemId") String workItemId);
 }
