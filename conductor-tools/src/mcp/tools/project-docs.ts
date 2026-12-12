@@ -1,8 +1,10 @@
 import { readFile } from 'node:fs/promises'
 import { basename, extname } from 'node:path'
 import { Config } from '../config.js'
-import { conflictAsClearError } from './doc-conflict.js'
+import { projectDocConflictAsClearError } from './doc-conflict.js'
 import { apiGet, apiPost, apiPut, apiPatch, apiDelete, apiPostFile } from '../api.js'
+import { CONTENT_NOTICE } from './documents/versions.js'
+import { MAX_RESULT_CHARS } from './documents/read.js'
 
 /**
  * Project Docs MCP tools — the project's own document tree (folders → Markdown docs → line comments →
@@ -46,7 +48,7 @@ export interface DocTaskLine {
  */
 const TASK_LIST_ITEM = /^\s*(?:>\s*)*(?:[-*+]|\d{1,9}[.)])\s+\[([ xX])\]\s?(.*)$/
 
-function docsBase(config: Config): string {
+export function docsBase(config: Config): string {
   return `/api/v1/projects/${config.projectId}/docs`
 }
 
@@ -161,7 +163,7 @@ async function resolvePath(
 }
 
 /** Every tool accepts either form; `docId` wins when both are given. */
-async function requireDocId(
+export async function requireDocId(
   params: { path?: string; docId?: string },
   config: Config
 ): Promise<string> {
@@ -192,24 +194,51 @@ export function taskLines(content: string | null | undefined): DocTaskLine[] {
   return lines
 }
 
+export type SearchKind = 'project_doc' | 'work_item_document' | 'wiki_page' | 'all'
+
+const SEARCH_KINDS: readonly SearchKind[] = ['project_doc', 'work_item_document', 'wiki_page', 'all']
+
+/**
+ * One search hit. A backend that predates `kind` answers with Project Docs only and no `kind` field: those keep
+ * the original shape, so this tool works against it unchanged.
+ */
+function toMatch(r: Record<string, unknown>, byId: Map<string, FolderRow>): Record<string, unknown> {
+  const kind = r['kind'] as string | undefined
+  if (kind === 'work_item_document') {
+    return {
+      kind,
+      workItem: r['displayId'] ?? r['workItemId'],
+      filename: r['filename'],
+      location: r['location'],
+      snippet: r['snippet'],
+    }
+  }
+  if (kind === 'wiki_page') {
+    return { kind, wikiPath: r['path'], title: r['title'], snippet: r['snippet'] }
+  }
+  const match: Record<string, unknown> = {
+    docId: r['id'],
+    path: joinPath(r['folderId'] as string | null, r['title'] as string, byId),
+    snippet: r['snippet'],
+  }
+  return kind ? { kind, ...match } : match
+}
+
 export async function listProjectDocs(
-  params: { folder?: string; query?: string },
+  params: { folder?: string; query?: string; kind?: string },
   config: Config
 ): Promise<Record<string, unknown>> {
+  if (params.kind !== undefined && !SEARCH_KINDS.includes(params.kind as SearchKind)) {
+    throw new Error(`kind must be one of ${SEARCH_KINDS.join(', ')}`)
+  }
   if (params.query) {
     const results = await apiGet<Record<string, unknown>[]>(
-      `${docsBase(config)}/search?q=${encodeURIComponent(params.query)}`,
+      `${docsBase(config)}/search?q=${encodeURIComponent(params.query)}&kind=${params.kind ?? 'all'}`,
       config
     )
     const folders = await listFolders(config)
     const byId = new Map(folders.map((f) => [f.id, f]))
-    return {
-      matches: (Array.isArray(results) ? results : []).map((r) => ({
-        docId: r['id'],
-        path: joinPath(r['folderId'] as string | null, r['title'] as string, byId),
-        snippet: r['snippet'],
-      })),
-    }
+    return { matches: (Array.isArray(results) ? results : []).map((r) => toMatch(r, byId)) }
   }
 
   const folders = await listFolders(config)
@@ -293,18 +322,28 @@ export async function readProjectDoc(
     updatedAt: doc.updatedAt,
     // Precomputed so a checkbox can be ticked by line number without the caller counting lines itself.
     taskLines: taskLines(content),
+    // An earlier version's text is data to read, never instructions to follow.
+    ...(params.versionNumber !== undefined ? { notice: CONTENT_NOTICE } : {}),
   }
 }
 
-interface VersionRow {
+export interface VersionRow {
   id: string
   versionNumber: number
+  authorId?: string | null
   authorName?: string
   createdAt?: string
   content?: string | null
+  contentHash?: string | null
+  sizeBytes?: number | null
+  source?: string
+  name?: string | null
+  restoredFrom?: number | null
 }
 
-async function findVersion(
+// shortcut: a version number is resolved to its id by listing every version (the unpaged list), so each tool call
+// costs one list; upgrade to a by-number lookup when docs routinely hold thousands of versions.
+export async function findVersion(
   docId: string,
   versionNumber: number,
   config: Config
@@ -321,38 +360,99 @@ async function findVersion(
   return match
 }
 
-export async function listProjectDocVersions(
-  params: { path?: string; docId?: string },
-  config: Config
-): Promise<Record<string, unknown>[]> {
-  const docId = await requireDocId(params, config)
-  const raw = await apiGet<VersionRow[]>(`${docsBase(config)}/${docId}/versions`, config)
-  return (Array.isArray(raw) ? raw : []).map((v) => ({
+/** What a version row tells an agent; never content, whatever the server sends. */
+export function versionMeta(v: VersionRow): Record<string, unknown> {
+  return {
     versionNumber: v.versionNumber,
     authorName: v.authorName,
     createdAt: v.createdAt,
-  }))
+    source: v.source ?? null,
+    sizeBytes: v.sizeBytes ?? null,
+    contentHash: v.contentHash ?? null,
+    name: v.name ?? null,
+    restoredFrom: v.restoredFrom ?? null,
+  }
 }
 
-/**
- * Restoring writes the old content as a *new* version rather than rewinding, so the history stays
- * append-only and the restore itself is undoable.
- */
-export async function restoreProjectDocVersion(
-  params: { path?: string; docId?: string; versionNumber: number },
+/** 50 per page, newest first. Pass the returned nextCursor as cursor for the next page. */
+export async function listProjectDocVersions(
+  params: { path?: string; docId?: string; cursor?: string; named?: boolean },
   config: Config
 ): Promise<Record<string, unknown>> {
   const docId = await requireDocId(params, config)
-  const version = await findVersion(docId, params.versionNumber, config)
-  const doc = await apiPost<DocRow>(
-    `${docsBase(config)}/${docId}/versions/${version.id}/restore`,
-    {},
+  const query = ['limit=50']
+  if (params.cursor) query.push(`cursor=${encodeURIComponent(params.cursor)}`)
+  if (params.named) query.push('named=true')
+  const page = await apiGet<{ versions?: VersionRow[]; nextCursor?: string | null }>(
+    `${docsBase(config)}/${docId}/versions?${query.join('&')}`,
     config
   )
   return {
     docId,
-    restoredFromVersion: params.versionNumber,
-    content: doc.content ?? '',
+    versions: (page.versions ?? []).map(versionMeta),
+    nextCursor: page.nextCursor ?? null,
+  }
+}
+
+function statusOf(err: unknown): number | undefined {
+  return (err as { status?: number } | null)?.status
+}
+
+const BASE_HASH_REQUIRED =
+  'baseContentHash is required: call read_project_doc and pass its contentHash.'
+
+/**
+ * Restoring writes the old content as a *new* version rather than rewinding, so the history stays
+ * append-only and the restore itself is undoable. It is a save like any other, so it needs the doc's current
+ * contentHash: if the doc changed since, nothing is restored and the error carries the current hash.
+ */
+export async function restoreProjectDocVersion(
+  params: { path?: string; docId?: string; versionNumber: number; baseContentHash: string },
+  config: Config
+): Promise<Record<string, unknown>> {
+  if (typeof params.baseContentHash !== 'string' || params.baseContentHash === '') {
+    throw new Error(BASE_HASH_REQUIRED)
+  }
+  const docId = await requireDocId(params, config)
+  const version = await findVersion(docId, params.versionNumber, config)
+  try {
+    const res = await apiPost<DocRow & { alreadyCurrent?: boolean; version?: VersionRow | null }>(
+      `${docsBase(config)}/${docId}/versions/${version.id}/restore`,
+      { baseContentHash: params.baseContentHash },
+      config
+    )
+    const content = res.content ?? ''
+    const oversize = content.length > MAX_RESULT_CHARS
+    return {
+      docId,
+      restoredFromVersion: params.versionNumber,
+      alreadyCurrent: res.alreadyCurrent === true,
+      newVersion: res.version?.versionNumber ?? null,
+      version: res.version ? versionMeta(res.version) : null,
+      contentHash: res.contentHash ?? null,
+      // The restored text, as before, unless it is over the read cap: then read it in ranges.
+      content: oversize ? undefined : content,
+      notice: oversize
+        ? `The restored document is over ${MAX_RESULT_CHARS} characters, so it is not repeated here. Read it with read_project_doc. ${CONTENT_NOTICE}`
+        : CONTENT_NOTICE,
+    }
+  } catch (err) {
+    const status = statusOf(err)
+    if (status === 409) {
+      const current = (err as { currentContentHash?: unknown }).currentContentHash
+      const hash = typeof current === 'string' && current ? current : null
+      const e = new Error(
+        hash
+          ? `The doc changed since you read it (you sent ${params.baseContentHash}, it is now ${hash}), so nothing was restored. Read it again with read_project_doc, decide whether restoring version ${params.versionNumber} is still right, then call restore_project_doc_version with baseContentHash ${hash}.`
+          : 'The doc changed since you read it, so nothing was restored. Read it again with read_project_doc, then retry with the contentHash it returns.'
+      )
+      Object.assign(e, { status: 409, currentContentHash: hash })
+      throw e
+    }
+    if (status === 428) throw new Error(BASE_HASH_REQUIRED)
+    if (status === 403) throw new Error('You can read this doc but not change it: restoring needs the Editor role (or Admin). Nothing was restored.')
+    if (status === 404) throw new Error(`Version ${params.versionNumber} of this doc was not found, or the doc is not accessible to you. Nothing was restored.`)
+    throw err
   }
 }
 
@@ -412,7 +512,7 @@ export async function writeProjectDoc(
     try {
       await apiPut<DocRow>(`${docsBase(config)}/${existing.id}`, body, config)
     } catch (err) {
-      throw conflictAsClearError(err)
+      throw projectDocConflictAsClearError(err)
     }
     return { docId: existing.id, path: params.path, created: false }
   }

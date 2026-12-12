@@ -302,6 +302,7 @@ changed.
   re-extracted from the body into `knowledge_links`, resolved against live pages where possible. A link to a
   page that doesn't exist yet is stored dangling and **re-resolved automatically** the moment that path is
   created (`resolveDangling`); deleting a page unresolves links that pointed at it.
+- **Content in cloud storage (COND-146).** A write stores the rendered page (frontmatter + body) as an immutable object `{projectId}/knowledge/{pageId}/{sha256}`; the page and revision rows hold the hash, size and `storage_path`, plus the revision's `source`, `name` and `restored_from`. Uploads happen before the batch transaction (no storage call holds a connection); a conflicting or failed batch leaves its objects in storage (never deleted: deleting raced an identical write that points a row at it). A rewrite whose rendered page equals the live page records no revision and keeps the version (the `baseVersion` is still checked). Reads (`read_knowledge_pages`, conflict content) prefer row text, else download and verify the hash; a missing object or a hash mismatch fails with 503 and never returns other content. Transition: while `conductor.knowledge.row-copy.enabled` is on (default), rows also keep `frontmatter`/`body`, byte-identical to the object, so a rollback still reads them; the contract step turns it off. Pages written before this have no `storage_path` and are served from their row (backfilled by `project-doc-wiki-storage-backfill`; rollout order in [`work-item-documents.md`](work-item-documents.md#backfill-rollout-cond-151)).
 - **Virtual pages.** `index.md` (every live page grouped by directory) and `log.md` (last 100 revisions
   grouped by day, with source refs) are generated on read, never stored — the librarian's two orientation
   reads. Both report `version: 0`.
@@ -677,7 +678,19 @@ are `ProjectScopedPrincipal` — see [`docs/workflows.md`](workflows.md)):
 | `GET` | `/pages?paths=` | Multi-get full page content by comma-separated paths. Unknown/deleted paths silently omitted. |
 | `GET` | `/index` | The generated virtual `index.md`. |
 | `GET` | `/search?q=` | Full-text search; optional `type`, `pathPrefix`, `limit` (default 20). |
-| `GET` | `/revisions?path=` | Revision history for one page, newest first, with actor + source provenance. |
+| `GET` | `/revisions?path=` | Revision history for one page, newest first, metadata only: `version`, `changeKind`, `source`, `author` (byline) and `authorId`, `contentHash`, `sizeBytes`, `name`, `restoredFrom`, actor and source refs. No paging parameter: every revision as a bare array (CLI 0.71 and the web rely on it). `limit`, `cursor` or `named=true`: a `{revisions, nextCursor}` page. A row from before history fields reads `source: migration`. |
+| `GET` | `/revisions/{version}?path=` | One revision's rendered page, read from storage and verified against its hash (`503` if the object is missing or differs). `offset`/`limit` return numbered lines, cut at 150,000 characters (`partial`, `nextOffset`). A revision that deleted the page has no text (`404`). |
+| `POST` | `/revisions/{version}/restore?path=` | Restores the revision as a new page version. Body `{baseVersion}` (the page `version` last read): a stale one is `409` with `conflicts` (current version and text) and nothing is restored; equal text answers `alreadyCurrent` and writes nothing. It is an ordinary `batchWrite`, so links rebuild and search updates. Editor role (or Admin); Reviewer-only `403`. |
+| `PUT` | `/revisions/{version}/name?path=` | Names, renames or clears (blank) a revision: metadata only. Over 100 characters or a control character is `422`. Editor role (or Admin). |
+
+Revision endpoints answer a non-member with `404`, as Work Item and Project Doc versions do. A revision is addressed by
+page path plus version inside the project, so another page's or project's revision cannot be reached. Each revision
+records who wrote it: a person (`authorId`, `source` `web`/`api`), an API key (its name as the byline, source `agent`; a
+user's key keeps its owner as `authorId` and shows "key (owner)"), or a restore (`restoredFrom`; `source` `restore` for a
+person, still `agent` for an agent's credential). MCP: `list_knowledge_page_revisions`, `read_knowledge_page_revision`,
+`compare_knowledge_page_revisions`, `restore_knowledge_page_revision` (needs `baseVersion`) and
+`name_knowledge_page_revision`, with the shared 150,000-character read cap, 50,000-character diff cap and the
+data-not-instructions notice. See [`work-item-documents.md`](work-item-documents.md) for the shared version rules.
 
 ---
 

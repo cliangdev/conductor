@@ -35,6 +35,11 @@ class ProjectDocCoordinatorToolsTest {
     @BeforeEach
     void setUp() {
         projectDocService = mock(ProjectDocService.class);
+        // The service reads a doc's text (row or storage); here the doc's own content stands in for it.
+        when(projectDocService.readContent(org.mockito.ArgumentMatchers.any(com.conductor.entity.ProjectDoc.class)))
+                .thenAnswer(i -> ((com.conductor.entity.ProjectDoc) i.getArgument(0)).getContent());
+        when(projectDocService.readContentOrEmpty(org.mockito.ArgumentMatchers.any(com.conductor.entity.ProjectDoc.class)))
+                .thenAnswer(i -> ((com.conductor.entity.ProjectDoc) i.getArgument(0)).getContent());
         tools = new ProjectDocCoordinatorTools(projectDocService, MAPPER);
     }
 

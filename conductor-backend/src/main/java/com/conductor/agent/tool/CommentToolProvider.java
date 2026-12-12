@@ -67,6 +67,9 @@ public class CommentToolProvider implements AgentToolProvider {
 
     static final String CONFLICT_MESSAGE =
             "Document changed since you read it — read it again, redo your edit on the new content, then write once more.";
+    static final String READ_PROJECT_DOC_FIRST_MESSAGE =
+            "This doc already exists, so nothing was written. Call read_project_doc for it first, then call "
+                    + "write_project_doc again with the contentHash it returns as baseContentHash.";
     static final String READ_FIRST_MESSAGE =
             "This document already exists, so nothing was written. Call read_document for it first, then call "
                     + "write_document again with the contentHash it returns as baseContentHash.";
@@ -562,7 +565,7 @@ public class CommentToolProvider implements AgentToolProvider {
             out.put("docId", doc.getId());
             out.put("title", doc.getTitle());
             // Stored content, image markers and all: it must round-trip through write_project_doc unchanged.
-            out.put("content", doc.getContent() == null ? "" : doc.getContent());
+            out.put("content", projectDocService.readContent(doc));
             out.put("contentHash", ProjectDocService.contentHash(doc));
             return json(out);
         }
@@ -574,7 +577,7 @@ public class CommentToolProvider implements AgentToolProvider {
         @Override
         public String description() {
             return "Create or replace a project document at a path (upsert; folders must already exist). Replaces the "
-                    + "whole document. Pass baseContentHash (from read_project_doc) when revising; if the doc "
+                    + "whole document. Overwriting an existing doc requires baseContentHash (from read_project_doc); if the doc "
                     + "changed since, nothing is written and you must read it again and redo the edit.";
         }
 
@@ -584,8 +587,8 @@ public class CommentToolProvider implements AgentToolProvider {
             p.put("path", string("Destination path, e.g. \"Plans/Q3 Roadmap\""));
             p.put("docId", string("Document ID — optional; use instead of path to revise a doc whose title contains \"/\""));
             p.put("content", string("Full Markdown content"));
-            p.put("baseContentHash", string("contentHash from read_project_doc. If the doc changed since, the write "
-                    + "is refused — read again and redo"));
+            p.put("baseContentHash", string("contentHash from read_project_doc. Required to overwrite an existing "
+                    + "doc. If the doc changed since, the write is refused — read again and redo"));
             return objectSchema(p, List.of("content"));
         }
 
@@ -619,6 +622,9 @@ public class CommentToolProvider implements AgentToolProvider {
             }
             ProjectDoc written;
             boolean created = existing == null;
+            if (existing != null && baseHash == null) {
+                return ToolResult.error(READ_PROJECT_DOC_FIRST_MESSAGE);
+            }
             if (existing != null) {
                 written = projectDocService.updateDoc(projectId, existing.getId(), content, actor, baseHash);
             } else {

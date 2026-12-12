@@ -1,6 +1,6 @@
 import { Skeleton } from '@/components/ui/skeleton'
 
-/** Shared loading placeholder for a version/revision history list (KnowledgeHistoryPanel, DocHistoryPanel). */
+/** Shared loading placeholder for a version/revision history list (VersionHistoryPanel). */
 export function HistoryListSkeleton() {
   return (
     <div className="px-3 py-3 space-y-3">

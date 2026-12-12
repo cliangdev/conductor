@@ -90,6 +90,14 @@ public class DocumentService {
         this.versionService = versionService;
     }
 
+    /** Removes a deleted document's search row; null only in plain unit tests. */
+    private com.conductor.search.SearchIndexWriter searchIndex;
+
+    @Autowired(required = false)
+    void setSearchIndex(com.conductor.search.SearchIndexWriter searchIndex) {
+        this.searchIndex = searchIndex;
+    }
+
     /** Wraps one short database step; null only in plain unit tests, where the step simply runs. */
     private final TransactionTemplate tx;
     private final TransactionTemplate readTx;
@@ -626,6 +634,7 @@ public class DocumentService {
             }
             locked.setStoragePath(newPath);
             locked.setContent(rowCopyEnabled ? content : null);
+            locked.setSearchText(content); // already in memory: the index row is written with the save, no storage read
             locked.setContentHash(newHash);
             locked.setContentType(contentType);
             documentRepository.save(locked);
@@ -721,6 +730,7 @@ public class DocumentService {
         document.setContentType(contentType);
         document.setStoragePath(path);
         document.setContent(rowCopyEnabled ? content : null);
+        document.setSearchText(content);
         return commit(new VersionCleanup(null), () -> {
             Document saved = documentRepository.save(document);
             flush();
@@ -916,6 +926,13 @@ public class DocumentService {
                 .orElseThrow(() -> new EntityNotFoundException("Document not found"));
         String documentId = document.getId();
         documentRepository.delete(document);
+        // Not an entity callback: JDBC batching runs the DELETE after a callback would, so the index row would be
+        // locked before the document row, the reverse of a save (document row, then index row), and a delete racing
+        // an edit would deadlock. Flushing first keeps the order the same.
+        flush();
+        if (searchIndex != null) {
+            searchIndex.remove(com.conductor.search.SearchIndexWriter.KIND_WORK_ITEM_DOCUMENT, documentId);
+        }
         // Saves keep earlier versions, so every object under the document's folder goes, not just the current one.
         AfterCommitStorageCleanup.deletePrefixesAfterCommit(gcpStorageService,
                 List.of(documentFolder(projectId, workItemId, documentId)), LOG);

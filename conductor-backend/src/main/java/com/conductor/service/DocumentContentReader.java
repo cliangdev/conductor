@@ -64,11 +64,12 @@ public class DocumentContentReader {
     }
 
     /**
-     * The text at {@code path}, which must hash to {@code hash}. The path need not be hash-named: a version made
-     * before storage became immutable may still point at a mutable object. Missing throws
-     * {@link DocumentContentMissingException}; bytes that do not match throw {@link DocumentContentCorruptException}.
+     * Downloads the object at {@code path} and returns its text, which must hash to {@code expectedHash}. The path
+     * need not be hash-named: a version made before storage became immutable may still point at a mutable object.
+     * Missing throws {@link DocumentContentMissingException}; bytes that do not hash to {@code expectedHash} throw
+     * {@link DocumentContentCorruptException} and are never returned. {@code ownerId} only names the row in errors.
      */
-    public String readObject(String documentId, String path, String hash) {
+    public String readObject(String ownerId, String path, String expectedHash) {
         byte[] bytes;
         try {
             bytes = storageService.download(path);
@@ -76,15 +77,15 @@ public class DocumentContentReader {
             if (!isNotFound(e)) {
                 throw e;
             }
-            LOG.error("Document {} points at {} but the object is missing", documentId, path);
-            throw new DocumentContentMissingException(documentId, path, e);
+            LOG.error("Document {} points at {} but the object is missing", ownerId, path);
+            throw new DocumentContentMissingException(ownerId, path, e);
         }
         // The bytes must hash to the version's hash; anything else is never served.
         String actual = DocumentContent.sha256HexOf(bytes);
-        if (!actual.equals(hash)) {
-            LOG.error("Document {} object {} does not match its hash: expected {}, object hashes to {}",
-                    documentId, path, hash, actual);
-            throw new DocumentContentCorruptException(documentId, path);
+        if (!actual.equals(expectedHash)) {
+            LOG.error("Document {} object {} does not match its hash: row has {}, object hashes to {}",
+                    ownerId, path, expectedHash, actual);
+            throw new DocumentContentCorruptException(ownerId, path);
         }
         return new String(bytes, StandardCharsets.UTF_8);
     }
@@ -144,7 +145,7 @@ public class DocumentContentReader {
         }
     }
 
-    private static boolean isNotFound(RuntimeException e) {
+    public static boolean isNotFound(RuntimeException e) {
         if (e instanceof jakarta.persistence.EntityNotFoundException) {
             return true;
         }

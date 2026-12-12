@@ -51,7 +51,8 @@ class KnowledgePageServiceTest {
         sourceRepository = mock(KnowledgeSourceRepository.class);
         domainRepository = mock(KnowledgeDomainRepository.class);
         service = new KnowledgePageService(pageRepository, revisionRepository, linkRepository, sourceRepository,
-                domainRepository, new FrontmatterParser(), new ObjectMapper());
+                domainRepository, new FrontmatterParser(), new ObjectMapper(),
+                new com.conductor.support.InMemoryStorageService(), null, true);
 
         when(pageRepository.save(any(KnowledgePage.class))).thenAnswer(inv -> inv.getArgument(0));
         when(revisionRepository.save(any(KnowledgePageRevision.class))).thenAnswer(inv -> {

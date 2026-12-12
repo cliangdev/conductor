@@ -2,6 +2,7 @@ package com.conductor.entity;
 
 import jakarta.persistence.Column;
 import jakarta.persistence.Entity;
+import jakarta.persistence.EntityListeners;
 import jakarta.persistence.FetchType;
 import jakarta.persistence.Id;
 import jakarta.persistence.JoinColumn;
@@ -9,11 +10,13 @@ import jakarta.persistence.ManyToOne;
 import jakarta.persistence.PrePersist;
 import jakarta.persistence.PreUpdate;
 import jakarta.persistence.Table;
+import jakarta.persistence.Transient;
 
 import java.time.OffsetDateTime;
 import java.util.UUID;
 
 @Entity
+@EntityListeners(com.conductor.search.SearchIndexEntityListener.class)
 @Table(name = "project_docs")
 public class ProjectDoc {
 
@@ -32,8 +35,28 @@ public class ProjectDoc {
     @Column(name = "title", length = 255, nullable = false)
     private String title;
 
+    /**
+     * The doc's text while the row copy is on (conductor.project-docs.row-copy.enabled), and for docs saved before
+     * cloud storage. Null once the object at {@link #storagePath} is the only copy: read through
+     * {@code ProjectDocContentReader}, never this getter, when the text matters.
+     */
     @Column(name = "content", columnDefinition = "TEXT")
     private String content;
+
+    /** SHA-256 hex of the text; null for a doc saved before cloud storage (the hash is then of {@link #content}). */
+    @Column(name = "content_hash", length = 64)
+    private String contentHash;
+
+    /** The hash-named object holding the text, {@code {projectId}/docs/{docId}/{hash}}; null before cloud storage. */
+    @Column(name = "storage_path")
+    private String storagePath;
+
+    @Column(name = "size_bytes")
+    private Long sizeBytes;
+
+    /** Text for the search index listener when the row keeps no copy of it; never persisted. */
+    @Transient
+    private String searchText;
 
     /** Null when a machine actor authored this doc — {@link #createdByLabel} carries its identity instead. */
     @ManyToOne(fetch = FetchType.LAZY)
@@ -85,6 +108,18 @@ public class ProjectDoc {
 
     public String getContent() { return content; }
     public void setContent(String content) { this.content = content; }
+
+    public String getContentHash() { return contentHash; }
+    public void setContentHash(String contentHash) { this.contentHash = contentHash; }
+
+    public String getStoragePath() { return storagePath; }
+    public void setStoragePath(String storagePath) { this.storagePath = storagePath; }
+
+    public Long getSizeBytes() { return sizeBytes; }
+    public void setSizeBytes(Long sizeBytes) { this.sizeBytes = sizeBytes; }
+
+    public String getSearchText() { return searchText; }
+    public void setSearchText(String searchText) { this.searchText = searchText; }
 
     public User getCreatedBy() { return createdBy; }
     public void setCreatedBy(User createdBy) { this.createdBy = createdBy; }

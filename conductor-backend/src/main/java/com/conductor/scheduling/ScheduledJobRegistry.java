@@ -9,9 +9,11 @@ import com.conductor.marketing.growth.GrowthSignalsJob;
 import com.conductor.marketing.switchback.SwitchbackSettleJob;
 import com.conductor.memory.MemoryMaintenanceScheduler;
 import com.conductor.scheduling.ScheduledJobDefinition.Trigger;
+import com.conductor.search.SearchIndexReconciler;
 import com.conductor.service.ActionInvocationService;
 import com.conductor.service.DaemonEventService;
 import com.conductor.service.DocumentStorageBackfill;
+import com.conductor.service.ProjectDocWikiStorageBackfill;
 import com.conductor.service.NativeHandoffService;
 import com.conductor.service.NativePublishConfirmationPoller;
 import com.conductor.service.PublishOutcomeService;
@@ -68,7 +70,9 @@ public class ScheduledJobRegistry {
                                 GrowthSignalsJob growthSignalsJob,
                                 AiVisibilityJob aiVisibilityJob,
                                 SwitchbackSettleJob switchbackSettleJob,
-                                DocumentStorageBackfill documentStorageBackfill) {
+                                DocumentStorageBackfill documentStorageBackfill,
+                                SearchIndexReconciler searchIndexReconciler,
+                                ProjectDocWikiStorageBackfill projectDocWikiStorageBackfill) {
         fixedDelay("marketing-insights-feed-provisioner", 3_600_000, 80_000, HOURLY_TTL,
                 marketingInsightsFeedProvisioner::onSchedule);
         fixedDelay("connector-feed-poll", 60_000, 45_000, LONG_TTL, connectorFeedScheduler::poll);
@@ -97,6 +101,10 @@ public class ScheduledJobRegistry {
         cron("marketing-switchback-settle", "0 30 6 * * *", DAILY_TTL, switchbackSettleJob::run);
         // COND-137: up to 100 rows or ~20s per run, then a cheap no-op once nothing holds text; unused once the column is dropped.
         fixedDelay("document-storage-backfill", 900_000, 95_000, SHORT_TTL, documentStorageBackfill::run);
+        // COND-143: repairs search-index rows an older backend revision left stale; DB-only, bounded per run.
+        fixedDelay("search-index-reconcile", 3_600_000, 100_000, HOURLY_TTL, searchIndexReconciler::run);
+        // COND-151: up to 100 rows or ~20s per run across Project Docs/versions and wiki pages/revisions; a no-op until switched on.
+        fixedDelay("project-doc-wiki-storage-backfill", 900_000, 105_000, SHORT_TTL, projectDocWikiStorageBackfill::run);
     }
 
     public List<ScheduledJobDefinition> jobs() {

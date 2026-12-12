@@ -213,16 +213,30 @@ export async function compareDocumentVersions(
       return { ...base, compared: false, notice: `Version ${n} of "${params.filename}" has no readable text content, so it cannot be compared as text.` }
     }
   }
-  const [fromText, toText] = [a.content as string, b.content as string]
+  return compareTexts(base, from, to, a.content as string, b.content as string, 'read_document_version')
+}
+
+/**
+ * The diff of two versions' text with the caps every version tool shares: 2 MB per version, 50,000 characters of diff
+ * (counts cover the whole diff), a notice that the text is data. Shared by the Work Item and Project Doc tools.
+ */
+export function compareTexts(
+  base: Record<string, unknown>,
+  from: number,
+  to: number,
+  fromText: string,
+  toText: string,
+  readTool: string
+): Record<string, unknown> {
   if (byteLength(fromText) > MAX_COMPARE_BYTES || byteLength(toText) > MAX_COMPARE_BYTES) {
-    return { ...base, compared: false, notice: 'A version is over 2 MB, which is too large to compare. Read each with read_document_version and a line range instead.' }
+    return { ...base, compared: false, notice: `A version is over 2 MB, which is too large to compare. Read each with ${readTool} and a line range instead.` }
   }
   const diff = diffLines(toLines(fromText), toLines(toText))
   if (diff.tooDifferent) {
     return {
       ...base,
       compared: false,
-      notice: `Too different to diff: version ${from} has ${diff.fromLines} lines and version ${to} has ${diff.toLines} lines, with too few lines in common. Read them with read_document_version.`,
+      notice: `Too different to diff: version ${from} has ${diff.fromLines} lines and version ${to} has ${diff.toLines} lines, with too few lines in common. Read them with ${readTool}.`,
     }
   }
   const text = unifiedText(diff.ops, `version ${from}`, `version ${to}`)
@@ -230,7 +244,7 @@ export async function compareDocumentVersions(
   const shown = truncated ? cutAtLine(text, MAX_DIFF_CHARS) : text
   const notices = [CONTENT_NOTICE]
   if (truncated) {
-    notices.unshift(`TRUNCATED: showing the first ${shown.length} of ${text.length} diff characters. The added and removed counts cover the whole diff. Use read_document_version with offset/limit to see the rest.`)
+    notices.unshift(`TRUNCATED: showing the first ${shown.length} of ${text.length} diff characters. The added and removed counts cover the whole diff. Use ${readTool} with offset/limit to see the rest.`)
   }
   return { ...base, compared: true, added: diff.added, removed: diff.removed, truncated, diff: shown, notice: notices.join(' ') }
 }

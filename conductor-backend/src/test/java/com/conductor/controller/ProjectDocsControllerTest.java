@@ -66,6 +66,7 @@ class ProjectDocsControllerTest {
     private MockMvc mockMvc;
 
     @MockitoBean private DocFolderService docFolderService;
+    @MockitoBean private com.conductor.search.DocumentSearchService documentSearchService;
     @MockitoBean private ProjectDocService projectDocService;
     @MockitoBean private DocVersionService docVersionService;
     @MockitoBean private DocCommentService docCommentService;
@@ -136,6 +137,7 @@ class ProjectDocsControllerTest {
         memberWithRole(MemberRole.CREATOR);
         when(projectDocService.setTaskState(eq(PROJECT_ID), eq(DOC_ID), eq(1), eq(true), any(ProjectActor.class)))
                 .thenReturn(storedDoc());
+        when(projectDocService.readContent(any(ProjectDoc.class))).thenReturn("- [x] alpha");
 
         mockMvc.perform(patch(PATH + "1")
                         .header("Authorization", "Bearer member-token")

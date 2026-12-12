@@ -2,12 +2,28 @@
 
 import { useEffect, useRef, useState } from 'react'
 import { searchDocs } from '@/lib/docs-api'
-import type { DocSearchResult } from '@/lib/docs-api'
+import { Tabs } from '@/components/ui/tabs'
+import type { DocSearchKind, DocSearchResult } from '@/lib/docs-api'
 
 interface DocSearchProps {
   projectId: string
   token: string
   onResultSelect: (docId: string) => void
+  /** Opens a result that is not a Project Doc (a Work Item document or a wiki page) by its app path. */
+  onOpenLink?: (link: string) => void
+}
+
+const KIND_FILTERS: { value: DocSearchKind | 'all'; label: string }[] = [
+  { value: 'all', label: 'All' },
+  { value: 'project_doc', label: 'Docs' },
+  { value: 'work_item_document', label: 'Work Items' },
+  { value: 'wiki_page', label: 'Wiki' },
+]
+
+const KIND_LABELS: Record<DocSearchKind, string> = {
+  project_doc: 'Doc',
+  work_item_document: 'Work Item',
+  wiki_page: 'Wiki',
 }
 
 function highlightMatch(text: string, query: string): React.ReactNode {
@@ -25,8 +41,9 @@ function highlightMatch(text: string, query: string): React.ReactNode {
   )
 }
 
-export function DocSearch({ projectId, token, onResultSelect }: DocSearchProps) {
+export function DocSearch({ projectId, token, onResultSelect, onOpenLink }: DocSearchProps) {
   const [query, setQuery] = useState('')
+  const [kind, setKind] = useState<DocSearchKind | 'all'>('all')
   const [results, setResults] = useState<DocSearchResult[]>([])
   const [searching, setSearching] = useState(false)
   const [searched, setSearched] = useState(false)
@@ -44,7 +61,7 @@ export function DocSearch({ projectId, token, onResultSelect }: DocSearchProps) 
     timerRef.current = setTimeout(async () => {
       setSearching(true)
       try {
-        const data = await searchDocs(projectId, query, token)
+        const data = await searchDocs(projectId, query, token, kind)
         setResults(data)
         setSearched(true)
       } catch {
@@ -58,10 +75,14 @@ export function DocSearch({ projectId, token, onResultSelect }: DocSearchProps) 
     return () => {
       if (timerRef.current) clearTimeout(timerRef.current)
     }
-  }, [query, projectId, token])
+  }, [query, kind, projectId, token])
 
-  function handleSelect(docId: string) {
-    onResultSelect(docId)
+  function handleSelect(result: DocSearchResult) {
+    if (result.kind && result.kind !== 'project_doc' && result.link && onOpenLink) {
+      onOpenLink(result.link)
+    } else {
+      onResultSelect(result.id)
+    }
     setQuery('')
     setResults([])
     setSearched(false)
@@ -76,22 +97,37 @@ export function DocSearch({ projectId, token, onResultSelect }: DocSearchProps) 
         placeholder="Search docs..."
         className="w-full px-2 py-1 text-sm rounded border border-border bg-background placeholder:text-muted-foreground focus:outline-none focus:ring-1 focus:ring-ring"
       />
+      {query.length >= 3 && (
+        <Tabs
+          ariaLabel="Search in"
+          items={KIND_FILTERS}
+          value={kind}
+          onValueChange={(v) => setKind(v as DocSearchKind | 'all')}
+          className="mt-1.5"
+        />
+      )}
       {searching && (
         <p className="text-xs text-muted-foreground mt-1 px-1">Searching...</p>
       )}
       {!searching && searched && results.length === 0 && (
-        <p className="text-xs text-muted-foreground mt-1 px-1">No docs found.</p>
+        <p className="text-xs text-muted-foreground mt-1 px-1">Nothing found.</p>
       )}
       {results.length > 0 && (
         <ul className="mt-1 border border-border rounded bg-background shadow-sm overflow-hidden">
           {results.map((result) => (
-            <li key={result.id}>
+            <li key={`${result.kind ?? 'project_doc'}:${result.id}`}>
               <button
                 data-rail-nav
-                onClick={() => handleSelect(result.id)}
+                onClick={() => handleSelect(result)}
                 className="w-full text-left px-2 py-2 hover:bg-accent text-sm"
               >
                 <p className="font-medium truncate">{highlightMatch(result.title, query)}</p>
+                {result.kind && (
+                  <p className="text-xs text-muted-foreground truncate">
+                    <span>{KIND_LABELS[result.kind]}</span>
+                    {result.location && <span> · {result.location}</span>}
+                  </p>
+                )}
                 {result.snippet && (
                   <p className="text-xs text-muted-foreground mt-0.5 line-clamp-2">
                     {highlightMatch(result.snippet, query)}

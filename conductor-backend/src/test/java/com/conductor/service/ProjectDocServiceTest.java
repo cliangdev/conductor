@@ -50,14 +50,19 @@ class ProjectDocServiceTest {
     @Mock
     private com.conductor.service.anchoring.CommentAnchorService commentAnchorService;
 
+    @Mock
+    private ProjectSecurityService projectSecurityService;
+
     private ProjectDocService service;
     private ProjectDoc doc;
     private ProjectActor human;
 
     @BeforeEach
     void setUp() {
+        com.conductor.support.InMemoryStorageService bucket = new com.conductor.support.InMemoryStorageService();
         service = new ProjectDocService(
-                projectDocRepository, docVersionRepository, docFolderService, projectRepository);
+                projectDocRepository, docVersionRepository, docFolderService, projectRepository, bucket,
+                new ProjectDocContentReader(new DocumentContentReader(bucket)), projectSecurityService, null, true);
         // commentAnchorService is @Lazy field-injected in production; set it here so "never called" is a
         // real assertion rather than a null-reference accident.
         ReflectionTestUtils.setField(service, "commentAnchorService", commentAnchorService);
@@ -102,6 +107,15 @@ class ProjectDocServiceTest {
         assertThat(doc.getContent()).isEqualTo("old");
         verify(docVersionRepository, never()).save(any());
         verify(projectDocRepository, never()).save(any());
+    }
+
+    @Test
+    void strictUpdateWithoutBaseContentHashIs428AndWritesNothing() {
+        doc.setContent("old");
+        assertThatThrownBy(() -> service.updateDoc("proj-1", "doc-1", "new", human, null))
+                .isInstanceOf(com.conductor.exception.PreconditionRequiredException.class);
+        assertThat(doc.getContent()).isEqualTo("old");
+        verify(docVersionRepository, never()).save(any());
     }
 
     @Test
@@ -175,12 +189,12 @@ class ProjectDocServiceTest {
     }
 
     @Test
-    void neitherMintsAVersionNorReanchorsComments() {
+    void recordsAVersionButDoesNotReanchorComments() {
         toggle("- [ ] alpha", 1, true);
 
-        // Both are what updateDoc does and what makes it unusable for a checkbox click: one history
-        // entry per tick, and every unresolved comment flagged stale even though no line moved.
-        verify(docVersionRepository, never()).save(any());
+        // Intended change (COND-149, TP-51): a tick is a save, so it records a version. It still must not re-anchor:
+        // every unresolved comment would be flagged stale even though no line moved.
+        verify(docVersionRepository).save(any());
         verify(commentAnchorService, never()).reanchor(any(), any(), any(), any());
         verify(projectDocRepository).save(doc);
     }

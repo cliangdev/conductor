@@ -777,6 +777,16 @@ paths:
           required: true
           schema:
             type: string
+        - name: kind
+          in: query
+          required: false
+          description: >
+            Which kinds of document to search: project_doc, work_item_document, wiki_page, or all. Omitted keeps
+            the original behaviour (Project Docs only, results without the additive kind fields), so older clients
+            see what they always saw.
+          schema:
+            type: string
+            enum: [project_doc, work_item_document, wiki_page, all]
       responses:
         "200":
           description: Search results
@@ -979,6 +989,16 @@ paths:
           required: true
           schema:
             type: string
+        - name: X-Conductor-Client
+          in: header
+          required: false
+          schema:
+            type: string
+          description: |
+            Identifies the client: `cli/<version>` for the Conductor CLI/MCP server, `web` for the web app.
+            `cli/0.73.0` and later must send `baseContentHash` (a missing one is a 428). Older clients and the
+            web app of an older tab are accepted without it during the transition (last write wins) and
+            answered with `Deprecation: true` and a `Warning` header. A stale `baseContentHash` is always a 409.
       requestBody:
         required: true
         content:
@@ -1018,6 +1038,14 @@ paths:
                 $ref: "#/components/schemas/ErrorResponse"
         "409":
           description: baseContentHash does not match the current content — the doc changed since it was read
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/DocConflictResponse"
+        "428":
+          description: |
+            The request has no `baseContentHash` and the client is held to the rule (`cli/0.73.0` or later).
+            Nothing is saved. Read the doc and send its `contentHash` as `baseContentHash`.
           content:
             application/json:
               schema:
@@ -1204,6 +1232,11 @@ paths:
       tags:
         - project-docs
       summary: List versions of a doc
+      description: |
+        Newest first, metadata only (never content). With none of `limit`, `cursor` or `named` it returns every
+        version as a bare array, as it always has. Pass any of them to page: the response is then a
+        `DocVersionPage` with `nextCursor` (null on the last page). A non-member gets 404 (the doc is not
+        revealed), as does a missing doc.
       operationId: listDocVersions
       security:
         - bearerAuth: []
@@ -1219,29 +1252,42 @@ paths:
           required: true
           schema:
             type: string
+        - name: limit
+          in: query
+          required: false
+          schema:
+            type: integer
+            minimum: 1
+            maximum: 200
+          description: Page size (default 50 when paging). Asking for it selects the paged response.
+        - name: cursor
+          in: query
+          required: false
+          schema:
+            type: string
+          description: "`nextCursor` of the previous page. Asking for it selects the paged response."
+        - name: named
+          in: query
+          required: false
+          schema:
+            type: boolean
+          description: true returns only versions that have a name. Selects the paged response.
       responses:
         "200":
-          description: List of doc versions
+          description: The versions. A bare array when no paging parameter was sent, else a `DocVersionPage`.
           content:
             application/json:
-              schema:
-                type: array
-                items:
-                  $ref: "#/components/schemas/DocVersionSummaryResponse"
+              # Either shape, so the generated return type is Object: a JSON array of DocVersionSummaryResponse,
+              # or a DocVersionPage. (oneOf of an array and an object generates an empty marker interface.)
+              schema: {}
         "401":
           description: Not authenticated
           content:
             application/json:
               schema:
                 $ref: "#/components/schemas/ErrorResponse"
-        "403":
-          description: Caller may not act on this project
-          content:
-            application/json:
-              schema:
-                $ref: "#/components/schemas/ErrorResponse"
         "404":
-          description: Doc not found
+          description: Doc not found, or the caller is not a member of the Workspace
           content:
             application/json:
               schema:
@@ -1272,6 +1318,20 @@ paths:
           required: true
           schema:
             type: string
+        - name: offset
+          in: query
+          required: false
+          schema:
+            type: integer
+            minimum: 1
+          description: First line to return (1-based). With `offset` or `limit` the content comes back as numbered lines.
+        - name: limit
+          in: query
+          required: false
+          schema:
+            type: integer
+            minimum: 1
+          description: Number of lines to return. The result is cut at 150,000 characters (`partial`, `nextOffset`).
       responses:
         "200":
           description: Doc version detail with content
@@ -1285,14 +1345,14 @@ paths:
             application/json:
               schema:
                 $ref: "#/components/schemas/ErrorResponse"
-        "403":
-          description: Caller may not act on this project
+        "404":
+          description: Version or doc not found, or the caller is not a member of the Workspace
           content:
             application/json:
               schema:
                 $ref: "#/components/schemas/ErrorResponse"
-        "404":
-          description: Version not found
+        "503":
+          description: The version's text is missing from storage or does not match its hash
           content:
             application/json:
               schema:
@@ -1303,6 +1363,14 @@ paths:
       tags:
         - project-docs
       summary: Restore a doc to a previous version
+      description: |
+        Saves the text of the version as a new current version (source `restore`, `restoredFrom` its number), like
+        any other save: `baseContentHash` is the doc's `contentHash` as the caller last saw it, a different one is a
+        409 with `currentContentHash` and nothing is restored, and open comments re-anchor. Nothing is deleted.
+        Text equal to the current text succeeds, adds no version and returns `alreadyCurrent: true`. Requires the
+        Editor role (or Admin); a member who may not edit gets 403 and a non-member 404.
+        Clients that predate the hash (see `X-Conductor-Client`) may send no body: that is accepted with a
+        deprecation warning.
       operationId: restoreDocVersion
       security:
         - bearerAuth: []
@@ -1323,13 +1391,29 @@ paths:
           required: true
           schema:
             type: string
+        - name: X-Conductor-Client
+          in: header
+          required: false
+          schema:
+            type: string
+          description: |
+            `cli/<version>` for the Conductor CLI/MCP server, `web` for the web app. `cli/0.73.0` and later, and
+            `web`, must send `baseContentHash` (a missing one is a 428). Older or unidentified clients are accepted
+            without it (last write wins) and answered with `Deprecation: true` and a `Warning` header. A stale
+            `baseContentHash` is always a 409.
+      requestBody:
+        required: false
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/RestoreDocVersionRequest"
       responses:
         "200":
-          description: Doc restored to the specified version
+          description: The doc after the restore (every `ProjectDocResponse` field), plus what the restore did
           content:
             application/json:
               schema:
-                $ref: "#/components/schemas/ProjectDocResponse"
+                $ref: "#/components/schemas/RestoreDocVersionResponse"
         "401":
           description: Not authenticated
           content:
@@ -1337,13 +1421,98 @@ paths:
               schema:
                 $ref: "#/components/schemas/ErrorResponse"
         "403":
-          description: Caller may not act on this project
+          description: The caller is a member but may not edit
           content:
             application/json:
               schema:
                 $ref: "#/components/schemas/ErrorResponse"
         "404":
-          description: Version not found
+          description: Version or doc not found, or the caller is not a member of the Workspace
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorResponse"
+        "409":
+          description: baseContentHash is not the current hash — the doc changed since it was read. Nothing is restored.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/DocConflictResponse"
+        "428":
+          description: baseContentHash is missing and the client is held to the rule. Nothing is restored.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorResponse"
+        "503":
+          description: The version's text is missing from storage or does not match its hash
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorResponse"
+
+  /projects/{projectId}/docs/{docId}/versions/{versionId}/name:
+    put:
+      tags:
+        - project-docs
+      summary: Name, rename or clear the name of a version
+      description: |
+        Metadata only: one update of the version's name, no content change, no new version. The name is trimmed;
+        over 100 characters or any control character (line breaks included) is a 422; empty clears it. Requires the
+        Editor role (or Admin); a member who may not edit gets 403 and a non-member 404.
+      operationId: nameDocVersion
+      security:
+        - bearerAuth: []
+        - apiKeyAuth: []
+      parameters:
+        - name: projectId
+          in: path
+          required: true
+          schema:
+            type: string
+        - name: docId
+          in: path
+          required: true
+          schema:
+            type: string
+        - name: versionId
+          in: path
+          required: true
+          schema:
+            type: string
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/NameDocVersionRequest"
+      responses:
+        "200":
+          description: The version with its new name
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/DocVersionSummaryResponse"
+        "401":
+          description: Not authenticated
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorResponse"
+        "403":
+          description: The caller is a member but may not edit
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorResponse"
+        "404":
+          description: Version or doc not found, or the caller is not a member of the Workspace
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorResponse"
+        "422":
+          description: The name is longer than 100 characters after trimming, or has control characters
           content:
             application/json:
               schema:
@@ -5988,8 +6157,11 @@ paths:
       tags: [knowledge]
       summary: Revision history for one knowledge page
       description: >-
-        Newest first, with actor and linked-source provenance. `path` is a query parameter (not a path
-        segment) because page paths themselves contain slashes.
+        Newest first, metadata only (never text): version, change kind, source, byline, size, hash, name, `restoredFrom`
+        and linked-source provenance. `path` is a query parameter (not a path segment) because page paths themselves
+        contain slashes. With none of `limit`, `cursor` or `named` it returns every revision as a bare array, as it
+        always has; pass any of them to page, and the response is then a `KnowledgePageRevisionPage` with `nextCursor`
+        (null on the last page). A non-member gets 404.
       operationId: listKnowledgePageRevisions
       security:
         - bearerAuth: []
@@ -6003,17 +6175,214 @@ paths:
           in: query
           required: true
           schema: {type: string}
+        - name: limit
+          in: query
+          required: false
+          schema: {type: integer, minimum: 1, maximum: 200}
+          description: Page size (default 50 when paging). Asking for it selects the paged response.
+        - name: cursor
+          in: query
+          required: false
+          schema: {type: string}
+          description: "`nextCursor` of the previous page. Asking for it selects the paged response."
+        - name: named
+          in: query
+          required: false
+          schema: {type: boolean}
+          description: true returns only revisions that have a name. Selects the paged response.
       responses:
         '200':
-          description: Revisions for the page, newest first (empty if the page doesn't exist)
+          description: >-
+            The revisions, newest first (empty if the page doesn't exist). A bare array of `KnowledgePageRevisionView`
+            when no paging parameter was sent, else a `KnowledgePageRevisionPage`.
+          content:
+            application/json:
+              # Either shape, so the generated return type is Object (see listDocVersions).
+              schema: {}
+        '404':
+          description: The caller is not a member of the Workspace
           content:
             application/json:
               schema:
-                type: array
-                items:
-                  $ref: '#/components/schemas/KnowledgePageRevisionView'
+                $ref: '#/components/schemas/ErrorResponse'
+
+  /projects/{projectId}/knowledge/revisions/{version}:
+    get:
+      tags: [knowledge]
+      summary: Read one revision of a knowledge page
+      description: >-
+        The revision's rendered page (frontmatter and body), read from storage and verified against its hash. With
+        `offset` or `limit` the content comes back as numbered lines, cut at 150,000 characters (`partial`,
+        `nextOffset`). Changes nothing. A revision that deleted the page has no text and is a 404.
+      operationId: getKnowledgePageRevision
+      security:
+        - bearerAuth: []
+        - apiKeyAuth: []
+      parameters:
+        - name: projectId
+          in: path
+          required: true
+          schema: {type: string}
+        - name: version
+          in: path
+          required: true
+          schema: {type: integer}
+        - name: path
+          in: query
+          required: true
+          schema: {type: string}
+        - name: offset
+          in: query
+          required: false
+          schema: {type: integer, minimum: 1}
+          description: First line to return (1-based).
+        - name: limit
+          in: query
+          required: false
+          schema: {type: integer, minimum: 1}
+          description: Number of lines to return.
+      responses:
+        '200':
+          description: The revision with its text
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/KnowledgePageRevisionDetail'
+        '404':
+          description: Page or revision not found in this Workspace, or the caller is not a member of it
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+        '503':
+          description: The revision's text is missing from storage or does not match its hash
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+
+  /projects/{projectId}/knowledge/revisions/{version}/restore:
+    post:
+      tags: [knowledge]
+      summary: Restore a knowledge page to a revision
+      description: >-
+        Saves the revision's text as a new page version, like any other write (`batchWrite`): links rebuild and the
+        search index updates. `baseVersion` is the page's `version` as the caller last saw it; a different one is a
+        409 with the current version and text, and nothing is restored. Nothing is deleted. Text equal to the current
+        text succeeds, adds no revision and returns `alreadyCurrent: true`. The new revision records the caller (an
+        agent's credential stays source `agent`, a person's is `restore`) and `restoredFrom`. Requires the Editor
+        role (or Admin); a member who may not edit gets 403 and a non-member 404.
+      operationId: restoreKnowledgePageRevision
+      security:
+        - bearerAuth: []
+        - apiKeyAuth: []
+      parameters:
+        - name: projectId
+          in: path
+          required: true
+          schema: {type: string}
+        - name: version
+          in: path
+          required: true
+          schema: {type: integer}
+        - name: path
+          in: query
+          required: true
+          schema: {type: string}
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/RestoreKnowledgePageRevisionRequest'
+      responses:
+        '200':
+          description: What the restore did
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/RestoreKnowledgePageRevisionResponse'
         '403':
-          $ref: '#/components/responses/Forbidden'
+          description: The caller is a member but may not edit
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+        '404':
+          description: Page or revision not found in this Workspace, or the caller is not a member of it
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+        '409':
+          description: baseVersion is not the current version. The body's `conflicts` carry the current version and text. Nothing is restored.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+        '503':
+          description: The revision's text is missing from storage or does not match its hash
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+
+  /projects/{projectId}/knowledge/revisions/{version}/name:
+    put:
+      tags: [knowledge]
+      summary: Name, rename or clear the name of a revision
+      description: >-
+        Metadata only: one update of the revision's name, no content change, no new version. The name is trimmed; over
+        100 characters or any control character (line breaks included) is a 422; empty clears it. Requires the Editor
+        role (or Admin); a member who may not edit gets 403 and a non-member 404.
+      operationId: nameKnowledgePageRevision
+      security:
+        - bearerAuth: []
+        - apiKeyAuth: []
+      parameters:
+        - name: projectId
+          in: path
+          required: true
+          schema: {type: string}
+        - name: version
+          in: path
+          required: true
+          schema: {type: integer}
+        - name: path
+          in: query
+          required: true
+          schema: {type: string}
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/NameKnowledgePageRevisionRequest'
+      responses:
+        '200':
+          description: The revision with its new name
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/KnowledgePageRevisionView'
+        '403':
+          description: The caller is a member but may not edit
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+        '404':
+          description: Page or revision not found in this Workspace, or the caller is not a member of it
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+        '422':
+          description: The name is over 100 characters or has a control character. The old name stays.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
 
   /projects/{projectId}/knowledge/pipeline/health:
     get:
@@ -8750,8 +9119,22 @@ components:
         baseContentHash:
           type: string
           description: |
-            Optimistic lock. The `contentHash` the caller last read. When supplied and it differs from the
-            current content, the update is refused with 409.
+            Optimistic lock. The `contentHash` the caller last read (the `contentHash` of `GET` on the doc). Required
+            to overwrite; when it differs from the current content, the update is refused with 409 and nothing is
+            saved. Clients that predate it are tolerated during the transition (see `X-Conductor-Client`).
+
+    DocConflictResponse:
+      type: object
+      description: RFC 7807 problem body of a refused Project Doc write. Never carries the doc content.
+      properties:
+        status:
+          type: integer
+        detail:
+          type: string
+        currentContentHash:
+          type: string
+          nullable: true
+          description: The doc's hash now.
 
     SetDocTaskStateRequest:
       type: object
@@ -8796,6 +9179,31 @@ components:
           nullable: true
         snippet:
           type: string
+        kind:
+          type: string
+          enum: [project_doc, work_item_document, wiki_page]
+          description: Present when the request named a kind.
+        location:
+          type: string
+          description: >
+            Where the result lives, for a person to read: a Project Doc's folder path and title, a Work Item
+            document's display id and filename ("PRJ-12 / prd.md"), or a wiki page's path.
+        link:
+          type: string
+          description: App path that opens the result, e.g. /app/projects/{id}/docs/{docId}.
+        workItemId:
+          type: string
+          nullable: true
+        displayId:
+          type: string
+          nullable: true
+        filename:
+          type: string
+          nullable: true
+        path:
+          type: string
+          nullable: true
+          description: A wiki page's path.
 
     DocVersionSummaryResponse:
       type: object
@@ -8818,9 +9226,44 @@ components:
           description: Null when a machine actor (agent) authored this
         authorName:
           type: string
+          description: The author's name; a key's name alone for a project key, or "key (owner)" for a user's key.
+        contentHash:
+          type: string
+          nullable: true
+          description: SHA-256 of the version's text; absent for a version from before cloud storage until it is backfilled.
+        sizeBytes:
+          type: integer
+          format: int64
+          nullable: true
+          description: UTF-8 size of the text.
+        source:
+          type: string
+          enum: [web, api, agent, suggestion, restore, migration]
+          description: How the save arrived. A key's saves are `agent`.
+        name:
+          type: string
+          nullable: true
+        restoredFrom:
+          type: integer
+          nullable: true
+          description: The version number this one was restored from.
         createdAt:
           type: string
           format: date-time
+
+    DocVersionPage:
+      type: object
+      required:
+        - versions
+      properties:
+        versions:
+          type: array
+          items:
+            $ref: "#/components/schemas/DocVersionSummaryResponse"
+        nextCursor:
+          type: string
+          nullable: true
+          description: Null on the last page.
 
     DocVersionResponse:
       type: object
@@ -8840,15 +9283,76 @@ components:
         content:
           type: string
           nullable: true
+        partial:
+          type: boolean
+          description: Set to true only when the 150,000-character cap cut a windowed read short.
+        nextOffset:
+          type: integer
+          description: The line to pass as `offset` to continue a partial read.
         authorId:
           type: string
           nullable: true
           description: Null when a machine actor (agent) authored this
         authorName:
           type: string
+        contentHash:
+          type: string
+          nullable: true
+          description: SHA-256 of the version's text; absent for a version from before cloud storage until it is backfilled.
+        sizeBytes:
+          type: integer
+          format: int64
+          nullable: true
+          description: UTF-8 size of the text.
+        source:
+          type: string
+          enum: [web, api, agent, suggestion, restore, migration]
+          description: How the save arrived. A key's saves are `agent`.
+        name:
+          type: string
+          nullable: true
+        restoredFrom:
+          type: integer
+          nullable: true
+          description: The version number this one was restored from.
         createdAt:
           type: string
           format: date-time
+
+    RestoreDocVersionRequest:
+      type: object
+      properties:
+        baseContentHash:
+          type: string
+          description: |
+            The `contentHash` of the doc the caller last saw. Required from `cli/0.73.0` and `web` (428 when
+            absent); older clients may omit it during the transition.
+
+    RestoreDocVersionResponse:
+      description: The doc after the restore, plus what the restore did.
+      allOf:
+        - $ref: "#/components/schemas/ProjectDocResponse"
+        - type: object
+          required:
+            - alreadyCurrent
+          properties:
+            alreadyCurrent:
+              type: boolean
+              description: True when the version's text was already the current text; nothing was added.
+            version:
+              allOf:
+                - $ref: "#/components/schemas/DocVersionSummaryResponse"
+              nullable: true
+              description: The new version this restore wrote; null when `alreadyCurrent`.
+
+    NameDocVersionRequest:
+      type: object
+      required:
+        - name
+      properties:
+        name:
+          type: string
+          description: Up to 100 characters after trimming. Empty or blank clears the name.
 
     DocCommentReplyResponse:
       type: object
@@ -9935,6 +10439,109 @@ components:
           type: array
           items:
             type: string
+        source:
+          type: string
+          enum: [web, api, agent, suggestion, restore, migration]
+          description: How the write arrived. A key's writes are `agent`; a revision from before history fields reads `migration`.
+        author:
+          type: string
+          nullable: true
+          description: The byline - a person's name, a key's name, or "key (owner)". Older revisions show the label they were given.
+        authorId:
+          type: string
+          nullable: true
+          description: The user behind the write; null for a machine (agent, project key, workflow).
+        contentHash:
+          type: string
+          nullable: true
+          description: SHA-256 of the revision's rendered page; absent for a delete or a revision not yet backfilled.
+        sizeBytes:
+          type: integer
+          format: int64
+          nullable: true
+        name:
+          type: string
+          nullable: true
+        restoredFrom:
+          type: integer
+          nullable: true
+          description: The revision number of this page this one was restored from.
+
+    KnowledgePageRevisionPage:
+      type: object
+      required:
+        - revisions
+      properties:
+        revisions:
+          type: array
+          items:
+            $ref: '#/components/schemas/KnowledgePageRevisionView'
+        nextCursor:
+          type: string
+          nullable: true
+          description: Null on the last page.
+
+    KnowledgePageRevisionDetail:
+      description: A revision with its text.
+      allOf:
+        - $ref: '#/components/schemas/KnowledgePageRevisionView'
+        - type: object
+          required:
+            - path
+          properties:
+            path:
+              type: string
+            content:
+              type: string
+              nullable: true
+              description: The rendered page (frontmatter and body), hash-verified.
+            partial:
+              type: boolean
+              description: Set to true only when the 150,000-character cap cut a windowed read short.
+            nextOffset:
+              type: integer
+              description: The line to pass as `offset` to continue a partial read.
+
+    RestoreKnowledgePageRevisionRequest:
+      type: object
+      required:
+        - baseVersion
+      properties:
+        baseVersion:
+          type: integer
+          description: The page's current `version` as the caller last saw it.
+
+    RestoreKnowledgePageRevisionResponse:
+      type: object
+      required:
+        - path
+        - version
+        - alreadyCurrent
+      properties:
+        path:
+          type: string
+        version:
+          type: integer
+          description: The page version after the restore (unchanged when `alreadyCurrent`).
+        contentHash:
+          type: string
+        alreadyCurrent:
+          type: boolean
+          description: True when the revision's text was already the current text; nothing was added.
+        revision:
+          allOf:
+            - $ref: '#/components/schemas/KnowledgePageRevisionView'
+          nullable: true
+          description: The revision this restore wrote; null when `alreadyCurrent`.
+
+    NameKnowledgePageRevisionRequest:
+      type: object
+      required:
+        - name
+      properties:
+        name:
+          type: string
+          description: Up to 100 characters after trimming. Empty or blank clears the name.
 
     CreateConversationRequest:
       type: object

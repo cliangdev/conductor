@@ -529,7 +529,12 @@ export async function apiGetPage<T>(path: string, token: string): Promise<{ data
   return { data: await parseBody<T>(res!), nextCursor: res!.headers?.get?.('x-next-cursor') ?? null }
 }
 
-export async function apiPost<T>(path: string, body: unknown, token?: string): Promise<T> {
+export async function apiPost<T>(
+  path: string,
+  body: unknown,
+  token?: string,
+  extraHeaders?: Record<string, string>
+): Promise<T> {
   let res: Response
   try {
     res = await timedFetch(path, {
@@ -537,6 +542,7 @@ export async function apiPost<T>(path: string, body: unknown, token?: string): P
       headers: {
         'Content-Type': 'application/json',
         ...(token ? { Authorization: `Bearer ${token}` } : {}),
+        ...extraHeaders,
       },
       body: JSON.stringify(body),
     })

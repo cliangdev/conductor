@@ -350,6 +350,9 @@ export function VersionHistoryPanel({
         {v.restoredFrom != null && (
           <p className="text-[11px] text-foreground-subtle">Restored from version {v.restoredFrom}</p>
         )}
+        {v.unavailableReason ? (
+          <p className="text-[11px] font-medium text-foreground-muted mt-1">{v.unavailableReason}</p>
+        ) : (
         <div className="mt-1.5 flex gap-1.5">
           <Button size="sm" variant="outline" className="h-7 px-2 text-xs" onClick={() => view(v.number)}
             aria-label={`View version ${v.number}`}>
@@ -370,6 +373,7 @@ export function VersionHistoryPanel({
             </Button>
           )}
         </div>
+        )}
       </div>
     )
   }

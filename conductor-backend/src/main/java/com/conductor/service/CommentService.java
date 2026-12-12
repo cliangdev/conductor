@@ -143,7 +143,7 @@ public class CommentService {
                                        ProjectActor actor) {
         return AfterTransaction.execute(transactionManager, () ->
                 create(projectId, new CommentTarget.WorkItemDocument(workItemId, documentId), content, lineNumber,
-                        anchor, documentHash, actor, true, null));
+                        anchor, documentHash, actor, true, null, null));
     }
 
     /**
@@ -160,16 +160,36 @@ public class CommentService {
     public CommentWithRepliesView createThread(String projectId, CommentTarget target, String content,
                                                Integer lineNumber, CommentAnchor anchor, String documentHash,
                                                String suggestedText, ProjectActor actor) {
+        String projectDocText = projectDocTextForAnchor(projectId, target, anchor, suggestedText, actor);
         return AfterTransaction.execute(transactionManager, () -> {
             CommentResult created = create(projectId, target, content, lineNumber, anchor, documentHash, actor,
-                    false, suggestedText);
+                    false, suggestedText, projectDocText);
             return viewOf(created.comment());
         });
     }
 
+    /**
+     * A Project Doc whose text lives only in storage is downloaded here, before the comment's transaction opens, so
+     * the download never holds a connection. Null when the comment needs no text (a whole-document comment, or an
+     * anchor that carries its own context) or the target is not a Project Doc.
+     */
+    private String projectDocTextForAnchor(String projectId, CommentTarget target, CommentAnchor anchor,
+                                           String suggestedText, ProjectActor actor) {
+        if (!(target instanceof CommentTarget.ProjectDoc t)) {
+            return null;
+        }
+        boolean needsText = suggestedText != null
+                || (anchor != null && anchor.prefix() == null && anchor.suffix() == null);
+        if (!needsText) {
+            return null;
+        }
+        verifyMembership(projectId, actor);
+        return projectDocService.readContent(findProjectDocInProject(projectId, t.docId()));
+    }
+
     private CommentResult create(String projectId, CommentTarget target, String content, Integer lineNumber,
                                  CommentAnchor anchor, String documentHash, ProjectActor actor, boolean legacyRules,
-                                 String suggestedText) {
+                                 String suggestedText, String preReadProjectDocText) {
         verifyMembership(projectId, actor);
         requireContent(content);
         MentionParser.Parsed parsed = parseMentions(projectId, content, actor);
@@ -209,7 +229,8 @@ public class CommentService {
             }
             case CommentTarget.ProjectDoc t -> {
                 ProjectDoc doc = findProjectDocInProject(projectId, t.docId());
-                sourceText = doc::getContent;
+                sourceText = preReadProjectDocText != null ? () -> preReadProjectDocText
+                        : memoized(() -> projectDocService.readContent(doc));
                 comment.setProjectDoc(doc);
             }
         }
@@ -428,22 +449,25 @@ public class CommentService {
         if (actor.user() == null) {
             throw new ForbiddenException("Only people can accept or reject a suggested edit");
         }
+        String[] onProjectDoc = new String[1];
         DocumentSuggestion onDocument = inReadTx(() -> {
             Comment comment = findComment(projectId, commentId, actor);
             requireDecidable(projectId, comment, accept, actor);
+            if (comment.getDocument() == null && comment.getProjectDoc() != null) {
+                onProjectDoc[0] = comment.getProjectDoc().getId();
+            }
             return comment.getDocument() == null ? null : new DocumentSuggestion(
                     comment.getWorkItem().getId(), comment.getDocument().getId(), comment.getDocument().getFilename(),
                     comment.getDocument().getContentType(), comment.getAnchorExact(), comment.getAnchorPrefix(),
                     comment.getAnchorSuffix(), comment.getSuggestedText());
         });
+        if (accept && onProjectDoc[0] != null) {
+            acceptOnProjectDoc(projectId, commentId, onProjectDoc[0], actor);
+            return inReadTx(() -> viewOf(findComment(projectId, commentId, actor)));
+        }
         if (!accept || onDocument == null) {
-            return new TransactionTemplate(transactionManager).execute(status -> {
-                Comment comment = markDecided(projectId, commentId, accept, actor);
-                if (accept) {
-                    applyToProjectDoc(projectId, comment, actor);
-                }
-                return viewOf(comment);
-            });
+            return new TransactionTemplate(transactionManager).execute(status ->
+                    viewOf(markDecided(projectId, commentId, accept, actor)));
         }
 
         SourceRef source = sourceOf(projectId,
@@ -495,15 +519,23 @@ public class CommentService {
         return commentRepository.save(comment);
     }
 
-    private void applyToProjectDoc(String projectId, Comment comment, ProjectActor actor) {
-        SourceRef source = sourceOf(projectId, new CommentTarget.ProjectDoc(comment.getProjectDoc().getId()));
+    /**
+     * Accepts a suggestion on a project doc. As for a Work Item document, the text is read and the new text staged in
+     * storage with no transaction open; one short transaction then re-checks the doc's base hash, resolves the
+     * comment (before the save re-anchors: this comment's quote is about to go) and records the new version
+     * (source {@code suggestion}). A refused or failed save leaves the suggestion pending.
+     */
+    private void acceptOnProjectDoc(String projectId, String commentId, String docId, ProjectActor actor) {
+        Comment comment = inReadTx(() -> findComment(projectId, commentId, actor));
+        SourceRef source = sourceOf(projectId, new CommentTarget.ProjectDoc(docId));
         SourceQuoteLocator.Result r = SourceQuoteLocator.locate(source.text(), source.html(),
                 comment.getAnchorExact(), comment.getAnchorPrefix(), comment.getAnchorSuffix());
         if (!r.found()) {
             throw new ConflictException("The text changed since this was suggested");
         }
         String updated = SourceQuoteLocator.apply(source.text(), r, comment.getSuggestedText(), source.html());
-        projectDocService.updateDoc(projectId, comment.getProjectDoc().getId(), updated, actor, source.hash());
+        projectDocService.updateDoc(projectId, docId, updated, actor, source.hash(), false,
+                ProjectDocService.SaveOptions.suggestion(() -> markDecided(projectId, commentId, true, actor)));
     }
 
     private <T> T inReadTx(java.util.function.Supplier<T> step) {
@@ -533,7 +565,7 @@ public class CommentService {
             }
             case CommentTarget.ProjectDoc t -> {
                 ProjectDoc d = findProjectDocInProject(projectId, t.docId());
-                yield new SourceRef(d.getContent(), false, ProjectDocService.contentHash(d));
+                yield new SourceRef(projectDocService.readContent(d), false, ProjectDocService.contentHash(d));
             }
         };
     }

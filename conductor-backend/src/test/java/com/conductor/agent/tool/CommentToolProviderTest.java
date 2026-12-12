@@ -338,6 +338,7 @@ class CommentToolProviderTest {
     void readProjectDocReturnsStoredContentAndHash() throws Exception {
         ProjectDoc doc = projectDoc("pd-1", "Roadmap", "alpha beta");
         when(projectDocService.getDoc(PROJECT, "pd-1")).thenReturn(doc);
+        when(projectDocService.readContent(doc)).thenReturn("alpha beta");
 
         JsonNode out = json(call("read_project_doc", Map.of("docId", "pd-1")));
 
@@ -372,6 +373,17 @@ class CommentToolProviderTest {
 
         assertThat(result.ok()).isFalse();
         assertThat(result.payload()).isEqualTo(CommentToolProvider.CONFLICT_MESSAGE);
+    }
+
+    @Test
+    void overwritingAProjectDocWithoutABaseHashIsRefusedAndWritesNothing() {
+        when(projectDocService.getDoc(PROJECT, "pd-1")).thenReturn(projectDoc("pd-1", "Roadmap", "x"));
+
+        ToolResult result = call("write_project_doc", Map.of("docId", "pd-1", "content", "y"));
+
+        assertThat(result.ok()).isFalse();
+        assertThat(result.payload()).isEqualTo(CommentToolProvider.READ_PROJECT_DOC_FIRST_MESSAGE);
+        verify(projectDocService, never()).updateDoc(any(), anyString(), any(), any(), any());
     }
 
     @Test

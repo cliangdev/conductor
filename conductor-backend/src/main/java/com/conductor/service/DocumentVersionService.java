@@ -113,15 +113,8 @@ public class DocumentVersionService {
 
     /** As {@link #list(String, Integer, String)}; {@code namedOnly} filters in SQL, before paging. */
     public Page list(String documentId, Integer limit, String cursor, boolean namedOnly) {
-        int size = limit == null ? DEFAULT_LIMIT : Math.max(1, Math.min(limit, MAX_LIMIT));
-        int before = Integer.MAX_VALUE;
-        if (cursor != null && !cursor.isBlank()) {
-            try {
-                before = Integer.parseInt(cursor);
-            } catch (NumberFormatException e) {
-                throw new BusinessException("cursor is not one this endpoint returned");
-            }
-        }
+        int size = pageSize(limit);
+        int before = beforeNumber(cursor);
         PageRequest window = PageRequest.of(0, size + 1);
         List<DocumentVersion> rows = namedOnly ? versionRepository.findNamedPage(documentId, before, window)
                 : versionRepository.findPage(documentId, before, window);
@@ -132,14 +125,30 @@ public class DocumentVersionService {
         return new Page(summaries, next);
     }
 
+    /** The page size asked for, held to 1..{@link #MAX_LIMIT}; {@link #DEFAULT_LIMIT} when none. Shared by every kind of document. */
+    public static int pageSize(Integer limit) {
+        return limit == null ? DEFAULT_LIMIT : Math.max(1, Math.min(limit, MAX_LIMIT));
+    }
+
+    /** The version number a page starts below: the cursor's, or no bound for the first page. */
+    public static int beforeNumber(String cursor) {
+        if (cursor == null || cursor.isBlank()) {
+            return Integer.MAX_VALUE;
+        }
+        try {
+            return Integer.parseInt(cursor);
+        } catch (NumberFormatException e) {
+            throw new BusinessException("cursor is not one this endpoint returned");
+        }
+    }
+
     public static final int MAX_NAME_LENGTH = 100;
 
     /**
-     * Sets, changes or clears (blank) a version's name. Trimmed; over 100 characters or any control character
-     * (newlines included) is a 422. Returns the updated summary, or empty when there is no such version.
+     * A version name as stored: trimmed, null when blank (clears it). Over 100 characters or any control character
+     * (newlines included) is a 422. Shared by every kind of document.
      */
-    @org.springframework.transaction.annotation.Transactional
-    public java.util.Optional<Summary> rename(String documentId, int number, String rawName) {
+    public static String normalizeName(String rawName) {
         String name = rawName == null ? "" : rawName.strip();
         if (name.length() > MAX_NAME_LENGTH) {
             throw new UnprocessableEntityException("A version name is at most " + MAX_NAME_LENGTH + " characters.");
@@ -147,7 +156,16 @@ public class DocumentVersionService {
         if (name.codePoints().anyMatch(Character::isISOControl)) {
             throw new UnprocessableEntityException("A version name cannot contain control characters or line breaks.");
         }
-        int changed = versionRepository.updateName(documentId, number, name.isEmpty() ? null : name);
+        return name.isEmpty() ? null : name;
+    }
+
+    /**
+     * Sets, changes or clears (blank) a version's name. Trimmed; over 100 characters or any control character
+     * (newlines included) is a 422. Returns the updated summary, or empty when there is no such version.
+     */
+    @org.springframework.transaction.annotation.Transactional
+    public java.util.Optional<Summary> rename(String documentId, int number, String rawName) {
+        int changed = versionRepository.updateName(documentId, number, normalizeName(rawName));
         if (changed == 0) {
             return java.util.Optional.empty();
         }
@@ -177,14 +195,26 @@ public class DocumentVersionService {
                 v.getSource(), v.getName(), v.getRestoredFrom(), v.getCreatedAt())).toList();
     }
 
-    /** The owner's name; a key's name alone; or both, "key (owner)", for a save made with a user's key. */
     private static String authorText(DocumentVersion v, Map<String, String> names) {
-        String label = v.getAuthorLabel();
-        if (v.getAuthorId() == null) {
+        return attribution(v.getAuthorId(), v.getAuthorLabel(), names.get(v.getAuthorId()));
+    }
+
+    /**
+     * Who a version shows as: the owner's name; a key's name alone; or both, "key (owner)", for a save made with a
+     * user's key. {@code ownerName} is the author user's name, null when it is not known. Shared by every kind of
+     * document.
+     */
+    public static String attribution(String authorId, String label, String ownerName) {
+        if (authorId == null) {
             return label;
         }
-        String owner = names.getOrDefault(v.getAuthorId(), "Unknown");
+        String owner = ownerName == null ? "Unknown" : ownerName;
         return label == null || label.isBlank() ? owner : label + " (" + owner + ")";
+    }
+
+    /** A user's name, falling back to their email. */
+    public static String nameOf(User user) {
+        return user.getName() != null && !user.getName().isBlank() ? user.getName() : user.getEmail();
     }
 
     private Map<String, String> namesOf(List<DocumentVersion> versions) {
@@ -193,8 +223,7 @@ public class DocumentVersionService {
         Map<String, String> names = new HashMap<>();
         if (!ids.isEmpty()) {
             for (User user : userRepository.findAllById(ids)) {
-                names.put(user.getId(), user.getName() != null && !user.getName().isBlank()
-                        ? user.getName() : user.getEmail());
+                names.put(user.getId(), nameOf(user));
             }
         }
         return names;

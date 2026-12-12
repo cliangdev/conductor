@@ -1,16 +1,18 @@
 'use client'
 
-import { Suspense, useEffect, useState } from 'react'
+import { Suspense, useCallback, useEffect, useState } from 'react'
 import { useParams, useRouter, useSearchParams } from 'next/navigation'
 import Link from 'next/link'
 import { Ban, History } from 'lucide-react'
 import { useAuth } from '@/contexts/AuthContext'
+import { useCan } from '@/contexts/PermissionsContext'
 import { dismissKnowledgePage, getKnowledgePage, listKnowledgeRevisions } from '@/lib/knowledge-api'
 import type { KnowledgePageRevisionView, KnowledgePageView } from '@/lib/knowledge-api'
 import { apiErrorMessage } from '@/lib/api'
 import { timeAgo } from '@/lib/format'
 import { MarkdownRenderer } from '@/components/markdown/MarkdownRenderer'
-import { KnowledgeHistoryPanel } from '@/components/knowledge/KnowledgeHistoryPanel'
+import { KnowledgePageHistory } from '@/components/versions/KnowledgePageHistory'
+import { applySelection, parseSelection, type HistorySelection } from '@/components/versions/historyLink'
 import { KnowledgeTypeIcon } from '@/components/knowledge/KnowledgeTypeIcon'
 import { StatusBadge } from '@/components/ui/status-badge'
 import { Button } from '@/components/ui/button'
@@ -28,6 +30,14 @@ function dirOf(path: string): string {
   return idx < 0 ? '' : path.slice(0, idx)
 }
 
+/** Mirrors the history panel's selection into the address bar (`?version=7`, `?compare=3..9&view=source`). */
+function writeHistoryParams(selection: HistorySelection | null) {
+  const url = new URL(window.location.href)
+  const before = url.search
+  applySelection(url.searchParams, selection)
+  if (url.search !== before) window.history.replaceState(window.history.state, '', url.pathname + url.search + url.hash)
+}
+
 function KnowledgePageContent() {
   const { projectId } = useParams<{ projectId: string }>()
   const { accessToken } = useAuth()
@@ -42,6 +52,9 @@ function KnowledgePageContent() {
   const [error, setError] = useState<string | null>(null)
   const [notFound, setNotFound] = useState(false)
   const [showHistory, setShowHistory] = useState(false)
+  // Restoring and naming a version are Editor actions; the backend refuses anyone else with a 403.
+  const canEdit = useCan('doc.edit')
+  const [historyLink, setHistoryLink] = useState<HistorySelection | null>(null)
   const [showDismiss, setShowDismiss] = useState(false)
   const [dismissReason, setDismissReason] = useState('')
   const [dismissing, setDismissing] = useState(false)
@@ -79,6 +92,36 @@ function KnowledgePageContent() {
     return () => {
       cancelled = true
     }
+  }, [accessToken, projectId, path])
+
+  // A shared link opens History on that version or compare; read once on arrival.
+  useEffect(() => {
+    const selection = parseSelection(new URLSearchParams(window.location.search))
+    if (selection) {
+      // eslint-disable-next-line react-hooks/set-state-in-effect -- one-time read of the URL on arrival
+      setHistoryLink(selection)
+      setShowHistory(true)
+    }
+  }, [])
+  const clearHistoryLink = useCallback(() => setHistoryLink(null), [])
+  const closeHistory = useCallback(() => {
+    setShowHistory(false)
+    writeHistoryParams(null)
+  }, [])
+  const historyLinkFor = useCallback((selection: HistorySelection) => {
+    const url = new URL(window.location.href)
+    url.search = `?path=${encodeURIComponent(path)}`
+    url.hash = ''
+    applySelection(url.searchParams, selection)
+    return url.toString()
+  }, [path])
+
+  // After a restore (or a conflict): reread the page and its latest revision without the loading state, which
+  // would unmount the open History panel.
+  const refreshPage = useCallback(() => {
+    if (!accessToken || !path) return
+    getKnowledgePage(projectId, path, accessToken).then((result) => { if (result) setPage(result) }).catch(() => {})
+    listKnowledgeRevisions(projectId, path, accessToken).then((revs) => setLatestRevision(revs[0] ?? null)).catch(() => {})
   }, [accessToken, projectId, path])
 
   function handleWikiLink(target: string) {
@@ -137,6 +180,18 @@ function KnowledgePageContent() {
     )
   }
 
+  const current = (
+    <div className="h-full overflow-y-auto px-4 sm:px-6 lg:px-8 py-6">
+      <div className="max-w-[45rem] mx-auto">
+        {page.content ? (
+          <MarkdownRenderer content={page.content} onWikiLink={handleWikiLink} basePath={dirOf(page.path)} />
+        ) : (
+          <p className="text-muted-foreground text-sm">No content yet.</p>
+        )}
+      </div>
+    </div>
+  )
+
   return (
     <div className="flex flex-col h-full">
       {/* Header */}
@@ -175,24 +230,22 @@ function KnowledgePageContent() {
 
       {/* Content */}
       <div className="flex-1 relative overflow-hidden">
-        <div className="h-full overflow-y-auto px-4 sm:px-6 lg:px-8 py-6">
-          <div className="max-w-[45rem] mx-auto">
-            {page.content ? (
-              <MarkdownRenderer content={page.content} onWikiLink={handleWikiLink} basePath={dirOf(page.path)} />
-            ) : (
-              <p className="text-muted-foreground text-sm">No content yet.</p>
-            )}
-          </div>
-        </div>
-
-        {showHistory && (
-          <KnowledgeHistoryPanel
+        {showHistory ? (
+          <KnowledgePageHistory
+            key={page.path}
             projectId={projectId}
             path={page.path}
             token={accessToken!}
-            onClose={() => setShowHistory(false)}
-          />
-        )}
+            onClose={closeHistory}
+            initialSelection={historyLink}
+            onInitialApplied={clearHistoryLink}
+            onSelectionChange={writeHistoryParams}
+            linkFor={historyLinkFor}
+            restore={canEdit && page.version > 0 ? { currentVersion: page.version, onDone: refreshPage } : undefined}
+          >
+            {current}
+          </KnowledgePageHistory>
+        ) : current}
       </div>
 
       <ConfirmModal

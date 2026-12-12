@@ -40,3 +40,16 @@ export function editConflictAsClearError(err: unknown, filename: string, baseCon
       : `you read ${baseContentHash}; it may since have been deleted or recreated`
   return new Error(`${filename} changed since you read it (${what}). Read it again and redo the edit.`)
 }
+
+const PROJECT_DOC_BASE_HASH_REQUIRED_MESSAGE =
+  'This doc already exists and may have changed hands, so nothing was written. Call read_project_doc for it first, then call write_project_doc again with the contentHash it returns as baseContentHash.'
+const PROJECT_DOC_CONFLICT_MESSAGE =
+  'The doc changed since you read it, so nothing was written. Call read_project_doc to read it again, redo your edit on the new content, then call write_project_doc with the new contentHash as baseContentHash.'
+
+/** The 428 and 409 of a Project Doc overwrite, explained for an agent in terms of the project-doc tools. */
+export function projectDocConflictAsClearError(err: unknown): unknown {
+  const status = err instanceof Error ? (err as { status?: number }).status : undefined
+  if (status === 428) return new Error(PROJECT_DOC_BASE_HASH_REQUIRED_MESSAGE)
+  if (status === 409) return new Error(PROJECT_DOC_CONFLICT_MESSAGE)
+  return err
+}

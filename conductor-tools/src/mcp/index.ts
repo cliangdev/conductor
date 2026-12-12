@@ -29,6 +29,8 @@ import {
   draftHealthUpdate,
 } from './tools/delivery.js'
 import { DOCUMENT_TOOLS, findDocumentHandler } from './tools/documents/index.js'
+import { PROJECT_DOC_VERSION_TOOLS, findProjectDocVersionHandler } from './tools/project-doc-versions.js'
+import { KNOWLEDGE_REVISION_TOOLS, findKnowledgeRevisionHandler } from './tools/knowledge-revisions.js'
 import { TASK_TOOLS, findTaskHandler } from './tools/tasks.js'
 import { listComments, addComment, respondToComment } from './tools/comments.js'
 import {
@@ -1021,12 +1023,13 @@ export const TOOLS = [
   // --- Project Docs (the project's own document tree, not Work Item documents) ---
   {
     name: 'list_project_docs',
-    description: "Map the project's Docs section: every document as a \"Folder/Title\" path with its docId, plus each folder with its docCount and lastUpdatedAt so you can judge which parts of the tree carry weight or have gone stale. Pass query to full-text search instead. Call this first to orient before reading or writing project docs.",
+    description: "Map the project's Docs section: every document as a \"Folder/Title\" path with its docId, plus each folder with its docCount and lastUpdatedAt so you can judge which parts of the tree carry weight or have gone stale. Pass query to full-text search instead (Project Docs, Work Item documents and wiki pages; narrow with kind). Call this first to orient before reading or writing project docs.",
     inputSchema: {
       type: 'object',
       properties: {
         folder: { type: 'string', description: 'Limit to one folder path, e.g. "Plans/Q3" (omit for the whole tree)' },
         query: { type: 'string', description: 'Full-text search over titles and content; returns matches with snippets instead of the tree' },
+        kind: { type: 'string', enum: ['project_doc', 'work_item_document', 'wiki_page', 'all'], description: 'With query: which kinds to search (default all). Work Item document matches name the Work Item and filename; wiki matches name the wiki path.' },
       },
       required: [],
     },
@@ -1046,13 +1049,13 @@ export const TOOLS = [
   },
   {
     name: 'write_project_doc',
-    description: 'Create or replace a project document at a path, creating any missing folders (upsert). Replaces the whole document, records a version, and marks unresolved line comments stale — to tick a checkbox use set_project_doc_task instead, which does none of that. Pass baseContentHash (from read_project_doc) when revising. Verify with read_project_doc.',
+    description: 'Create or replace a project document at a path, creating any missing folders (upsert). Replaces the whole document, records a version, and marks unresolved line comments stale — to tick a checkbox use set_project_doc_task instead, which does none of that. Overwriting an existing doc requires baseContentHash (from read_project_doc; the server answers 428 without it); creating one does not. Verify with read_project_doc.',
     inputSchema: {
       type: 'object',
       properties: {
         path: { type: 'string', description: 'Destination path, e.g. "Plans/Q3 Roadmap" — folder segments are created if missing' },
         content: { type: 'string', description: 'Full Markdown content' },
-        baseContentHash: { type: 'string', description: 'contentHash from read_project_doc. If the doc changed since, the write is refused (409) — read again and redo' },
+        baseContentHash: { type: 'string', description: 'contentHash from read_project_doc. Required to overwrite an existing doc (428 without it); not needed to create one. If the doc changed since, the write is refused (409) — read again and redo' },
       },
       required: ['path', 'content'],
     },
@@ -1098,29 +1101,35 @@ export const TOOLS = [
   },
   {
     name: 'list_project_doc_versions',
-    description: 'List a project document\'s edit history — versionNumber, who wrote it and when, newest first. Every full-content write adds one; ticking a checkbox does not. Read one with read_project_doc versionNumber, or roll back with restore_project_doc_version.',
+    description: 'List a project document\'s edit history, newest first, 50 per page: versionNumber, who wrote it (authorName), when, source (web, api, agent, suggestion, restore, migration), size, contentHash, name, restoredFrom. Never returns content. Pass the returned nextCursor as cursor for the next page, named=true for named versions only. Every full-content write adds a version; ticking a checkbox does not. Read one with read_project_doc_version, compare two with compare_project_doc_versions, or roll back with restore_project_doc_version.',
     inputSchema: {
       type: 'object',
       properties: {
         path: { type: 'string', description: 'Document path' },
         docId: { type: 'string', description: 'Document ID — use instead of path' },
+        cursor: { type: 'string', description: 'nextCursor from the previous page. Omit for the newest versions' },
+        named: { type: 'boolean', description: 'true: only versions that have a name (set with name_project_doc_version)' },
       },
       required: [],
     },
   },
   {
     name: 'restore_project_doc_version',
-    description: 'Roll a project document back to an earlier version (from list_project_doc_versions). Appends the old content as a new version rather than rewinding, so the restore is itself undoable. Verify with read_project_doc.',
+    description: 'Roll a project document back to an earlier version (from list_project_doc_versions). Appends the old content as a NEW version rather than rewinding, so the restore is itself undoable. Needs baseContentHash, the doc\'s current contentHash from read_project_doc: if the doc changed since, nothing is restored and the error gives the current hash. Returns newVersion (the number it wrote), or alreadyCurrent=true when that content is already current. Verify with read_project_doc.',
     inputSchema: {
       type: 'object',
       properties: {
         path: { type: 'string', description: 'Document path' },
         docId: { type: 'string', description: 'Document ID — use instead of path' },
         versionNumber: { type: 'number', description: 'Version to restore, from list_project_doc_versions' },
+        baseContentHash: { type: 'string', description: 'The doc\'s current contentHash (from read_project_doc). Required' },
       },
-      required: ['versionNumber'],
+      required: ['versionNumber', 'baseContentHash'],
     },
   },
+  // Read / compare / name for project doc versions live in ./tools/project-doc-versions.ts.
+  ...PROJECT_DOC_VERSION_TOOLS,
+  ...KNOWLEDGE_REVISION_TOOLS,
   {
     name: 'upload_project_doc_image',
     description: 'Upload a local image file (png, jpeg, gif, webp) to a project document and get the Markdown snippet to embed. Include that snippet in the content you pass to write_project_doc — the link is stored as a stable reference and re-signed on every read, so it will not expire.',
@@ -2507,6 +2516,10 @@ export async function runMcpServer(): Promise<void> {
       }
       const documentHandler = findDocumentHandler(name)
       if (documentHandler) return successResponse(await documentHandler(params, config))
+      const projectDocVersionHandler = findProjectDocVersionHandler(name)
+      if (projectDocVersionHandler) return successResponse(await projectDocVersionHandler(params, config))
+      const knowledgeRevisionHandler = findKnowledgeRevisionHandler(name)
+      if (knowledgeRevisionHandler) return successResponse(await knowledgeRevisionHandler(params, config))
       const taskHandler = findTaskHandler(name)
       if (taskHandler) return successResponse(await taskHandler(params, config))
       switch (name) {
@@ -3041,6 +3054,7 @@ export async function runMcpServer(): Promise<void> {
             {
               folder: params['folder'] as string | undefined,
               query: params['query'] as string | undefined,
+              kind: params['kind'] as string | undefined,
             },
             config
           )
@@ -3106,6 +3120,8 @@ export async function runMcpServer(): Promise<void> {
             {
               path: params['path'] as string | undefined,
               docId: params['docId'] as string | undefined,
+              cursor: params['cursor'] as string | undefined,
+              named: params['named'] === true,
             },
             config
           )
@@ -3117,6 +3133,7 @@ export async function runMcpServer(): Promise<void> {
               path: params['path'] as string | undefined,
               docId: params['docId'] as string | undefined,
               versionNumber: params['versionNumber'] as number,
+              baseContentHash: params['baseContentHash'] as string,
             },
             config
           )
