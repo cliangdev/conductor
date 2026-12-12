@@ -22,8 +22,12 @@ import java.util.regex.Pattern;
  * cannot happen. A failed storage delete rolls the transaction back, the row stays trashed, and the next run or the Admin
  * retries. Never logs content, only ids.
  *
- * <p>Holding one pooled connection across the storage call is accepted: it is one item at a time, from a daily job or a
- * single Admin click.
+ * <p>What bounds a purge: it is one item at a time, from a daily job or a single Admin click, and each storage call is
+ * bounded by the storage client's own timeouts (no transaction timeout: that is only checked at the next JDBC statement,
+ * so it would not bound a hung storage call, and it could roll back the row after the objects were already deleted). The
+ * transaction holds one pooled connection and the row lock across those calls. A storage failure partway leaves the row
+ * still trashed with some of its objects gone; the next run finishes it, and a restore of such an item gets a read error
+ * until then.
  */
 @Component
 public class TrashPurger {
@@ -32,10 +36,11 @@ public class TrashPurger {
 
     /**
      * An item's own folder and nothing wider: {@code {projectId}/docs/{id}/}, {@code {projectId}/knowledge/{id}/},
-     * {@code {projectId}/issues/{workItemId}/{id}/}, or the {@code projects/}-prefixed image folder of a Project Doc.
+     * or {@code {projectId}/issues/{workItemId}/{id}/}. Never the {@code projects/}-prefixed image folder of a Project Doc:
+     * images are kept on purge (see {@link ProjectDocTrashSource}).
      */
     private static final Pattern ITEM_FOLDER = Pattern.compile(
-            "^(?:projects/)?[^/\\s]+/(?:docs|knowledge)/[^/\\s]+/$|^[^/\\s]+/issues/[^/\\s]+/[^/\\s]+/$");
+            "^[^/\\s]+/(?:docs|knowledge)/[^/\\s]+/$|^[^/\\s]+/issues/[^/\\s]+/[^/\\s]+/$");
 
     /** One item due for purging, and every storage folder that holds its files. */
     public record Expired(String id, List<String> folders) { }

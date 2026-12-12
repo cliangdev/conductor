@@ -91,11 +91,24 @@ class TrashPermanentDeleteTest extends AbstractE2ETest {
         assertThat(count("SELECT count(*) FROM knowledge_page_revisions WHERE page_id = ?", page)).isZero();
         assertThat(count("SELECT count(*) FROM document_search_index WHERE document_id IN (?, ?, ?)", doc, wi, page))
                 .isZero();
-        assertThat(bucket.objects.keySet()).noneMatch(k -> k.contains("/" + doc + "/") || k.contains("/" + wi + "/")
-                || k.contains("/" + page + "/"));
+        assertThat(bucket.objects.keySet()).filteredOn(k -> !k.contains("/images/"))
+                .noneMatch(k -> k.contains("/" + doc + "/") || k.contains("/" + wi + "/") || k.contains("/" + page + "/"));
         // Only the chosen item goes: the other trashed doc keeps its row and files.
         assertThat(count("SELECT count(*) FROM project_docs WHERE id = ?", sibling)).isEqualTo(1);
         assertThat(bucket.objects).containsKey(projectId + "/docs/" + sibling + "/hash");
+    }
+
+    /** TP-144: an Admin's permanent delete keeps the doc's images, which another doc may point at. */
+    @Test
+    void permanentlyDeletingAProjectDocKeepsItsImages() {
+        String doc = projectDoc("doc-" + tag, OffsetDateTime.now().minusHours(1));
+
+        assertThat(status(HttpMethod.DELETE, path("project_doc", doc), admin)).isEqualTo(HttpStatus.NO_CONTENT);
+
+        assertThat(count("SELECT count(*) FROM project_docs WHERE id = ?", doc)).isZero();
+        assertThat(count("SELECT count(*) FROM doc_versions WHERE doc_id = ?", doc)).isZero();
+        assertThat(bucket.objects).doesNotContainKey(projectId + "/docs/" + doc + "/hash");
+        assertThat(bucket.objects).containsKey("projects/" + projectId + "/docs/" + doc + "/images/pic.png");
     }
 
     /** TP-84: a Creator or Reviewer is a member who may not do it (403); a non-member sees nothing (404). */
@@ -172,6 +185,7 @@ class TrashPermanentDeleteTest extends AbstractE2ETest {
         jdbc.update("INSERT INTO document_search_index (kind, document_id, project_id, title, plain_text) "
                 + "VALUES (?, ?, ?, 't', 'x')", SearchIndexWriter.KIND_PROJECT_DOC, id, projectId);
         bucket.objects.put(projectId + "/docs/" + id + "/hash", new byte[]{1});
+        bucket.objects.put("projects/" + projectId + "/docs/" + id + "/images/pic.png", new byte[]{2});
         return id;
     }
 
