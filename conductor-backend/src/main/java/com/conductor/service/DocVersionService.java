@@ -3,6 +3,7 @@ package com.conductor.service;
 import com.conductor.entity.DocVersion;
 import com.conductor.entity.ProjectDoc;
 import com.conductor.exception.PreconditionRequiredException;
+import com.conductor.exception.UnprocessableEntityException;
 import com.conductor.repository.DocVersionRepository;
 import jakarta.persistence.EntityNotFoundException;
 import org.springframework.data.domain.PageRequest;
@@ -107,15 +108,27 @@ public class DocVersionService {
                     "Restoring needs baseContentHash: the contentHash of the doc as you last read it. Nothing was "
                             + "restored.");
         }
+        if (!hasRestorableContent(version)) {
+            throw new UnprocessableEntityException("This version has no text to restore");
+        }
         String text = projectDocService.readContent(version);
         ProjectDocService.Saved saved = projectDocService.save(projectId, docId, text, actor, baseContentHash,
                 allowMissingBase, ProjectDocService.SaveOptions.restore(version.getVersionNumber()));
         if (saved.version() == null) {
-            return new RestoreOutcome(saved.doc(), null, true);
+            // A save of empty text changes the doc but records no version, so "no version" is not "already current".
+            return new RestoreOutcome(saved.doc(), null, !saved.changed());
         }
         // The version this restore wrote, not the newest one now: a save that lands after our commit must not be named.
         Entry written = entryOf(docVersionRepository.findSummaryById(saved.version().getId()).orElseThrow());
         return new RestoreOutcome(saved.doc(), written, false);
+    }
+
+    /** The list filter's rule: not empty, and a hash, a path or non-empty row text to read it from. */
+    private static boolean hasRestorableContent(DocVersion v) {
+        boolean notEmpty = v.getSizeBytes() == null || v.getSizeBytes() > 0;
+        boolean readable = v.getContentHash() != null || v.getStoragePath() != null
+                || (v.getContent() != null && !v.getContent().isEmpty());
+        return notEmpty && readable;
     }
 
     /**

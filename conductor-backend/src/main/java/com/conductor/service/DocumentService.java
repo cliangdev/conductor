@@ -280,8 +280,8 @@ public class DocumentService {
         requireBase(seenHash, baseContentHash, false);
         String oldHash = old.version().contentHash();
         if (oldHash == null) {
-            // A contentless version reads as empty text but holds nothing to restore.
-            throw new DocumentContentMissingException(seen.getId(), null, null);
+            // A contentless version reads as empty text but holds nothing to restore: a 422, not a storage fault.
+            throw new com.conductor.exception.UnprocessableEntityException("This version has no text to restore");
         }
         if (oldHash.equals(seenHash)) {
             return new RestoreOutcome(null, true);

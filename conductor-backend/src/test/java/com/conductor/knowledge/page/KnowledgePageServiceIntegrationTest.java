@@ -201,6 +201,7 @@ class KnowledgePageServiceIntegrationTest extends AbstractNoneWebIntegrationTest
         blank.setStoragePath(null);
         blank.setSizeBytes(null);
         blank.setBody("");
+        blank.setFrontmatter(java.util.Map.of());
         revisionRepository.saveAndFlush(blank);
 
         assertThat(pageService.getRevisionPage(projectId, "notes/l.md", 50, null, false).revisions())
@@ -215,6 +216,7 @@ class KnowledgePageServiceIntegrationTest extends AbstractNoneWebIntegrationTest
         if (hash == null) { // no hash is contentless only when no storage object and no row text remain either
             revision.setStoragePath(null);
             revision.setBody(null);
+            revision.setFrontmatter(java.util.Map.of()); // a row that still has frontmatter is not contentless
         }
         revisionRepository.saveAndFlush(revision);
     }

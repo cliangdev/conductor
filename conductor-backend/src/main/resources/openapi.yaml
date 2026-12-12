@@ -1600,6 +1600,12 @@ paths:
             application/json:
               schema:
                 $ref: "#/components/schemas/DocConflictResponse"
+        "422":
+          description: The version holds no text to restore (it is hidden from history but still reachable by number)
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorResponse"
         "428":
           description: baseContentHash is missing and the client is held to the rule. Nothing is restored.
           content:

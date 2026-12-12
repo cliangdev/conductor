@@ -148,6 +148,90 @@ class EmptyVersionsNotRecordedTest extends AbstractE2ETest {
         assertThat(get(url(versions + "/" + legacyId)).get("content")).isEqualTo("legacy text\n");
     }
 
+    @Test
+    void workItemVersionWithAPathAndNoHashStaysListed() {
+        putDoc("# Plan\n", null);
+        String docId = jdbc.queryForObject("SELECT id FROM documents WHERE work_item_id = ?", String.class, workItemId);
+        jdbc.update("INSERT INTO document_versions (id, document_id, version_number, storage_path, source, "
+                + "author_label, created_at) VALUES (?, ?, 2, 'some/path/obj', 'agent', 'Seeder', now())",
+                UUID.randomUUID().toString(), docId);
+
+        assertThat(numbers(get(docUrl() + "/versions"))).containsExactly(2, 1);
+    }
+
+    @Test
+    void restoringAContentlessWorkItemVersionIs422WithAPlainMessage_not503() {
+        var created = putDoc("# Plan\n", null);
+        String docId = jdbc.queryForObject("SELECT id FROM documents WHERE work_item_id = ?", String.class, workItemId);
+        insertWorkItemVersion(docId, 2, null, null, null);
+
+        var resp = rest.exchange(docUrl() + "/versions/2/restore", HttpMethod.POST,
+                new HttpEntity<>(Map.of("baseContentHash", created.getBody().get("contentHash")), admin), Map.class);
+
+        assertThat(resp.getStatusCode().value()).isEqualTo(422);
+        assertThat((String) resp.getBody().get("detail")).isEqualTo("This version has no text to restore");
+    }
+
+    @Test
+    void afterTheWorkItemDocIsSavedEmpty_restoringVersion1WorksAndRecordsANewVersion() {
+        var created = putDoc("# Plan\n", null);
+        var cleared = putDoc("", (String) created.getBody().get("contentHash"));
+        assertThat(workItemVersionCount()).isEqualTo(1);
+
+        var resp = rest.exchange(docUrl() + "/versions/1/restore", HttpMethod.POST,
+                new HttpEntity<>(Map.of("baseContentHash", cleared.getBody().get("contentHash")), admin), Map.class);
+
+        assertThat(resp.getStatusCode()).as(String.valueOf(resp.getBody())).isEqualTo(HttpStatus.OK);
+        assertThat(resp.getBody().get("alreadyCurrent")).isEqualTo(false);
+        assertThat(numbers(get(docUrl() + "/versions"))).containsExactly(2, 1);
+    }
+
+    @Test
+    void restoringAHiddenEmptyProjectDocVersionIs422AndLeavesTheDocUnchanged() {
+        var created = post("/api/v1/projects/" + projectId + "/docs", Map.of("title", "Plan", "content", "one\n"));
+        String docId = (String) created.get("id");
+        insertLegacyDocVersion(docId, 2, "");
+        String hiddenId = jdbc.queryForObject("SELECT id FROM doc_versions WHERE doc_id = ? AND version_number = 2",
+                String.class, docId);
+        int before = projectDocVersionCount(docId);
+
+        var resp = rest.exchange(url("/api/v1/projects/" + projectId + "/docs/" + docId + "/versions/" + hiddenId
+                + "/restore"), HttpMethod.POST, new HttpEntity<>(Map.of("baseContentHash", created.get("contentHash")),
+                withClient("cli/0.73.0")), Map.class);
+
+        assertThat(resp.getStatusCode().value()).isEqualTo(422);
+        assertThat((String) resp.getBody().get("detail")).isEqualTo("This version has no text to restore");
+        assertThat(projectDocVersionCount(docId)).isEqualTo(before);
+        var doc = get(url("/api/v1/projects/" + projectId + "/docs/" + docId));
+        assertThat(doc.get("content")).isEqualTo("one\n");
+    }
+
+    @Test
+    void afterTheProjectDocIsSavedEmpty_restoringVersion1WorksAndRecordsANewVersion() {
+        var created = post("/api/v1/projects/" + projectId + "/docs", Map.of("title", "Plan", "content", "one\n"));
+        String docId = (String) created.get("id");
+        var cleared = rest.exchange(url("/api/v1/projects/" + projectId + "/docs/" + docId), HttpMethod.PUT,
+                new HttpEntity<>(Map.of("content", "", "baseContentHash", created.get("contentHash")), admin), Map.class);
+        assertThat(projectDocVersionCount(docId)).isEqualTo(1);
+        String v1 = jdbc.queryForObject("SELECT id FROM doc_versions WHERE doc_id = ? AND version_number = 1",
+                String.class, docId);
+
+        var resp = rest.exchange(url("/api/v1/projects/" + projectId + "/docs/" + docId + "/versions/" + v1
+                + "/restore"), HttpMethod.POST, new HttpEntity<>(
+                Map.of("baseContentHash", cleared.getBody().get("contentHash")), withClient("cli/0.73.0")), Map.class);
+
+        assertThat(resp.getStatusCode()).as(String.valueOf(resp.getBody())).isEqualTo(HttpStatus.OK);
+        assertThat(resp.getBody().get("alreadyCurrent")).isEqualTo(false);
+        assertThat(projectDocVersionCount(docId)).isEqualTo(2);
+    }
+
+    private HttpHeaders withClient(String client) {
+        HttpHeaders headers = new HttpHeaders();
+        headers.putAll(admin);
+        headers.set("X-Conductor-Client", client);
+        return headers;
+    }
+
     // --- helpers ---
 
     private void insertLegacyDocVersion(String docId, int number, String content) {

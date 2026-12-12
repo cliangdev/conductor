@@ -115,7 +115,8 @@ public class ProjectDocService {
     }
 
     /** What a save wrote: the doc, and the version it recorded (null when the text was already current). */
-    public record Saved(ProjectDoc doc, DocVersion version) { }
+    /** {@code changed} is decided under the row lock: false when the text equalled the current text. */
+    public record Saved(ProjectDoc doc, DocVersion version, boolean changed) { }
 
     /** A save's text, hashed and (unless it changes nothing) already in storage when its transaction starts. */
     private record Staged(String text, String hash, long size, String storagePath) { }
@@ -328,7 +329,7 @@ public class ProjectDocService {
         String stored = textOf(DocImageMarkers.normalize(content));
         String hash = DocumentContent.sha256Hex(stored);
         if (options.duringCommit() == null && hash.equals(contentHash(current))) {
-            return new Saved(current, null);
+            return new Saved(current, null, false);
         }
         Staged staged = stage(projectId, docId, stored);
         return inTransaction(() -> commitUpdate(projectId, docId, staged, actor, baseContentHash,
@@ -348,7 +349,7 @@ public class ProjectDocService {
             options.duringCommit().run();
         }
         if (staged.hash().equals(contentHash(doc))) {
-            return new Saved(doc, null);
+            return new Saved(doc, null, false);
         }
 
         applyContent(doc, staged);
@@ -369,7 +370,7 @@ public class ProjectDocService {
             commentAnchorService.reanchor(
                     new CommentTarget.ProjectDoc(docId), staged.text(), staged.hash(), "text/markdown");
         }
-        return new Saved(doc, recorded);
+        return new Saved(doc, recorded, true);
     }
 
     private void requireBase(ProjectDoc doc, String baseContentHash, boolean allowMissingBase) {
