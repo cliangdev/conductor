@@ -156,10 +156,23 @@ class DocumentStorageBackfillTest extends AbstractNoneWebIntegrationTest {
     }
 
     @Test
-    void aStaleStoredHashTakesTheTextsHashAndAMutableLegacyObjectIsDeletedAfterCommit() {
+    void aStaleStoredHashTakesTheTextsHashAndKeepsTheMutableLegacyObjectForRecovery() {
         String legacyPath = project.getId() + "/issues/" + workItem.getId() + "/mutable/spec.md";
         objects.put(legacyPath, "old".getBytes(StandardCharsets.UTF_8));
         String id = legacyRow("spec.md", "fresh text", "0".repeat(64), legacyPath);
+
+        Result result = backfill(100).run(project.getId());
+
+        assertThat(result.moved()).isEqualTo(1);
+        assertMoved(id, "fresh text");
+        assertThat(deleted).as("the row's hash disagreed with its text: the legacy object is kept").isEmpty();
+    }
+
+    @Test
+    void aMutableLegacyObjectIsDeletedAfterCommitWhenTheStoredHashMatchesTheText() {
+        String legacyPath = project.getId() + "/issues/" + workItem.getId() + "/mutable/spec.md";
+        objects.put(legacyPath, "fresh text".getBytes(StandardCharsets.UTF_8));
+        String id = legacyRow("spec.md", "fresh text", DocumentContent.sha256Hex("fresh text"), legacyPath);
 
         Result result = backfill(100).run(project.getId());
 

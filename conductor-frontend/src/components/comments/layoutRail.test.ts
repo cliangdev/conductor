@@ -86,3 +86,4 @@ describe('layoutRail', () => {
     expect(layoutRail([], null)).toEqual({ positions: {}, totalHeight: 0 })
   })
 })
+

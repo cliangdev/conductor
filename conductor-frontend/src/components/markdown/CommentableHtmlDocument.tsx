@@ -13,7 +13,7 @@ import { CommentSheet, type CommentSheetView } from '@/components/comments/Comme
 import { CountBubbles, type CountBubbleItem } from '@/components/comments/CountBubbles'
 import { SelectionCommentButton } from '@/components/comments/SelectionCommentButton'
 import { ThreadMarkers } from '@/components/comments/ThreadMarkers'
-import { MarginRail, type MarginRailItem } from '@/components/comments/MarginRail'
+import { useRevealActive } from '@/components/comments/revealInList'
 import { RailHeader, type RailFilter } from '@/components/comments/RailHeader'
 import { WholeDocumentSection, legacyLineNote, unplacedNote } from '@/components/comments/WholeDocumentSection'
 import { useComments } from '@/components/comments/useComments'
@@ -80,8 +80,6 @@ const BUTTON_WIDTH = 112
 const BUTTON_HEIGHT = 32
 const FORM_WIDTH = 336
 const FORM_HEIGHT = 240
-/** A card starts a little above the first line of its words, so its header lines up with the text. */
-const ANCHOR_INSET = 8
 
 type Entry =
   | { kind: 'comment'; id: string; comment: Comment; top: number; note?: React.ReactNode }
@@ -169,9 +167,6 @@ function HtmlDocumentFrame({
   const iframeRef = useRef<HTMLIFrameElement>(null)
   const frameBoxRef = useRef<HTMLDivElement>(null)
   const wrapperRef = useRef<HTMLDivElement>(null)
-  const railColumnRef = useRef<HTMLDivElement>(null)
-  const railTopRef = useRef<HTMLDivElement>(null)
-  const alignedRef = useRef<HTMLDivElement>(null)
 
   const [readyCount, setReadyCount] = useState(0)
   const [placement, setPlacement] = useState<Record<string, AnchorResult>>({})
@@ -184,8 +179,6 @@ function HtmlDocumentFrame({
   const [activeId, setActiveId] = useState<string | null>(null)
   const [filter, setFilter] = useState<RailFilter>('open')
   const [editingPendingId, setEditingPendingId] = useState<string | null>(null)
-  // Distance from the top of the rail to the top of the aligned area, so cards line up with the frame.
-  const [railOffset, setRailOffset] = useState(0)
   // 0 until measured (and always in tests): treated as wide enough to dock.
   const [wrapperWidth, setWrapperWidth] = useState(0)
   const mode = useCommentLayoutMode(wrapperWidth)
@@ -200,21 +193,6 @@ function HtmlDocumentFrame({
     ro.observe(el)
     return () => ro.disconnect()
   }, [])
-
-  useEffect(() => {
-    const top = railTopRef.current
-    const column = railColumnRef.current
-    const aligned = alignedRef.current
-    // The tablet's bubble column has no header above it, so there is nothing to measure.
-    if (!top || !column || !aligned || typeof ResizeObserver === 'undefined') return
-    const measure = () =>
-      setRailOffset(Math.round(aligned.getBoundingClientRect().top - column.getBoundingClientRect().top))
-    measure()
-    const ro = new ResizeObserver(measure)
-    ro.observe(top)
-    ro.observe(column)
-    return () => ro.disconnect()
-  }, [docked])
 
   const srcDoc = useMemo(() => prepareHtmlDocument(content, { bridge: bridgeSource }), [content])
 
@@ -351,15 +329,16 @@ function HtmlDocumentFrame({
     return { placed, whole, resolvedStack, unreported }
   }, [comments, docPending, placement, layout.tops, inFilter, filter])
 
-  const total = comments.length + docPending.length
+  // Open threads (and drafts): the same threads ‹ › steps through, so "Comments · N" and "x of N" agree.
+  const total = comments.filter((c) => !isResolved(c)).length + docPending.length
 
-  // Open, placed threads in reading order: what ‹ › and j / k step through.
+  // Open threads in reading order, Whole document first: what ‹ › and j / k step through.
   const navIds = useMemo(
     () =>
-      placed
+      [...whole, ...placed]
         .filter((e) => e.kind === 'draft' || !isResolved(e.comment))
         .map((e) => e.id),
-    [placed]
+    [whole, placed]
   )
   const navIndex = activeId && navIds.includes(activeId) ? navIds.indexOf(activeId) + 1 : null
 
@@ -581,12 +560,6 @@ function HtmlDocumentFrame({
     )
   }
 
-  const railNodes: MarginRailItem[] = placed.map((e) => ({
-    id: e.id,
-    top: e.top - ANCHOR_INSET,
-    node: renderEntry(e),
-  }))
-
   const bubbleItems: CountBubbleItem[] = placed.map((e) => ({
     id: e.id,
     top: e.top,
@@ -594,23 +567,22 @@ function HtmlDocumentFrame({
   }))
 
   const wholeSection = (
-    <div className="max-h-64 overflow-y-auto">
-      <WholeDocumentSection
-        onCreate={
-          reviewMode
-            ? undefined
-            : async (text) => {
-                const created = await api.create({
-                  content: text,
-                  ...(contentHash ? { documentHash: contentHash } : {}),
-                })
-                if (created) setActiveId(created.id)
-              }
-        }
-      >
-        {whole.map(renderEntry)}
-      </WholeDocumentSection>
-    </div>
+    <WholeDocumentSection
+      count={whole.length}
+      onCreate={
+        reviewMode
+          ? undefined
+          : async (text) => {
+              const created = await api.create({
+                content: text,
+                ...(contentHash ? { documentHash: contentHash } : {}),
+              })
+              if (created) setActiveId(created.id)
+            }
+      }
+    >
+      {whole.map(renderEntry)}
+    </WholeDocumentSection>
   )
 
   const railFilters = (
@@ -624,30 +596,31 @@ function HtmlDocumentFrame({
     />
   )
 
+  const listEntries = [...placed, ...unreported, ...resolvedStack]
+
+  // Focusing a thread scrolls the docked list to its card, and keeps it in view while the list settles.
+  const railListRef = useRef<HTMLDivElement>(null)
+  const listLayoutKey = [docked ? 'docked' : 'sheet', filter, ...whole.map((e) => e.id), '|', ...listEntries.map((e) => e.id)].join(' ')
+  useRevealActive(railListRef, activeId, listLayoutKey)
+
+  // The docked rail: title and filters, then one scrolling list: Whole document, then every thread in
+  // reading order. Clicking a card takes the document to its words; focusing a thread (a click on its
+  // words, ‹ › or j / k) scrolls the list to its card.
   const railBody = (
     <>
-      <div ref={railTopRef} className="shrink-0 space-y-3 pb-3">
+      <div className="shrink-0 space-y-3 border-b border-border pb-3">
         <h2 className="text-[11.5px] font-semibold uppercase tracking-[0.06em] text-muted-foreground">
           Comments · {total}
         </h2>
         {railFilters}
-        {wholeSection}
       </div>
-
-      <div ref={alignedRef} className="relative min-h-0 flex-1">
-        <MarginRail items={railNodes} activeId={activeId} offset={layout.scrollY + railOffset} />
-        {/* Until the frame has said it is ready there is nothing to line up with, so threads are just listed. */}
-        {readyCount === 0 && unreported.length > 0 && (
-          <div className="absolute inset-0 space-y-2 overflow-y-auto bg-background">
-            {unreported.map(renderEntry)}
-          </div>
-        )}
-        {/* Resolved threads have no highlight to line up with, so they are listed. */}
-        {filter === 'resolved' && resolvedStack.length > 0 && (
-          <div className="absolute inset-0 space-y-2 overflow-y-auto bg-background">
-            {resolvedStack.map(renderEntry)}
-          </div>
-        )}
+      <div
+        ref={railListRef}
+        data-testid="comment-rail-list"
+        className="min-h-0 flex-1 space-y-4 overflow-y-auto overscroll-contain pb-4 pr-1 pt-3"
+      >
+        {wholeSection}
+        {listEntries.length > 0 && <div className="space-y-2">{listEntries.map(renderEntry)}</div>}
       </div>
     </>
   )
@@ -739,7 +712,6 @@ function HtmlDocumentFrame({
         {mode === 'wide' && (
           <aside
             id="html-comment-rail"
-            ref={railColumnRef}
             aria-label="Comments"
             className="flex w-80 max-w-[calc(100%-2rem)] shrink-0 flex-col pr-1"
           >
@@ -795,7 +767,7 @@ function HtmlDocumentFrame({
               {wholeSection}
             </>
           }
-          list={[...placed, ...unreported, ...resolvedStack].map(renderEntry)}
+          list={listEntries.map(renderEntry)}
           onSubmitCompose={handleSubmit}
           suggestFor={composing && !reviewMode ? composing.anchor : undefined}
         />

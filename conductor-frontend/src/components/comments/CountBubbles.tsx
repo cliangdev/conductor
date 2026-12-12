@@ -18,7 +18,7 @@ export interface CountBubbleItem {
 interface Props {
   items: CountBubbleItem[]
   activeId: string | null
-  /** Same meaning as `MarginRail`'s offset: how far the document is scrolled relative to this column. */
+  /** How far the document is scrolled relative to this column. */
   offset?: number
   onSelect: (id: string) => void
 }

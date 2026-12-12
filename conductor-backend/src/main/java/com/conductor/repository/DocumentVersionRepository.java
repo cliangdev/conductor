@@ -51,5 +51,15 @@ public interface DocumentVersionRepository extends JpaRepository<DocumentVersion
     int updateName(@Param("documentId") String documentId, @Param("number") int number,
                    @Param("name") String name);
 
+    /**
+     * Points every version of {@code hash} that is not at its hash-named object (a null or mutable path) at
+     * {@code hashNamedPath}. Run it in the save's locked commit, after the object is written.
+     */
+    @Modifying
+    @Query("update DocumentVersion v set v.storagePath = :path where v.documentId = :documentId "
+            + "and v.contentHash = :hash and (v.storagePath is null or v.storagePath <> :path)")
+    int pointAtHashNamed(@Param("documentId") String documentId, @Param("hash") String hash,
+                         @Param("path") String path);
+
     Optional<DocumentVersion> findByDocumentIdAndVersionNumber(String documentId, int versionNumber);
 }

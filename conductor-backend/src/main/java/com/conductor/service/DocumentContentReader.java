@@ -64,8 +64,9 @@ public class DocumentContentReader {
     }
 
     /**
-     * Downloads the hash-named object at {@code path} and returns its text. Missing throws
-     * {@link DocumentContentMissingException}; bytes that do not hash to {@code expectedHash} throw
+     * Downloads the object at {@code path} and returns its text, which must hash to {@code expectedHash}. The path
+     * need not be hash-named: a version made before storage became immutable may still point at a mutable object.
+     * Missing throws {@link DocumentContentMissingException}; bytes that do not hash to {@code expectedHash} throw
      * {@link DocumentContentCorruptException} and are never returned. {@code ownerId} only names the row in errors.
      */
     public String readObject(String ownerId, String path, String expectedHash) {
@@ -79,7 +80,7 @@ public class DocumentContentReader {
             LOG.error("Document {} points at {} but the object is missing", ownerId, path);
             throw new DocumentContentMissingException(ownerId, path, e);
         }
-        // The object is named by its hash, so the bytes must hash to it; anything else is never served.
+        // The bytes must hash to the version's hash; anything else is never served.
         String actual = DocumentContent.sha256HexOf(bytes);
         if (!actual.equals(expectedHash)) {
             LOG.error("Document {} object {} does not match its hash: row has {}, object hashes to {}",

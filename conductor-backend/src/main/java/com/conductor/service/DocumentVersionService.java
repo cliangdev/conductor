@@ -164,6 +164,11 @@ public class DocumentVersionService {
                 .map(v -> summariesOf(List.of(v)).get(0));
     }
 
+    /** Moves this document's versions of {@code hash} onto the hash-named object at {@code path}. */
+    public void pointAtHashNamed(String documentId, String hash, String path) {
+        versionRepository.pointAtHashNamed(documentId, hash, path);
+    }
+
     /** One version with the storage object its text lives in. */
     public record Located(Summary summary, String storagePath) { }
 

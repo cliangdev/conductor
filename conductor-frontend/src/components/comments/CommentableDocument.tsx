@@ -14,7 +14,7 @@ import { CountBubbles, type CountBubbleItem } from './CountBubbles'
 import { SelectionCommentButton } from './SelectionCommentButton'
 import { docPaneClasses } from './docPane'
 import { ThreadMarkers } from './ThreadMarkers'
-import { MarginRail, type MarginRailItem } from './MarginRail'
+import { useRevealActive } from './revealInList'
 import { RailHeader, type RailFilter } from './RailHeader'
 import { WholeDocumentSection, legacyLineNote, unplacedNote } from './WholeDocumentSection'
 import { useComments, type CommentTarget } from './useComments'
@@ -86,8 +86,6 @@ const BUTTON_HEIGHT = 32
 const FORM_WIDTH = 336
 /** A touch selection is settled this long after its last change before the Comment button appears. */
 const SELECTION_DEBOUNCE_MS = 250
-/** A card starts a little above the first line of its words, so its header lines up with the text. */
-const ANCHOR_INSET = 8
 
 type Entry =
   | { kind: 'comment'; id: string; comment: Comment; top: number; note?: React.ReactNode }
@@ -108,8 +106,8 @@ function isResolved(c: Comment): boolean {
 }
 
 /**
- * The cards, lined up with their highlights. It owns the scroll-driven offset so that scrolling
- * re-renders only the rail, never the markdown beside it.
+ * The narrow-screen markers (tablet count bubbles, phone gutter), lined up with their highlights. It owns
+ * the scroll-driven offset so that scrolling re-renders only the markers, never the markdown beside them.
  */
 function AlignedRail({
   render,
@@ -163,8 +161,8 @@ function AlignedRail({
 
 /**
  * A markdown document with comments on selected text. The commented words stay highlighted in the page
- * and each thread is a card in a rail on the right, lined up with its highlight (docked from 1024px
- * wide). On a tablet the rail shrinks to count bubbles that open a side sheet; on a phone a tap on a
+ * and each thread is a card in one scrolling list on the right, in reading order after the Whole document
+ * comments (docked from 1024px wide). On a tablet the rail shrinks to count bubbles that open a side sheet; on a phone a tap on a
  * highlight opens a bottom sheet. Older line comments highlight the block that shows their line.
  */
 export function CommentableDocument({
@@ -323,12 +321,16 @@ export function CommentableDocument({
     return { placed, whole, resolvedStack, unreported }
   }, [comments, docPending, placements, inFilter, filter])
 
-  const total = comments.length + docPending.length
+  // Open threads (and drafts): the same threads ‹ › steps through, so "Comments · N" and "x of N" agree.
+  const total = comments.filter((c) => !isResolved(c)).length + docPending.length
 
-  // Open, placed threads in reading order: what ‹ › and j / k step through.
+  // Open threads in reading order, Whole document first: what ‹ › and j / k step through.
   const navIds = useMemo(
-    () => placed.filter((e) => e.kind === 'draft' || !isResolved(e.comment)).map((e) => e.id),
-    [placed]
+    () =>
+      [...whole, ...placed]
+        .filter((e) => e.kind === 'draft' || !isResolved(e.comment))
+        .map((e) => e.id),
+    [whole, placed]
   )
   const navIndex = activeId && navIds.includes(activeId) ? navIds.indexOf(activeId) + 1 : null
 
@@ -543,12 +545,6 @@ export function CommentableDocument({
     )
   }
 
-  const railNodes: MarginRailItem[] = placed.map((e) => ({
-    id: e.id,
-    top: e.top - ANCHOR_INSET,
-    node: renderEntry(e),
-  }))
-
   const bubbleItems: CountBubbleItem[] = placed.map((e) => ({
     id: e.id,
     top: e.top,
@@ -570,23 +566,22 @@ export function CommentableDocument({
   )
 
   const wholeSection = (
-    <div className="max-h-64 overflow-y-auto">
-      <WholeDocumentSection
-        onCreate={
-          reviewMode
-            ? undefined
-            : async (text) => {
-                const created = await api.create({
-                  content: text,
-                  ...(contentHash ? { documentHash: contentHash } : {}),
-                })
-                if (created) setActiveId(created.id)
-              }
-        }
-      >
-        {whole.map(renderEntry)}
-      </WholeDocumentSection>
-    </div>
+    <WholeDocumentSection
+      count={whole.length}
+      onCreate={
+        reviewMode
+          ? undefined
+          : async (text) => {
+              const created = await api.create({
+                content: text,
+                ...(contentHash ? { documentHash: contentHash } : {}),
+              })
+              if (created) setActiveId(created.id)
+            }
+      }
+    >
+      {whole.map(renderEntry)}
+    </WholeDocumentSection>
   )
 
   const railFilters = (
@@ -600,32 +595,32 @@ export function CommentableDocument({
     />
   )
 
-  // The docked rail: title, filters, Whole document, then the cards lined up with their highlights.
+  const listEntries = [...placed, ...unreported, ...resolvedStack]
+
+  // Focusing a thread scrolls the docked list to its card, and keeps it in view while the list settles.
+  const railListRef = useRef<HTMLDivElement>(null)
+  const listLayoutKey = [docked ? 'docked' : 'sheet', filter, ...whole.map((e) => e.id), '|', ...listEntries.map((e) => e.id)].join(' ')
+  useRevealActive(railListRef, activeId, listLayoutKey)
+
+  // The docked rail: title and filters, then one scrolling list: Whole document, then every thread in
+  // reading order. Clicking a card takes the document to its words; focusing a thread (a click on its
+  // words, ‹ › or j / k) scrolls the list to its card.
   const railBody = (
     <>
-      <div className="shrink-0 space-y-3 pb-3">
+      <div className="shrink-0 space-y-3 border-b border-border pb-3">
         <h2 className="text-[11.5px] font-semibold uppercase tracking-[0.06em] text-muted-foreground">
           Comments · {total}
         </h2>
         {railFilters}
-        {wholeSection}
       </div>
-
-      <AlignedRail
-        contentRef={contentRef}
-        render={(offset) => <MarginRail items={railNodes} activeId={activeId} offset={offset} />}
+      <div
+        ref={railListRef}
+        data-testid="comment-rail-list"
+        className="min-h-0 flex-1 space-y-4 overflow-y-auto overscroll-contain pb-4 pr-1 pt-3"
       >
-        {/* Until the highlights have been found there is nothing to line up with, so threads are just listed. */}
-        {unreported.length > 0 && (
-          <div className="absolute inset-0 space-y-2 overflow-y-auto bg-background">{unreported.map(renderEntry)}</div>
-        )}
-        {/* Resolved threads have no highlight to line up with, so they are listed. */}
-        {filter === 'resolved' && resolvedStack.length > 0 && (
-          <div className="absolute inset-0 space-y-2 overflow-y-auto bg-background">
-            {resolvedStack.map(renderEntry)}
-          </div>
-        )}
-      </AlignedRail>
+        {wholeSection}
+        {listEntries.length > 0 && <div className="space-y-2">{listEntries.map(renderEntry)}</div>}
+      </div>
     </>
   )
 
@@ -803,7 +798,7 @@ export function CommentableDocument({
               {wholeSection}
             </>
           }
-          list={[...placed, ...unreported, ...resolvedStack].map(renderEntry)}
+          list={listEntries.map(renderEntry)}
           onSubmitCompose={handleSubmit}
           suggestFor={composing && !reviewMode ? composing.anchor : undefined}
         />
