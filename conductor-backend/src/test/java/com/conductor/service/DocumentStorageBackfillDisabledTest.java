@@ -38,7 +38,11 @@ class DocumentStorageBackfillDisabledTest {
     }
 
     private DocumentStorageBackfill job(boolean enabled) {
-        return new DocumentStorageBackfill(repository, storage, tx, enabled, 100, Duration.ofSeconds(20),
+        return job(enabled, false);
+    }
+
+    private DocumentStorageBackfill job(boolean enabled, boolean rowCopy) {
+        return new DocumentStorageBackfill(repository, storage, tx, enabled, rowCopy, 100, Duration.ofSeconds(20),
                 System::nanoTime);
     }
 
@@ -60,5 +64,18 @@ class DocumentStorageBackfillDisabledTest {
         job(true).run();
 
         org.mockito.Mockito.verify(repository).findBackfillCandidateIds(100);
+    }
+
+    @Test
+    void enabledRunRefusesWhileTheRowCopyIsOnAndLogsOneWarning() {
+        DocumentStorageBackfill.Result result = job(true, true).run(null);
+
+        assertThat(result).isEqualTo(new DocumentStorageBackfill.Result(0, 0, 0, 0));
+        verifyNoInteractions(repository, storage, tx);
+        assertThat(logs.list).hasSize(1).allSatisfy(e -> {
+            assertThat(e.getLevel().toString()).isEqualTo("WARN");
+            assertThat(e.getFormattedMessage()).isEqualTo(
+                    "document-storage-backfill: refusing to run while conductor.documents.row-copy.enabled=true (turn the row copy off first)");
+        });
     }
 }

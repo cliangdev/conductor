@@ -29,7 +29,8 @@ import java.util.function.LongSupplier;
  *
  * <p>Off by default ({@code conductor.documents.backfill.enabled=false}): the scheduler job may exist and fire, but a
  * disabled run returns at once without touching rows or storage, so code that still reads {@code content} can be
- * rolled back safely until the backfill is deliberately switched on.
+ * rolled back safely until the backfill is deliberately switched on. It also refuses to run while
+ * {@code conductor.documents.row-copy.enabled} is true.
  */
 @Component
 public class DocumentStorageBackfill {
@@ -48,6 +49,7 @@ public class DocumentStorageBackfill {
     private final TransactionTemplate readTx;
     private final TransactionTemplate writeTx;
     private final boolean enabled;
+    private final boolean rowCopyEnabled;
     private final int batchSize;
     private final long maxNanos;
     private final LongSupplier nanoClock;
@@ -57,16 +59,19 @@ public class DocumentStorageBackfill {
                                    StorageService storageService,
                                    PlatformTransactionManager transactionManager,
                                    @Value("${conductor.documents.backfill.enabled:false}") boolean enabled,
+                                   @Value("${conductor.documents.row-copy.enabled:true}") boolean rowCopyEnabled,
                                    @Value("${conductor.documents.backfill.batch-size:100}") int batchSize,
                                    @Value("${conductor.documents.backfill.max-seconds:20}") long maxSeconds) {
-        this(documentRepository, storageService, transactionManager, enabled, batchSize, Duration.ofSeconds(maxSeconds),
+        this(documentRepository, storageService, transactionManager, enabled, rowCopyEnabled, batchSize, Duration.ofSeconds(maxSeconds),
                 System::nanoTime);
     }
 
     DocumentStorageBackfill(DocumentRepository documentRepository, StorageService storageService,
-                            PlatformTransactionManager transactionManager, boolean enabled, int batchSize,
+                            PlatformTransactionManager transactionManager, boolean enabled,
+                            boolean rowCopyEnabled, int batchSize,
                             Duration budget, LongSupplier nanoClock) {
         this.enabled = enabled;
+        this.rowCopyEnabled = rowCopyEnabled;
         this.documentRepository = documentRepository;
         this.storageService = storageService;
         this.readTx = new TransactionTemplate(transactionManager);
@@ -86,6 +91,11 @@ public class DocumentStorageBackfill {
     Result run(String projectId) {
         if (!enabled) {
             LOG.info("document-storage-backfill: disabled (set conductor.documents.backfill.enabled=true to run)");
+            return new Result(0, 0, 0, 0);
+        }
+        if (rowCopyEnabled) {
+            // The backfill nulls content, which the row copy keeps for rollback; saves would also refill rows, so remaining never hits 0.
+            LOG.warn("document-storage-backfill: refusing to run while conductor.documents.row-copy.enabled=true (turn the row copy off first)");
             return new Result(0, 0, 0, 0);
         }
         long start = nanoClock.getAsLong();
