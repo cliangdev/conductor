@@ -22,8 +22,12 @@ import java.util.regex.Pattern;
  * cannot happen. A failed storage delete rolls the transaction back, the row stays trashed, and the next run or the Admin
  * retries. Never logs content, only ids.
  *
- * <p>Holding one pooled connection across the storage call is accepted: it is one item at a time, from a daily job or a
- * single Admin click.
+ * <p>What bounds a purge: it is one item at a time, from a daily job or a single Admin click, and each storage call is
+ * bounded by the storage client's own timeouts (no transaction timeout: that is only checked at the next JDBC statement,
+ * so it would not bound a hung storage call, and it could roll back the row after the objects were already deleted). The
+ * transaction holds one pooled connection and the row lock across those calls. A storage failure partway leaves the row
+ * still trashed with some of its objects gone; the next run finishes it, and a restore of such an item gets a read error
+ * until then.
  */
 @Component
 public class TrashPurger {
@@ -41,19 +45,12 @@ public class TrashPurger {
     /** One item due for purging, and every storage folder that holds its files. */
     public record Expired(String id, List<String> folders) { }
 
-    /**
-     * Longest one item's purge transaction may run. Bounds how long a storage brownout can hold a pooled connection and
-     * the row lock (a restore queues behind that lock); past it the purge rolls back and counts as failed.
-     */
-    static final int PURGE_TIMEOUT_SECONDS = 60;
-
     private StorageService storageService;
     private final TransactionTemplate tx;
 
     public TrashPurger(StorageService storageService, PlatformTransactionManager transactionManager) {
         this.storageService = storageService;
         this.tx = new TransactionTemplate(transactionManager);
-        this.tx.setTimeout(PURGE_TIMEOUT_SECONDS);
     }
 
     /** Throws unless {@code folder} names exactly one item's folder: never a project root, a kind root or a stem. */

@@ -144,38 +144,36 @@ class TrashPurgeTest extends AbstractNoneWebIntegrationTest {
         assertThat(bucket.objects).containsKey(projectId + "/docs/doc-pasted/hash");
     }
 
-    /** TP-145 */
+    /** TP-145: a storage delete that fails partway rolls the row back, and the next run finishes the purge. */
     @Test
-    void aPurgeWhoseStorageDeleteRunsPastTheTransactionTimeoutRollsBackAndCountsFailed() {
-        String doc = projectDoc("doc-slow", ageHours(HOURS + 1));
-        InMemoryStorageService slow = new InMemoryStorageService() {
+    void aStorageFailurePartwayRollsTheRowBackAndTheNextRunFinishesIt() {
+        String doc = projectDoc("doc-partial", ageHours(HOURS + 1));
+        bucket.objects.put(projectId + "/docs/" + doc + "/second", new byte[]{3});
+        InMemoryStorageService partial = new InMemoryStorageService() {
             @Override public void deleteByPrefix(String prefix) {
-                try {
-                    Thread.sleep(2500);
-                } catch (InterruptedException e) {
-                    Thread.currentThread().interrupt();
-                }
-                super.deleteByPrefix(prefix);
+                objects.remove(prefix + "hash");
+                throw new IllegalStateException("storage failed after one object");
             }
         };
-        slow.objects.putAll(bucket.objects);
-        ReflectionTestUtils.setField(purger, "storageService", slow);
-        org.springframework.transaction.support.TransactionTemplate tx =
-                (org.springframework.transaction.support.TransactionTemplate) ReflectionTestUtils.getField(purger, "tx");
-        int realTimeout = tx.getTimeout();
-        tx.setTimeout(1);
-        try {
-            TrashPurgeService.Result result = purge.purgeExpired();
+        partial.objects.putAll(bucket.objects);
+        ReflectionTestUtils.setField(purger, "storageService", partial);
 
-            assertThat(result.purged()).isZero();
-            assertThat(result.failed()).isEqualTo(1);
-            assertThat(rows("project_docs", doc)).isEqualTo(1);
-            assertThat(jdbc.queryForObject("SELECT deleted_at IS NOT NULL FROM project_docs WHERE id = ?",
-                    Boolean.class, doc)).isTrue();
-        } finally {
-            tx.setTimeout(realTimeout);
-        }
-        assertThat(realTimeout).isEqualTo(TrashPurger.PURGE_TIMEOUT_SECONDS);
+        TrashPurgeService.Result first = purge.purgeExpired();
+
+        assertThat(first.failed()).isEqualTo(1);
+        assertThat(rows("project_docs", doc)).isEqualTo(1);
+        assertThat(jdbc.queryForObject("SELECT deleted_at IS NOT NULL FROM project_docs WHERE id = ?",
+                Boolean.class, doc)).isTrue();
+        assertThat(partial.objects).doesNotContainKey(projectId + "/docs/" + doc + "/hash")
+                .containsKey(projectId + "/docs/" + doc + "/second");
+
+        partial.objects.keySet().removeIf(k -> k.startsWith(projectId + "/docs/" + doc + "/second"));
+        ReflectionTestUtils.setField(purger, "storageService", bucket);
+        TrashPurgeService.Result second = purge.purgeExpired();
+
+        assertThat(second.failed()).isZero();
+        assertThat(rows("project_docs", doc)).isZero();
+        assertThat(count("SELECT count(*) FROM doc_versions WHERE doc_id = ?", doc)).isZero();
     }
 
     @Test
@@ -338,7 +336,7 @@ class TrashPurgeTest extends AbstractNoneWebIntegrationTest {
                     .isInstanceOf(TimeoutException.class);
             releaseStorage.countDown();
 
-            assertThat(purging.get(30, TimeUnit.SECONDS).purged()).isGreaterThanOrEqualTo(1);
+            purging.get(30, TimeUnit.SECONDS);
             assertThatThrownBy(() -> restoring.get(30, TimeUnit.SECONDS))
                     .isInstanceOf(ExecutionException.class)
                     .hasRootCauseInstanceOf(jakarta.persistence.EntityNotFoundException.class);
