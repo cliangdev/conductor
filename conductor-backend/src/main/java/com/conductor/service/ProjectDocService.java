@@ -114,8 +114,10 @@ public class ProjectDocService {
         }
     }
 
-    /** What a save wrote: the doc, and the version it recorded (null when the text was already current). */
-    /** {@code changed} is decided under the row lock: false when the text equalled the current text. */
+    /**
+     * What a save wrote: the doc, and the version it recorded (null when the text was already current or empty).
+     * {@code changed} is decided under the row lock: false when the text equalled the current text.
+     */
     public record Saved(ProjectDoc doc, DocVersion version, boolean changed) { }
 
     /** A save's text, hashed and (unless it changes nothing) already in storage when its transaction starts. */
