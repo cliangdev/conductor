@@ -151,6 +151,20 @@ class KnowledgeWorkflowProvisionerIntegrationTest extends AbstractNoneWebIntegra
     }
 
     @Test
+    void reprovisioningDoesNotRecreateATrashedCurationPage() {
+        provisioner.provision(projectId);
+        KnowledgePage curationPage = pageRepository.findByProjectIdAndPath(projectId, "_curation.md").orElseThrow();
+        curationPage.setDeletedAt(java.time.OffsetDateTime.now());
+        pageRepository.save(curationPage);
+
+        provisioner.provision(projectId);
+
+        assertThat(pageRepository.findByProjectIdAndPath(projectId, "_curation.md")).isEmpty();
+        assertThat(pageRepository.findTrashedByProjectId(projectId)).extracting(KnowledgePage::getPath)
+                .containsOnlyOnce("_curation.md");
+    }
+
+    @Test
     void provisionSeedsOneCurationPagePerActiveDomainWithPlaceholdersSubstituted() {
         provisioner.provision(projectId);
 
