@@ -40,8 +40,9 @@ export default function LegacyIssueRedirectPage() {
         // Resolve the Workflow's area + noun (the URL segments) from its slug, then build the new path.
         const view = await fetchWorkflowView(projectId, slug, accessToken)
         if (cancelled) return
+        // The query comes along: `?doc=` / `?tab=` name the tab to open, `?comment=` a comment to focus.
         router.replace(
-          workItemDetailPath(projectId, view.area ?? slug, view.noun, resolved.displayId),
+          workItemDetailPath(projectId, view.area ?? slug, view.noun, resolved.displayId) + window.location.search,
         )
       } catch {
         if (!cancelled) setError('Work Item not found.')
