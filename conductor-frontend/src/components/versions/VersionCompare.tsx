@@ -1,0 +1,195 @@
+'use client'
+
+import dynamic from 'next/dynamic'
+import { useEffect, useMemo, useState } from 'react'
+import { useTheme } from 'next-themes'
+import { apiErrorMessage } from '@/lib/api'
+import type { VersionContent, VersionSummary } from '@/lib/document-versions-api'
+import { Alert } from '@/components/ui/alert'
+import { Button } from '@/components/ui/button'
+import { Select } from '@/components/ui/select'
+import { Skeleton } from '@/components/ui/skeleton'
+import { MAX_COMPARE_BYTES, isDiffableType, readDiffLayout, saveDiffLayout, utf8Size, type DiffLayout } from './compareGuard'
+import { countLineChanges } from './lineDiff'
+
+const DiffEditor = dynamic(() => import('@monaco-editor/react').then((m) => m.DiffEditor), {
+  ssr: false,
+  loading: () => <div className="p-4 text-sm text-foreground-subtle">Loading diff…</div>,
+})
+
+export interface VersionCompareProps {
+  versions: VersionSummary[]
+  /** The older side to start with; the newer side starts as the current version. */
+  initialFrom: number
+  initialTo: number
+  readVersion: (number: number) => Promise<VersionContent>
+  contentType?: string | null
+  /** Opens one version on its own (the link shown when no diff is drawn). */
+  onOpenVersion: (number: number) => void
+}
+
+type State =
+  | { kind: 'loading' }
+  | { kind: 'error'; message: string }
+  | { kind: 'skipped'; reason: 'size' | 'type' }
+  | { kind: 'ready'; from: string; to: string }
+
+const sizeLabel = (bytes?: number | null) =>
+  bytes == null ? 'size unknown' : bytes < 1024 ? `${bytes} B` : bytes < 1024 * 1024 ? `${Math.round(bytes / 1024)} KB` : `${(bytes / 1024 / 1024).toFixed(1)} MB`
+
+/** Compares two versions of a document as a source diff; nothing over 2 MB, and nothing that is not text, is diffed. */
+export function VersionCompare({
+  versions, initialFrom, initialTo, readVersion, contentType, onOpenVersion,
+}: VersionCompareProps) {
+  const { resolvedTheme } = useTheme()
+  const [from, setFrom] = useState(initialFrom)
+  const [to, setTo] = useState(initialTo)
+  const [layout, setLayout] = useState<DiffLayout>('side-by-side')
+  const [state, setState] = useState<State>({ kind: 'loading' })
+  const [attempt, setAttempt] = useState(0)
+
+  // Read after mount so the server and first client render agree.
+  useEffect(() => setLayout(readDiffLayout()), [])
+
+  const summary = (n: number) => versions.find((v) => v.number === n)
+  const fromSummary = summary(from)
+  const toSummary = summary(to)
+
+  useEffect(() => {
+    let live = true
+    const a = versions.find((v) => v.number === from)
+    const b = versions.find((v) => v.number === to)
+    if (!isDiffableType(contentType)) { setState({ kind: 'skipped', reason: 'type' }); return }
+    // Sizes come with the list, so an oversize pair is refused before either body is fetched.
+    if ((a?.sizeBytes ?? 0) > MAX_COMPARE_BYTES || (b?.sizeBytes ?? 0) > MAX_COMPARE_BYTES) {
+      setState({ kind: 'skipped', reason: 'size' }); return
+    }
+    setState({ kind: 'loading' })
+    Promise.all([readVersion(from), readVersion(to)])
+      .then(([x, y]) => {
+        if (!live) return
+        // A version made before sizes were measured is checked once read.
+        if (utf8Size(x.content) > MAX_COMPARE_BYTES || utf8Size(y.content) > MAX_COMPARE_BYTES) {
+          setState({ kind: 'skipped', reason: 'size' })
+        } else {
+          setState({ kind: 'ready', from: x.content, to: y.content })
+        }
+      })
+      .catch((err) => live && setState({ kind: 'error', message: apiErrorMessage(err, 'Couldn’t load these versions.') }))
+    return () => { live = false }
+  }, [from, to, versions, readVersion, contentType, attempt])
+
+  function chooseLayout(next: DiffLayout) {
+    setLayout(next)
+    saveDiffLayout(next)
+  }
+
+  const counts = useMemo(
+    () => (state.kind === 'ready' ? countLineChanges(state.from, state.to) : null),
+    [state],
+  )
+  const identical = state.kind === 'ready' && state.from === state.to
+
+  const picker = (label: string, value: number, set: (n: number) => void) => (
+    <label className="flex items-center gap-1.5 text-xs text-foreground-subtle">
+      {label}
+      <Select aria-label={label} value={value} onChange={(e) => set(Number(e.target.value))} className="w-36">
+        {versions.map((v) => <option key={v.number} value={v.number}>v{v.number}{v.name ? ` · ${v.name}` : ''}</option>)}
+      </Select>
+    </label>
+  )
+
+  const link = (n: number, s?: VersionSummary) => (
+    <li key={n} className="text-sm">
+      <Button variant="link" size="sm" className="h-auto p-0" onClick={() => onOpenVersion(n)}
+        aria-label={`Open version ${n}`}>Open version {n}</Button>
+      <span className="text-foreground-subtle"> · {sizeLabel(s?.sizeBytes)}
+        {s?.contentHash ? ` · hash ${s.contentHash.slice(0, 12)}` : ''}</span>
+    </li>
+  )
+
+  const layoutButton = (value: DiffLayout, text: string) => (
+    <Button size="sm" variant={layout === value ? 'default' : 'outline'} className="h-7 px-2 text-xs"
+      aria-pressed={layout === value} onClick={() => chooseLayout(value)}>{text}</Button>
+  )
+
+  return (
+    <section aria-label="Compare versions" className="min-w-0 flex-1">
+      <div className="mb-3 flex flex-wrap items-center gap-3">
+        {picker('From version', from, setFrom)}
+        {picker('To version', to, setTo)}
+        <div role="group" aria-label="Compare mode" className="flex gap-1.5">
+          <Button size="sm" variant="default" className="h-7 px-2 text-xs" aria-pressed>Source</Button>
+          <Button size="sm" variant="outline" className="h-7 px-2 text-xs" disabled aria-pressed={false}
+            title="Rendered view is not available yet">Rendered</Button>
+        </div>
+        <div role="group" aria-label="Diff layout" className="flex gap-1.5">
+          {layoutButton('side-by-side', 'Side by side')}
+          {layoutButton('inline', 'Inline')}
+        </div>
+        {counts && !identical && (
+          <span className="ml-auto text-xs font-semibold text-foreground" aria-label="Lines changed">
+            +{counts.added} −{counts.removed} lines
+          </span>
+        )}
+      </div>
+      {state.kind === 'loading' && (
+        <div className="space-y-3" aria-busy="true" aria-label="Loading versions">
+          <Skeleton className="h-4 w-2/3" /><Skeleton className="h-4 w-full" /><Skeleton className="h-4 w-5/6" />
+        </div>
+      )}
+      {state.kind === 'error' && (
+        <Alert variant="warning">
+          <div className="flex items-center justify-between gap-3">
+            <span>{state.message}</span>
+            <Button variant="link" size="sm" className="h-auto p-0" onClick={() => setAttempt((n) => n + 1)}>Retry</Button>
+          </div>
+        </Alert>
+      )}
+      {state.kind === 'skipped' && (
+        <div className="rounded-lg border border-border p-4">
+          <h3 className="text-sm font-semibold text-foreground">
+            {state.reason === 'size' ? 'Too large to compare' : 'Can’t compare this kind of file'}
+          </h3>
+          <p className="mt-1 text-xs text-foreground-subtle">
+            {state.reason === 'size'
+              ? 'One of these versions is over 2 MB, so no diff is computed. Open each one instead.'
+              : 'This isn’t a text document, so no diff is computed. Open each version instead.'}
+          </p>
+          <ul className="mt-2 space-y-1">{link(from, fromSummary)}{link(to, toSummary)}</ul>
+        </div>
+      )}
+      {identical && (
+        <div className="rounded-lg border border-border p-4">
+          <h3 className="text-sm font-semibold text-foreground">No differences</h3>
+          <p className="mt-1 text-xs text-foreground-subtle">Version {from} and version {to} have identical content.</p>
+        </div>
+      )}
+      {state.kind === 'ready' && !identical && (
+        <div className="h-[70vh] overflow-hidden rounded-lg border border-border">
+          <DiffEditor
+            height="100%"
+            original={state.from}
+            modified={state.to}
+            language="plaintext"
+            theme={resolvedTheme === 'light' ? 'vs' : 'vs-dark'}
+            options={{
+              readOnly: true,
+              originalEditable: false,
+              renderSideBySide: layout === 'side-by-side',
+              renderIndicators: true,
+              ignoreTrimWhitespace: false,
+              diffWordWrap: 'on',
+              wordWrap: 'on',
+              minimap: { enabled: false },
+              scrollBeyondLastLine: false,
+              fontSize: 13,
+              // Phones have no room for two columns even when asked for.
+              useInlineViewWhenSpaceIsLimited: true,
+            }}
+          />
+        </div>
+      )}
+    </section>
+  )
+}
