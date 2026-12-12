@@ -404,7 +404,7 @@ test.describe('TP-204 Trash: delete, restore, delete, purge (AC-P0-8, AC-P1-1)',
     await page.screenshot({ path: out('tp204-12-wiki-url-gone.png') })
     await page.goto(`/app/projects/${projectId}/engineering/issues/${j.wi.displayId}?doc=${filename}`)
     // The Work Item itself still exists: wait for its page to render (its title) before asserting the document is not shown.
-    await expect(page.getByText(`TP-204 PRD ${stamp}`).first()).toBeVisible({ timeout: 30000 })
+    await expect(page.getByRole('heading', { name: `TP-204 PRD ${stamp}` })).toBeVisible({ timeout: 30000 })
     await page.waitForLoadState('networkidle')
     await expect(page.getByText(wiTexts[1])).toHaveCount(0)
     await expect(page.getByText(wiTexts[0])).toHaveCount(0)
