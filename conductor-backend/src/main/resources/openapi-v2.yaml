@@ -1126,6 +1126,74 @@ paths:
               schema:
                 $ref: "#/components/schemas/ErrorResponse"
 
+  /projects/{projectId}/work-items/{workItemId}/documents/{filename}/versions:
+    get:
+      tags:
+        - work-item-documents
+      summary: List a Work Item document's versions
+      description: |
+        Every content-changing save of the document is one version, numbered 1, 2, 3... per document and never
+        reused. Newest first. The list never carries content. Identical content adds no version.
+      operationId: listWorkItemDocumentVersions
+      security:
+        - bearerAuth: []
+        - apiKeyAuth: []
+      parameters:
+        - name: projectId
+          in: path
+          required: true
+          schema:
+            type: string
+        - name: workItemId
+          in: path
+          required: true
+          schema:
+            type: string
+        - name: filename
+          in: path
+          required: true
+          schema:
+            type: string
+        - name: limit
+          in: query
+          required: false
+          schema:
+            type: integer
+            minimum: 1
+            maximum: 200
+            default: 50
+        - name: cursor
+          in: query
+          required: false
+          description: Opaque `nextCursor` of a previous page; returns the versions after it.
+          schema:
+            type: string
+      responses:
+        "200":
+          description: One page of versions, newest first.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/DocumentVersionPage"
+        "400":
+          description: The cursor is not one this endpoint returned.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorResponse"
+        "401":
+          description: Not authenticated
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorResponse"
+        "404":
+          description: Work Item or document not found, or the caller is not a member
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorResponse"
+
   /projects/{projectId}/work-items/{workItemId}/tree:
     get:
       tags:
@@ -11541,6 +11609,66 @@ components:
           description: |
             Replace every match instead of requiring exactly one: non-overlapping matches, left to right (`aa` in
             `aaaa` is 2 matches). No match is still a 422.
+
+    DocumentVersionPage:
+      type: object
+      required:
+        - versions
+      properties:
+        versions:
+          type: array
+          items:
+            $ref: "#/components/schemas/VersionSummary"
+        nextCursor:
+          type: string
+          nullable: true
+          description: Null on the last page.
+
+    VersionSummary:
+      type: object
+      description: One saved version of a document. Shared by every kind of versioned document.
+      required:
+        - number
+        - author
+        - source
+        - createdAt
+      properties:
+        number:
+          type: integer
+        contentHash:
+          type: string
+          nullable: true
+        sizeBytes:
+          type: integer
+          format: int64
+          nullable: true
+          description: UTF-8 size of the content; absent for a version made before history that was never measured.
+        author:
+          $ref: "#/components/schemas/VersionAuthor"
+        source:
+          type: string
+          enum: [web, api, agent, suggestion, restore, migration]
+        name:
+          type: string
+          nullable: true
+        restoredFrom:
+          type: integer
+          nullable: true
+          description: The version number this one was restored from.
+        createdAt:
+          type: string
+          format: date-time
+
+    VersionAuthor:
+      type: object
+      required:
+        - label
+      properties:
+        userId:
+          type: string
+          nullable: true
+        label:
+          type: string
 
     EditDocumentResponse:
       type: object

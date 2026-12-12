@@ -1,0 +1,109 @@
+package com.conductor.service;
+
+import com.conductor.entity.Document;
+import com.conductor.entity.DocumentVersion;
+import com.conductor.entity.User;
+import com.conductor.exception.BusinessException;
+import com.conductor.repository.DocumentVersionRepository;
+import com.conductor.repository.UserRepository;
+import org.springframework.data.domain.PageRequest;
+import org.springframework.stereotype.Service;
+
+import java.time.OffsetDateTime;
+import java.util.HashMap;
+import java.util.List;
+import java.util.Map;
+import java.util.Set;
+import java.util.UUID;
+import java.util.stream.Collectors;
+
+/**
+ * Records and lists the versions of Work Item documents. A version is written by the save that made it, inside that
+ * save's transaction (see {@link DocumentService}), so the row and its history commit or roll back together.
+ */
+@Service
+public class DocumentVersionService {
+
+    public static final int DEFAULT_LIMIT = 50;
+    public static final int MAX_LIMIT = 200;
+
+    public static final String WEB = "web";
+    public static final String API = "api";
+    public static final String AGENT = "agent";
+    public static final String SUGGESTION = "suggestion";
+
+    private final DocumentVersionRepository versionRepository;
+    private final UserRepository userRepository;
+
+    public DocumentVersionService(DocumentVersionRepository versionRepository, UserRepository userRepository) {
+        this.versionRepository = versionRepository;
+        this.userRepository = userRepository;
+    }
+
+    /** Who saved and how: an author (a user id, or a label for a machine) and a source. */
+    public record Stamp(String authorId, String authorLabel, String source) { }
+
+    public record Summary(int number, String contentHash, Long sizeBytes, String authorUserId, String authorLabel,
+                          String source, String name, Integer restoredFrom, OffsetDateTime createdAt) { }
+
+    public record Page(List<Summary> versions, String nextCursor) { }
+
+    /**
+     * Source of a save from how the request authenticated: a browser session is {@code web}, a bearer token
+     * {@code api}, and an API key or run token (the CLI and MCP, so agents) {@code agent}.
+     */
+    public static String sourceFor(String credentialType) {
+        return switch (credentialType == null ? "UNKNOWN" : credentialType) {
+            case "JWT_COOKIE" -> WEB;
+            case "USER_API_KEY", "PROJECT_API_KEY", "RUN_TOKEN" -> AGENT;
+            default -> API;
+        };
+    }
+
+    /**
+     * Adds the next version of {@code locked}. Call it only in the transaction that holds the document row's lock
+     * (the save's commit step): the lock is what makes the next number safe, and the unique (document, number)
+     * constraint is the backstop. Numbers are never reused because versions are only removed with their document.
+     */
+    public void record(Document locked, String contentHash, Long sizeBytes, Stamp stamp) {
+        versionRepository.insertNext(UUID.randomUUID().toString(), locked.getId(), contentHash, sizeBytes,
+                locked.getContentType(), locked.getStoragePath(), stamp.authorId(), stamp.authorLabel(),
+                stamp.source(), OffsetDateTime.now());
+    }
+
+    /** Newest first. The cursor is the last number of the previous page. */
+    public Page list(String documentId, Integer limit, String cursor) {
+        int size = limit == null ? DEFAULT_LIMIT : Math.max(1, Math.min(limit, MAX_LIMIT));
+        int before = Integer.MAX_VALUE;
+        if (cursor != null && !cursor.isBlank()) {
+            try {
+                before = Integer.parseInt(cursor);
+            } catch (NumberFormatException e) {
+                throw new BusinessException("cursor is not one this endpoint returned");
+            }
+        }
+        List<DocumentVersion> rows = versionRepository.findPage(documentId, before, PageRequest.of(0, size + 1));
+        boolean more = rows.size() > size;
+        List<DocumentVersion> page = more ? rows.subList(0, size) : rows;
+        Map<String, String> names = namesOf(page);
+        List<Summary> summaries = page.stream().map(v -> new Summary(v.getVersionNumber(), v.getContentHash(),
+                v.getSizeBytes(), v.getAuthorId(),
+                v.getAuthorId() != null ? names.getOrDefault(v.getAuthorId(), "Unknown") : v.getAuthorLabel(),
+                v.getSource(), v.getName(), v.getRestoredFrom(), v.getCreatedAt())).toList();
+        String next = more ? String.valueOf(page.get(page.size() - 1).getVersionNumber()) : null;
+        return new Page(summaries, next);
+    }
+
+    private Map<String, String> namesOf(List<DocumentVersion> versions) {
+        Set<String> ids = versions.stream().map(DocumentVersion::getAuthorId).filter(java.util.Objects::nonNull)
+                .collect(Collectors.toSet());
+        Map<String, String> names = new HashMap<>();
+        if (!ids.isEmpty()) {
+            for (User user : userRepository.findAllById(ids)) {
+                names.put(user.getId(), user.getName() != null && !user.getName().isBlank()
+                        ? user.getName() : user.getEmail());
+            }
+        }
+        return names;
+    }
+}

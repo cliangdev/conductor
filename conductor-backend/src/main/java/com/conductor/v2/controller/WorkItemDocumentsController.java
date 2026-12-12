@@ -4,11 +4,15 @@ import com.conductor.generated.v2.api.WorkItemDocumentsApi;
 import com.conductor.generated.v2.model.CreateDocumentRequest;
 import com.conductor.generated.v2.model.DocumentResponse;
 import com.conductor.generated.v2.model.DocumentSummaryResponse;
+import com.conductor.generated.v2.model.DocumentVersionPage;
 import com.conductor.generated.v2.model.EditDocumentRequest;
 import com.conductor.generated.v2.model.EditDocumentResponse;
 import com.conductor.generated.v2.model.UpsertDocumentByFilenameRequest;
+import com.conductor.generated.v2.model.VersionAuthor;
+import com.conductor.generated.v2.model.VersionSummary;
 import com.conductor.service.DocumentEditService;
 import com.conductor.service.DocumentService;
+import com.conductor.service.DocumentVersionService;
 import com.conductor.service.DocumentWriteResult;
 import com.conductor.service.view.DocumentView;
 import org.slf4j.Logger;
@@ -112,6 +116,25 @@ public class WorkItemDocumentsController implements WorkItemDocumentsApi {
             response.header("Deprecation", "true").header(HttpHeaders.WARNING, LEGACY_WARNING);
         }
         return response.body(body);
+    }
+
+    @Override
+    public ResponseEntity<DocumentVersionPage> listWorkItemDocumentVersions(String projectId, String workItemId,
+                                                                            String filename, Integer limit,
+                                                                            String cursor) {
+        DocumentVersionService.Page page = documentService.listVersions(projectId, workItemId, filename, limit,
+                cursor);
+        List<VersionSummary> versions = page.versions().stream()
+                .map(v -> new VersionSummary(v.number(),
+                        new VersionAuthor(v.authorLabel()).userId(v.authorUserId()),
+                        VersionSummary.SourceEnum.fromValue(v.source()),
+                        v.createdAt())
+                        .contentHash(v.contentHash())
+                        .sizeBytes(v.sizeBytes())
+                        .name(v.name())
+                        .restoredFrom(v.restoredFrom()))
+                .toList();
+        return ResponseEntity.ok(new DocumentVersionPage(versions).nextCursor(page.nextCursor()));
     }
 
     private static String userAgent() {
