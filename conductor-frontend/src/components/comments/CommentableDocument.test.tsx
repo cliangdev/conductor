@@ -248,15 +248,29 @@ describe('CommentableDocument', () => {
     expect(screen.getByTestId('rail-position')).toHaveTextContent('2 of 3')
   })
 
-  it('folds the Whole document cards away, and opens them again when one is stepped to', async () => {
-    await renderDoc([comment({ id: 'd1' }), comment({ id: 'c1', anchor: { exact: 'Ship the thing' } })])
-    const toggle = screen.getByRole('button', { name: /Whole document · 1/ })
-    fireEvent.click(toggle)
-    expect(toggle).toHaveAttribute('aria-expanded', 'false')
-    expect(cardFor('d1')).toBeNull()
-    fireEvent.keyDown(document, { key: 'j' })
-    expect(toggle).toHaveAttribute('aria-expanded', 'true')
-    expect(cardFor('d1')).toHaveAttribute('data-active', 'true')
+  it('lists every thread in one scrolling list, Whole document first', async () => {
+    await renderDoc([
+      comment({ id: 'c1', anchor: { exact: 'Ship the thing' } }),
+      comment({ id: 'd1' }),
+      comment({ id: 'c2', anchor: { exact: 'Second paragraph' } }),
+    ])
+    const list = screen.getByTestId('comment-rail-list')
+    const ids = Array.from(list.querySelectorAll<HTMLElement>('[data-comment-id]')).map((el) => el.dataset.commentId)
+    expect(ids).toEqual(['d1', 'c1', 'c2'])
+    expect(within(list).getByRole('region', { name: 'Whole document' })).toHaveTextContent('Whole document · 1')
+  })
+
+  it('scrolls the list to a thread focused from the document', async () => {
+    await renderDoc([
+      comment({ id: 'c1', anchor: { exact: 'Ship the thing' } }),
+      comment({ id: 'c2', anchor: { exact: 'Second paragraph' } }),
+    ])
+    const list = screen.getByTestId('comment-rail-list')
+    list.getBoundingClientRect = () => ({ top: 0, bottom: 300 }) as DOMRect
+    cardFor('c2')!.getBoundingClientRect = () => ({ top: 500, bottom: 600 }) as DOMRect
+    fireEvent.keyDown(document, { key: 'k' }) // last thread: c2
+    expect(cardFor('c2')).toHaveAttribute('data-active', 'true')
+    expect(list.scrollTop).toBe(308)
   })
 
   it('puts a thread whose text is gone under Whole document, with its original quote', async () => {

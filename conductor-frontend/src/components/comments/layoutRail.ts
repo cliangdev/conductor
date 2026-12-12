@@ -55,36 +55,3 @@ export function layoutRail(
   return { positions, totalHeight }
 }
 
-/**
- * Keeps cards from being cut off by the rail's top `edge` (the rail can start well below the top of the
- * document, under its header and the Whole document list).
- *
- * - The focused card never goes above the edge, so stepping to a thread always shows it, even one whose
- *   highlight sits above a tall rail header and can never be scrolled down to it.
- * - Any other card whose highlight has scrolled above the edge is held at the edge, like a sticky header,
- *   while its natural place would still show part of it (its highlight less than one card-height above).
- *   After that it goes back to its natural place, wholly above the edge and out of view, so it stops
- *   taking room and the cards below line up with their highlights again.
- * - The tops of the cards still in view never cross: in document order each is at least the one before,
- *   so cards of different heights cannot swap places near the edge.
- */
-export function holdAtEdge(items: RailLayoutItem[], edge: number, activeId: string | null = null): RailLayoutItem[] {
-  const order = items.map((item, index) => ({ item, index })).sort((a, b) => a.item.top - b.item.top)
-  const out: RailLayoutItem[] = new Array(items.length)
-  let floor = -Infinity
-  for (const { item, index } of order) {
-    let top = item.top
-    if (top < edge) {
-      if (item.id !== activeId && top < edge - item.height) {
-        // Out of view at its natural place: left there, and it does not hold up the cards after it.
-        out[index] = item
-        continue
-      }
-      top = edge
-    }
-    top = Math.max(top, floor)
-    floor = top
-    out[index] = top === item.top ? item : { ...item, top }
-  }
-  return out
-}
