@@ -76,6 +76,7 @@ public class DocumentSearchService {
                        pd.folder_id, kp.path AS wiki_path, d.filename, d.work_item_id
                 FROM document_search_index i
                 LEFT JOIN project_docs pd ON i.kind = 'project_doc' AND pd.id = i.document_id AND pd.project_id = ?
+                     AND pd.deleted_at IS NULL
                 LEFT JOIN knowledge_pages kp ON i.kind = 'wiki_page' AND kp.id = i.document_id
                      AND kp.project_id = ? AND kp.deleted = false
                 LEFT JOIN documents d ON i.kind = 'work_item_document' AND d.id = i.document_id

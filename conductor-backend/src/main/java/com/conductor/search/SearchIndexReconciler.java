@@ -62,7 +62,7 @@ public class SearchIndexReconciler {
                        d.storage_path, d.content_hash
                 FROM project_docs d
                 LEFT JOIN document_search_index i ON i.kind = 'project_doc' AND i.document_id = d.id
-                WHERE d.id > ? AND (i.document_id IS NULL OR d.updated_at > i.updated_at)
+                WHERE d.deleted_at IS NULL AND d.id > ? AND (i.document_id IS NULL OR d.updated_at > i.updated_at)
                 ORDER BY d.id LIMIT ?
                 """);
         changed += reconcile(SearchIndexWriter.KIND_WIKI_PAGE, """

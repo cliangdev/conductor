@@ -1153,7 +1153,7 @@ public class CommentService {
     }
 
     private ProjectDoc findProjectDocInProject(String projectId, String docId) {
-        ProjectDoc doc = projectDocRepository.findById(docId)
+        ProjectDoc doc = projectDocRepository.findByIdAndDeletedAtIsNull(docId)
                 .orElseThrow(() -> new EntityNotFoundException("Document not found: " + docId));
         if (!doc.getProject().getId().equals(projectId)) {
             throw new EntityNotFoundException("Document not found: " + docId);
@@ -1162,7 +1162,7 @@ public class CommentService {
     }
 
     private void requireProjectDoc(String projectId, String docId) {
-        if (!projectDocRepository.existsByIdAndProjectId(docId, projectId)) {
+        if (!projectDocRepository.existsByIdAndProjectIdAndDeletedAtIsNull(docId, projectId)) {
             throw new EntityNotFoundException("Document not found: " + docId);
         }
     }
@@ -1185,6 +1185,11 @@ public class CommentService {
                 ? comment.getWorkItem().getProject().getId()
                 : comment.getProjectDoc() != null ? comment.getProjectDoc().getProject().getId() : null;
         if (!projectId.equals(owningProject)) {
+            throw new EntityNotFoundException("Comment not found");
+        }
+        // Every by-id comment path (v1 and v2, replies and suggestion decisions) comes through here: a thread on a
+        // trashed doc waits with it and is unreachable until the doc is restored.
+        if (comment.getProjectDoc() != null && comment.getProjectDoc().getDeletedAt() != null) {
             throw new EntityNotFoundException("Comment not found");
         }
         return comment;

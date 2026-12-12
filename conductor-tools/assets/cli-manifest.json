@@ -855,7 +855,7 @@
     },
     {
       "name": "delete_project_doc",
-      "description": "Delete a project document, along with its version history and comments.",
+      "description": "Move a project document to the Workspace trash (restorable for 30 days), along with its version history and comments.",
       "category": "project-docs"
     },
     {

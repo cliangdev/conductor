@@ -1075,7 +1075,7 @@ export const TOOLS = [
   },
   {
     name: 'delete_project_doc',
-    description: 'Delete a project document. Irreversible — its version history and comments go with it. Verify with list_project_docs.',
+    description: 'Move a project document to the Workspace trash, with its version history and comments. It disappears from lists, search and reads, and can be restored by an editor from the Trash page for 30 days. Verify with list_project_docs.',
     inputSchema: {
       type: 'object',
       properties: {

@@ -78,6 +78,7 @@ export const ROUTE_MANIFEST: RouteEntry[] = [
   { route: `${P}/settings/notifications` },
   { route: `${P}/settings/providers` },
   { route: `${P}/settings/secrets` },
+  { route: `${P}/trash` },
   { route: `${P}/workflows` },
   { route: `${P}/workflows/new`, knownPageError: { pattern: /^Event$/, reason: 'the YAML editor loads Monaco from a CDN, which the harness blocks (the script load fails with a bare Event)' }, },
   { route: `${P}/workflows/[workflowId]` },

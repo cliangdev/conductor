@@ -26,6 +26,7 @@ import org.springframework.transaction.annotation.Transactional;
 import org.springframework.transaction.support.TransactionTemplate;
 
 import java.nio.charset.StandardCharsets;
+import java.time.OffsetDateTime;
 import java.util.List;
 import java.util.UUID;
 import java.util.function.Supplier;
@@ -45,6 +46,8 @@ public class ProjectDocService {
             Pattern.compile("^(\\s*(?:>\\s*)*(?:[-*+]|\\d{1,9}[.)])\\s+\\[)[ xX]\\]");
 
     private static final Logger LOG = LoggerFactory.getLogger(ProjectDocService.class);
+
+    private static final int MAX_TITLE_BEFORE_SUFFIX = 230;
 
     /** A toggle that loses the race to another save re-reads and tries again this many times before giving up. */
     private static final int TASK_TOGGLE_ATTEMPTS = 3;
@@ -154,7 +157,7 @@ public class ProjectDocService {
      */
     @Transactional(readOnly = true)
     public void requireDocExists(String projectId, String docId) {
-        if (!projectDocRepository.existsByIdAndProjectId(docId, projectId)) {
+        if (!projectDocRepository.existsByIdAndProjectIdAndDeletedAtIsNull(docId, projectId)) {
             throw new EntityNotFoundException("Document not found: " + docId);
         }
     }
@@ -180,10 +183,10 @@ public class ProjectDocService {
         DocFolder folder = null;
         boolean titleConflict;
         if (folderId == null) {
-            titleConflict = projectDocRepository.existsByProjectIdAndFolderIsNullAndTitle(projectId, title);
+            titleConflict = projectDocRepository.existsByProjectIdAndFolderIsNullAndTitleAndDeletedAtIsNull(projectId, title);
         } else {
             folder = docFolderService.getFolder(projectId, folderId);
-            titleConflict = projectDocRepository.existsByProjectIdAndFolderIdAndTitle(projectId, folderId, title);
+            titleConflict = projectDocRepository.existsByProjectIdAndFolderIdAndTitleAndDeletedAtIsNull(projectId, folderId, title);
         }
         if (titleConflict) {
             throw new ConflictException("A document titled '" + title + "' already exists in this location");
@@ -519,8 +522,8 @@ public class ProjectDocService {
         // Checked against the destination, and excluding this doc so a no-op rename doesn't collide
         // with itself.
         boolean titleConflict = destinationFolderId == null
-                ? projectDocRepository.existsByProjectIdAndFolderIsNullAndTitleAndIdNot(projectId, title, docId)
-                : projectDocRepository.existsByProjectIdAndFolderIdAndTitleAndIdNot(projectId, destinationFolderId, title, docId);
+                ? projectDocRepository.existsByProjectIdAndFolderIsNullAndTitleAndIdNotAndDeletedAtIsNull(projectId, title, docId)
+                : projectDocRepository.existsByProjectIdAndFolderIdAndTitleAndIdNotAndDeletedAtIsNull(projectId, destinationFolderId, title, docId);
 
         if (titleConflict) {
             throw new ConflictException(
@@ -532,10 +535,65 @@ public class ProjectDocService {
         return projectDocRepository.save(doc);
     }
 
+    /**
+     * Moves the doc to the Workspace trash (COND-161): the row, its versions, comments and stored objects stay, and only
+     * {@code deleted_at} is stamped, which every read path excludes. Nothing is removed until a purge does it.
+     */
     @Transactional
-    public void deleteDoc(String projectId, String docId) {
+    public void deleteDoc(String projectId, String docId, ProjectActor actor) {
         ProjectDoc doc = getDoc(projectId, docId);
-        projectDocRepository.delete(doc);
+        doc.setDeletedAt(OffsetDateTime.now());
+        doc.setDeletedBy(actor.user());
+        // A key's name labels what it deleted, as it labels what it saved (see recordVersion).
+        String keyName = projectSecurityService.credentialName();
+        doc.setDeletedByLabel(keyName != null ? keyName : actor.label());
+        projectDocRepository.save(doc);
+    }
+
+    /** A project's trashed docs, newest first. */
+    @Transactional(readOnly = true)
+    public List<ProjectDoc> getTrashedDocs(String projectId) {
+        return projectDocRepository.findTrashedByProjectId(projectId);
+    }
+
+    /**
+     * Takes a doc out of the trash: back in its folder (the root when the folder is gone), under its old title or, when
+     * a live doc has taken it, "{title} (restored)", then "(restored 2)" and so on. Not a save: no version is added and
+     * the text is not touched.
+     */
+    @Transactional
+    public ProjectDoc restoreDoc(String projectId, String docId) {
+        ProjectDoc doc = projectDocRepository.findTrashedById(docId)
+                .filter(d -> d.getProject().getId().equals(projectId))
+                .orElseThrow(() -> new EntityNotFoundException("Not in the trash: " + docId));
+        // Concurrent restores are idempotent: the entity is already managed, so lockById does not refresh it.
+        projectDocRepository.lockById(docId);
+
+        String folderId = doc.getFolder() != null ? doc.getFolder().getId() : null;
+        doc.setTitle(freeTitle(projectId, folderId, doc.getTitle(), docId));
+        doc.setDeletedAt(null);
+        doc.setDeletedBy(null);
+        doc.setDeletedByLabel(null);
+        return projectDocRepository.save(doc);
+    }
+
+    private String freeTitle(String projectId, String folderId, String title, String docId) {
+        if (!titleTaken(projectId, folderId, title, docId)) {
+            return title;
+        }
+        // Leaves room for the suffix inside the 255-character title column.
+        String base = title.length() > MAX_TITLE_BEFORE_SUFFIX ? title.substring(0, MAX_TITLE_BEFORE_SUFFIX) : title;
+        String candidate = base + " (restored)";
+        for (int n = 2; titleTaken(projectId, folderId, candidate, docId); n++) {
+            candidate = base + " (restored " + n + ")";
+        }
+        return candidate;
+    }
+
+    private boolean titleTaken(String projectId, String folderId, String title, String docId) {
+        return folderId == null
+                ? projectDocRepository.existsByProjectIdAndFolderIsNullAndTitleAndIdNotAndDeletedAtIsNull(projectId, title, docId)
+                : projectDocRepository.existsByProjectIdAndFolderIdAndTitleAndIdNotAndDeletedAtIsNull(projectId, folderId, title, docId);
     }
 
     /** @param limit caps the ranked result set at the query level -- callers pass whatever they intend
