@@ -439,9 +439,15 @@ public class DocumentService {
         boolean lastWriteWins = allowMissingBase && isBlank(baseContentHash);
         String newHash = DocumentContent.sha256Hex(content);
         if (newHash != null && newHash.equals(seen.hash()) && contentType.equals(seenRow.getContentType())) {
-            if (withinCommit != null) {
+            boolean fillRowCopy = rowCopyEnabled && content != null && seenRow.getContent() == null;
+            if (withinCommit != null || fillRowCopy) {
                 inTx(() -> {
-                    withinCommit.run();
+                    if (withinCommit != null) {
+                        withinCommit.run();
+                    }
+                    if (fillRowCopy) {
+                        fillRowCopy(workItemId, filename, seen.hash(), content);
+                    }
                     return null;
                 });
             }
@@ -649,6 +655,20 @@ public class DocumentService {
             }
             throw e;
         }
+    }
+
+    /**
+     * An identical save still fills a row copy left null (backfilled, or saved while the copy was off) so a rollback to
+     * code that reads only {@code content} finds the text. No upload, no new version; only the column is written.
+     */
+    private void fillRowCopy(String workItemId, String filename, String hash, String content) {
+        documentRepository.findForUpdateByWorkItemIdAndFilename(workItemId, filename)
+                .filter(row -> row.getContent() == null && Objects.equals(row.getContentHash(), hash))
+                .ifPresent(row -> {
+                    row.setContent(content);
+                    documentRepository.save(row);
+                    flush();
+                });
     }
 
     private <T> T inTx(Supplier<T> step) {

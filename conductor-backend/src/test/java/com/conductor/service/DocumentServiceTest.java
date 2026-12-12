@@ -32,6 +32,7 @@ import static org.mockito.ArgumentMatchers.anyInt;
 import static org.mockito.ArgumentMatchers.anyString;
 import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.Mockito.doThrow;
+import static org.mockito.Mockito.verifyNoInteractions;
 import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.verifyNoInteractions;
@@ -910,6 +911,32 @@ class DocumentServiceTest {
 
         assertThat(testDocument.getContent()).isNull();
         assertThat(testDocument.getContentHash()).isEqualTo(DocumentContent.sha256Hex("# Edited"));
+    }
+
+    @Test
+    void anIdenticalSaveFillsANullRowCopyWithoutUploadingWhileRowCopyIsOn() {
+        testDocument.setContent(null);
+        testDocument.setContentHash(DocumentContent.sha256Hex("# Same"));
+        stubExisting();
+
+        documentService.upsertDocumentByFilename("proj-1", "issue-1", "spec.md", "# Same", null, currentHash());
+
+        assertThat(testDocument.getContent()).isEqualTo("# Same");
+        assertThat(testDocument.getContentHash()).isEqualTo(DocumentContent.sha256Hex("# Same"));
+        verifyNoInteractions(gcpStorageService);
+    }
+
+    @Test
+    void anIdenticalSaveLeavesANullRowCopyAloneWhileRowCopyIsOff() {
+        DocumentService noCopy = serviceWithRowCopy(false);
+        testDocument.setContent(null);
+        testDocument.setContentHash(DocumentContent.sha256Hex("# Same"));
+        stubExisting();
+
+        noCopy.upsertDocumentByFilename("proj-1", "issue-1", "spec.md", "# Same", null, currentHash());
+
+        assertThat(testDocument.getContent()).isNull();
+        verify(documentRepository, never()).save(any());
     }
 
     @Test
