@@ -99,21 +99,40 @@ describe('holdAtEdge', () => {
     expect(holdAtEdge([card(100)], 200)[0].top).toBe(200)
   })
 
-  it('then lets it scroll away without a jump', () => {
-    expect(holdAtEdge([card(99)], 200)[0].top).toBe(199)
-    expect(holdAtEdge([card(0)], 200)[0].top).toBe(100)
+  it('then leaves it at its own place, out of view, so it stops taking room', () => {
+    expect(holdAtEdge([card(99)], 200)[0].top).toBe(99)
+    expect(holdAtEdge([card(0)], 200)[0].top).toBe(0)
+  })
+
+  it('does not let a card that has scrolled out of view push the cards below it', () => {
+    const items = [
+      { id: 'a', top: 0, height: 600 }, // its highlight is far above the edge
+      { id: 'c', top: 710, height: 100 },
+    ]
+    const { positions } = layoutRail(holdAtEdge(items, 700), null)
+    expect(positions.c).toBe(710)
+  })
+
+  it('does not lift a card out of view up to a tall held card before it', () => {
+    const items = [
+      { id: 'tall', top: 90, height: 400 }, // held at 400
+      { id: 'gone', top: 100, height: 50 }, // out of view
+    ]
+    const held = holdAtEdge(items, 400)
+    expect(held[0].top).toBe(400)
+    expect(held[1].top).toBe(100)
   })
 
   it('never puts the focused card above the edge, however far above its highlight is', () => {
     // A highlight above a tall rail header at scrollTop 0 can never be scrolled down to the edge.
     expect(holdAtEdge([card(50)], 350, 'a')[0].top).toBe(350)
-    expect(holdAtEdge([card(50)], 350)[0].top).toBe(150)
+    expect(holdAtEdge([card(50)], 350)[0].top).toBe(50)
   })
 
   it('keeps document order for cards of different heights', () => {
     const items = [
       { id: 'a', top: 350, height: 100 }, // held at 400
-      { id: 'b', top: 360, height: 20 }, // would scroll away to 380, above a
+      { id: 'b', top: 385, height: 20 }, // held at 400 too
     ]
     const held = holdAtEdge(items, 400)
     expect(held[0].top).toBe(400)
