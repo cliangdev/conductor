@@ -1,6 +1,6 @@
 'use client'
 
-import { useCallback } from 'react'
+import { useCallback, useRef } from 'react'
 import { MarkdownRenderer } from '@/components/markdown/MarkdownRenderer'
 import {
   listKnowledgeRevisionPage, nameKnowledgeRevision, readKnowledgeRevision, restoreKnowledgeRevision,
@@ -40,10 +40,17 @@ export function KnowledgePageHistory({
   const rename = useCallback((n: number, name: string) => nameKnowledgeRevision(projectId, path, n, name, token),
     [projectId, path, token])
 
+  // The version a restore wrote is the page's version at once; the page prop only follows when its refetch lands,
+  // so a second restore in between must not send the old base.
+  const written = useRef(0)
   const restoreProps = restore && {
     currentHash: String(restore.currentVersion),
     onDone: restore.onDone,
-    run: (n: number, base: string) => restoreKnowledgeRevision(projectId, path, n, Number(base), token),
+    run: async (n: number, base: string) => {
+      const result = await restoreKnowledgeRevision(projectId, path, n, Math.max(Number(base), written.current), token)
+      if (result.version) written.current = Math.max(written.current, result.version.number)
+      return result
+    },
   }
 
   const render = (v: VersionContent) => <MarkdownRenderer content={v.content} basePath={dirOf(path)} />

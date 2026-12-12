@@ -104,6 +104,34 @@ describe('Wiki page History', () => {
     expect(screen.getByText('v9')).toBeInTheDocument()
   })
 
+  it('a second restore before the page refetch lands sends the version the first one wrote', async () => {
+    revisions = [rev(9, 90, 'Bryan', { authorId: 'u1' }), rev(5, 40, 'Ada', { authorId: 'u2' }), rev(3, 0, 'Cy', { authorId: 'u3' })]
+    // The page read keeps answering version 14, as it does until the refetch after a restore lands.
+    http.apiPost.mockResolvedValueOnce({
+      path: 'eng/arch.md', version: 15, alreadyCurrent: false, revision: rev(15, 300, 'Bryan', { authorId: 'u1', source: 'restore', restoredFrom: 3 }),
+    }).mockResolvedValueOnce({
+      path: 'eng/arch.md', version: 16, alreadyCurrent: false, revision: rev(16, 400, 'Bryan', { authorId: 'u1', source: 'restore', restoredFrom: 5 }),
+    })
+    await openHistory()
+    await userEvent.click(await screen.findByRole('button', { name: 'Restore version 3' }))
+    await userEvent.click(screen.getByRole('button', { name: 'Restore' }))
+    await vi.waitFor(() => expect(http.apiPost).toHaveBeenCalledTimes(1))
+    await userEvent.click(await screen.findByRole('button', { name: 'Restore version 5' }))
+    await userEvent.click(screen.getByRole('button', { name: 'Restore' }))
+    await vi.waitFor(() => expect(http.apiPost).toHaveBeenCalledTimes(2))
+    expect(http.apiPost.mock.calls.map((c) => c[1])).toEqual([{ baseVersion: 14 }, { baseVersion: 15 }])
+  })
+
+  it('lists a revision that deleted the page as "Deleted the page", with no View, Compare or Restore', async () => {
+    revisions = [rev(9, 90, 'Bryan', { authorId: 'u1' }), rev(8, 60, 'Ada', { authorId: 'u2', changeKind: 'DELETE' }), rev(3, 0, 'Cy', { authorId: 'u3' })]
+    await openHistory()
+    expect(await screen.findByText('Deleted the page')).toBeInTheDocument()
+    expect(screen.queryByRole('button', { name: 'View version 8' })).not.toBeInTheDocument()
+    expect(screen.queryByRole('button', { name: 'Compare version 8 with current' })).not.toBeInTheDocument()
+    expect(screen.queryByRole('button', { name: 'Restore version 8' })).not.toBeInTheDocument()
+    expect(screen.getByRole('button', { name: 'View version 3' })).toBeInTheDocument()
+  })
+
   it('a 409 on restore shows the conflict prompt', async () => {
     http.apiPost.mockRejectedValue({ status: 409, detail: 'changed' })
     await openHistory()

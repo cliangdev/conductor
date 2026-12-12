@@ -312,6 +312,7 @@ function toSummary(row: KnowledgePageRevisionView): VersionSummary {
     source: row.source ?? 'migration',
     name: row.name,
     restoredFrom: row.restoredFrom,
+    unavailableReason: row.changeKind === 'DELETE' ? 'Deleted the page' : null,
     createdAt: row.createdAt,
   }
 }
