@@ -34,6 +34,10 @@ class DocumentVersionRecordTest extends AbstractE2ETest {
 
     HttpHeaders admin;
     HttpHeaders webSession;
+    /** What the browser app sends: the JWT in the Authorization header plus X-Conductor-Client: web. */
+    HttpHeaders browser;
+    String adminToken;
+    HttpHeaders bearerOnly;
     HttpHeaders agent;
     String adminUserId;
     String projectId;
@@ -46,10 +50,14 @@ class DocumentVersionRecordTest extends AbstractE2ETest {
         var login = rest.postForEntity(url("/api/v1/auth/local"),
                 Map.of("email", "admin-" + tag + "@versions.test", "password", "conductor"), Map.class);
         String token = (String) login.getBody().get("accessToken");
+        adminToken = token;
         admin = json(token);
         webSession = new HttpHeaders();
         webSession.add(HttpHeaders.COOKIE, "access_token=" + token);
         webSession.setContentType(MediaType.APPLICATION_JSON);
+        bearerOnly = json(token);
+        browser = json(token);
+        browser.add("X-Conductor-Client", "web");
         projectId = (String) post("/api/v1/projects", Map.of("name", "Versions " + tag, "description", "t"))
                 .get("id");
         var key = post("/api/v1/projects/" + projectId + "/api-keys", Map.of("name", "agent-" + tag));
@@ -63,7 +71,7 @@ class DocumentVersionRecordTest extends AbstractE2ETest {
     @Test
     @SuppressWarnings("unchecked")
     void aWebSave_anAgentEdit_andAnAcceptedSuggestionAreThreeVersionsNewestFirst() {
-        var created = put("spec.md", MD, null, webSession);
+        var created = put("spec.md", MD, null, browser);
         assertThat(created.getStatusCode()).isEqualTo(HttpStatus.CREATED);
         String hash1 = DocumentContent.sha256Hex(MD);
 
@@ -102,6 +110,21 @@ class DocumentVersionRecordTest extends AbstractE2ETest {
         assertThat(((Map<String, Object>) versions.get(2).get("author")).get("userId")).isEqualTo(adminUserId);
         versions.forEach(v -> assertThat(v.get("createdAt")).isNotNull());
         versions.forEach(v -> assertThat(v).doesNotContainKey("content"));
+    }
+
+    @Test
+    void aBearerSaveIsWebOnlyWhenItSaysItIsTheWebApp() {
+        put("header-web.md", MD, null, browser);
+        put("header-api.md", MD, null, bearerOnly);
+        put("cookie.md", MD, null, webSession);
+        HttpHeaders mixedCase = json(adminToken);
+        mixedCase.add("X-Conductor-Client", "  WEB ");
+        put("mixed.md", MD, null, mixedCase);
+
+        assertThat(versions("header-web.md", admin).get(0).get("source")).isEqualTo("web");
+        assertThat(versions("header-api.md", admin).get(0).get("source")).isEqualTo("api");
+        assertThat(versions("cookie.md", admin).get(0).get("source")).isEqualTo("web");
+        assertThat(versions("mixed.md", admin).get(0).get("source")).isEqualTo("web");
     }
 
     @Test

@@ -818,6 +818,13 @@ public class DocumentService {
         }
     }
 
+    /** The current request's {@code X-Conductor-Client} header, or null outside a request. */
+    private static String clientHeader() {
+        return org.springframework.web.context.request.RequestContextHolder.getRequestAttributes()
+                instanceof org.springframework.web.context.request.ServletRequestAttributes attrs
+                ? attrs.getRequest().getHeader("X-Conductor-Client") : null;
+    }
+
     private static Long sizeOf(String content) {
         return content == null ? null : (long) content.getBytes(StandardCharsets.UTF_8).length;
     }
@@ -828,7 +835,7 @@ public class DocumentService {
             return null;
         }
         String source = sourceOverride != null ? sourceOverride
-                : DocumentVersionService.sourceFor(projectSecurityService.credentialType());
+                : DocumentVersionService.sourceFor(projectSecurityService.credentialType(), clientHeader());
         // A user key keeps its owner as the author (so a key name can never stand in for a member); a project key has
         // no one behind it, so its name is the only identity.
         String keyName = projectSecurityService.credentialName();
