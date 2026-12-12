@@ -23,5 +23,7 @@ ALTER TABLE doc_versions ADD COLUMN size_bytes BIGINT;
 ALTER TABLE doc_versions ADD COLUMN source VARCHAR(20);
 ALTER TABLE doc_versions ADD COLUMN name VARCHAR(255);
 ALTER TABLE doc_versions ADD COLUMN restored_from INTEGER;
+-- NOT VALID: adding a validated constraint scans the whole table under a strong lock. Existing rows hold NULL in the new
+-- column(s), so validation would be moot; new and updated rows are still checked.
 ALTER TABLE doc_versions ADD CONSTRAINT chk_doc_versions_source
-    CHECK (source IS NULL OR source IN ('web', 'api', 'agent', 'suggestion', 'restore', 'migration'));
+    CHECK (source IS NULL OR source IN ('web', 'api', 'agent', 'suggestion', 'restore', 'migration')) NOT VALID;

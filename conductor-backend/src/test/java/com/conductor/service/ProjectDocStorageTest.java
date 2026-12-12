@@ -301,6 +301,7 @@ class ProjectDocStorageTest extends AbstractNoneWebIntegrationTest {
                 (long) "alpha beta gamma suggested".length(), (long) "alpha beta gamma agent".length(),
                 (long) "alpha beta gamma web".length());
         assertThat(versions.get(0).get("author_id")).isEqualTo(user.getId());
+        assertThat(versions.get(2).get("author_id")).isEqualTo(user.getId());
         assertThat(versions.get(1).get("author_id")).isNull();
         assertThat(versions.get(1).get("author_label")).isEqualTo("Agent (run a1b2)");
         assertThat(versions).allSatisfy(v -> assertThat(v.get("created_at")).isNotNull());
