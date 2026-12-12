@@ -398,7 +398,7 @@ public class ProjectDocsController implements ProjectDocsApi {
         response.setProjectId(doc.getProject().getId());
         response.setFolderId(doc.getFolder() != null ? doc.getFolder().getId() : null);
         response.setTitle(doc.getTitle());
-        response.setContent(renderImages(doc.getContent(), doc.getProject().getId()));
+        response.setContent(renderImages(projectDocService.readContent(doc), doc.getProject().getId()));
         response.setContentHash(ProjectDocService.contentHash(doc));
         response.setCreatedAt(doc.getCreatedAt());
         response.setUpdatedAt(doc.getUpdatedAt());
@@ -427,7 +427,7 @@ public class ProjectDocsController implements ProjectDocsApi {
         result.setId(doc.getId());
         result.setTitle(doc.getTitle());
         result.setFolderId(doc.getFolder() != null ? doc.getFolder().getId() : null);
-        result.setSnippet(ProjectDocService.extractSnippet(doc.getContent(), query));
+        result.setSnippet(ProjectDocService.extractSnippet(projectDocService.readContentOrEmpty(doc), query));
         return result;
     }
 
@@ -436,7 +436,7 @@ public class ProjectDocsController implements ProjectDocsApi {
         response.setId(version.getId());
         response.setDocId(version.getDoc().getId());
         response.setVersionNumber(version.getVersionNumber());
-        response.setContent(renderImages(version.getContent(), version.getDoc().getProject().getId()));
+        response.setContent(renderImages(projectDocService.readContent(version), version.getDoc().getProject().getId()));
         response.setAuthorId(authorId(version.getAuthor()));
         response.setAuthorName(displayName(version.getAuthor(), version.getAuthorLabel()));
         response.setCreatedAt(version.getCreatedAt());

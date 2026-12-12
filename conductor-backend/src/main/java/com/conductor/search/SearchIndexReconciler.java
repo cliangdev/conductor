@@ -37,11 +37,15 @@ public class SearchIndexReconciler {
     public int run() {
         int changed = 0;
         changed += removeOrphans();
+        // A Project Doc with no row copy of its text (row copy off) has it only in storage, which this job does not
+        // read: re-indexing it would replace its good index row with the title alone, so it is skipped. shortcut:
+        // COND-151 (the backfill) must make this read from storage before the Project Doc row copy can be turned off,
+        // or such docs never self-heal if their index row is lost.
         changed += reconcile(SearchIndexWriter.KIND_PROJECT_DOC, """
                 SELECT d.id, d.project_id, d.title, NULL AS description, d.content AS body, d.updated_at
                 FROM project_docs d
                 LEFT JOIN document_search_index i ON i.kind = 'project_doc' AND i.document_id = d.id
-                WHERE d.id > ? AND (i.document_id IS NULL OR d.updated_at > i.updated_at)
+                WHERE NOT (d.content IS NULL AND d.storage_path IS NOT NULL) AND d.id > ? AND (i.document_id IS NULL OR d.updated_at > i.updated_at)
                 ORDER BY d.id LIMIT ?
                 """);
         // A wiki page with no row copy of its body (row copy off) has its text only in storage, which this job does

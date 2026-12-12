@@ -565,7 +565,7 @@ public class CommentToolProvider implements AgentToolProvider {
             out.put("docId", doc.getId());
             out.put("title", doc.getTitle());
             // Stored content, image markers and all: it must round-trip through write_project_doc unchanged.
-            out.put("content", doc.getContent() == null ? "" : doc.getContent());
+            out.put("content", projectDocService.readContent(doc));
             out.put("contentHash", ProjectDocService.contentHash(doc));
             return json(out);
         }

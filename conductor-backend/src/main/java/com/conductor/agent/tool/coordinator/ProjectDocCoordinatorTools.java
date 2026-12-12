@@ -78,7 +78,7 @@ final class ProjectDocCoordinatorTools {
                     Map<String, Object> row = new LinkedHashMap<>();
                     row.put("id", doc.getId());
                     row.put("title", doc.getTitle());
-                    row.put("snippet", ProjectDocService.extractSnippet(doc.getContent(), q));
+                    row.put("snippet", ProjectDocService.extractSnippet(projectDocService.readContentOrEmpty(doc), q));
                     rows.add(row);
                 }
                 return truncate(objectMapper.writeValueAsString(rows));
@@ -115,7 +115,7 @@ final class ProjectDocCoordinatorTools {
                 Map<String, Object> row = new LinkedHashMap<>();
                 row.put("id", doc.getId());
                 row.put("title", doc.getTitle());
-                row.put("content", DocImageMarkers.summarize(doc.getContent()));
+                row.put("content", DocImageMarkers.summarize(projectDocService.readContent(doc)));
                 return truncate(objectMapper.writeValueAsString(row));
             } catch (EntityNotFoundException e) {
                 return ToolResult.error("Project doc not found: " + arguments.get("id"));

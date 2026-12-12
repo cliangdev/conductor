@@ -22,7 +22,11 @@ ALTER TABLE knowledge_page_revisions ADD COLUMN size_bytes BIGINT;
 ALTER TABLE knowledge_page_revisions ADD COLUMN source VARCHAR(20);
 ALTER TABLE knowledge_page_revisions ADD COLUMN name VARCHAR(255);
 ALTER TABLE knowledge_page_revisions ADD COLUMN restored_from INTEGER;
-ALTER TABLE knowledge_page_revisions ADD COLUMN author_id VARCHAR(36) REFERENCES users (id);
+ALTER TABLE knowledge_page_revisions ADD COLUMN author_id VARCHAR(36);
 ALTER TABLE knowledge_page_revisions ADD COLUMN author_label VARCHAR(255);
+-- NOT VALID: adding a validated constraint scans the whole table under a strong lock. Existing rows hold NULL in the new
+-- column(s), so validation would be moot; new and updated rows are still checked.
+ALTER TABLE knowledge_page_revisions ADD CONSTRAINT fk_knowledge_page_revisions_author
+    FOREIGN KEY (author_id) REFERENCES users (id) NOT VALID;
 ALTER TABLE knowledge_page_revisions ADD CONSTRAINT chk_knowledge_page_revisions_source
-    CHECK (source IS NULL OR source IN ('web', 'api', 'agent', 'suggestion', 'restore', 'migration'));
+    CHECK (source IS NULL OR source IN ('web', 'api', 'agent', 'suggestion', 'restore', 'migration')) NOT VALID;

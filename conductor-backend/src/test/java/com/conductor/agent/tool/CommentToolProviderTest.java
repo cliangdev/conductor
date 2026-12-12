@@ -338,6 +338,7 @@ class CommentToolProviderTest {
     void readProjectDocReturnsStoredContentAndHash() throws Exception {
         ProjectDoc doc = projectDoc("pd-1", "Roadmap", "alpha beta");
         when(projectDocService.getDoc(PROJECT, "pd-1")).thenReturn(doc);
+        when(projectDocService.readContent(doc)).thenReturn("alpha beta");
 
         JsonNode out = json(call("read_project_doc", Map.of("docId", "pd-1")));
 
