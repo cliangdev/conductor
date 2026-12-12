@@ -7,6 +7,8 @@
 #   4. SQL: the content columns hold 0 bytes; the same searches and every version read as before; History in the browser
 # The job is waited for, not called: POST /internal/v1/scheduler/jobs/{job} accepts only a Google-signed OIDC token
 # (SchedulerTokenVerifier), which a local stack cannot mint; in-app mode fires the same job body from its own timer.
+# Restore: an EXIT trap puts the backend back with docker-compose.yml alone (row copy ON). That resets any other compose
+# override you had on this project (for example compose.row-copy-off.yml): re-apply it after the run.
 # Usage: tp203-backfill.sh [scratch-dir]   (needs the stack up; leaves it running in the row-copy-ON configuration)
 set -euo pipefail
 
@@ -43,6 +45,9 @@ echo "-- content columns before the backfill (table|bytes|rows with text):"
 BEFORE="$(content_report)"; echo "$BEFORE"
 if ! echo "$BEFORE" | awk -F'|' '{s+=$2} END {exit !(s>0)}'; then echo "FAIL: seed left no text in the rows, so the backfill would have nothing to move"; exit 1; fi
 
+# Any exit from here on (failed backfill, failed browser step, Ctrl-C) leaves the stack in the default configuration.
+trap 'dc up -d --no-deps backend >/dev/null 2>&1 || echo "WARNING: could not restore the backend; run: docker compose -p $P up -d --no-deps backend" >&2' EXIT
+
 echo "== 2. row copy OFF, backfill ON: restart"
 # The job's lease row (kept in the database across restarts) keeps it from starting again within its minimum spacing
 # of the previous start, which on a repeated run is a previous run of this very journey. Clearing it stands in for
@@ -65,7 +70,10 @@ for _ in $(seq 1 100); do
 done
 echo "$LINES"
 [ "$DONE" = 1 ] || { echo "FAIL: backfill did not reach remaining=0 on every table within ~500 s"; exit 1; }
-echo "$LINES" | grep -q 'failed=[1-9]' && { echo "FAIL: backfill reported failed rows"; exit 1; }
+# Only each table's final line counts: a transient failure that a later batch retried ends at failed=0.
+for t in project_docs doc_versions knowledge_pages knowledge_page_revisions; do
+  echo "$LINES" | grep "table=$t " | tail -1 | grep -q 'failed=[1-9]' && { echo "FAIL: backfill ended with failed rows on $t"; exit 1; }
+done
 
 echo "== 4. content columns hold 0 bytes"
 AFTER="$(content_report)"; echo "$AFTER"
@@ -78,7 +86,4 @@ node "$HERE/tp203-backfill.mjs" verify "$SEED"
 echo "== 6. History in the browser"
 (cd "$ROOT/conductor-frontend" && TP203_SEED="$SEED" PW_BACKEND="$BACKEND" npx playwright test project-doc-history -g TP-203 --project=e2e --output="$SCRATCH/pw-out" --reporter=line)
 
-echo "== restore the row-copy-ON configuration"
-dc up -d --no-deps backend >/dev/null
-wait_healthy
-echo "TP-203 PASS"
+echo "TP-203 PASS (the EXIT trap restores the row-copy-ON backend)"
