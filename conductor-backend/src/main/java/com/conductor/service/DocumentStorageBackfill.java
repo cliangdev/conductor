@@ -155,8 +155,10 @@ public class DocumentStorageBackfill {
             deleteQuietly(path);
         }
         boolean moved = outcome == Outcome.MOVED;
-        if (moved && DocumentService.isLegacyStoragePath(seen.storagePath(),
-                seen.contentHash() != null ? seen.contentHash() : hash)
+        // A stored hash that disagrees with the text means the legacy object may be the only trace of other
+        // content (and a version may point at it): keep it for manual recovery. The commit logged the mismatch.
+        boolean hashAgrees = seen.contentHash() == null || seen.contentHash().equals(hash);
+        if (moved && hashAgrees && DocumentService.isLegacyStoragePath(seen.storagePath(), hash)
                 && !path.equals(seen.storagePath())) {
             deleteQuietly(seen.storagePath());
         }

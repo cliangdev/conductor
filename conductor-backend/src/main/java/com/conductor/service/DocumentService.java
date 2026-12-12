@@ -608,11 +608,7 @@ public class DocumentService {
                 refresh(locked);
             }
             if (underLock != null) {
-                try {
-                    underLock.accept(locked); // before the hash check: a duplicate of a committed edit replays, not 409s
-                } catch (EditReplayed replay) {
-                        throw replay;
-                }
+                underLock.accept(locked); // before the hash check: a duplicate of a committed edit replays, not 409s
             }
             String lockedHash = Seen.of(locked).hash();
             requireBase(lockedHash, baseContentHash, allowMissingBase);
