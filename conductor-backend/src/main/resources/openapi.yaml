@@ -979,6 +979,16 @@ paths:
           required: true
           schema:
             type: string
+        - name: X-Conductor-Client
+          in: header
+          required: false
+          schema:
+            type: string
+          description: |
+            Identifies the client: `cli/<version>` for the Conductor CLI/MCP server, `web` for the web app.
+            `cli/0.72.0` and later must send `baseContentHash` (a missing one is a 428). Older clients and the
+            web app of an older tab are accepted without it during the transition (last write wins) and
+            answered with `Deprecation: true` and a `Warning` header. A stale `baseContentHash` is always a 409.
       requestBody:
         required: true
         content:
@@ -1018,6 +1028,14 @@ paths:
                 $ref: "#/components/schemas/ErrorResponse"
         "409":
           description: baseContentHash does not match the current content — the doc changed since it was read
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/DocConflictResponse"
+        "428":
+          description: |
+            The request has no `baseContentHash` and the client is held to the rule (`cli/0.72.0` or later).
+            Nothing is saved. Read the doc and send its `contentHash` as `baseContentHash`.
           content:
             application/json:
               schema:
@@ -8750,8 +8768,22 @@ components:
         baseContentHash:
           type: string
           description: |
-            Optimistic lock. The `contentHash` the caller last read. When supplied and it differs from the
-            current content, the update is refused with 409.
+            Optimistic lock. The `contentHash` the caller last read (the `contentHash` of `GET` on the doc). Required
+            to overwrite; when it differs from the current content, the update is refused with 409 and nothing is
+            saved. Clients that predate it are tolerated during the transition (see `X-Conductor-Client`).
+
+    DocConflictResponse:
+      type: object
+      description: RFC 7807 problem body of a refused Project Doc write. Never carries the doc content.
+      properties:
+        status:
+          type: integer
+        detail:
+          type: string
+        currentContentHash:
+          type: string
+          nullable: true
+          description: The doc's hash now.
 
     SetDocTaskStateRequest:
       type: object

@@ -39,9 +39,10 @@ import { DesktopOnlyNotice } from '@/components/ui/desktop-only-notice'
 import { useIsDesktop } from '@/lib/useBreakpoint'
 import { useEditorChrome } from '@/contexts/EditorChromeContext'
 import { ResizableSplit } from '@/components/ui/ResizableSplit'
-import { updateDoc } from '@/lib/docs-api'
+import { getDoc, updateDoc } from '@/lib/docs-api'
 import type { ProjectDoc } from '@/lib/docs-api'
 import { apiErrorMessage } from '@/lib/api'
+import type { ApiError } from '@/lib/api'
 
 const ALLOWED_IMAGE_TYPES = ['image/png', 'image/jpeg', 'image/gif', 'image/webp']
 
@@ -147,6 +148,10 @@ export function DocEditor({
 }: DocEditorProps) {
   const isDesktop = useIsDesktop()
   const [value, setValue] = useState(doc.content ?? '')
+  // The version this editing session started from: its text (for "unsaved changes") and its hash (what a save
+  // names as its base, so a newer version saved meanwhile is refused instead of overwritten).
+  const [loaded, setLoaded] = useState({ content: doc.content ?? '', hash: doc.contentHash ?? '' })
+  const [conflictOpen, setConflictOpen] = useState(false)
   const [saving, setSaving] = useState(false)
   const [uploading, setUploading] = useState(false)
   const [discardConfirmOpen, setDiscardConfirmOpen] = useState(false)
@@ -333,7 +338,7 @@ export function DocEditor({
 
   if (!canEdit) return null
 
-  const isDirty = value !== (doc.content ?? '')
+  const isDirty = value !== loaded.content
 
   function handleCancel() {
     if (isDirty) {
@@ -351,10 +356,53 @@ export function DocEditor({
   async function handleSave() {
     setSaving(true)
     try {
-      const updated = await updateDoc(projectId, doc.id, value, token)
+      const updated = await updateDoc(projectId, doc.id, value, token, loaded.hash)
       onSaved(updated)
     } catch (err) {
-      showToast(apiErrorMessage(err, 'Failed to save document'), 'error')
+      if ((err as Partial<ApiError>).status === 409) {
+        setConflictOpen(true)
+      } else {
+        showToast(apiErrorMessage(err, 'Failed to save document'), 'error')
+      }
+    } finally {
+      setSaving(false)
+    }
+  }
+
+  /** Reload: drop my edits and start again from the newer version. */
+  async function handleConflictReload() {
+    setSaving(true)
+    try {
+      const latest = await getDoc(projectId, doc.id, token)
+      const content = latest.content ?? ''
+      setLoaded({ content, hash: latest.contentHash ?? '' })
+      setValue(content)
+      historyRef.current = [content]
+      historyIdxRef.current = 0
+      setCanUndo(false)
+      setCanRedo(false)
+      setConflictOpen(false)
+    } catch (err) {
+      showToast(apiErrorMessage(err, 'Failed to reload document'), 'error')
+    } finally {
+      setSaving(false)
+    }
+  }
+
+  /** Replace with mine: save over the newer version, which stays in the doc's history. */
+  async function handleConflictReplace() {
+    setSaving(true)
+    try {
+      const latest = await getDoc(projectId, doc.id, token)
+      const updated = await updateDoc(projectId, doc.id, value, token, latest.contentHash ?? '')
+      setConflictOpen(false)
+      onSaved(updated)
+    } catch (err) {
+      if ((err as Partial<ApiError>).status !== 409) {
+        setConflictOpen(false)
+        showToast(apiErrorMessage(err, 'Failed to save document'), 'error')
+      }
+      // Another save won the race again: the prompt stays open for a fresh choice.
     } finally {
       setSaving(false)
     }
@@ -565,6 +613,22 @@ export function DocEditor({
           </>
         }
       />
+
+      <ConfirmModal
+        open={conflictOpen}
+        title="This doc changed since you opened it"
+        description="Someone saved a newer version while you were editing."
+        cancelLabel="Reload"
+        confirmLabel="Replace with mine"
+        busy={saving}
+        onConfirm={handleConflictReplace}
+        onCancel={handleConflictReload}
+      >
+        <p className="text-sm text-muted-foreground">
+          Reload to see their changes, or replace them with yours. Replacing saves yours as a new version; the
+          newer version stays in history.
+        </p>
+      </ConfirmModal>
 
       <ConfirmModal
         open={discardConfirmOpen}

@@ -193,9 +193,9 @@ describe('project docs MCP tools', () => {
       })
       mockPut.mockResolvedValue({ id: 'doc-2' })
 
-      const result = await writeProjectDoc({ path: 'Plans/Notes', content: 'updated' }, config)
+      const result = await writeProjectDoc({ path: 'Plans/Notes', content: 'updated', baseContentHash: 'h-notes' }, config)
 
-      expect(mockPut).toHaveBeenCalledWith(`${BASE}/doc-2`, { content: 'updated' }, config)
+      expect(mockPut).toHaveBeenCalledWith(`${BASE}/doc-2`, { content: 'updated', baseContentHash: 'h-notes' }, config)
       expect(mockPost).not.toHaveBeenCalled()
       expect(result).toEqual({ docId: 'doc-2', path: 'Plans/Notes', created: false })
     })

@@ -1,7 +1,7 @@
 import { readFile } from 'node:fs/promises'
 import { basename, extname } from 'node:path'
 import { Config } from '../config.js'
-import { conflictAsClearError } from './doc-conflict.js'
+import { projectDocConflictAsClearError } from './doc-conflict.js'
 import { apiGet, apiPost, apiPut, apiPatch, apiDelete, apiPostFile } from '../api.js'
 
 /**
@@ -412,7 +412,7 @@ export async function writeProjectDoc(
     try {
       await apiPut<DocRow>(`${docsBase(config)}/${existing.id}`, body, config)
     } catch (err) {
-      throw conflictAsClearError(err)
+      throw projectDocConflictAsClearError(err)
     }
     return { docId: existing.id, path: params.path, created: false }
   }

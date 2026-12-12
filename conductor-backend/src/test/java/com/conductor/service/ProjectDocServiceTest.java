@@ -105,6 +105,15 @@ class ProjectDocServiceTest {
     }
 
     @Test
+    void strictUpdateWithoutBaseContentHashIs428AndWritesNothing() {
+        doc.setContent("old");
+        assertThatThrownBy(() -> service.updateDoc("proj-1", "doc-1", "new", human, null))
+                .isInstanceOf(com.conductor.exception.PreconditionRequiredException.class);
+        assertThat(doc.getContent()).isEqualTo("old");
+        verify(docVersionRepository, never()).save(any());
+    }
+
+    @Test
     void updateDocWithoutBaseContentHashKeepsTheOldBehaviour() {
         doc.setContent("old");
 

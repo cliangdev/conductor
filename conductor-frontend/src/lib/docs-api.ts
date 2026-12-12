@@ -85,13 +85,24 @@ export function getDoc(projectId: string, docId: string, token: string): Promise
   return apiGet<ProjectDoc>(`/api/v1/projects/${projectId}/docs/${docId}`, token)
 }
 
+/**
+ * Saves a doc over the version the writer started from. `baseContentHash` is the `contentHash` the editor
+ * loaded; the server answers 409 when the doc has changed since. `X-Conductor-Client: web` tells the server
+ * this client always sends it.
+ */
 export function updateDoc(
   projectId: string,
   docId: string,
   content: string,
   token: string,
+  baseContentHash: string,
 ): Promise<ProjectDoc> {
-  return apiPut<ProjectDoc>(`/api/v1/projects/${projectId}/docs/${docId}`, { content }, token)
+  return apiPut<ProjectDoc>(
+    `/api/v1/projects/${projectId}/docs/${docId}`,
+    { content, baseContentHash },
+    token,
+    { 'X-Conductor-Client': 'web' },
+  )
 }
 
 /**
