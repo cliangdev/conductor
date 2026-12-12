@@ -366,14 +366,17 @@ describe('project docs MCP tools', () => {
     ]
 
     it('list_project_doc_versions projects the history, dropping internal ids', async () => {
-      routeGet({ [`${BASE}/doc-1/versions`]: VERSIONS })
+      routeGet({ [`${BASE}/doc-1/versions?limit=50`]: { versions: VERSIONS, nextCursor: null } })
 
-      const result = await listProjectDocVersions({ docId: 'doc-1' }, config)
+      const result = (await listProjectDocVersions({ docId: 'doc-1' }, config))['versions']
 
+      // Intended change (COND-156): the list is paged ({ versions, nextCursor }) and each row gains source, size, hash,
+      // name and restoredFrom (null when the server sends none); the three original fields are unchanged.
       expect(result).toEqual([
-        { versionNumber: 2, authorName: 'Ada', createdAt: '2026-02-01T00:00:00Z' },
-        { versionNumber: 1, authorName: 'Agent', createdAt: '2026-01-01T00:00:00Z' },
+        expect.objectContaining({ versionNumber: 2, authorName: 'Ada', createdAt: '2026-02-01T00:00:00Z' }),
+        expect.objectContaining({ versionNumber: 1, authorName: 'Agent', createdAt: '2026-01-01T00:00:00Z' }),
       ])
+      expect(JSON.stringify(result)).not.toContain('v-2')
     })
 
     it('read_project_doc resolves a versionNumber to its version and returns that content', async () => {
@@ -408,10 +411,12 @@ describe('project docs MCP tools', () => {
       routeGet({ [`${BASE}/doc-1/versions`]: VERSIONS })
       mockPost.mockResolvedValue({ id: 'doc-1', content: '- [ ] old' })
 
-      const result = await restoreProjectDocVersion({ docId: 'doc-1', versionNumber: 1 }, config)
+      const result = await restoreProjectDocVersion({ docId: 'doc-1', versionNumber: 1, baseContentHash: 'cur' }, config)
 
-      expect(mockPost).toHaveBeenCalledWith(`${BASE}/doc-1/versions/v-1/restore`, {}, config)
-      expect(result).toEqual({ docId: 'doc-1', restoredFromVersion: 1, content: '- [ ] old' })
+      // Intended change (COND-156): the body is now { baseContentHash } (required), and the result gains
+      // alreadyCurrent, newVersion, version, contentHash and the data notice; the original three fields stay.
+      expect(mockPost).toHaveBeenCalledWith(`${BASE}/doc-1/versions/v-1/restore`, { baseContentHash: 'cur' }, config)
+      expect(result).toMatchObject({ docId: 'doc-1', restoredFromVersion: 1, content: '- [ ] old' })
     })
   })
 

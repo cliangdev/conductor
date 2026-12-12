@@ -25,4 +25,9 @@ public final class ClientVersion {
         long want = major * 1_000_000L * 1_000_000L + minor * 1_000_000L + patch;
         return have >= want;
     }
+
+    /** True for the web app ({@code X-Conductor-Client: web}). */
+    public static boolean isWeb(String header) {
+        return header != null && header.trim().equals("web");
+    }
 }

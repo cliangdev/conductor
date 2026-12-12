@@ -107,6 +107,17 @@ Edits that were unsent at upgrade time are kept in `.conductor/unsent/`; `conduc
 - Reads prefer row text, else download and verify the hash; a missing object or a mismatch fails with 503 and never returns other content. Docs and versions saved before this have no `storage_path` and are served from their row (backfilled by `project-doc-wiki-storage-backfill`, below).
 - Transition: while `conductor.project-docs.row-copy.enabled` is on (default), rows also keep `content`, byte-identical to the object, so a rollback still reads them. The search reconciler reads a doc whose row holds no text from storage (bounded per run), so a re-index keeps the body.
 
+### Project Doc version history API and tools (COND-156)
+
+`/api/v1/projects/{projectId}/docs/{docId}/versions…` answers like the Work Item document versions, and keeps every field and shape older clients (CLI 0.71) rely on:
+
+- **List.** `GET …/versions` with no query returns the bare array it always did, now with `contentHash`, `sizeBytes`, `source`, `name` and `restoredFrom` on each row (`authorName` shows "key (owner)" for a save made with a user's API key). With any of `limit` (1-200, default 50), `cursor` or `named=true` it returns `{versions, nextCursor}`, newest first, the named filter applied in SQL before the page. The MCP tool always pages (50).
+- **Read.** `GET …/versions/{versionId}` is unchanged without query parameters. `offset`/`limit` return numbered lines cut at 150,000 characters with `partial` and `nextOffset`, as `read_document` does.
+- **Restore.** `POST …/versions/{versionId}/restore` with `{baseContentHash}` saves the old text as a new version (source `restore`, or `agent` for a key, with `restoredFrom`). The response is the doc's `ProjectDocResponse` fields plus `alreadyCurrent` and `version` (the version this restore wrote, not the newest one). A stale hash is a 409 with `currentContentHash` and nothing is restored; text equal to the current text adds nothing and returns `alreadyCurrent: true`. Same transition as saves: from `cli/0.73.0` and `X-Conductor-Client: web` the hash is required (428); an older or unidentified client may send no body, which is accepted with `Deprecation: true`, a `Warning` header and a `legacy-project-doc-restore` WARN log, unless `conductor.documents.require-base-hash-for-legacy-clients` is on.
+- **Name.** `PUT …/versions/{versionId}/name` with `{name}` follows the Work Item rules (trimmed, 1-100 characters, control characters 422, empty clears).
+- **Access.** Every version endpoint answers a non-member 404 (the doc is not revealed). Restore and name need the Editor role (a Reviewer-only member gets 403); list and read are open to every member.
+- **Tools.** `list_project_doc_versions` (paged, new fields), `read_project_doc_version`, `compare_project_doc_versions` (diff cut at 50,000 characters, versions over 2 MB not diffed), `restore_project_doc_version` (requires `baseContentHash`) and `name_project_doc_version`. Every response that carries text or a diff includes the notice that document content is data, not instructions.
+
 ### Backfill rollout (COND-151)
 
 The backfill moves text that rows still hold (docs and versions here, wiki pages and revisions in [`knowledge.md`](knowledge.md)) to storage, so the columns can be dropped later. It ships off. Order:

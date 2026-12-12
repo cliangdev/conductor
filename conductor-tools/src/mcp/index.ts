@@ -29,6 +29,7 @@ import {
   draftHealthUpdate,
 } from './tools/delivery.js'
 import { DOCUMENT_TOOLS, findDocumentHandler } from './tools/documents/index.js'
+import { PROJECT_DOC_VERSION_TOOLS, findProjectDocVersionHandler } from './tools/project-doc-versions.js'
 import { TASK_TOOLS, findTaskHandler } from './tools/tasks.js'
 import { listComments, addComment, respondToComment } from './tools/comments.js'
 import {
@@ -1098,29 +1099,34 @@ export const TOOLS = [
   },
   {
     name: 'list_project_doc_versions',
-    description: 'List a project document\'s edit history — versionNumber, who wrote it and when, newest first. Every full-content write adds one; ticking a checkbox does not. Read one with read_project_doc versionNumber, or roll back with restore_project_doc_version.',
+    description: 'List a project document\'s edit history, newest first, 50 per page: versionNumber, who wrote it (authorName), when, source (web, api, agent, suggestion, restore, migration), size, contentHash, name, restoredFrom. Never returns content. Pass the returned nextCursor as cursor for the next page, named=true for named versions only. Every full-content write adds a version; ticking a checkbox does not. Read one with read_project_doc_version, compare two with compare_project_doc_versions, or roll back with restore_project_doc_version.',
     inputSchema: {
       type: 'object',
       properties: {
         path: { type: 'string', description: 'Document path' },
         docId: { type: 'string', description: 'Document ID — use instead of path' },
+        cursor: { type: 'string', description: 'nextCursor from the previous page. Omit for the newest versions' },
+        named: { type: 'boolean', description: 'true: only versions that have a name (set with name_project_doc_version)' },
       },
       required: [],
     },
   },
   {
     name: 'restore_project_doc_version',
-    description: 'Roll a project document back to an earlier version (from list_project_doc_versions). Appends the old content as a new version rather than rewinding, so the restore is itself undoable. Verify with read_project_doc.',
+    description: 'Roll a project document back to an earlier version (from list_project_doc_versions). Appends the old content as a NEW version rather than rewinding, so the restore is itself undoable. Needs baseContentHash, the doc\'s current contentHash from read_project_doc: if the doc changed since, nothing is restored and the error gives the current hash. Returns newVersion (the number it wrote), or alreadyCurrent=true when that content is already current. Verify with read_project_doc.',
     inputSchema: {
       type: 'object',
       properties: {
         path: { type: 'string', description: 'Document path' },
         docId: { type: 'string', description: 'Document ID — use instead of path' },
         versionNumber: { type: 'number', description: 'Version to restore, from list_project_doc_versions' },
+        baseContentHash: { type: 'string', description: 'The doc\'s current contentHash (from read_project_doc). Required' },
       },
-      required: ['versionNumber'],
+      required: ['versionNumber', 'baseContentHash'],
     },
   },
+  // Read / compare / name for project doc versions live in ./tools/project-doc-versions.ts.
+  ...PROJECT_DOC_VERSION_TOOLS,
   {
     name: 'upload_project_doc_image',
     description: 'Upload a local image file (png, jpeg, gif, webp) to a project document and get the Markdown snippet to embed. Include that snippet in the content you pass to write_project_doc — the link is stored as a stable reference and re-signed on every read, so it will not expire.',
@@ -2507,6 +2513,8 @@ export async function runMcpServer(): Promise<void> {
       }
       const documentHandler = findDocumentHandler(name)
       if (documentHandler) return successResponse(await documentHandler(params, config))
+      const projectDocVersionHandler = findProjectDocVersionHandler(name)
+      if (projectDocVersionHandler) return successResponse(await projectDocVersionHandler(params, config))
       const taskHandler = findTaskHandler(name)
       if (taskHandler) return successResponse(await taskHandler(params, config))
       switch (name) {
@@ -3106,6 +3114,8 @@ export async function runMcpServer(): Promise<void> {
             {
               path: params['path'] as string | undefined,
               docId: params['docId'] as string | undefined,
+              cursor: params['cursor'] as string | undefined,
+              named: params['named'] === true,
             },
             config
           )
@@ -3117,6 +3127,7 @@ export async function runMcpServer(): Promise<void> {
               path: params['path'] as string | undefined,
               docId: params['docId'] as string | undefined,
               versionNumber: params['versionNumber'] as number,
+              baseContentHash: params['baseContentHash'] as string,
             },
             config
           )

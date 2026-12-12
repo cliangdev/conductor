@@ -131,7 +131,9 @@ class AgentAuthoredDocsE2ETest extends AbstractE2ETest {
                 .isNotEmpty()
                 .allSatisfy(v -> {
                     assertThat(v.get("authorId")).isNull();
-                    assertThat((String) v.get("authorName")).isEqualTo("Agent");
+                    // Intended change (COND-156): a version saved with a project key is labelled by the key's name
+                    // (as Work Item document versions are), not the generic "Agent".
+                    assertThat((String) v.get("authorName")).startsWith("agent-key-");
                 });
     }
 
