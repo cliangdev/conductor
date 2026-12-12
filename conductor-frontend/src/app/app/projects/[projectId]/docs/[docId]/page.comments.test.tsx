@@ -13,7 +13,6 @@ vi.mock('@/contexts/PermissionsContext', () => ({
 }))
 vi.mock('@/lib/perf', () => ({ markPageReady: () => {} }))
 vi.mock('@/components/ui/toast', () => ({ toastError: vi.fn() }))
-vi.mock('@/components/docs/DocHistoryPanel', () => ({ DocHistoryPanel: () => null }))
 vi.mock('@/components/docs/DocViewer', () => ({
   DocViewer: ({
     doc,

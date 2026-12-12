@@ -11,7 +11,8 @@ import { apiErrorMessage } from '@/lib/api'
 import { useCan, usePermissions } from '@/contexts/PermissionsContext'
 import { DocViewer } from '@/components/docs/DocViewer'
 import { useCommentDeepLink } from '@/components/comments/useCommentDeepLink'
-import { DocHistoryPanel } from '@/components/docs/DocHistoryPanel'
+import { ProjectDocHistory } from '@/components/versions/ProjectDocHistory'
+import { applySelection, parseSelection, type HistorySelection } from '@/components/versions/historyLink'
 import { Button, buttonVariants } from '@/components/ui/button'
 import { toastError } from '@/components/ui/toast'
 import { toggleTaskLine } from '@/lib/task-list'
@@ -19,6 +20,14 @@ import { cn } from '@/lib/utils'
 import { ChevronLeft, History, Pencil } from 'lucide-react'
 
 export const dynamic = 'force-dynamic'
+
+/** Mirrors the history panel's selection into the address bar (`?version=7`, `?compare=3..9&view=source`). */
+function writeHistoryParams(selection: HistorySelection | null) {
+  const url = new URL(window.location.href)
+  const before = url.search
+  applySelection(url.searchParams, selection)
+  if (url.search !== before) window.history.replaceState(window.history.state, '', url.pathname + url.search + url.hash)
+}
 
 export default function DocDetailPage() {
   const { projectId, docId } = useParams<{ projectId: string; docId: string }>()
@@ -31,6 +40,27 @@ export default function DocDetailPage() {
   const [loading, setLoading] = useState(true)
   const [error, setError] = useState<string | null>(null)
   const [showHistory, setShowHistory] = useState(false)
+  // A shared link opens History on that version or compare; read once on arrival.
+  const [historyLink, setHistoryLink] = useState<HistorySelection | null>(null)
+  useEffect(() => {
+    const selection = parseSelection(new URLSearchParams(window.location.search))
+    if (selection) {
+      setHistoryLink(selection)
+      setShowHistory(true)
+    }
+  }, [])
+  const clearHistoryLink = useCallback(() => setHistoryLink(null), [])
+  const closeHistory = useCallback(() => {
+    setShowHistory(false)
+    writeHistoryParams(null)
+  }, [])
+  const historyLinkFor = useCallback((selection: HistorySelection) => {
+    const url = new URL(window.location.href)
+    url.search = ''
+    url.hash = ''
+    applySelection(url.searchParams, selection)
+    return url.toString()
+  }, [])
   // Toggles are numbered as they are sent, so a slow reply to an earlier one never overwrites the hash
   // that a later reply already set.
   const toggleSeq = useRef({ sent: 0, applied: 0 })
@@ -109,6 +139,32 @@ export default function DocDetailPage() {
 
   if (!doc) return null
 
+  const current = (
+    <div className="h-full overflow-y-auto px-4 sm:px-6 lg:px-8 py-6">
+      <div className="max-w-6xl mx-auto">
+        {doc.content ? (
+          <DocViewer
+            key={doc.id}
+            doc={doc}
+            projectId={projectId}
+            token={accessToken!}
+            currentUserId={user?.id ?? ''}
+            currentUserName={user?.displayName || user?.name}
+            isAdmin={roles.includes('ADMIN')}
+            onToggleTask={handleToggleTask}
+            tasksReadOnly={!canEditDoc}
+            onDocumentChanged={handleDocumentChanged}
+            canAcceptSuggestions={canEditDoc}
+            focusCommentId={focusCommentId}
+            onFocusHandled={handleFocusHandled}
+          />
+        ) : (
+          <p className="text-muted-foreground text-sm">No content yet.</p>
+        )}
+      </div>
+    </div>
+  )
+
   return (
     <div className="flex flex-col h-full">
       {/* Header */}
@@ -142,42 +198,21 @@ export default function DocDetailPage() {
 
       {/* Content */}
       <div className="flex-1 relative overflow-hidden">
-        <div className="h-full overflow-y-auto px-4 sm:px-6 lg:px-8 py-6">
-          <div className="max-w-6xl mx-auto">
-            {doc.content ? (
-              <DocViewer
-                key={doc.id}
-                doc={doc}
-                projectId={projectId}
-                token={accessToken!}
-                currentUserId={user?.id ?? ''}
-                currentUserName={user?.displayName || user?.name}
-                isAdmin={roles.includes('ADMIN')}
-                onToggleTask={handleToggleTask}
-                tasksReadOnly={!canEditDoc}
-                onDocumentChanged={handleDocumentChanged}
-                canAcceptSuggestions={canEditDoc}
-                focusCommentId={focusCommentId}
-                onFocusHandled={handleFocusHandled}
-              />
-            ) : (
-              <p className="text-muted-foreground text-sm">No content yet.</p>
-            )}
-          </div>
-        </div>
-
-        {showHistory && (
-          <DocHistoryPanel
+        {showHistory ? (
+          <ProjectDocHistory
             projectId={projectId}
             docId={docId}
             token={accessToken!}
-            onClose={() => setShowHistory(false)}
-            onRestored={(updated) => {
-              setDoc(updated)
-              setShowHistory(false)
-            }}
-          />
-        )}
+            onClose={closeHistory}
+            initialSelection={historyLink}
+            onInitialApplied={clearHistoryLink}
+            onSelectionChange={writeHistoryParams}
+            linkFor={historyLinkFor}
+            restore={canEditDoc ? { currentHash: doc.contentHash, onDone: handleDocumentChanged } : undefined}
+          >
+            {current}
+          </ProjectDocHistory>
+        ) : current}
       </div>
     </div>
   )
