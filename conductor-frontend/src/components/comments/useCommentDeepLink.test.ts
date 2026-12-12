@@ -46,7 +46,17 @@ describe('useCommentDeepLink', () => {
     rerender({ ...props, selectedDocId: 'd2', activeTab: 'd2' })
     expect(result.current.focusCommentId).toBe('c1')
     act(() => result.current.clear())
-    expect(window.location.search).toBe('')
+    // `doc` names the open tab on a Work Item, so only `comment` goes.
+    expect(window.location.search).toBe('?doc=d2')
+  })
+
+  it('accepts a filename in ?doc= (the form a Work Item tab link uses)', () => {
+    setUrl('?comment=c1&doc=design.md')
+    const props = docsProps({ docs: [{ id: 'd1', filename: 'prd.md' }, { id: 'd2', filename: 'design.md' }] })
+    const { result, rerender } = renderHook((p) => useCommentDeepLink(p), { initialProps: props })
+    expect(props.selectDocument).toHaveBeenCalledWith({ id: 'd2', filename: 'design.md' })
+    rerender({ ...props, selectedDocId: 'd2', activeTab: 'd2' })
+    expect(result.current.focusCommentId).toBe('c1')
   })
 
   it('finds the document from the comment when there is no ?doc=', () => {
@@ -80,7 +90,8 @@ describe('useCommentDeepLink', () => {
     const props = docsProps()
     const { result } = renderHook((p) => useCommentDeepLink(p), { initialProps: props })
     expect(result.current.focusCommentId).toBeNull()
-    expect(window.location.search).toBe('')
+    // The page falls back to its default tab and rewrites `doc` itself.
+    expect(window.location.search).toBe('?doc=gone')
   })
 
   it('drops a link to a comment that is on no document (an item-level comment)', () => {
