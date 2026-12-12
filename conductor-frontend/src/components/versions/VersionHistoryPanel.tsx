@@ -1,12 +1,14 @@
 'use client'
 
 import { useCallback, useEffect, useRef, useState } from 'react'
-import { ChevronRight, Clock, Eye, X } from 'lucide-react'
+import { ChevronRight, Clock, Eye, RotateCcw, X } from 'lucide-react'
 import { apiErrorMessage } from '@/lib/api'
-import type { VersionContent, VersionPage, VersionSummary } from '@/lib/document-versions-api'
+import type { RestoreResult, VersionContent, VersionPage, VersionSummary } from '@/lib/document-versions-api'
 import { Alert } from '@/components/ui/alert'
 import { Badge } from '@/components/ui/badge'
 import { Button } from '@/components/ui/button'
+import { ConfirmModal } from '@/components/ui/confirm-modal'
+import { toastSuccess } from '@/components/ui/toast'
 import { EmptyState } from '@/components/ui/empty-state'
 import { HistoryListSkeleton } from '@/components/ui/history-list-skeleton'
 import { Skeleton } from '@/components/ui/skeleton'
@@ -19,6 +21,16 @@ export interface VersionHistoryPanelProps {
   /** Renders one version's content the way that kind's viewer renders a document, without comments. */
   renderVersion: (read: VersionContent) => React.ReactNode
   onClose: () => void
+  /**
+   * Offered only to people who may edit; without it no Restore button is shown. `run` saves the version as a new
+   * one against the hash the page holds; `onDone` runs after the document changed (or a conflict showed it had),
+   * so the owner can reload the current document.
+   */
+  restore?: {
+    currentHash: string | null | undefined
+    run: (number: number, baseContentHash: string) => Promise<RestoreResult>
+    onDone: () => void
+  }
   /** The current document; replaced by the chosen version while one is being viewed. */
   children: React.ReactNode
 }
@@ -37,7 +49,7 @@ function sizeOf(bytes?: number | null): string | null {
  * banner; the current document is never touched.
  */
 export function VersionHistoryPanel({
-  listVersions, readVersion, renderVersion, onClose, children,
+  listVersions, readVersion, renderVersion, onClose, restore, children,
 }: VersionHistoryPanelProps) {
   const [versions, setVersions] = useState<VersionSummary[]>([])
   const [nextCursor, setNextCursor] = useState<string | null>(null)
@@ -49,6 +61,11 @@ export function VersionHistoryPanel({
     { number: number; state: 'loading' | 'error' | 'ready'; read?: VersionContent; message?: string } | null
   >(null)
   const [open, setOpen] = useState<Set<number>>(new Set())
+  const [confirming, setConfirming] = useState<number | null>(null)
+  const [restoring, setRestoring] = useState(false)
+  const [restoreError, setRestoreError] = useState<string | null>(null)
+  const [conflict, setConflict] = useState(false)
+  const [alreadyCurrent, setAlreadyCurrent] = useState(false)
   const sentinel = useRef<HTMLDivElement>(null)
   const inFlight = useRef(false)
   const panel = useRef<HTMLElement>(null)
@@ -106,6 +123,49 @@ export function VersionHistoryPanel({
   }, [readVersion])
 
   const currentNumber = versions[0]?.number
+
+  async function confirmRestore() {
+    if (!restore || confirming === null) return
+    const number = confirming
+    setRestoring(true)
+    setRestoreError(null)
+    try {
+      const result = await restore.run(number, restore.currentHash ?? '')
+      setConfirming(null)
+      setViewing(null)
+      if (result.alreadyCurrent) {
+        setAlreadyCurrent(true)
+        return
+      }
+      setAlreadyCurrent(false)
+      toastSuccess(`Restored version ${number} as version ${result.version?.number ?? ''}`.trim())
+      loadFirst()
+      restore.onDone()
+    } catch (err) {
+      setConfirming(null)
+      if ((err as { status?: number }).status === 409) {
+        setConflict(true)
+      } else {
+        setRestoreError(apiErrorMessage(err, 'Couldn’t restore this version.'))
+      }
+    } finally {
+      setRestoring(false)
+    }
+  }
+
+  function reloadAfterConflict() {
+    setConflict(false)
+    setViewing(null)
+    loadFirst()
+    restore?.onDone()
+  }
+
+  const restoreButton = (number: number, className = '') => restore && number !== currentNumber ? (
+    <Button size="sm" variant="outline" className={`h-7 px-2 text-xs ${className}`} onClick={() => setConfirming(number)}
+      aria-label={`Restore version ${number}`}>
+      <RotateCcw className="h-3.5 w-3.5 mr-1" />Restore
+    </Button>
+  ) : null
   const entries = groupVersions(versions)
 
   function row(v: VersionSummary) {
@@ -120,20 +180,38 @@ export function VersionHistoryPanel({
         <p className="text-[11px] text-foreground-subtle mt-0.5">
           {[v.author.label, timeOf(v.createdAt), size].filter(Boolean).join(' · ')}
         </p>
-        <Button size="sm" variant="outline" className="mt-1.5 h-7 px-2 text-xs" onClick={() => view(v.number)}
-          aria-label={`View version ${v.number}`}>
-          <Eye className="h-3.5 w-3.5 mr-1" />View
-        </Button>
+        {v.source === 'restore' && v.restoredFrom != null && (
+          <p className="text-[11px] text-foreground-subtle">Restored from version {v.restoredFrom}</p>
+        )}
+        <div className="mt-1.5 flex gap-1.5">
+          <Button size="sm" variant="outline" className="h-7 px-2 text-xs" onClick={() => view(v.number)}
+            aria-label={`View version ${v.number}`}>
+            <Eye className="h-3.5 w-3.5 mr-1" />View
+          </Button>
+          {restoreButton(v.number)}
+        </div>
       </div>
     )
   }
+
+  const notices = (
+    <>
+      {alreadyCurrent && (
+        <Alert variant="info" className="mb-3">That version is the same as the current document, so nothing changed.</Alert>
+      )}
+      {restoreError && <Alert variant="warning" className="mb-3">{restoreError}</Alert>}
+    </>
+  )
 
   const left = viewing ? (
     <div className="flex flex-col min-w-0 flex-1">
       <Alert variant="warning" className="mb-3 items-center">
         <div className="flex flex-1 items-center justify-between gap-3">
           <span>Viewing version {viewing.number}, not current</span>
-          <Button size="sm" variant="outline" onClick={() => setViewing(null)}>Back to current</Button>
+          <div className="flex gap-2">
+            {restoreButton(viewing.number, 'h-8')}
+            <Button size="sm" variant="outline" onClick={() => setViewing(null)}>Back to current</Button>
+          </div>
         </div>
       </Alert>
       {viewing.state === 'loading' && (
@@ -156,11 +234,41 @@ export function VersionHistoryPanel({
       )}
     </div>
   ) : (
-    <div className="min-w-0 flex-1">{children}</div>
+    <div className="min-w-0 flex-1">{notices}{children}</div>
   )
+
+  const nextNumber = (currentNumber ?? 0) + 1
+  const between = confirming !== null && confirming + 1 < nextNumber
+    ? ` Versions ${confirming + 1}${confirming + 2 < nextNumber ? `–${nextNumber - 1}` : ''} stay in history.`
+    : ''
 
   return (
     <div className="flex items-start gap-4 min-w-0">
+      {restore && (
+        <>
+          <ConfirmModal
+            open={confirming !== null}
+            title={`Restore version ${confirming ?? ''}?`}
+            description={`It becomes version ${nextNumber}.${between}`}
+            confirmLabel="Restore"
+            busyLabel="Restoring…"
+            destructive={false}
+            busy={restoring}
+            onConfirm={() => void confirmRestore()}
+            onCancel={() => { if (!restoring) setConfirming(null) }}
+          />
+          <ConfirmModal
+            open={conflict}
+            title="This document changed"
+            description="Someone saved a new version after you opened this panel, so nothing was restored. Reload to see the latest version, then restore again if you still want to."
+            confirmLabel="Reload"
+            cancelLabel="Close"
+            destructive={false}
+            onConfirm={reloadAfterConflict}
+            onCancel={reloadAfterConflict}
+          />
+        </>
+      )}
       {left}
       <aside
         ref={panel}

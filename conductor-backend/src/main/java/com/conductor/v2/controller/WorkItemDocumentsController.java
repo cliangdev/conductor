@@ -8,6 +8,8 @@ import com.conductor.generated.v2.model.DocumentVersionContent;
 import com.conductor.generated.v2.model.DocumentVersionPage;
 import com.conductor.generated.v2.model.EditDocumentRequest;
 import com.conductor.generated.v2.model.EditDocumentResponse;
+import com.conductor.generated.v2.model.RestoreVersionRequest;
+import com.conductor.generated.v2.model.RestoreVersionResponse;
 import com.conductor.generated.v2.model.UpsertDocumentByFilenameRequest;
 import com.conductor.generated.v2.model.VersionAuthor;
 import com.conductor.generated.v2.model.VersionSummary;
@@ -143,6 +145,19 @@ public class WorkItemDocumentsController implements WorkItemDocumentsApi {
         DocumentVersionContent body = new DocumentVersionContent(summary, window.content());
         if (window.partial()) {
             body.partial(true).nextOffset(window.nextOffset());
+        }
+        return ResponseEntity.ok(body);
+    }
+
+    @Override
+    public ResponseEntity<RestoreVersionResponse> restoreWorkItemDocumentVersion(
+            String projectId, String workItemId, String filename, Integer number,
+            RestoreVersionRequest restoreVersionRequest) {
+        DocumentService.RestoreOutcome outcome = documentService.restoreVersion(projectId, workItemId, filename,
+                number, restoreVersionRequest.getBaseContentHash());
+        RestoreVersionResponse body = new RestoreVersionResponse(outcome.alreadyCurrent());
+        if (outcome.version() != null) {
+            body.version(toVersionSummary(outcome.version()));
         }
         return ResponseEntity.ok(body);
     }

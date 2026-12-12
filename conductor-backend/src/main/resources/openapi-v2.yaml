@@ -1270,6 +1270,95 @@ paths:
               schema:
                 $ref: "#/components/schemas/ErrorResponse"
 
+  /projects/{projectId}/work-items/{workItemId}/documents/{filename}/versions/{number}/restore:
+    post:
+      tags:
+        - work-item-documents
+      summary: Restore a version of a Work Item document
+      description: |
+        Saves the text of version `number` as a new current version (source `restore`, `restoredFrom` the number).
+        It is a save like any other: `baseContentHash` is the hash the caller last saw, a different one is a 409
+        with `currentContentHash` and nothing is restored, and open comments re-anchor as on any save. Nothing is
+        deleted: the versions in between stay in history. Restoring content equal to the current content succeeds,
+        adds no version and returns `alreadyCurrent: true`. Requires the Editor role (or Admin).
+      operationId: restoreWorkItemDocumentVersion
+      security:
+        - bearerAuth: []
+        - apiKeyAuth: []
+      parameters:
+        - name: projectId
+          in: path
+          required: true
+          schema:
+            type: string
+        - name: workItemId
+          in: path
+          required: true
+          schema:
+            type: string
+        - name: filename
+          in: path
+          required: true
+          schema:
+            type: string
+        - name: number
+          in: path
+          required: true
+          schema:
+            type: integer
+            minimum: 1
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/RestoreVersionRequest"
+      responses:
+        "200":
+          description: Restored (or already current)
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/RestoreVersionResponse"
+        "401":
+          description: Not authenticated
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorResponse"
+        "403":
+          description: The caller is a member but may not edit
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorResponse"
+        "404":
+          description: Work Item, document or version not found, or the caller is not a member
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorResponse"
+        "409":
+          description: |
+            baseContentHash is not the current hash: the document changed since it was read. Nothing is restored.
+            `currentContentHash` is the hash to read against.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/DocumentConflictResponse"
+        "428":
+          description: baseContentHash is missing
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorResponse"
+        "503":
+          description: The version's content is missing from storage, has no hash, or does not match its hash
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorResponse"
+
   /projects/{projectId}/work-items/{workItemId}/tree:
     get:
       tags:
@@ -11734,6 +11823,28 @@ components:
         createdAt:
           type: string
           format: date-time
+
+    RestoreVersionRequest:
+      type: object
+      required:
+        - baseContentHash
+      properties:
+        baseContentHash:
+          type: string
+          description: The `contentHash` of the document the caller last saw. Absent or blank -> 428.
+
+    RestoreVersionResponse:
+      type: object
+      required:
+        - alreadyCurrent
+      properties:
+        version:
+          allOf:
+            - $ref: "#/components/schemas/VersionSummary"
+          nullable: true
+          description: The new version; null when the content was already current.
+        alreadyCurrent:
+          type: boolean
 
     DocumentVersionContent:
       type: object

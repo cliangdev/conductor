@@ -1,4 +1,4 @@
-import { apiGet } from '@/lib/api'
+import { apiGet, apiPost } from '@/lib/api'
 
 /** One saved version of a document, as every kind of versioned document lists it. */
 export interface VersionSummary {
@@ -39,4 +39,18 @@ export function readWorkItemDocumentVersion(
 ): Promise<VersionContent> {
   // No offset or limit: the whole text, raw.
   return apiGet<VersionContent>(`${documentPath(projectId, workItemId, filename)}/${number}`, token)
+}
+
+export interface RestoreResult {
+  /** The new version; null when the content was already current. */
+  version: VersionSummary | null
+  alreadyCurrent: boolean
+}
+
+/** Saves an old version as a new one. `baseContentHash` is the hash of the document the caller last saw. */
+export function restoreWorkItemDocumentVersion(
+  projectId: string, workItemId: string, filename: string, number: number, baseContentHash: string, token: string,
+): Promise<RestoreResult> {
+  return apiPost<RestoreResult>(`${documentPath(projectId, workItemId, filename)}/${number}/restore`,
+    { baseContentHash }, token)
 }

@@ -798,6 +798,23 @@ export function WorkItemDetailView({
     }
   }
 
+  /** A restore changed the document (or a conflict showed it had changed): read it and its comments again. */
+  async function refreshAfterRestore(docId: string) {
+    try {
+      const docs = await fetchDocuments()
+      const saved = docs.find((d) => d.id === docId)
+      if (saved) {
+        requestedContentRef.current.delete(saved.id)
+        setDocuments((prev) =>
+          prev.map((d) => (d.id === saved.id ? { ...d, content: undefined, contentHash: saved.contentHash } : d))
+        )
+      }
+      void fetchComments()
+    } catch (err) {
+      toastError(apiErrorMessage(err, 'Could not reload the document'))
+    }
+  }
+
   async function replaceCurrentVersion() {
     const conflict = uploadConflict
     if (!conflict) return
@@ -1396,6 +1413,7 @@ export function WorkItemDetailView({
         isHtml={isHtml(selectedDoc)}
         token={accessToken!}
         onClose={closeHistory}
+        restore={canEdit ? { currentHash: selectedDoc.contentHash, onDone: () => void refreshAfterRestore(selectedDoc.id) } : undefined}
       >
         {mainContent}
       </WorkItemDocumentHistory>

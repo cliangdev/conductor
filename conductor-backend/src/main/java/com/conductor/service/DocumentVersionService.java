@@ -31,6 +31,7 @@ public class DocumentVersionService {
     public static final String API = "api";
     public static final String AGENT = "agent";
     public static final String SUGGESTION = "suggestion";
+    public static final String RESTORE = "restore";
 
     private final DocumentVersionRepository versionRepository;
     private final UserRepository userRepository;
@@ -41,7 +42,15 @@ public class DocumentVersionService {
     }
 
     /** Who saved and how: an author (a user id, or a label for a machine) and a source. */
-    public record Stamp(String authorId, String authorLabel, String source) { }
+    public record Stamp(String authorId, String authorLabel, String source, Integer restoredFrom) {
+        public Stamp(String authorId, String authorLabel, String source) {
+            this(authorId, authorLabel, source, null);
+        }
+
+        public Stamp restoring(int number) {
+            return new Stamp(authorId, authorLabel, RESTORE, number);
+        }
+    }
 
     public record Summary(int number, String contentHash, Long sizeBytes, String authorUserId, String authorLabel,
                           String source, String name, Integer restoredFrom, OffsetDateTime createdAt) { }
@@ -68,7 +77,13 @@ public class DocumentVersionService {
     public void record(Document locked, String contentHash, Long sizeBytes, Stamp stamp) {
         versionRepository.insertNext(UUID.randomUUID().toString(), locked.getId(), contentHash, sizeBytes,
                 locked.getContentType(), locked.getStoragePath(), stamp.authorId(), stamp.authorLabel(),
-                stamp.source(), OffsetDateTime.now());
+                stamp.source(), stamp.restoredFrom(), OffsetDateTime.now());
+    }
+
+    /** The newest version of a document, or empty. */
+    public java.util.Optional<Summary> latest(String documentId) {
+        return versionRepository.findPage(documentId, Integer.MAX_VALUE, PageRequest.of(0, 1)).stream().findFirst()
+                .map(v -> summariesOf(List.of(v)).get(0));
     }
 
     /** Newest first. The cursor is the last number of the previous page. */
