@@ -38,5 +38,18 @@ public interface DocumentVersionRepository extends JpaRepository<DocumentVersion
     List<DocumentVersion> findPage(@Param("documentId") String documentId, @Param("before") int before,
                                    Pageable page);
 
+    /** Like {@link #findPage} but only versions that have a name, so a page is always full. */
+    @Query("select v from DocumentVersion v where v.documentId = :documentId and v.versionNumber < :before "
+            + "and v.name is not null order by v.versionNumber desc")
+    List<DocumentVersion> findNamedPage(@Param("documentId") String documentId, @Param("before") int before,
+                                        Pageable page);
+
+    /** One UPDATE of the name column: never touches content, and takes no document lock. Returns rows changed. */
+    @Modifying
+    @Query("update DocumentVersion v set v.name = :name where v.documentId = :documentId "
+            + "and v.versionNumber = :number")
+    int updateName(@Param("documentId") String documentId, @Param("number") int number,
+                   @Param("name") String name);
+
     Optional<DocumentVersion> findByDocumentIdAndVersionNumber(String documentId, int versionNumber);
 }

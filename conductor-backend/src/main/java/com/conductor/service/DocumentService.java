@@ -174,11 +174,25 @@ public class DocumentService {
 
     /** A document's versions, newest first. A non-member, a missing Work Item or a missing document is a 404. */
     public DocumentVersionService.Page listVersions(String projectId, String workItemId, String filename,
-                                                    Integer limit, String cursor) {
+                                                    Integer limit, String cursor, boolean namedOnly) {
         findWorkItemInProject(projectId, workItemId);
         String documentId = inReadTx(() -> documentRepository.findByWorkItemIdAndFilename(workItemId, filename))
                 .orElseThrow(() -> new EntityNotFoundException("Document not found")).getId();
-        return versionService.list(documentId, limit, cursor);
+        return versionService.list(documentId, limit, cursor, namedOnly);
+    }
+
+    /**
+     * Names, renames or clears a version. Metadata only: one UPDATE of the version row, no document lock, no
+     * content, no new version. A non-member is a 404, a member who may not edit a 403, an unknown version a 404.
+     */
+    public DocumentVersionService.Summary nameVersion(String projectId, String workItemId, String filename,
+                                                      int number, String name) {
+        requireEditorHidingProject(projectId);
+        findWorkItemInProject(projectId, workItemId);
+        String documentId = inReadTx(() -> documentRepository.findByWorkItemIdAndFilename(workItemId, filename))
+                .orElseThrow(() -> new EntityNotFoundException("Document not found")).getId();
+        return versionService.rename(documentId, number, name)
+                .orElseThrow(() -> new EntityNotFoundException("Version not found"));
     }
 
     /** One version's text, hash-verified, with the summary. A non-member or a missing document or version is a 404. */

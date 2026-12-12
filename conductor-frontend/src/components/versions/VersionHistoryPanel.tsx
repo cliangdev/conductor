@@ -1,13 +1,16 @@
 'use client'
 
 import { useCallback, useEffect, useRef, useState } from 'react'
-import { ChevronRight, Clock, Eye, GitCompare, RotateCcw, X } from 'lucide-react'
+import { ChevronRight, Clock, Eye, GitCompare, Pencil, RotateCcw, X } from 'lucide-react'
 import { apiErrorMessage } from '@/lib/api'
 import type { RestoreResult, VersionContent, VersionPage, VersionSummary } from '@/lib/document-versions-api'
 import { Alert } from '@/components/ui/alert'
 import { Badge } from '@/components/ui/badge'
 import { Button } from '@/components/ui/button'
 import { ConfirmModal } from '@/components/ui/confirm-modal'
+import { Input } from '@/components/ui/input'
+import { Modal } from '@/components/ui/modal'
+import { Switch } from '@/components/ui/switch'
 import { toastSuccess } from '@/components/ui/toast'
 import { EmptyState } from '@/components/ui/empty-state'
 import { HistoryListSkeleton } from '@/components/ui/history-list-skeleton'
@@ -17,7 +20,7 @@ import { VersionCompare } from './VersionCompare'
 
 export interface VersionHistoryPanelProps {
   /** One page of versions, newest first; `cursor` is null for the first page. */
-  listVersions: (cursor: string | null) => Promise<VersionPage>
+  listVersions: (cursor: string | null, namedOnly?: boolean) => Promise<VersionPage>
   readVersion: (number: number) => Promise<VersionContent>
   /** Renders one version's content the way that kind's viewer renders a document, without comments. */
   renderVersion: (read: VersionContent) => React.ReactNode
@@ -34,9 +37,19 @@ export interface VersionHistoryPanelProps {
     run: (number: number, baseContentHash: string) => Promise<RestoreResult>
     onDone: () => void
   }
+  /** Shows the "Named only" toggle; `listVersions` must then honour its `namedOnly` argument. */
+  namedFilter?: boolean
+  /**
+   * Offered only to people who may edit; without it no naming UI is shown. Names, renames or clears (empty
+   * name) one version and returns it as the server now holds it.
+   */
+  renameVersion?: (number: number, name: string) => Promise<VersionSummary>
   /** The current document; replaced by the chosen version while one is being viewed. */
   children: React.ReactNode
 }
+
+/** Matches the server's limit, so the dialog can refuse before asking. */
+const MAX_VERSION_NAME_LENGTH = 100
 
 const timeOf = (iso: string) =>
   new Date(iso).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })
@@ -52,7 +65,7 @@ function sizeOf(bytes?: number | null): string | null {
  * banner; the current document is never touched.
  */
 export function VersionHistoryPanel({
-  listVersions, readVersion, renderVersion, onClose, contentType, restore, children,
+  listVersions, readVersion, renderVersion, onClose, contentType, restore, namedFilter, renameVersion, children,
 }: VersionHistoryPanelProps) {
   const [versions, setVersions] = useState<VersionSummary[]>([])
   const [nextCursor, setNextCursor] = useState<string | null>(null)
@@ -70,6 +83,13 @@ export function VersionHistoryPanel({
   const [restoreError, setRestoreError] = useState<string | null>(null)
   const [conflict, setConflict] = useState(false)
   const [alreadyCurrent, setAlreadyCurrent] = useState(false)
+  const [namedOnly, setNamedOnly] = useState(false)
+  const [named, setNamed] = useState<{ versions: VersionSummary[]; nextCursor: string | null } | null>(null)
+  const [latestNumber, setLatestNumber] = useState<number | undefined>()
+  const [naming, setNaming] = useState<VersionSummary | null>(null)
+  const [nameDraft, setNameDraft] = useState('')
+  const [nameBusy, setNameBusy] = useState(false)
+  const [nameError, setNameError] = useState<string | null>(null)
   const sentinel = useRef<HTMLDivElement>(null)
   const inFlight = useRef(false)
   const panel = useRef<HTMLElement>(null)
@@ -92,31 +112,60 @@ export function VersionHistoryPanel({
     setLoading(true)
     setError(null)
     listVersions(null)
-      .then((page) => { setVersions(page.versions); setNextCursor(page.nextCursor ?? null) })
+      .then((page) => {
+        setVersions(page.versions)
+        setNextCursor(page.nextCursor ?? null)
+        setLatestNumber(page.versions[0]?.number)
+        setNamed(null)
+      })
       .catch((err) => setError(apiErrorMessage(err, 'Couldn’t load the history.')))
       .finally(() => setLoading(false))
   }, [listVersions])
 
   useEffect(loadFirst, [loadFirst])
 
+  // The "Named only" list is its own query (filtered in SQL, before paging); the full list stays loaded for Compare.
+  const loadNamed = useCallback(() => {
+    setLoading(true)
+    setError(null)
+    listVersions(null, true)
+      .then((page) => setNamed({ versions: page.versions, nextCursor: page.nextCursor ?? null }))
+      .catch((err) => setError(apiErrorMessage(err, 'Couldn’t load the named versions.')))
+      .finally(() => setLoading(false))
+  }, [listVersions])
+
+  useEffect(() => { if (namedOnly && !named) loadNamed() }, [namedOnly, named, loadNamed])
+
+  const shown = namedOnly ? named?.versions ?? [] : versions
+  const shownCursor = namedOnly ? named?.nextCursor ?? null : nextCursor
+
   const loadMore = useCallback(() => {
-    if (!nextCursor || inFlight.current) return
+    if (!shownCursor || inFlight.current) return
     inFlight.current = true
     setLoadingMore(true)
     setMoreError(false)
-    listVersions(nextCursor)
-      .then((page) => { setVersions((all) => [...all, ...page.versions]); setNextCursor(page.nextCursor ?? null) })
+    const onNamed = namedOnly
+    const request = onNamed ? listVersions(shownCursor, true) : listVersions(shownCursor)
+    request
+      .then((page) => {
+        if (onNamed) {
+          setNamed((n) => n && { versions: [...n.versions, ...page.versions], nextCursor: page.nextCursor ?? null })
+        } else {
+          setVersions((all) => [...all, ...page.versions])
+          setNextCursor(page.nextCursor ?? null)
+        }
+      })
       .catch(() => setMoreError(true))
       .finally(() => { inFlight.current = false; setLoadingMore(false) })
-  }, [listVersions, nextCursor])
+  }, [listVersions, shownCursor, namedOnly])
 
   useEffect(() => {
     const el = sentinel.current
-    if (!el || !nextCursor || moreError || typeof IntersectionObserver === 'undefined') return
+    if (!el || !shownCursor || moreError || typeof IntersectionObserver === 'undefined') return
     const observer = new IntersectionObserver((hits) => { if (hits.some((h) => h.isIntersecting)) loadMore() })
     observer.observe(el)
     return () => observer.disconnect()
-  }, [nextCursor, moreError, loadMore, versions.length])
+  }, [shownCursor, moreError, loadMore, shown.length])
 
   const view = useCallback((number: number) => {
     setComparing(null)
@@ -127,7 +176,7 @@ export function VersionHistoryPanel({
         ? { number, state: 'error', message: apiErrorMessage(err, 'Couldn’t load this version.') } : v)))
   }, [readVersion])
 
-  const currentNumber = versions[0]?.number
+  const currentNumber = latestNumber
 
   async function confirmRestore() {
     if (!restore || confirming === null) return
@@ -144,6 +193,7 @@ export function VersionHistoryPanel({
       }
       setAlreadyCurrent(false)
       toastSuccess(`Restored version ${number} as version ${result.version?.number ?? ''}`.trim())
+      setLatestNumber(result.version?.number)
       loadFirst()
       restore.onDone()
     } catch (err) {
@@ -172,7 +222,31 @@ export function VersionHistoryPanel({
       <RotateCcw className="h-3.5 w-3.5 mr-1" />Restore
     </Button>
   ) : null
-  const entries = groupVersions(versions)
+  const entries = groupVersions(shown)
+
+  function startNaming(v: VersionSummary) {
+    setNaming(v)
+    setNameDraft(v.name ?? '')
+    setNameError(null)
+  }
+
+  const draftTooLong = nameDraft.trim().length > MAX_VERSION_NAME_LENGTH
+
+  async function saveName() {
+    if (!renameVersion || !naming || draftTooLong) return
+    setNameBusy(true)
+    setNameError(null)
+    try {
+      const updated = await renameVersion(naming.number, nameDraft)
+      setVersions((all) => all.map((x) => (x.number === updated.number ? { ...x, name: updated.name ?? null } : x)))
+      setNamed(null) // refetched when the filter is on, so a new or cleared name moves in or out
+      setNaming(null)
+    } catch (err) {
+      setNameError(apiErrorMessage(err, 'Couldn’t save this name.'))
+    } finally {
+      setNameBusy(false)
+    }
+  }
 
   function row(v: VersionSummary) {
     const size = sizeOf(v.sizeBytes)
@@ -181,7 +255,7 @@ export function VersionHistoryPanel({
         <div className="flex items-center gap-1.5">
           <span className="text-xs font-bold text-foreground">v{v.number}</span>
           {v.number === currentNumber && <Badge variant="status-done">Current</Badge>}
-          {v.name && <Badge variant="outline">{v.name}</Badge>}
+          {v.name && <Badge variant="outline" className="max-w-full min-w-0 truncate" title={v.name}>{v.name}</Badge>}
         </div>
         <p className="text-[11px] text-foreground-subtle mt-0.5">
           {[v.author.label, timeOf(v.createdAt), size].filter(Boolean).join(' · ')}
@@ -202,6 +276,12 @@ export function VersionHistoryPanel({
             </Button>
           )}
           {restoreButton(v.number)}
+          {renameVersion && (
+            <Button size="sm" variant="outline" className="h-7 px-2 text-xs" onClick={() => startNaming(v)}
+              aria-label={v.name ? `Rename version ${v.number}` : `Name version ${v.number}`}>
+              <Pencil className="h-3.5 w-3.5 mr-1" />{v.name ? 'Rename' : 'Name'}
+            </Button>
+          )}
         </div>
       </div>
     )
@@ -268,6 +348,34 @@ export function VersionHistoryPanel({
 
   return (
     <div className="flex items-start gap-4 min-w-0">
+      {renameVersion && (
+        <Modal
+          open={naming !== null}
+          onOpenChange={(o) => { if (!o && !nameBusy) setNaming(null) }}
+          title={naming ? `Name version ${naming.number}` : 'Name version'}
+          description="Up to 100 characters. Leave it empty to remove the name. Naming never changes the document."
+          footer={(
+            <div className="flex justify-end gap-2">
+              <Button variant="outline" onClick={() => setNaming(null)} disabled={nameBusy}>Cancel</Button>
+              <Button onClick={() => void saveName()} disabled={nameBusy || draftTooLong}>
+                {nameBusy ? 'Saving…' : 'Save'}
+              </Button>
+            </div>
+          )}
+        >
+          <form onSubmit={(e) => { e.preventDefault(); void saveName() }} className="space-y-2">
+            <label htmlFor="version-name" className="text-sm font-medium text-foreground">Name</label>
+            <Input id="version-name" value={nameDraft} onChange={(e) => setNameDraft(e.target.value)} autoFocus
+              aria-invalid={draftTooLong} placeholder="e.g. Approved for build" />
+            {draftTooLong && (
+              <p role="alert" className="text-xs text-destructive">
+                A name is at most {MAX_VERSION_NAME_LENGTH} characters.
+              </p>
+            )}
+            {nameError && <Alert variant="warning">{nameError}</Alert>}
+          </form>
+        </Modal>
+      )}
       {restore && (
         <>
           <ConfirmModal
@@ -307,6 +415,13 @@ export function VersionHistoryPanel({
             <X className="h-4 w-4" />
           </button>
         </header>
+        {namedFilter && (
+          <label className="flex items-center justify-between gap-2 px-3 py-2 border-b border-border shrink-0 text-xs text-foreground-subtle">
+            Named only
+            <Switch checked={namedOnly} onCheckedChange={(on) => { setNamedOnly(on); setMoreError(false) }}
+              aria-label="Named only" />
+          </label>
+        )}
         <div className="flex-1 overflow-y-auto" tabIndex={0} aria-label="Versions, newest first">
           {loading && <div role="status" aria-label="Loading history"><HistoryListSkeleton /></div>}
           {error && (
@@ -319,11 +434,15 @@ export function VersionHistoryPanel({
               </Alert>
             </div>
           )}
-          {!loading && !error && versions.length <= 1 && (
+          {!loading && !error && namedOnly && shown.length === 0 && (
+            <EmptyState icon={Clock} title="No named versions"
+              description="Name a version to find it here quickly." className="py-8" />
+          )}
+          {!loading && !error && !namedOnly && versions.length <= 1 && (
             <EmptyState icon={Clock} title="No earlier versions"
               description="Earlier saves of this document will appear here." className="py-8" />
           )}
-          {!loading && !error && versions.length > 0 && entries.map((entry) => {
+          {!loading && !error && shown.length > 0 && entries.map((entry) => {
             if (entry.kind === 'single') return row(entry.version)
             const first = entry.versions[0]!
             const last = entry.versions[entry.versions.length - 1]!
@@ -349,7 +468,7 @@ export function VersionHistoryPanel({
               </div>
             )
           })}
-          {nextCursor && !error && (
+          {shownCursor && !error && (
             <div ref={sentinel} className="px-3 py-3 text-center">
               {moreError ? (
                 <Button variant="link" size="sm" onClick={loadMore}>Couldn’t load more. Retry</Button>

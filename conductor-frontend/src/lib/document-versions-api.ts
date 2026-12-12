@@ -1,4 +1,4 @@
-import { apiGet, apiPost } from '@/lib/api'
+import { apiGet, apiPost, apiPut } from '@/lib/api'
 
 /** One saved version of a document, as every kind of versioned document lists it. */
 export interface VersionSummary {
@@ -29,8 +29,9 @@ function documentPath(projectId: string, workItemId: string, filename: string): 
 
 export function listWorkItemDocumentVersions(
   projectId: string, workItemId: string, filename: string, token: string, cursor?: string | null,
+  namedOnly = false,
 ): Promise<VersionPage> {
-  const query = cursor ? `?limit=50&cursor=${encodeURIComponent(cursor)}` : '?limit=50'
+  const query = `?limit=50${namedOnly ? '&named=true' : ''}${cursor ? `&cursor=${encodeURIComponent(cursor)}` : ''}`
   return apiGet<VersionPage>(`${documentPath(projectId, workItemId, filename)}${query}`, token)
 }
 
@@ -53,4 +54,11 @@ export function restoreWorkItemDocumentVersion(
 ): Promise<RestoreResult> {
   return apiPost<RestoreResult>(`${documentPath(projectId, workItemId, filename)}/${number}/restore`,
     { baseContentHash }, token)
+}
+
+/** Names, renames or clears (empty name) a version. Metadata only: no version is made and no content changes. */
+export function nameWorkItemDocumentVersion(
+  projectId: string, workItemId: string, filename: string, number: number, name: string, token: string,
+): Promise<VersionSummary> {
+  return apiPut<VersionSummary>(`${documentPath(projectId, workItemId, filename)}/${number}/name`, { name }, token)
 }
