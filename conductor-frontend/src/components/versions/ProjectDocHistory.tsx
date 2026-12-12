@@ -7,6 +7,7 @@ import {
 } from '@/lib/docs-api'
 import type { VersionContent } from '@/lib/document-versions-api'
 import type { HistorySelection } from './historyLink'
+import { InlineChanges } from './inlineChanges/InlineChanges'
 import { VersionHistoryPanel, type VersionHistoryPanelProps } from './VersionHistoryPanel'
 
 /** Pages of 50 searched for a version outside the loaded list: 1,250 versions, above the 1,000 worst case. */
@@ -70,11 +71,15 @@ export function ProjectDocHistory({
 
   const render = (v: VersionContent) => <MarkdownRenderer content={v.content} />
 
+  const changes: VersionHistoryPanelProps['renderChanges'] = (previous, current, ctl) => (
+    <InlineChanges previous={previous} current={current} kind="markdown" activeChange={ctl.activeChange} onCount={ctl.onCount} />
+  )
+
   return (
     <VersionHistoryPanel listVersions={list} readVersion={read} renderVersion={render} onClose={onClose}
       contentType="text/markdown" restore={restoreProps} namedFilter initialSelection={initialSelection}
       onSelectionChange={onSelectionChange} linkFor={linkFor} onInitialApplied={onInitialApplied}
       renameVersion={restore ? rename : undefined}
-      renderChanges={renderChanges} className={className} />
+      renderChanges={renderChanges ?? changes} className={className} />
   )
 }

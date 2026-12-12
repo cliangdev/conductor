@@ -1,6 +1,6 @@
 'use client'
 
-import { useCallback, useEffect, useRef, useState } from 'react'
+import { useCallback, useEffect, useMemo, useReducer, useRef, useState } from 'react'
 import { ArrowDown, ArrowLeft, ArrowUp, Clock, Link2 } from 'lucide-react'
 import { apiErrorMessage } from '@/lib/api'
 import type { RestoreResult, VersionContent, VersionPage, VersionSummary } from '@/lib/document-versions-api'
@@ -84,6 +84,40 @@ export interface VersionHistoryPanelProps {
 /** Matches the server's limit, so the dialog can refuse before asking. */
 const MAX_VERSION_NAME_LENGTH = 100
 
+/** Settled version texts a panel keeps; older ones are read again if asked for. */
+const MAX_SETTLED_READS = 24
+
+/** Version reads kept for the life of the panel: one read per number, a failed read is forgotten so Retry reads again. */
+function makeReader(readVersion: (number: number) => Promise<VersionContent>) {
+  const pending = new Map<number, Promise<VersionContent>>()
+  const settled = new Map<number, VersionContent>()
+  let pinned: ReadonlySet<number> = new Set()
+  return {
+    read(number: number): Promise<VersionContent> {
+      let hit = pending.get(number)
+      if (!hit) {
+        hit = readVersion(number)
+        pending.set(number, hit)
+        hit.then((r) => {
+          if (pending.get(number) !== hit) return
+          settled.set(number, r)
+          // Keep memory bounded: forget the oldest settled reads. A read still in flight is never in `settled`.
+          for (const old of settled.keys()) {
+            if (settled.size <= MAX_SETTLED_READS) break
+            if (old !== number && !pinned.has(old)) { settled.delete(old); pending.delete(old) }
+          }
+        }, () => { if (pending.get(number) === hit) pending.delete(number) })
+      }
+      return hit
+    },
+    /** The content when it has already arrived, so the screen can draw it without a loading state. */
+    peek: (number: number): VersionContent | undefined => settled.get(number),
+    /** Reads that must stay (the version on screen and the one it is compared with); eviction skips them. */
+    pin(numbers: ReadonlyArray<number | null | undefined>) { pinned = new Set(numbers.filter((n): n is number => n != null)) },
+    clear() { pending.clear(); settled.clear() },
+  }
+}
+
 /**
  * History mode, shared by every kind of versioned document: the kind passes how to list and read versions and
  * how to render one. It takes over the document area: the chosen version (the current one to start with) is
@@ -127,9 +161,14 @@ export function VersionHistoryPanel({
   const [showChanges, setShowChanges] = useState(true)
   const [view, setView] = useState<'rendered' | 'source'>('rendered')
   const [sheetOpen, setSheetOpen] = useState(false)
-  const [changeCount, setChangeCount] = useState(0)
+  // The renderer's count, tagged with the version it was reported for: a count never outlives its version.
+  const [counted, setCounted] = useState<{ number: number | undefined; count: number } | null>(null)
   const [activeChange, setActiveChange] = useState<number | undefined>()
-  const [previous, setPrevious] = useState<{ of: number; state: 'loading' | 'ready' | 'error'; read: VersionContent | null } | null>(null)
+  // The previous version failed to read, so the selected one is shown plain (keyed by number; cleared on every select).
+  const [previousFailed, setPreviousFailed] = useState<number | null>(null)
+  const [, bump] = useReducer((n: number) => n + 1, 0)
+  // Each version is read once per panel: reads are shared (Compare, previous-version and select all go through it).
+  const reader = useMemo(() => makeReader(readVersion), [readVersion])
   const sentinel = useRef<HTMLDivElement>(null)
   const inFlight = useRef(false)
   const root = useRef<HTMLElement>(null)
@@ -218,11 +257,17 @@ export function VersionHistoryPanel({
 
   const select = useCallback((number: number) => {
     setComparing(null)
-    setChangeCount(0)
     setActiveChange(undefined)
     setView('rendered')
+    setPreviousFailed(null)
+    const cached = reader.peek(number)
+    if (cached) {
+      setFailedReads((s) => { if (!s.has(number)) return s; const n = new Set(s); n.delete(number); return n })
+      setViewing({ number, state: 'ready', read: cached })
+      return
+    }
     setViewing({ number, state: 'loading' })
-    readVersion(number)
+    reader.read(number)
       .then((read) => {
         setFailedReads((s) => { const n = new Set(s); n.delete(number); return n })
         setViewing((v) => (v?.number === number ? { number, state: 'ready', read } : v))
@@ -236,7 +281,7 @@ export function VersionHistoryPanel({
             ? `Version ${number} not found.` : apiErrorMessage(err, 'Couldn’t load this version.'),
         } : v))
       })
-  }, [readVersion])
+  }, [reader])
 
   // The current version is the one whose content is the document's. A save of empty text records no version, so the
   // newest listed one can be older than the document: then none is current. Without a hash to compare (a read-only
@@ -331,6 +376,7 @@ export function VersionHistoryPanel({
       }
       setAlreadyCurrent(false)
       toastSuccess(`Restored version ${number} as version ${result.version?.number ?? ''}`.trim())
+      reader.clear()
       setLatestNumber(result.version?.number)
       loadFirst()
       restore.onDone()
@@ -348,6 +394,7 @@ export function VersionHistoryPanel({
 
   function reloadAfterConflict() {
     setConflict(false)
+    reader.clear()
     setViewing(null)
     setComparing(null)
     loadFirst()
@@ -386,12 +433,19 @@ export function VersionHistoryPanel({
   const actions: VersionActions = {
     currentNumber,
     compareBase,
+    canCompareWithCurrent: (v) => v.number !== compareBase || summaries.some((x) => x.number < v.number && !x.unavailableReason),
     canRestore: (v) => !unreadable(v.number),
     restore: restore ? (v) => setConfirming(v.number) : undefined,
-    compareWithCurrent: (v) => { if (compareBase != null) startCompare(v.number, compareBase) },
+    compareWithCurrent: (v) => {
+      if (compareBase == null) return
+      // When no version is the document's, the newest listed one stands in; compared with itself it would show nothing.
+      const older = v.number === compareBase ? summaries.find((x) => x.number < v.number && !x.unavailableReason) : undefined
+      if (older) startCompare(older.number, v.number)
+      else startCompare(v.number, compareBase)
+    },
     compareWith: (v) => {
       const older = summaries.find((x) => x.number < v.number && !x.unavailableReason)
-      if (v.number === currentNumber && older) startCompare(older.number, v.number)
+      if ((v.number === currentNumber || v.number === compareBase) && older) startCompare(older.number, v.number)
       else startCompare(v.number, compareBase ?? v.number)
     },
     rename: renameVersion ? startNaming : undefined,
@@ -410,20 +464,24 @@ export function VersionHistoryPanel({
     : olderListed?.number ?? (nextCursor && viewing.number > 1 ? viewing.number - 1 : null)
   const inlineChanges = !!renderChanges && showChanges && view === 'rendered'
   const viewingNumber = viewing?.number
-  const viewingReady = viewing?.state === 'ready'
-  useEffect(() => {
-    if (!inlineChanges || viewingNumber === undefined || !viewingReady || previousNumber === null) { setPrevious(null); return }
-    let live = true
-    setPrevious({ of: viewingNumber, state: 'loading', read: null })
-    readVersion(previousNumber)
-      .then((read) => live && setPrevious({ of: viewingNumber, state: 'ready', read }))
-      .catch(() => live && setPrevious({ of: viewingNumber, state: 'error', read: null }))
-    return () => { live = false }
-  }, [inlineChanges, viewingNumber, viewingReady, previousNumber, readVersion])
+  useEffect(() => { reader.pin([viewingNumber, previousNumber]) }, [reader, viewingNumber, previousNumber])
 
-  const onCount = useCallback((n: number) => setChangeCount(n), [])
+  // Starts with the selected read, not after it; both come from the shared cache.
+  useEffect(() => {
+    if (!inlineChanges || viewingNumber === undefined || previousNumber === null || reader.peek(previousNumber)) return
+    let live = true
+    reader.read(previousNumber)
+      .then(() => live && bump())
+      .catch(() => live && setPreviousFailed(previousNumber))
+    return () => { live = false }
+  }, [inlineChanges, viewingNumber, previousNumber, reader])
+
+  const changeCount = counted && counted.number === viewingNumber ? counted.count : null
+  const onCount = useCallback((count: number) => {
+    setCounted((c) => (c && c.number === viewingNumber && c.count === count ? c : { number: viewingNumber, count }))
+  }, [viewingNumber])
   function step(delta: number) {
-    if (changeCount <= 0) return
+    if (changeCount === null || changeCount <= 0) return
     setActiveChange((a) => (a === undefined ? (delta > 0 ? 0 : changeCount - 1) : (a + delta + changeCount) % changeCount))
   }
 
@@ -451,20 +509,21 @@ export function VersionHistoryPanel({
         <p className="text-sm text-foreground-subtle">This is the first version, so there is nothing to compare it with.</p>
       ) : (
         <VersionCompare key={`${previousNumber}..${viewing.number}`} versions={versions} hideControls
-          initialFrom={previousNumber} initialTo={viewing.number} readVersion={readVersion}
+          initialFrom={previousNumber} initialTo={viewing.number} readVersion={reader.read}
           contentType={contentType} onOpenVersion={select} />
       )
     }
     if (renderChanges && showChanges) {
       if (previousNumber === null) return renderChanges(null, viewing.read, { activeChange, onCount })
-      if (previous?.of !== viewing.number || previous.state === 'loading') {
+      const previousRead = reader.peek(previousNumber)
+      if (previousRead) return renderChanges(previousRead, viewing.read, { activeChange, onCount })
+      if (previousFailed !== previousNumber) {
         return (
           <div className="space-y-3" aria-busy="true" aria-label="Loading changes">
             <Skeleton className="h-4 w-2/3" /><Skeleton className="h-4 w-full" /><Skeleton className="h-4 w-5/6" />
           </div>
         )
       }
-      if (previous.state === 'ready') return renderChanges(previous.read, viewing.read, { activeChange, onCount })
     }
     return renderVersion(viewing.read)
   })()
@@ -496,19 +555,22 @@ export function VersionHistoryPanel({
   )
 
   const showStrip = !comparing && !!viewing && viewing.state === 'ready'
-  const edits = `${changeCount} ${changeCount === 1 ? 'edit' : 'edits'}`
+  const previousReady = previousNumber !== null && !!reader.peek(previousNumber)
+  const edits = `${changeCount ?? 0} ${changeCount === 1 ? 'edit' : 'edits'}`
   const strip = showStrip && (
     <div className="flex shrink-0 items-center gap-2 border-b border-border px-4 py-2 text-sm text-foreground-subtle md:px-8">
       <span>
-        {previousNumber === null ? 'First version' : `Changes from v${previousNumber}`}
-        {inlineChanges && previousNumber !== null && previous?.state === 'ready' && <> · {edits}</>}
+        {previousNumber === null ? 'First version'
+          : inlineChanges && previousReady && changeCount === 0 ? `No changes from v${previousNumber}`
+            : `Changes from v${previousNumber}`}
+        {inlineChanges && previousNumber !== null && previousReady && changeCount !== null && changeCount > 0 && <> · {edits}</>}
       </span>
-      {inlineChanges && previousNumber !== null && (
+      {inlineChanges && previousNumber !== null && changeCount !== null && changeCount >= 0 && (
         <span className="flex items-center">
           <Button variant="ghost" size="icon" className="h-7 w-7 max-md:h-11 max-md:w-11" aria-label="Previous change"
-            disabled={changeCount <= 0} onClick={() => step(-1)}><ArrowUp className="h-4 w-4" /></Button>
+            disabled={changeCount === 0} onClick={() => step(-1)}><ArrowUp className="h-4 w-4" /></Button>
           <Button variant="ghost" size="icon" className="h-7 w-7 max-md:h-11 max-md:w-11" aria-label="Next change"
-            disabled={changeCount <= 0} onClick={() => step(1)}><ArrowDown className="h-4 w-4" /></Button>
+            disabled={changeCount === 0} onClick={() => step(1)}><ArrowDown className="h-4 w-4" /></Button>
         </span>
       )}
       <div role="group" aria-label="View" className="ml-auto flex rounded-md border border-border-strong p-0.5">
@@ -537,7 +599,7 @@ export function VersionHistoryPanel({
         {comparing ? (
           <VersionCompare key={`${comparing.from}..${comparing.to}`} versions={versions}
             initialMode={compareState?.mode} onChange={setCompareState} initialFrom={comparing.from} initialTo={comparing.to}
-            readVersion={readVersion} renderVersion={renderVersion} contentType={contentType}
+            readVersion={reader.read} renderVersion={renderVersion} contentType={contentType}
             onOpenVersion={select} />
         ) : documentBody}
       </div>
@@ -664,9 +726,10 @@ export function VersionHistoryPanel({
       ref={root}
       tabIndex={-1}
       aria-label="Document history"
+      // z-35: above the navbar (z-30), below dialogs and their backdrops (z-40/50), so a restore confirm dims it.
       className={cn(
         'flex min-w-0 flex-col bg-background outline-none',
-        isDesktop ? 'h-full min-h-0 overflow-hidden rounded-lg border border-border' : 'fixed inset-0 z-50 pt-safe',
+        isDesktop ? 'h-full min-h-0 overflow-hidden rounded-lg border border-border' : 'fixed inset-0 z-[35] pt-safe',
         className,
       )}
     >

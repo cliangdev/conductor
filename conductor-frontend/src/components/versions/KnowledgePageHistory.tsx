@@ -7,6 +7,7 @@ import {
 } from '@/lib/knowledge-api'
 import type { VersionContent } from '@/lib/document-versions-api'
 import type { HistorySelection } from './historyLink'
+import { InlineChanges } from './inlineChanges/InlineChanges'
 import { VersionHistoryPanel, type VersionHistoryPanelProps } from './VersionHistoryPanel'
 
 interface Props {
@@ -58,12 +59,16 @@ export function KnowledgePageHistory({
 
   const render = (v: VersionContent) => <MarkdownRenderer content={v.content} basePath={dirOf(path)} />
 
+  const changes: VersionHistoryPanelProps['renderChanges'] = (previous, current, ctl) => (
+    <InlineChanges previous={previous} current={current} kind="markdown" basePath={dirOf(path)} activeChange={ctl.activeChange} onCount={ctl.onCount} />
+  )
+
   return (
     <VersionHistoryPanel listVersions={list} readVersion={read} renderVersion={render} onClose={onClose}
       contentType="text/markdown" restore={restoreProps} namedFilter initialSelection={initialSelection}
       onSelectionChange={onSelectionChange} linkFor={linkFor} onInitialApplied={onInitialApplied}
       renameVersion={restore ? rename : undefined}
-      renderChanges={renderChanges} className={className} />
+      renderChanges={renderChanges ?? changes} className={className} />
   )
 }
 

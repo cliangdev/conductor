@@ -39,6 +39,7 @@ function twelveThenOne() {
 
 let revisions: unknown[]
 beforeEach(() => {
+    window.localStorage.setItem('conductor.versions.showChanges', 'off') // these tests are about the plain version
   vi.clearAllMocks()
   perms.canEdit = true
   window.history.replaceState(null, '', '/')

@@ -79,7 +79,7 @@ export function VersionList({ entries, selected, currentNumber, expanded, onTogg
           version={v}
           actions={actions}
           className={cn('absolute right-1 top-1',
-            isSelected ? '' : 'md:opacity-0 md:group-hover:opacity-100 md:group-focus-within:opacity-100 md:focus-within:opacity-100')}
+            isSelected ? '' : 'md:[@media(hover:hover)]:opacity-0 md:[@media(hover:hover)]:group-hover:opacity-100 md:[@media(hover:hover)]:group-focus-within:opacity-100 md:[@media(hover:hover)]:focus-within:opacity-100')}
         />
       </div>
     )

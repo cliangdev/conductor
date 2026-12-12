@@ -3,6 +3,7 @@ import { existsSync, readdirSync, readFileSync, rmSync } from 'node:fs'
 import path from 'node:path'
 import { test, expect, type APIRequestContext, type Locator, type Page } from '@playwright/test'
 import { setActiveProjectInStorage } from './helpers'
+import { expectViewing, versionRow, viewVersion } from './history-ui'
 
 /**
  * COND-138 PR 2 journeys over a live local stack (docker compose): Project Doc save conflict (TP-202), the browser
@@ -67,7 +68,7 @@ async function saveDoc(request: APIRequestContext, t: string, projectId: string,
 /** Saves by one author within ten minutes fold into one collapsed group; open every group so each version has its buttons. */
 async function expandGroups(panel: Locator) {
   await expect(panel.getByRole('status', { name: 'Loading history' })).toBeHidden()
-  await expect(panel.getByRole('button', { name: /View version|\d+ saves/ }).first()).toBeVisible()
+  await expect(panel.locator('[data-version]').or(panel.getByRole('button', { name: /\d+ saves/ })).first()).toBeVisible()
   const groups = panel.getByRole('button', { name: /\d+ saves/, expanded: false })
   while ((await groups.count()) > 0) await groups.first().click()
 }
@@ -150,15 +151,17 @@ test.describe('TP-202 Project Doc open in two tabs (AC-P0-3)', () => {
       const panel = other.page.getByRole('complementary', { name: 'Version history' })
       await expect(panel).toBeVisible()
       await expandGroups(panel)
-      for (const n of [1, 2, 3]) await expect(panel.getByRole('button', { name: `View version ${n}` })).toBeVisible()
+      for (const n of [1, 2, 3]) await expect(versionRow(panel, n)).toBeVisible()
       await expect(panel.getByText('Current')).toBeVisible()
-      // Each version carries "<author> · <time> · <size>": the signed-in user, a clock time, a byte size.
-      const byline = panel.getByText(/^playwright@example\.com · \d{1,2}:\d{2}\s?(AM|PM)? · \d+ B$/)
-      await expect(byline).toHaveCount(3)
+      // Each version row carries its author, the signed-in user, and a clock time ("v<n> · <time>").
+      await expect(panel.getByText('playwright@example.com', { exact: true })).toHaveCount(3)
+      for (const n of [1, 2, 3]) await expect(versionRow(panel, n)).toContainText(/v\d+ · \d{1,2}:\d{2}/)
       await other.page.screenshot({ path: test.info().outputPath('tp202-2-history.png') })
 
-      await panel.getByRole('button', { name: 'View version 2' }).click()
-      await expect(other.page.getByText('Viewing version 2, not current')).toBeVisible()
+      await viewVersion(panel, 2)
+      await expectViewing(other.page, 2)
+      // Changes are drawn inline by default; show v2 plain so its text reads as one piece.
+      await panel.getByRole('checkbox', { name: 'Show changes' }).uncheck()
       await expect(other.page.getByText('Saved from the first tab.')).toBeVisible()
       await other.page.screenshot({ path: test.info().outputPath('tp202-3-view-v2.png') })
     } finally {
@@ -202,10 +205,10 @@ test.describe('TP-205 a version whose stored text is gone shows a read error, ne
     const panel = page.getByRole('complementary', { name: 'Version history' })
     await expect(panel).toBeVisible()
     await expandGroups(panel)
-    await expect(panel.getByRole('button', { name: 'View version 1' })).toBeVisible()
+    await expect(versionRow(panel, 1)).toBeVisible()
 
-    await panel.getByRole('button', { name: 'View version 1' }).click()
-    await expect(page.getByText('Viewing version 1, not current')).toBeVisible()
+    await viewVersion(panel, 1)
+    await expectViewing(page, 1)
     const alert = page.getByRole('alert').filter({ hasText: 'Retry' })
     await expect(alert).toBeVisible({ timeout: 15000 })
     await expect(alert).toContainText(/couldn.t|could not|unavailable|missing|failed/i)
@@ -216,8 +219,8 @@ test.describe('TP-205 a version whose stored text is gone shows a read error, ne
     await page.screenshot({ path: test.info().outputPath('tp205-doc-read-error.png') })
 
     // The other versions in the same panel still read.
-    await panel.getByRole('button', { name: 'View version 2' }).click()
-    await expect(page.getByText('Viewing version 2, not current')).toBeVisible()
+    await viewVersion(panel, 2)
+    await expectViewing(page, 2)
     await expect(page.getByText('KEPT-TEXT-TWO second draft.')).toBeVisible({ timeout: 15000 })
   })
 
@@ -258,8 +261,8 @@ test.describe('TP-205 a version whose stored text is gone shows a read error, ne
     const panel = page.getByRole('complementary', { name: 'Version history' })
     await expect(panel).toBeVisible()
     await expandGroups(panel)
-    await panel.getByRole('button', { name: 'View version 1' }).click()
-    await expect(page.getByText('Viewing version 1, not current')).toBeVisible()
+    await viewVersion(panel, 1)
+    await expectViewing(page, 1)
     const alert = page.getByRole('alert').filter({ hasText: 'Retry' })
     await expect(alert).toBeVisible({ timeout: 15000 })
     await expect(alert).toContainText(/couldn.t|could not|unavailable|missing|failed/i)
@@ -268,7 +271,7 @@ test.describe('TP-205 a version whose stored text is gone shows a read error, ne
     await expect(page.getByText('GONE-WIKI-ONE')).toHaveCount(0)
     await page.screenshot({ path: test.info().outputPath('tp205-wiki-read-error.png') })
 
-    await panel.getByRole('button', { name: 'View version 2' }).click()
+    await viewVersion(panel, 2)
     await expect(page.getByText('KEPT-WIKI-TWO second draft.')).toBeVisible({ timeout: 15000 })
   })
 })
@@ -298,8 +301,8 @@ test.describe('TP-203 History is intact after the storage backfill (browser step
     await page.getByRole('button', { name: 'History' }).click()
     let panel = page.getByRole('complementary', { name: 'Version history' })
     await expandGroups(panel)
-    for (let n = 1; n <= doc.texts.length; n++) await expect(panel.getByRole('button', { name: `View version ${n}` })).toBeVisible()
-    await panel.getByRole('button', { name: 'View version 1' }).click()
+    for (let n = 1; n <= doc.texts.length; n++) await expect(versionRow(panel, n)).toBeVisible()
+    await viewVersion(panel, 1)
     await expect(page.getByText(doc.texts[0], { exact: true })).toBeVisible({ timeout: 15000 })
     await expect(page.getByText(doc.texts[doc.texts.length - 1])).toHaveCount(0)
     await page.screenshot({ path: test.info().outputPath('tp203-doc-history.png') })
@@ -310,8 +313,8 @@ test.describe('TP-203 History is intact after the storage backfill (browser step
     await page.getByRole('button', { name: 'History' }).click()
     panel = page.getByRole('complementary', { name: 'Version history' })
     await expandGroups(panel)
-    for (let n = 1; n <= wiki.texts.length; n++) await expect(panel.getByRole('button', { name: `View version ${n}` })).toBeVisible()
-    await panel.getByRole('button', { name: 'View version 1' }).click()
+    for (let n = 1; n <= wiki.texts.length; n++) await expect(versionRow(panel, n)).toBeVisible()
+    await viewVersion(panel, 1)
     await expect(page.getByText(wiki.texts[0], { exact: true })).toBeVisible({ timeout: 15000 })
     await expect(page.getByText(wiki.texts[wiki.texts.length - 1])).toHaveCount(0)
     await page.screenshot({ path: test.info().outputPath('tp203-wiki-history.png') })

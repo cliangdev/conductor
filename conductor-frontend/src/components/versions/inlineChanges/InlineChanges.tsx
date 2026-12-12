@@ -11,6 +11,8 @@ export interface InlineChangesProps {
   previous: VersionContent | null
   current: VersionContent
   kind: 'markdown' | 'html'
+  /** Directory relative links in markdown resolve against (a wiki page's folder), as the plain render does. */
+  basePath?: string
   /** 0-based index of the change to scroll into view and outline; undefined = none. */
   activeChange?: number
   /** Called after diffing with the number of change runs (an insertion or a deletion run each counts 1); -1 when skipped as too large. */
@@ -30,24 +32,24 @@ const MARKDOWN_CLASSES = [
   '[&_[data-active]]:outline [&_[data-active]]:outline-2 [&_[data-active]]:outline-primary',
 ].join(' ')
 
-const markdownToHtml = (content: string) => renderToStaticMarkup(<MarkdownRenderer content={content} />)
+const markdownToHtml = (content: string, basePath?: string) => renderToStaticMarkup(<MarkdownRenderer content={content} basePath={basePath} />)
 
 type Computed = { html: string; changes: number; skipped: false } | { skipped: true }
 
 function useDiff(props: InlineChangesProps): Computed | null {
-  const { previous, current, kind } = props
+  const { previous, current, kind, basePath } = props
   const prevContent = previous?.content
   const curContent = current.content
   return useMemo(() => {
     if (prevContent === undefined) return null
-    const prep = (c: string) => (kind === 'markdown' ? markdownToHtml(c) : c)
+    const prep = (c: string) => (kind === 'markdown' ? markdownToHtml(c, basePath) : c)
     const result = diffHtml(prep(prevContent), prep(curContent))
     return 'skipped' in result ? { skipped: true } : { ...result, skipped: false }
-  }, [prevContent, curContent, kind])
+  }, [prevContent, curContent, kind, basePath])
 }
 
 export function InlineChanges(props: InlineChangesProps) {
-  const { current, kind, activeChange, onCount } = props
+  const { current, kind, activeChange, onCount, basePath } = props
   const diff = useDiff(props)
   const count = diff === null ? 0 : diff.skipped ? -1 : diff.changes
   const onCountRef = useRef(onCount)
@@ -75,7 +77,7 @@ export function InlineChanges(props: InlineChangesProps) {
   return (
     <>
       {note}
-      {marked ? <MarkdownChanges html={diff.html} activeChange={activeChange} /> : <MarkdownRenderer content={current.content} />}
+      {marked ? <MarkdownChanges html={diff.html} activeChange={activeChange} /> : <MarkdownRenderer content={current.content} basePath={basePath} />}
     </>
   )
 }
