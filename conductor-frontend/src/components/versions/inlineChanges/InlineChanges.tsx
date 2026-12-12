@@ -1,0 +1,130 @@
+'use client'
+import { useEffect, useMemo, useRef } from 'react'
+import { renderToStaticMarkup } from 'react-dom/server'
+import type { VersionContent } from '@/lib/document-versions-api'
+import { MarkdownRenderer } from '@/components/markdown/MarkdownRenderer'
+import { HTML_FRAME_SANDBOX, prepareHtmlDocument } from '@/components/markdown/htmlDocument'
+import { diffHtml } from './htmlDiff'
+
+export interface InlineChangesProps {
+  /** The version before `current`; null when `current` is the first version (then it renders unmarked, count 0). */
+  previous: VersionContent | null
+  current: VersionContent
+  kind: 'markdown' | 'html'
+  /** 0-based index of the change to scroll into view and outline; undefined = none. */
+  activeChange?: number
+  /** Called after diffing with the number of change runs (an insertion or a deletion run each counts 1); -1 when skipped as too large. */
+  onCount?: (count: number) => void
+}
+
+export const SCROLL_TO_CHANGE = 'conductor:scroll-to-change'
+
+const FRAME_STYLE = '<style>ins{background:rgba(34,160,90,.18);text-decoration:none}del{background:rgba(220,60,60,.16);text-decoration:line-through}[data-change][data-active]{outline:2px solid #3b82f6;outline-offset:1px}</style>'
+
+// Runs inside the sandboxed frame: outlines and scrolls to the change the parent names.
+const FRAME_SCRIPT = `window.addEventListener('message',function(e){var d=e.data;if(e.source!==window.parent||!d||d.type!=='${SCROLL_TO_CHANGE}')return;var old=document.querySelector('[data-change][data-active]');if(old)old.removeAttribute('data-active');var el=document.querySelector('[data-change="'+Number(d.index)+'"]');if(el){el.setAttribute('data-active','');el.scrollIntoView({block:'center'});}});`
+
+const MARKDOWN_CLASSES = [
+  '[&_ins]:bg-suggest-ins [&_ins]:no-underline',
+  '[&_del]:bg-suggest-del [&_del]:line-through',
+  '[&_[data-active]]:outline [&_[data-active]]:outline-2 [&_[data-active]]:outline-primary',
+].join(' ')
+
+const markdownToHtml = (content: string) => renderToStaticMarkup(<MarkdownRenderer content={content} />)
+
+type Computed = { html: string; changes: number; skipped: false } | { skipped: true }
+
+function useDiff(props: InlineChangesProps): Computed | null {
+  const { previous, current, kind } = props
+  const prevContent = previous?.content
+  const curContent = current.content
+  return useMemo(() => {
+    if (prevContent === undefined) return null
+    const prep = (c: string) => (kind === 'markdown' ? markdownToHtml(c) : c)
+    const result = diffHtml(prep(prevContent), prep(curContent))
+    return 'skipped' in result ? { skipped: true } : { ...result, skipped: false }
+  }, [prevContent, curContent, kind])
+}
+
+export function InlineChanges(props: InlineChangesProps) {
+  const { current, kind, activeChange, onCount } = props
+  const diff = useDiff(props)
+  const count = diff === null ? 0 : diff.skipped ? -1 : diff.changes
+  const onCountRef = useRef(onCount)
+  useEffect(() => { onCountRef.current = onCount })
+  useEffect(() => { onCountRef.current?.(count) }, [count, current.content, current.version.number])
+
+  const marked = diff !== null && !diff.skipped
+  const note = diff?.skipped ? (
+    <p className="mb-2 text-xs text-muted-foreground">Too large to highlight changes. Use Source to compare.</p>
+  ) : null
+
+  if (kind === 'html') {
+    return (
+      <>
+        {note}
+        <ChangesFrame
+          html={marked ? diff.html : current.content}
+          marked={marked}
+          activeChange={activeChange}
+          title={`Version ${current.version.number}${marked ? ' with changes' : ''}`}
+        />
+      </>
+    )
+  }
+  return (
+    <>
+      {note}
+      {marked ? <MarkdownChanges html={diff.html} activeChange={activeChange} /> : <MarkdownRenderer content={current.content} />}
+    </>
+  )
+}
+
+function MarkdownChanges({ html, activeChange }: { html: string; activeChange?: number }) {
+  const ref = useRef<HTMLDivElement>(null)
+  useEffect(() => {
+    const root = ref.current
+    if (!root) return
+    root.querySelector('[data-active]')?.removeAttribute('data-active')
+    if (activeChange === undefined) return
+    const el = root.querySelector(`[data-change="${Math.trunc(activeChange)}"]`)
+    if (!el) return
+    el.setAttribute('data-active', '')
+    el.scrollIntoView?.({ block: 'center' })
+  }, [html, activeChange])
+  // Safe to insert: `html` is react-dom's escaped output for markdown, which has no raw-HTML plugin (no
+  // rehype-raw), so author markup never reaches it; the only elements diffHtml adds are <ins>/<del>.
+  return (
+    <div
+      ref={ref}
+      data-testid="inline-changes"
+      className={`prose prose-sm dark:prose-invert max-w-none break-words ${MARKDOWN_CLASSES}`}
+      dangerouslySetInnerHTML={{ __html: html }}
+    />
+  )
+}
+
+function ChangesFrame({ html, marked, activeChange, title }: {
+  html: string; marked: boolean; activeChange?: number; title: string
+}) {
+  const frame = useRef<HTMLIFrameElement>(null)
+  const srcDoc = useMemo(
+    () => prepareHtmlDocument(html, { bridge: marked ? FRAME_SCRIPT : '' }) + (marked ? FRAME_STYLE : ''),
+    [html, marked],
+  )
+  const post = () => {
+    if (activeChange === undefined) return
+    frame.current?.contentWindow?.postMessage({ type: SCROLL_TO_CHANGE, index: activeChange }, '*')
+  }
+  useEffect(post, [activeChange, srcDoc])
+  return (
+    <iframe
+      ref={frame}
+      srcDoc={srcDoc}
+      sandbox={HTML_FRAME_SANDBOX}
+      onLoad={post}
+      className="h-[70vh] w-full rounded-lg border border-border"
+      title={title}
+    />
+  )
+}
