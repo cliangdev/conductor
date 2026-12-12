@@ -29,6 +29,7 @@ import java.io.IOException;
 import java.io.InputStream;
 import java.nio.charset.StandardCharsets;
 import java.time.LocalDate;
+import java.time.OffsetDateTime;
 import java.time.ZoneOffset;
 import java.util.ArrayDeque;
 import java.util.ArrayList;
@@ -330,6 +331,12 @@ public class KnowledgePageService {
      */
     public DismissResult dismissPage(String projectId, String path, Integer baseVersion, String reason,
                                      String dismissedByLabel, Actor actor) {
+        return dismissPage(projectId, path, baseVersion, reason, dismissedByLabel, actor, null);
+    }
+
+    /** As above; {@code stamp} says who dismissed it, for the trash and History (null: stamped from {@code actor} alone). */
+    public DismissResult dismissPage(String projectId, String path, Integer baseVersion, String reason,
+                                     String dismissedByLabel, Actor actor, DocumentVersionService.Stamp stamp) {
         String normalizedPath = normalizePath(path);
         if (isPolicyPage(normalizedPath)) {
             throw new BusinessException("Policy pages are edited, not dismissed: " + normalizedPath);
@@ -368,7 +375,7 @@ public class KnowledgePageService {
 
         List<PageWriteResult> results;
         try {
-            results = batchWrite(projectId, writes, List.of(), actor);
+            results = batchWrite(projectId, writes, List.of(), List.of(), actor, stamp);
         } catch (KnowledgeConflictException e) {
             throw new KnowledgeConflictException(
                     "This page changed since you opened it — reload and try again.", e.conflicts());
@@ -598,7 +605,12 @@ public class KnowledgePageService {
         KnowledgePage page = p.current();
         int newVersion = page.getVersion() + 1;
         page.setVersion(newVersion);
+        // Both flags: deleted keeps every query that hides tombstones hiding it (and an older revision during a rolling
+        // deploy); deleted_at puts it in the trash, which is also what frees its path for a new page.
         page.setDeleted(true);
+        page.setDeletedAt(OffsetDateTime.now());
+        page.setDeletedBy(stamp.authorId());
+        page.setDeletedByLabel(stamp.authorLabel());
         page = pageRepository.save(page);
 
         saveRevision(page, newVersion, null, null, null, null, null, KnowledgePageRevision.ChangeKind.DELETE,
@@ -951,6 +963,65 @@ public class KnowledgePageService {
         boolean alreadyCurrent = writeBase != null && result.version() == baseVersion;
         RevisionView view = alreadyCurrent ? null : viewOf(page, result.version());
         return new RestoreResult(page.getPath(), result.version(), result.contentHash(), alreadyCurrent, view);
+    }
+
+    /** A project's trashed pages (COND-162), newest first. */
+    @Transactional(readOnly = true)
+    public List<KnowledgePage> getTrashedPages(String projectId) {
+        return pageRepository.findTrashedByProjectId(projectId);
+    }
+
+    /**
+     * Takes a page out of the trash: back at its path or, when a page has taken that path since, at "{stem}-restored.md",
+     * then "{stem}-restored-2.md" and so on (a wiki path allows no spaces or brackets). Not a write: no revision or
+     * version is added, so the next save continues the numbering. Links out of the page are rebuilt and links that
+     * pointed at its path resolve to it again, and the search row is written from its text, read (it may be in
+     * storage) under the page's row lock, before the write transaction opens.
+     */
+    public KnowledgePage restorePage(String projectId, String pageId) {
+        // Lock first, then read: a purge holding the page makes this wait and then find it gone (404), never read
+        // objects the purge has already deleted. The lock is released before the second transaction takes it again.
+        FrontmatterParser.Parsed parsed = inTransaction(() -> {
+            KnowledgePage seen = pageRepository.lockTrashedById(pageId, projectId)
+                    .orElseThrow(() -> new EntityNotFoundException("Not in the trash: " + pageId));
+            return frontmatterParser.parse(renderedContent(seen));
+        });
+        return inTransaction(() -> {
+            KnowledgePage page = pageRepository.lockTrashedById(pageId, projectId)
+                    .orElseThrow(() -> new EntityNotFoundException("Not in the trash: " + pageId));
+            page.setPath(freePath(projectId, page.getPath(), pageId));
+            page.setDeleted(false);
+            page.setDeletedAt(null);
+            page.setDeletedBy(null);
+            page.setDeletedByLabel(null);
+            page.setSearchText(parsed.body());
+            page = pageRepository.save(page);
+            rebuildLinks(projectId, page, parsed.body());
+            linkRepository.resolveDangling(projectId, page.getPath(), page.getId());
+            return page;
+        });
+    }
+
+    private String freePath(String projectId, String path, String pageId) {
+        if (!pathTaken(projectId, path, pageId)) {
+            return path;
+        }
+        String stem = path.endsWith(".md") ? path.substring(0, path.length() - ".md".length()) : path;
+        // Leaves room for the suffix inside the path limit.
+        int room = MAX_PATH_LENGTH - "-restored-99.md".length();
+        if (stem.length() > room) {
+            stem = stem.substring(0, room);
+        }
+        String candidate = stem + "-restored.md";
+        for (int n = 2; pathTaken(projectId, candidate, pageId); n++) {
+            candidate = stem + "-restored-" + n + ".md";
+        }
+        return candidate;
+    }
+
+    /** A live page, or a tombstone from before the trash (which a write would revive), holds the path. */
+    private boolean pathTaken(String projectId, String path, String pageId) {
+        return pageRepository.existsByProjectIdAndPathAndDeletedAtIsNullAndIdNot(projectId, path, pageId);
     }
 
     /**

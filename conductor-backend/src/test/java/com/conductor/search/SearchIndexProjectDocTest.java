@@ -76,7 +76,7 @@ class SearchIndexProjectDocTest extends AbstractNoneWebIntegrationTest {
         docService.updateDoc(projectId, doc.getId(), "quokka removed", ProjectActor.of(user));
         em.flush();
         em.clear();
-        docService.deleteDoc(projectId, doc.getId());
+        docService.deleteDoc(projectId, doc.getId(), ProjectActor.of(user));
         assertThat(docService.searchDocs(projectId, "quokka", 10)).isEmpty();
         assertThat(docService.searchDocs(projectId, "wombat", 10)).isEmpty();
     }

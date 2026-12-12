@@ -76,9 +76,11 @@ public class DocumentSearchService {
                        pd.folder_id, kp.path AS wiki_path, d.filename, d.work_item_id
                 FROM document_search_index i
                 LEFT JOIN project_docs pd ON i.kind = 'project_doc' AND pd.id = i.document_id AND pd.project_id = ?
+                     AND pd.deleted_at IS NULL
                 LEFT JOIN knowledge_pages kp ON i.kind = 'wiki_page' AND kp.id = i.document_id
                      AND kp.project_id = ? AND kp.deleted = false
                 LEFT JOIN documents d ON i.kind = 'work_item_document' AND d.id = i.document_id
+                     AND d.deleted_at IS NULL
                 LEFT JOIN work_items w ON w.id = d.work_item_id AND w.project_id = ?
                 WHERE i.project_id = ? AND i.kind IN (%s)
                   AND i.search_vector @@ websearch_to_tsquery('english', ?)
@@ -122,6 +124,26 @@ public class DocumentSearchService {
     }
 
     private Hit workItemHit(String projectId, Row r, WorkItem item) {
+        WorkItemRef ref = workItemRef(projectId, r.workItemId(), item);
+        String label = ref.displayId() != null ? ref.displayId() : r.workItemId();
+        return new Hit(r.kind(), r.id(), r.filename(), r.snippet(), null, label + " / " + r.filename(),
+                ref.link() + "?doc=" + encode(r.filename()), r.workItemId(), ref.displayId(), r.filename(), null);
+    }
+
+    /** A Work Item as the app names and links it: its display id (null when unknown) and its page's path. */
+    public record WorkItemRef(String displayId, String link) { }
+
+    public WorkItemRef workItemRef(String projectId, WorkItem item) {
+        return workItemRef(projectId, item.getId(), item);
+    }
+
+    /** As above for a Work Item the caller holds only the id of (it may not be inside a transaction). */
+    @Transactional(readOnly = true)
+    public WorkItemRef workItemRef(String projectId, String workItemId) {
+        return workItemRef(projectId, workItemId, workItems.findById(workItemId).orElse(null));
+    }
+
+    private WorkItemRef workItemRef(String projectId, String workItemId, WorkItem item) {
         Map<String, Object> meta = new HashMap<>();
         workflows.stampItemContext(meta, projectId, item, null, false);
         String displayId = (String) meta.get("displayId");
@@ -132,12 +154,10 @@ public class DocumentSearchService {
         String noun = (String) meta.get("noun");
         String base = "/app/projects/" + projectId + "/";
         base += area == null || noun == null || displayId == null
-                ? "issues/" + r.workItemId()
+                ? "issues/" + workItemId
                 : area.toLowerCase(Locale.ROOT) + "/" + DiscordProvider.pluralize(noun).toLowerCase(Locale.ROOT)
                         + "/" + displayId;
-        String label = displayId != null ? displayId : r.workItemId();
-        return new Hit(r.kind(), r.id(), r.filename(), r.snippet(), null, label + " / " + r.filename(),
-                base + "?doc=" + encode(r.filename()), r.workItemId(), displayId, r.filename(), null);
+        return new WorkItemRef(displayId, base);
     }
 
     private Map<String, String> folderPaths(String projectId) {

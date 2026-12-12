@@ -305,6 +305,15 @@ public class GlobalExceptionHandler {
         return problem;
     }
 
+    @ExceptionHandler(com.conductor.trash.TrashPurgeFailedException.class)
+    public ProblemDetail handleTrashPurgeFailed(com.conductor.trash.TrashPurgeFailedException e) {
+        log.error("{}: {}", e.getMessage(), e.getCause().toString());
+        ProblemDetail problem = ProblemDetail.forStatus(HttpStatus.SERVICE_UNAVAILABLE);
+        problem.setType(URI.create("about:blank"));
+        problem.setDetail("The item could not be permanently deleted right now; try again");
+        return problem;
+    }
+
     @ExceptionHandler(ConversationBusyException.class)
     public ProblemDetail handleConversationBusyException(ConversationBusyException e) {
         ProblemDetail problem = ProblemDetail.forStatus(HttpStatus.SERVICE_UNAVAILABLE);

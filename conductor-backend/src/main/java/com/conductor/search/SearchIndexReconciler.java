@@ -62,7 +62,7 @@ public class SearchIndexReconciler {
                        d.storage_path, d.content_hash
                 FROM project_docs d
                 LEFT JOIN document_search_index i ON i.kind = 'project_doc' AND i.document_id = d.id
-                WHERE d.id > ? AND (i.document_id IS NULL OR d.updated_at > i.updated_at
+                WHERE d.deleted_at IS NULL AND d.id > ? AND (i.document_id IS NULL OR d.updated_at > i.updated_at
                        OR i.extractor_version < %d)
                 ORDER BY d.id LIMIT ?
                 """.formatted(SearchIndexWriter.EXTRACTOR_VERSION));
@@ -81,7 +81,7 @@ public class SearchIndexReconciler {
                 FROM documents d
                 JOIN work_items w ON w.id = d.work_item_id
                 LEFT JOIN document_search_index i ON i.kind = 'work_item_document' AND i.document_id = d.id
-                WHERE d.id > ? AND (i.document_id IS NULL OR d.updated_at > i.updated_at
+                WHERE d.deleted_at IS NULL AND d.id > ? AND (i.document_id IS NULL OR d.updated_at > i.updated_at
                        OR i.extractor_version < %d)
                 ORDER BY d.id LIMIT ?
                 """.formatted(SearchIndexWriter.EXTRACTOR_VERSION));
@@ -93,7 +93,8 @@ public class SearchIndexReconciler {
         return jdbc.update("""
                 DELETE FROM document_search_index i
                 WHERE (i.kind = 'project_doc' AND NOT EXISTS (SELECT 1 FROM project_docs d WHERE d.id = i.document_id))
-                   OR (i.kind = 'work_item_document' AND NOT EXISTS (SELECT 1 FROM documents d WHERE d.id = i.document_id))
+                   OR (i.kind = 'work_item_document' AND NOT EXISTS (
+                        SELECT 1 FROM documents d WHERE d.id = i.document_id AND d.deleted_at IS NULL))
                    OR (i.kind = 'wiki_page' AND NOT EXISTS (
                         SELECT 1 FROM knowledge_pages p WHERE p.id = i.document_id AND p.deleted = false))
                 """);

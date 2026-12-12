@@ -182,10 +182,13 @@ public class KnowledgeController implements KnowledgeApi {
     @Override
     public ResponseEntity<KnowledgePageBatchWriteResponse> batchWriteKnowledgePages(
             String projectId, KnowledgePageBatchWriteRequest request) {
-        Caller caller = requireProjectAccess(projectId);
         List<PageWrite> writes = request.getWrites().stream()
                 .map(this::toDomain)
                 .toList();
+        // A delete moves the page to the Workspace trash, which only an Editor may do (as for Project Docs); writing
+        // and updating pages stays open to every member and key.
+        Caller caller = writes.stream().anyMatch(PageWrite::delete)
+                ? requireEditor(projectId) : requireProjectAccess(projectId);
         List<SkippedSource> skipped = request.getSkipped() == null ? List.of()
                 : request.getSkipped().stream().map(this::toDomain).toList();
         List<PageWriteResult> results = pageService.batchWrite(projectId, writes, request.getSourceIds(), skipped,
@@ -199,9 +202,9 @@ public class KnowledgeController implements KnowledgeApi {
     @Override
     public ResponseEntity<KnowledgePageDismissResponse> dismissKnowledgePage(
             String projectId, KnowledgePageDismissRequest request) {
-        Caller caller = requireProjectAccess(projectId);
+        Caller caller = requireEditor(projectId);
         KnowledgePageService.DismissResult result = pageService.dismissPage(projectId, request.getPath(),
-                request.getBaseVersion(), request.getReason(), caller.label(), caller.actor());
+                request.getBaseVersion(), request.getReason(), caller.label(), caller.actor(), caller.stamp());
 
         KnowledgePageDismissResponse response = new KnowledgePageDismissResponse();
         response.setPath(result.path());
@@ -324,6 +327,11 @@ public class KnowledgeController implements KnowledgeApi {
         }
         return new Caller(new Actor("user", actor.userId(), null),
                 new KnowledgeSubmission.Origin("USER", actor.userId()), displayLabel(actor.user()), stamp);
+    }
+
+    /** A person who may edit (CREATOR or ADMIN), or any project credential; anyone else is a 403, a non-member too. */
+    private Caller requireEditor(String projectId) {
+        return callerOf(projectId, projectSecurityService.requireProjectEditor(projectId));
     }
 
     /** Revision endpoints hide the Workspace from a non-member: the same 404 a missing page gets. */

@@ -39,6 +39,7 @@ JOBS=(
   "search-index-reconcile|53 * * * *|900s|2|30s|300s"
   "document-storage-backfill|*/15 * * * *|300s|0|30s|300s"
   "project-doc-wiki-storage-backfill|*/15 * * * *|300s|0|30s|300s"
+  "trash-purge|7 4 * * *|1800s|3|5m|1h"
   "memory-maintenance|17 3 * * *|1800s|3|5m|1h"
   "workflow-stuck-run-cleanup|0 2 * * *|1800s|3|5m|1h"
   "marketing-growth-signals|0 6 * * 1|1800s|2|5m|1h"

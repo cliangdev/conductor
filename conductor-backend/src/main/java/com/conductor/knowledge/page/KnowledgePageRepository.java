@@ -1,6 +1,8 @@
 package com.conductor.knowledge.page;
 
+import jakarta.persistence.LockModeType;
 import org.springframework.data.jpa.repository.JpaRepository;
+import org.springframework.data.jpa.repository.Lock;
 import org.springframework.data.jpa.repository.Query;
 import org.springframework.data.repository.query.Param;
 import org.springframework.stereotype.Repository;
@@ -12,8 +14,34 @@ import java.util.Optional;
 @Repository
 public interface KnowledgePageRepository extends JpaRepository<KnowledgePage, String> {
 
-    /** Looks up a page regardless of {@code deleted} -- the row identity for a path is unique whether live or tombstoned. */
-    Optional<KnowledgePage> findByProjectIdAndPath(String projectId, String path);
+    /**
+     * Looks up a page regardless of {@code deleted}: the row for a path is a live page or a tombstone left before the
+     * trash existed (a write revives it), and there is at most one. A trashed page (COND-162) is never returned: its
+     * path is free, and a write to it makes a new page.
+     */
+    @Query("SELECT p FROM KnowledgePage p WHERE p.projectId = :projectId AND p.path = :path AND p.deletedAt IS NULL")
+    Optional<KnowledgePage> findByProjectIdAndPath(@Param("projectId") String projectId, @Param("path") String path);
+
+    /**
+     * Whether any row holds the path: live, a tombstone from before the trash existed, or trashed. The "already seeded"
+     * guard of the provisioners, so a trashed schema or curation page is not recreated as an empty skeleton.
+     */
+    boolean existsByProjectIdAndPath(String projectId, String path);
+
+    /** The Workspace trash: a project's trashed pages, newest first. */
+    @Query("SELECT p FROM KnowledgePage p WHERE p.projectId = :projectId AND p.deletedAt IS NOT NULL ORDER BY p.deletedAt DESC")
+    List<KnowledgePage> findTrashedByProjectId(@Param("projectId") String projectId);
+
+    /** A trashed page's row, locked until the transaction ends so two restores of it queue. */
+    @Lock(LockModeType.PESSIMISTIC_WRITE)
+    @Query("SELECT p FROM KnowledgePage p WHERE p.id = :id AND p.projectId = :projectId AND p.deletedAt IS NOT NULL")
+    Optional<KnowledgePage> lockTrashedById(@Param("id") String id, @Param("projectId") String projectId);
+
+    @Query("SELECT p FROM KnowledgePage p WHERE p.id = :id AND p.projectId = :projectId AND p.deletedAt IS NOT NULL")
+    Optional<KnowledgePage> findTrashedById(@Param("id") String id, @Param("projectId") String projectId);
+
+    /** True when a live page or a pre-trash tombstone (anything that holds the unique path) is at {@code path}. */
+    boolean existsByProjectIdAndPathAndDeletedAtIsNullAndIdNot(String projectId, String path, String id);
 
 
     Optional<KnowledgePage> findByProjectIdAndPathAndDeletedFalse(String projectId, String path);

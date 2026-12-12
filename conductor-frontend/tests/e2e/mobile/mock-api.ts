@@ -339,6 +339,11 @@ const SEEDED: Rule[] = [
   [/\/agents\/providers$/, [{ id: 'anthropic', defaultModel: 'claude-sonnet-5-5', defaultModelIsLive: false }, { id: 'openai', defaultModel: null, defaultModelIsLive: true }]],
   [/\/agents\/providers\/[^/]+\/models$/, { models: [{ id: 'claude-sonnet-5-5', latest: true }, { id: 'claude-haiku-5', latest: false }] }],
   [/\/agents\/agent-1$/, AGENT],
+  [/\/trash$/, { retentionDays: 30, items: [
+    { kind: 'project_doc', id: 'doc-trashed-1', name: 'Onboarding checklist for new reviewers (restored draft)', location: 'Docs/Guides/Reviewer onboarding', link: null, deletedBy: { id: 'user-2', name: 'Sam Reviewer' }, deletedAt: NOW, daysLeft: 30 },
+    { kind: 'work_item_document', id: 'wid-trashed-1', name: 'test-plan.md', location: 'COND-12 / test-plan.md', link: '/app/projects/' + PID + '/engineering/issues/COND-12', deletedBy: { id: null, name: 'Release agent (key)' }, deletedAt: NOW, daysLeft: 12 },
+    { kind: 'wiki_page', id: 'wiki-trashed-1', name: 'pricing-experiments-2026.md', location: 'marketing/experiments/pricing-experiments-2026.md', link: '/app/projects/' + PID + '/knowledge', deletedBy: { id: 'user-1', name: 'Pat Example' }, deletedAt: NOW, daysLeft: 1 },
+  ] }],
   [/\/memories\/counts$/, { liveTotal: 7, raw: 4, consolidated: 3, superseded: 1 }],
   [/\/memories$/, { items: MEMORIES, total: MEMORIES.length }],
   [/\/marketing\/overview$/, MARKETING_OVERVIEW],

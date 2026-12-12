@@ -140,3 +140,20 @@ The backfill moves text that rows still hold (docs and versions here, wiki pages
 5. A later PR drops the content columns. Until then a rolled-back older backend still reads moved rows as empty, so do not roll back after step 3.
 
 Legacy versions and revisions keep a null `source` and their original author: the backfill moves text only, so the History UI shows them without a source badge. The backfill hashes the row's current text (a stored hash is never trusted) and clears it only if the row is unchanged since the upload.
+
+## Trash (COND-161, COND-162, COND-163)
+
+Deleting a Work Item document, a Project Doc or a wiki page moves it to the Workspace trash: only `deleted_at`, `deleted_by` and `deleted_by_label` are stamped, so the row, its versions or revisions, comments and stored objects stay, and every read path excludes it. Deleting needs the Editor role (a person or an API key); a wiki **Not worth filing** (dismiss) needs it too, and it moves the page to the trash like a delete.
+
+- **Trash list** (`GET /api/v1/projects/{projectId}/trash`): any member. Shows what was trashed, by whom and when, and how many days remain.
+- **Restore** (`POST .../trash/{kind}/{id}/restore`): Editor. The item comes back at its old place. A name taken since gets a suffix: a title `X (restored)`, `(restored 2)` and so on, a filename `x (restored).md`, a wiki path `x-restored.md`. Restore adds no version or revision; a wiki page's older DELETE revision stays in its History, shown as "Deleted, then restored from the trash". Restore locks the row before it looks at `deleted_at`, so it queues behind a purge of the same item and then returns 404.
+- **Permanent delete** (`DELETE .../trash/{kind}/{id}`): Admin only, and only in a person's own session (no API key, project key or run token). It runs the same purge as below, at once.
+- **Purge**: see the next section. A trashed item is not selected for a purge before 720 hours.
+
+A write to the path or name of a trashed item makes a new item: the trashed one keeps no claim on it (the unique keys apply to live rows only).
+
+**Deploy note (rolling deploy).** While an old revision still serves traffic, its `Optional` finders (`DocumentRepository.findByWorkItemIdAndFilename`, `KnowledgePageRepository.findByProjectIdAndPath`) can throw `IncorrectResultSizeDataAccessException` when a trashed row and a live row share a key. The window is the few minutes the two revisions overlap; nothing is lost.
+
+## Trash purge (COND-163)
+
+A deleted document, Project Doc or wiki page stays restorable for 30 days. The daily `trash-purge` scheduler job then removes every item trashed 720 hours ago or longer, at most 200 per kind per run: first its content folder in storage (`{projectId}/docs/{docId}/` for a Project Doc, `{projectId}/issues/{workItemId}/{docId}/` for a Work Item document, `{projectId}/knowledge/{pageId}/` for a wiki page), then the row, its versions or revisions, comments, links and search entry. Per item one transaction locks the row (re-checking it is still trashed past the cutoff), deletes the storage folders, then the row; a restore of the same item waits for that lock and then finds it gone, so a live item never loses its files. A Project Doc's uploaded images (`projects/{projectId}/docs/{docId}/images/`) are kept: another doc, or an old version of one, may hold a marker that points at them, and that text is in storage and versions are kept forever, so a purge cannot check references. Work Item documents and wiki pages have no image folder (images are only uploaded to Project Docs), so nothing is shared there. Unreferenced images are not swept yet. A purge is one item at a time, and each storage call is bounded by the storage client's own timeouts; there is no transaction timeout. A failed storage delete or row delete rolls the transaction back, the row stays trashed, and the next run (or the Admin) retries it. A storage failure partway therefore leaves the item still trashed with some of its objects gone; the next run finishes it, and a restore of such an item gets a read error until then. See [the runbook](workflows.md#operator-runbook-cloud-scheduler) (step 9).

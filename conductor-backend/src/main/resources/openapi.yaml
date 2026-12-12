@@ -32,6 +32,8 @@ tags:
     description: Daemon event polling endpoints
   - name: project-docs
     description: Project document and folder management endpoints
+  - name: trash
+    description: Workspace trash — what was deleted, and putting it back
   - name: integrations
     description: Integration connector management endpoints
   - name: github
@@ -1109,7 +1111,10 @@ paths:
     delete:
       tags:
         - project-docs
-      summary: Delete a doc
+      summary: Move a doc to the trash
+      description: |
+        Moves the doc, with its versions and comments, to the Workspace trash. It disappears from lists, search and
+        reads (404) and its title is free again; it can be restored for 30 days (see `restoreFromTrash`).
       operationId: deleteProjectDoc
       security:
         - bearerAuth: []
@@ -1127,7 +1132,7 @@ paths:
             type: string
       responses:
         "204":
-          description: Doc deleted
+          description: Doc moved to the trash
         "401":
           description: Not authenticated
           content:
@@ -1222,6 +1227,163 @@ paths:
                 $ref: "#/components/schemas/ErrorResponse"
         "409":
           description: That line is no longer a task list item — the doc changed underneath
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorResponse"
+
+  /projects/{projectId}/trash:
+    get:
+      tags:
+        - trash
+      summary: List the Workspace trash
+      description: |
+        Everything deleted from the Workspace that can still be restored, newest first. Kind-agnostic: each item names
+        its `kind` (`project_doc`, `work_item_document`, `wiki_page`). Any member may read it; a non-member gets 404.
+      operationId: listTrash
+      security:
+        - bearerAuth: []
+        - apiKeyAuth: []
+      parameters:
+        - name: projectId
+          in: path
+          required: true
+          schema:
+            type: string
+      responses:
+        "200":
+          description: The trashed items
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/TrashList"
+        "401":
+          description: Not authenticated
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorResponse"
+        "404":
+          description: The caller is not a member of the Workspace
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorResponse"
+
+  /projects/{projectId}/trash/{kind}/{id}/restore:
+    post:
+      tags:
+        - trash
+      summary: Restore an item from the trash
+      description: |
+        Puts the item back where it was (a Project Doc at the Workspace root if its folder is gone). When its name is now
+        taken it comes back as "{name} (restored)", then "{name} (restored 2)" and so on; a Work Item document keeps its
+        extension ("plan (restored).md") and a wiki page, whose path allows no spaces or brackets, comes back at
+        "{path}-restored.md", then "{path}-restored-2.md". A restore is not a save: it adds no version and leaves the
+        content untouched. Requires the Editor role (or Admin); a member who may not edit gets
+        403 and a non-member 404.
+      operationId: restoreFromTrash
+      security:
+        - bearerAuth: []
+        - apiKeyAuth: []
+      parameters:
+        - name: projectId
+          in: path
+          required: true
+          schema:
+            type: string
+        - name: kind
+          in: path
+          required: true
+          schema:
+            type: string
+          description: The item's `kind` as the trash list gives it
+        - name: id
+          in: path
+          required: true
+          schema:
+            type: string
+      responses:
+        "200":
+          description: The restored item, as it is now named and placed
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/TrashRestoreResponse"
+        "401":
+          description: Not authenticated
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorResponse"
+        "403":
+          description: The caller is a member but may not edit
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorResponse"
+        "404":
+          description: No such item in the trash, or the caller is not a member of the Workspace
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorResponse"
+
+  /projects/{projectId}/trash/{kind}/{id}:
+    delete:
+      tags:
+        - trash
+      summary: Permanently delete a trashed item
+      description: |
+        Purges the one trashed item now, the same way the daily purge does after 30 days: its content files, then the
+        row with its versions, comments and search entry. It cannot be undone. Admin only, and only a person signed in
+        to the web app: an API key, a project key or a run token gets 403 even when it belongs to an Admin. Another
+        member role gets 403; a non-member, a live item, an unknown id or kind, an old wiki tombstone and another
+        Workspace's item are 404. If storage fails the item stays in the trash and the call can be repeated (503).
+      operationId: deleteFromTrash
+      security:
+        - bearerAuth: []
+        - apiKeyAuth: []
+      parameters:
+        - name: projectId
+          in: path
+          required: true
+          schema:
+            type: string
+        - name: kind
+          in: path
+          required: true
+          schema:
+            type: string
+          description: The item's `kind` as the trash list gives it
+        - name: id
+          in: path
+          required: true
+          schema:
+            type: string
+      responses:
+        "204":
+          description: The item is permanently deleted
+        "401":
+          description: Not authenticated
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorResponse"
+        "403":
+          description: The caller is not an Admin, or is not a person signed in to the web app
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorResponse"
+        "404":
+          description: No such item in this Workspace's trash, or the caller is not a member
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorResponse"
+        "503":
+          description: Storage could not be cleared; the item is still in the trash and the call can be repeated
           content:
             application/json:
               schema:
@@ -5935,7 +6097,9 @@ paths:
         silently re-processed or a write silently lost. `writes` may be empty when `sourceIds`/`skipped`
         cover the batch, to settle sources with no page change. A source id must appear in at most one of
         `sourceIds`/`skipped` — both is a 400. The write's `actor`/origin provenance is derived
-        server-side from the caller's auth, never accepted from the client.
+        server-side from the caller's auth, never accepted from the client. A write with `delete: true`
+        moves the page to the Workspace trash (restorable for 30 days; a later write to its path makes a
+        new page) and needs the Editor role (or Admin) — a member who may not edit gets 403.
       operationId: batchWriteKnowledgePages
       security:
         - bearerAuth: []
@@ -5989,13 +6153,13 @@ paths:
       tags: [knowledge]
       summary: '"Not worth filing": delete a page and record why on its governing curation policy'
       description: >-
-        Soft-deletes the page at `path` and, in the same transaction, appends a dated rule recording
+        Moves the page at `path` to the Workspace trash (restorable for 30 days) and, in the same transaction, appends a dated rule recording
         `reason` to the `_curation.md` page that governs it (root, or the owning area's) -- the page the
         librarian reads before every batch, so the next similar source isn't refiled. One endpoint
         rather than two client-side `batch-write` calls because the two halves must not come apart: a
         deleted page with no recorded reason is one the librarian will cheerfully recreate from the next
-        similar source. Membership-gated (a member can already delete any page via `batch-write`;
-        admin-gating the reason-recording path would only push people toward the rawer one).
+        similar source. Needs the Editor role (or Admin), as a `delete` in `batch-write` does: a member
+        who may not edit gets 403.
       operationId: dismissKnowledgePage
       security:
         - bearerAuth: []
@@ -9026,6 +9190,79 @@ components:
           type: boolean
           default: false
           description: Move the folder to the top level. Mutually exclusive with parentId.
+
+    TrashItem:
+      type: object
+      required:
+        - kind
+        - id
+        - name
+        - location
+        - deletedAt
+        - daysLeft
+      properties:
+        kind:
+          type: string
+          description: What it was (`project_doc`, `work_item_document`, `wiki_page`)
+        id:
+          type: string
+        name:
+          type: string
+        location:
+          type: string
+          description: Where it lived, for example `Docs/Specs`, `COND-12 / prd.md` or a wiki path
+        link:
+          type: string
+          nullable: true
+          description: An app path to where it belonged (the Work Item, or the Knowledge Center); null for a Project Doc
+        deletedBy:
+          $ref: "#/components/schemas/TrashActor"
+        deletedAt:
+          type: string
+          format: date-time
+        daysLeft:
+          type: integer
+          description: Whole days until it is removed for good
+    TrashActor:
+      type: object
+      required:
+        - name
+      properties:
+        id:
+          type: string
+          nullable: true
+          description: The user's id; null when an agent or key deleted it
+        name:
+          type: string
+    TrashList:
+      type: object
+      required:
+        - items
+        - retentionDays
+      properties:
+        items:
+          type: array
+          items:
+            $ref: "#/components/schemas/TrashItem"
+        retentionDays:
+          type: integer
+    TrashRestoreResponse:
+      type: object
+      required:
+        - kind
+        - id
+        - name
+        - location
+      properties:
+        kind:
+          type: string
+        id:
+          type: string
+        name:
+          type: string
+          description: The name it has now (with a suffix when its old name was taken)
+        location:
+          type: string
 
     ProjectDocSummaryResponse:
       type: object

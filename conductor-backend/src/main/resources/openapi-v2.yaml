@@ -834,10 +834,12 @@ paths:
     delete:
       tags:
         - work-item-documents
-      summary: Delete a document by id or filename
+      summary: Move a document to the trash, by id or filename
       description: >
         The only DELETE on this URL shape. A second one keyed by filename would be the same route to
-        the router, which then refuses both as ambiguous.
+        the router, which then refuses both as ambiguous. The document goes to the Workspace trash with every
+        version (restorable by an editor for 30 days): reads, lists and search no longer see it and its
+        filename is free for a new document. Deleting the Work Item removes it for good.
       operationId: deleteWorkItemDocument
       security:
         - bearerAuth: []

@@ -18,6 +18,7 @@ import com.conductor.service.NativeHandoffService;
 import com.conductor.service.NativePublishConfirmationPoller;
 import com.conductor.service.PublishOutcomeService;
 import com.conductor.service.WebhookRetryScheduler;
+import com.conductor.trash.TrashPurgeService;
 import com.conductor.workflow.PostPublishScheduler;
 import com.conductor.workflow.WorkflowExecutionEngine;
 import com.conductor.workflow.WorkflowScheduler;
@@ -72,7 +73,8 @@ public class ScheduledJobRegistry {
                                 SwitchbackSettleJob switchbackSettleJob,
                                 DocumentStorageBackfill documentStorageBackfill,
                                 SearchIndexReconciler searchIndexReconciler,
-                                ProjectDocWikiStorageBackfill projectDocWikiStorageBackfill) {
+                                ProjectDocWikiStorageBackfill projectDocWikiStorageBackfill,
+                                TrashPurgeService trashPurgeService) {
         fixedDelay("marketing-insights-feed-provisioner", 3_600_000, 80_000, HOURLY_TTL,
                 marketingInsightsFeedProvisioner::onSchedule);
         fixedDelay("connector-feed-poll", 60_000, 45_000, LONG_TTL, connectorFeedScheduler::poll);
@@ -105,6 +107,8 @@ public class ScheduledJobRegistry {
         fixedDelay("search-index-reconcile", 3_600_000, 100_000, HOURLY_TTL, searchIndexReconciler::run);
         // COND-151: up to 100 rows or ~20s per run across Project Docs/versions and wiki pages/revisions; a no-op until switched on.
         fixedDelay("project-doc-wiki-storage-backfill", 900_000, 105_000, SHORT_TTL, projectDocWikiStorageBackfill::run);
+        // COND-163: daily, 04:07 UTC (off-peak); removes items trashed 720 h ago or longer, up to 200 per kind per run.
+        cron("trash-purge", "0 7 4 * * *", DAILY_TTL, trashPurgeService::run);
     }
 
     public List<ScheduledJobDefinition> jobs() {

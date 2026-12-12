@@ -245,14 +245,17 @@ class UnifiedCommentsE2ETest extends AbstractE2ETest {
     }
 
     @Test
-    void deletingADocRemovesItsComments() {
+    void trashingADocKeepsItsCommentsForARestoreAndHidesThem() {
         Map<String, Object> created = create(projectDocTarget(), "new code", null, null, admin);
         assertThat(jdbc.queryForObject("SELECT count(*) FROM comments WHERE id = ?", Integer.class,
                 created.get("id"))).isEqualTo(1);
 
         assertThat(delete("/api/v1/projects/" + projectId + "/docs/" + projectDocId, admin).is2xxSuccessful()).isTrue();
+        // COND-161: a delete moves the doc to the trash, so its comments wait there with it (a purge removes them).
         assertThat(jdbc.queryForObject("SELECT count(*) FROM comments WHERE project_doc_id = ?", Integer.class,
-                projectDocId)).isZero();
+                projectDocId)).isEqualTo(1);
+        assertThat(rest.exchange(url("/api/v1/projects/" + projectId + "/docs/" + projectDocId + "/comments"),
+                HttpMethod.GET, new HttpEntity<>(admin), String.class).getStatusCode()).isEqualTo(HttpStatus.NOT_FOUND);
     }
 
     // --- shims keep their shapes -----------------------------------------------------------------------

@@ -4,6 +4,7 @@ import com.conductor.entity.Document;
 import jakarta.persistence.LockModeType;
 import org.springframework.data.jpa.repository.JpaRepository;
 import org.springframework.data.jpa.repository.Lock;
+import org.springframework.data.jpa.repository.Modifying;
 import org.springframework.data.jpa.repository.Query;
 import org.springframework.data.repository.query.Param;
 import java.time.OffsetDateTime;
@@ -15,7 +16,45 @@ import java.util.Optional;
 @Repository
 public interface DocumentRepository extends JpaRepository<Document, String> {
 
-    List<Document> findByWorkItemId(String workItemId);
+    /** The Work Item's live documents; a trashed one (COND-162) is not returned by any method here unless named so. */
+    @Query("select d from Document d where d.workItem.id = :workItemId and d.deletedAt is null")
+    List<Document> findByWorkItemId(@Param("workItemId") String workItemId);
+
+    /** Ids of every document of the Work Item, trashed or not: its delete removes them all. */
+    @Query("select d.id from Document d where d.workItem.id = :workItemId")
+    List<String> findAllIdsByWorkItemId(@Param("workItemId") String workItemId);
+
+    /** The Workspace trash: a project's trashed documents, newest first, with who trashed them and their Work Item. */
+    @Query("""
+            select d from Document d join fetch d.workItem w left join fetch d.deletedBy
+            where w.project.id = :projectId and d.deletedAt is not null order by d.deletedAt desc""")
+    List<Document> findTrashedByProjectId(@Param("projectId") String projectId);
+
+    @Query("select d from Document d join fetch d.workItem where d.id = :id and d.deletedAt is not null")
+    Optional<Document> findTrashedById(@Param("id") String id);
+
+    /** True when a live document of the Work Item has this filename (other than {@code exceptId}). */
+    @Query("""
+            select count(d) > 0 from Document d
+            where d.workItem.id = :workItemId and d.filename = :filename and d.deletedAt is null and d.id <> :exceptId""")
+    boolean existsLiveFilename(@Param("workItemId") String workItemId, @Param("filename") String filename,
+                               @Param("exceptId") String exceptId);
+
+    boolean existsByIdAndWorkItemIdAndDeletedAtIsNull(String id, String workItemId);
+
+    /**
+     * Moves one live document to the trash with an UPDATE of the three trash columns alone. Saving the loaded entity would
+     * write every column from what this transaction read, so an edit that committed in between would be overwritten
+     * with the text it replaced. Waits for a concurrent edit's row lock, then stamps the row as that edit left it.
+     *
+     * @return 0 when the document is gone or already trashed
+     */
+    @Modifying(flushAutomatically = true, clearAutomatically = true)
+    @Query("""
+            update Document d set d.deletedAt = :at, d.deletedBy = :by, d.deletedByLabel = :label
+            where d.id = :id and d.deletedAt is null""")
+    int trash(@Param("id") String id, @Param("at") OffsetDateTime at, @Param("by") com.conductor.entity.User by,
+              @Param("label") String label);
 
     /** Everything but {@code content}: the list never selects the TEXT body. */
     interface Summary {
@@ -33,10 +72,11 @@ public interface DocumentRepository extends JpaRepository<Document, String> {
             select d.id as id, d.workItem.id as workItemId, d.filename as filename, d.contentType as contentType,
                    d.storagePath as storagePath, d.contentHash as contentHash, d.createdAt as createdAt,
                    d.updatedAt as updatedAt
-            from Document d where d.workItem.id = :workItemId order by d.createdAt, d.filename""")
+            from Document d where d.workItem.id = :workItemId and d.deletedAt is null
+            order by d.createdAt, d.filename""")
     List<Summary> findSummariesByWorkItemId(@Param("workItemId") String workItemId);
 
-    Optional<Document> findByIdAndWorkItemId(String id, String workItemId);
+    Optional<Document> findByIdAndWorkItemIdAndDeletedAtIsNull(String id, String workItemId);
 
     /** The document's content hash alone (null when unknown); never selects the TEXT body. */
     @Query("select d.contentHash from Document d where d.id = :id")
@@ -46,7 +86,7 @@ public interface DocumentRepository extends JpaRepository<Document, String> {
     @Query("select d.storagePath from Document d where d.id = :id")
     String findStoragePathById(@Param("id") String id);
 
-    Optional<Document> findByWorkItemIdAndFilename(String workItemId, String filename);
+    Optional<Document> findByWorkItemIdAndFilenameAndDeletedAtIsNull(String workItemId, String filename);
 
     /**
      * The same row, locked (SELECT ... FOR UPDATE) until the transaction ends. The upsert takes this before it
@@ -54,7 +94,7 @@ public interface DocumentRepository extends JpaRepository<Document, String> {
      * sees the first's hash instead of both passing the check against the old one.
      */
     @Lock(LockModeType.PESSIMISTIC_WRITE)
-    @Query("select d from Document d where d.workItem.id = :workItemId and d.filename = :filename")
+    @Query("select d from Document d where d.workItem.id = :workItemId and d.filename = :filename and d.deletedAt is null")
     Optional<Document> findForUpdateByWorkItemIdAndFilename(@Param("workItemId") String workItemId,
                                                             @Param("filename") String filename);
 
@@ -67,7 +107,8 @@ public interface DocumentRepository extends JpaRepository<Document, String> {
             select d, k from Document d
               left join DocumentEditKey k on k.documentId = d.id and k.userId = :userId
                                           and k.idempotencyKey = :idempotencyKey
-            where d.workItem.id = :workItemId and d.workItem.project.id = :projectId and d.filename = :filename""")
+            where d.workItem.id = :workItemId and d.workItem.project.id = :projectId and d.filename = :filename
+              and d.deletedAt is null""")
     List<Object[]> findForEdit(@Param("projectId") String projectId, @Param("workItemId") String workItemId,
                                @Param("filename") String filename, @Param("userId") String userId,
                                @Param("idempotencyKey") String idempotencyKey);

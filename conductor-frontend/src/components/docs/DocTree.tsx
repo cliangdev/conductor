@@ -1,6 +1,8 @@
 'use client'
 
 import { useCallback, useEffect, useState } from 'react'
+import Link from 'next/link'
+import { Trash2Icon } from 'lucide-react'
 import {
   DropdownMenu,
   DropdownMenuContent,
@@ -12,6 +14,8 @@ import { DocFolderDialog } from './DocFolderDialog'
 import { MoveDocDialog } from './MoveDocDialog'
 import { ConfirmModal } from '@/components/ui/confirm-modal'
 import { getFolders, getDocs, deleteFolder, deleteDoc } from '@/lib/docs-api'
+import { toastError } from '@/components/ui/toast'
+import { apiErrorMessage } from '@/lib/api'
 import type { DocFolder, ProjectDocSummary } from '@/lib/docs-api'
 
 interface DocTreeProps {
@@ -267,7 +271,7 @@ function DocLeaf({
               className="cursor-pointer text-destructive focus:text-destructive"
               onClick={() => onRequestDelete({ type: 'doc', id: doc.id, title: doc.title })}
             >
-              Delete
+              Move to trash
             </DropdownMenuItem>
           </DropdownMenuContent>
         </DropdownMenu>
@@ -328,8 +332,8 @@ export function DocTree({
       }
       setPendingDelete(null)
       handleRefresh()
-    } catch {
-      // Deletion failed silently
+    } catch (e) {
+      toastError(apiErrorMessage(e, 'Failed to delete.'))
     } finally {
       setDeleting(false)
     }
@@ -413,6 +417,16 @@ export function DocTree({
         )}
       </div>
 
+      <div className="mt-2 border-t border-border px-1 pt-2">
+        <Link
+          href={`/app/projects/${projectId}/trash`}
+          className="flex items-center gap-2 rounded-md px-2 py-1.5 text-sm text-muted-foreground transition-colors hover:bg-accent hover:text-accent-foreground max-md:min-h-11"
+        >
+          <Trash2Icon className="h-3.5 w-3.5 shrink-0" />
+          Trash
+        </Link>
+      </div>
+
       {dialog && dialog.mode !== 'move-doc' && (
         <DocFolderDialog
           mode={dialog.mode}
@@ -453,14 +467,14 @@ export function DocTree({
 
       <ConfirmModal
         open={!!pendingDelete}
-        title={pendingDelete?.type === 'folder' ? `Delete "${pendingDelete.name}"?` : `Delete "${pendingDelete?.title}"?`}
+        title={pendingDelete?.type === 'folder' ? `Delete "${pendingDelete.name}"?` : `Move "${pendingDelete?.title}" to the trash?`}
         description={
           pendingDelete?.type === 'folder'
             ? 'Sub-folders will be deleted. Documents inside will be moved to the root level.'
-            : 'This document will be permanently deleted.'
+            : 'This document moves to the Trash. You can restore it from there for 30 days.'
         }
-        confirmLabel="Delete"
-        busyLabel="Deleting…"
+        confirmLabel={pendingDelete?.type === 'folder' ? 'Delete' : 'Move to trash'}
+        busyLabel={pendingDelete?.type === 'folder' ? 'Deleting…' : 'Moving…'}
         busy={deleting}
         onConfirm={confirmDelete}
         onCancel={() => setPendingDelete(null)}

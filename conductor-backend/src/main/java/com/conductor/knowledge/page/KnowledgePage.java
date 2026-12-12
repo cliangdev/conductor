@@ -77,6 +77,21 @@ public class KnowledgePage {
     @Column(name = "deleted", nullable = false)
     private boolean deleted;
 
+    /**
+     * Set while the page is in the Workspace trash (COND-162). A trashed page also has {@code deleted = true}, so every
+     * query that hides tombstones hides it too (and an older backend revision does); only {@code deletedAt} tells it
+     * from a tombstone left by a delete before the trash existed, which is not restorable and is revived by a write.
+     */
+    @Column(name = "deleted_at")
+    private OffsetDateTime deletedAt;
+
+    /** Who trashed it; null when a machine actor did (see {@link #deletedByLabel}). */
+    @Column(name = "deleted_by", length = 36)
+    private String deletedBy;
+
+    @Column(name = "deleted_by_label", length = 255)
+    private String deletedByLabel;
+
     @Column(name = "created_at", nullable = false, updatable = false)
     private OffsetDateTime createdAt;
 
@@ -142,6 +157,15 @@ public class KnowledgePage {
 
     public boolean isDeleted() { return deleted; }
     public void setDeleted(boolean deleted) { this.deleted = deleted; }
+
+    public OffsetDateTime getDeletedAt() { return deletedAt; }
+    public void setDeletedAt(OffsetDateTime deletedAt) { this.deletedAt = deletedAt; }
+
+    public String getDeletedBy() { return deletedBy; }
+    public void setDeletedBy(String deletedBy) { this.deletedBy = deletedBy; }
+
+    public String getDeletedByLabel() { return deletedByLabel; }
+    public void setDeletedByLabel(String deletedByLabel) { this.deletedByLabel = deletedByLabel; }
 
     public OffsetDateTime getCreatedAt() { return createdAt; }
     public void setCreatedAt(OffsetDateTime createdAt) { this.createdAt = createdAt; }

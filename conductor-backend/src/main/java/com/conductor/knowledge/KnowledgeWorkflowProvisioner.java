@@ -697,7 +697,7 @@ public class KnowledgeWorkflowProvisioner {
     }
 
     private void seedSchemaPage(String projectId) {
-        if (pageRepository.findByProjectIdAndPath(projectId, SCHEMA_PAGE_PATH).isPresent()) {
+        if (pageRepository.existsByProjectIdAndPath(projectId, SCHEMA_PAGE_PATH)) {
             return;
         }
         String content = readResource(SCHEMA_RESOURCE);
@@ -711,7 +711,7 @@ public class KnowledgeWorkflowProvisioner {
      *  every batch), not canonical system content, so it is never refreshed or overwritten once it
      *  exists, even if the classpath resource later changes. */
     private void seedCurationPage(String projectId) {
-        if (pageRepository.findByProjectIdAndPath(projectId, KnowledgeCurationPaths.ROOT).isPresent()) {
+        if (pageRepository.existsByProjectIdAndPath(projectId, KnowledgeCurationPaths.ROOT)) {
             return;
         }
         String content = readResource(CURATION_RESOURCE);
@@ -747,7 +747,7 @@ public class KnowledgeWorkflowProvisioner {
     private void seedDomainSchemaPages(String projectId) {
         List<PageWrite> writes = new ArrayList<>();
         for (DomainSeed seed : DOMAIN_SEEDS) {
-            if (pageRepository.findByProjectIdAndPath(projectId, seed.schemaPagePath()).isPresent()) {
+            if (pageRepository.existsByProjectIdAndPath(projectId, seed.schemaPagePath())) {
                 continue;
             }
             writes.add(new PageWrite(seed.schemaPagePath(), readResource(seed.resource()), null, false));
@@ -790,7 +790,7 @@ public class KnowledgeWorkflowProvisioner {
         List<PageWrite> writes = new ArrayList<>();
         for (KnowledgeDomain domain : activeDomains) {
             String path = KnowledgeCurationPaths.forDomain(domain);
-            if (pageRepository.findByProjectIdAndPath(projectId, path).isPresent()) {
+            if (pageRepository.existsByProjectIdAndPath(projectId, path)) {
                 continue;
             }
             writes.add(new PageWrite(path, KnowledgeDomainTemplates.render(template, domain), null, false));

@@ -185,7 +185,7 @@ public class DocumentService {
     public DocumentVersionService.Page listVersions(String projectId, String workItemId, String filename,
                                                     Integer limit, String cursor, boolean namedOnly) {
         findWorkItemInProject(projectId, workItemId);
-        String documentId = inReadTx(() -> documentRepository.findByWorkItemIdAndFilename(workItemId, filename))
+        String documentId = inReadTx(() -> documentRepository.findByWorkItemIdAndFilenameAndDeletedAtIsNull(workItemId, filename))
                 .orElseThrow(() -> new EntityNotFoundException("Document not found")).getId();
         return versionService.list(documentId, limit, cursor, namedOnly);
     }
@@ -198,7 +198,7 @@ public class DocumentService {
                                                       int number, String name) {
         requireEditorHidingProject(projectId);
         findWorkItemInProject(projectId, workItemId);
-        String documentId = inReadTx(() -> documentRepository.findByWorkItemIdAndFilename(workItemId, filename))
+        String documentId = inReadTx(() -> documentRepository.findByWorkItemIdAndFilenameAndDeletedAtIsNull(workItemId, filename))
                 .orElseThrow(() -> new EntityNotFoundException("Document not found")).getId();
         return versionService.rename(documentId, number, name)
                 .orElseThrow(() -> new EntityNotFoundException("Version not found"));
@@ -207,7 +207,7 @@ public class DocumentService {
     /** One version's text, hash-verified, with the summary. A non-member or a missing document or version is a 404. */
     public VersionContent readVersion(String projectId, String workItemId, String filename, int number) {
         findWorkItemInProject(projectId, workItemId);
-        Document document = inReadTx(() -> documentRepository.findByWorkItemIdAndFilename(workItemId, filename))
+        Document document = inReadTx(() -> documentRepository.findByWorkItemIdAndFilenameAndDeletedAtIsNull(workItemId, filename))
                 .orElseThrow(() -> new EntityNotFoundException("Document not found"));
         DocumentVersionService.Located version = versionService.find(document.getId(), number)
                 .orElseThrow(() -> new EntityNotFoundException("Version not found"));
@@ -270,7 +270,7 @@ public class DocumentService {
                                          String baseContentHash) {
         ProjectActor actor = requireEditorHidingProject(projectId);
         VersionContent old = readVersion(projectId, workItemId, filename, number);
-        Document seen = inReadTx(() -> documentRepository.findByWorkItemIdAndFilename(workItemId, filename))
+        Document seen = inReadTx(() -> documentRepository.findByWorkItemIdAndFilenameAndDeletedAtIsNull(workItemId, filename))
                 .orElseThrow(() -> new EntityNotFoundException("Document not found"));
         String seenHash = Seen.of(seen).hash();
         requireBase(seenHash, baseContentHash, false);
@@ -302,7 +302,7 @@ public class DocumentService {
 
     public DocumentView getDocument(String projectId, String workItemId, String docId) {
         findWorkItemInProject(projectId, workItemId);
-        Loaded loaded = load(() -> documentRepository.findByIdAndWorkItemId(docId, workItemId),
+        Loaded loaded = load(() -> documentRepository.findByIdAndWorkItemIdAndDeletedAtIsNull(docId, workItemId),
                 d -> TEXT_CONTENT_TYPES.contains(d.getContentType()));
         return toEnrichedDocumentView(loaded.document(), workItemId, loaded.content());
     }
@@ -368,7 +368,7 @@ public class DocumentService {
         String contentType = requestContentType != null ? requestContentType : "text/markdown";
         checkSize(content);
 
-        Document seen = inReadTx(() -> documentRepository.findByWorkItemIdAndFilename(workItemId, filename))
+        Document seen = inReadTx(() -> documentRepository.findByWorkItemIdAndFilenameAndDeletedAtIsNull(workItemId, filename))
                 .orElse(null);
         if (seen == null) {
             return create(projectId, workItem, filename, content, contentType, baseContentHash, stamp);
@@ -885,7 +885,7 @@ public class DocumentService {
 
     public DocumentView getDocumentByFilename(String projectId, String workItemId, String filename) {
         findWorkItemInProject(projectId, workItemId);
-        Loaded loaded = load(() -> documentRepository.findByWorkItemIdAndFilename(workItemId, filename), d -> true);
+        Loaded loaded = load(() -> documentRepository.findByWorkItemIdAndFilenameAndDeletedAtIsNull(workItemId, filename), d -> true);
         return toDocumentView(loaded.document(), workItemId, loaded.content());
     }
 
@@ -913,29 +913,78 @@ public class DocumentService {
     }
 
     /**
-     * Deletes by id, or by filename when no document has that id: both arrive on the same URL. The row goes
-     * first; its current object (a hash-named one, or the mutable path of a document saved before storage became
-     * the only copy) is removed after the commit, best effort.
+     * Moves a document to the Workspace trash (COND-162), by id or by filename when no document has that id: both
+     * arrive on the same URL. Only {@code deleted_at} is stamped, so the row, every version and every stored object stay
+     * until a purge removes them (deleting the Work Item does at once). Every read path excludes a trashed row, its
+     * filename is free for a new document, and its search row is removed (a restore writes it again).
      */
     @Transactional
     public void deleteDocument(String projectId, String workItemId, String docIdOrFilename) {
         findWorkItemInProject(projectId, workItemId);
-        projectSecurityService.requireProjectEditor(projectId);
-        Document document = documentRepository.findByIdAndWorkItemId(docIdOrFilename, workItemId)
-                .or(() -> documentRepository.findByWorkItemIdAndFilename(workItemId, docIdOrFilename))
+        ProjectActor actor = projectSecurityService.requireProjectEditor(projectId);
+        Document document = documentRepository.findByIdAndWorkItemIdAndDeletedAtIsNull(docIdOrFilename, workItemId)
+                .or(() -> documentRepository.findByWorkItemIdAndFilenameAndDeletedAtIsNull(workItemId, docIdOrFilename))
                 .orElseThrow(() -> new EntityNotFoundException("Document not found"));
-        String documentId = document.getId();
-        documentRepository.delete(document);
-        // Not an entity callback: JDBC batching runs the DELETE after a callback would, so the index row would be
-        // locked before the document row, the reverse of a save (document row, then index row), and a delete racing
-        // an edit would deadlock. Flushing first keeps the order the same.
-        flush();
-        if (searchIndex != null) {
-            searchIndex.remove(com.conductor.search.SearchIndexWriter.KIND_WORK_ITEM_DOCUMENT, documentId);
+        // A key's name labels what it deleted, as it labels what it saved (see versionStamp).
+        String keyName = projectSecurityService.credentialName();
+        // An UPDATE of the trash columns alone: see DocumentRepository#trash for why the entity is not saved.
+        if (documentRepository.trash(document.getId(), asStored(OffsetDateTime.now()), actor.user(),
+                keyName != null ? keyName : actor.label()) == 0) {
+            throw new EntityNotFoundException("Document not found");
         }
-        // Saves keep earlier versions, so every object under the document's folder goes, not just the current one.
-        AfterCommitStorageCleanup.deletePrefixesAfterCommit(gcpStorageService,
-                List.of(documentFolder(projectId, workItemId, documentId)), LOG);
+        // After the document row is locked and updated: the order a save takes (document row, then index row), so a
+        // delete racing an edit cannot deadlock.
+        if (searchIndex != null) {
+            searchIndex.remove(com.conductor.search.SearchIndexWriter.KIND_WORK_ITEM_DOCUMENT, document.getId());
+        }
+    }
+
+    /** A project's trashed documents, newest first, with the Work Item each belongs to. */
+    @Transactional(readOnly = true)
+    public List<Document> getTrashedDocuments(String projectId) {
+        return documentRepository.findTrashedByProjectId(projectId);
+    }
+
+    /**
+     * Takes a document out of the trash: back in its Work Item under its old filename or, when a live document has taken
+     * it, "{name} (restored).{ext}", then "(restored 2)" and so on. Not a save: no version is added and the content is
+     * not touched. The search row is written again from the stored text, read before the transaction opens.
+     */
+    public Document restoreDocument(String projectId, String documentId) {
+        Document trashed = inReadTx(() -> documentRepository.findTrashedById(documentId)
+                .filter(d -> d.getWorkItem().getProject().getId().equals(projectId))
+                .orElseThrow(() -> new EntityNotFoundException("Not in the trash: " + documentId)));
+        String text = readCurrentOrNull(trashed);
+        return inTx(() -> {
+            Document document = documentRepository.findForUpdateById(documentId)
+                    .filter(d -> d.getDeletedAt() != null)
+                    .orElseThrow(() -> new EntityNotFoundException("Not in the trash: " + documentId));
+            document.setFilename(freeFilename(document.getWorkItem().getId(), document.getFilename(), documentId));
+            document.setDeletedAt(null);
+            document.setDeletedBy(null);
+            document.setDeletedByLabel(null);
+            document.setSearchText(text);
+            return documentRepository.save(document);
+        });
+    }
+
+    private String freeFilename(String workItemId, String filename, String documentId) {
+        if (!documentRepository.existsLiveFilename(workItemId, filename, documentId)) {
+            return filename;
+        }
+        int dot = filename.lastIndexOf('.');
+        String stem = dot > 0 ? filename.substring(0, dot) : filename;
+        String extension = dot > 0 ? filename.substring(dot) : "";
+        // Leaves room for the suffix inside the 255-character filename column.
+        int room = 255 - " (restored 99)".length() - extension.length();
+        if (stem.length() > room) {
+            stem = stem.substring(0, Math.max(1, room));
+        }
+        String candidate = stem + " (restored)" + extension;
+        for (int n = 2; documentRepository.existsLiveFilename(workItemId, candidate, documentId); n++) {
+            candidate = stem + " (restored " + n + ")" + extension;
+        }
+        return candidate;
     }
 
     /**

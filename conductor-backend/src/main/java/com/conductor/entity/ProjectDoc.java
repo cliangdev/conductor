@@ -74,6 +74,18 @@ public class ProjectDoc {
     @Column(name = "updated_by_label", length = 255)
     private String updatedByLabel;
 
+    /** Set while the doc is in the Workspace trash (COND-161); null for a live doc. Every read path excludes a set one. */
+    @Column(name = "deleted_at")
+    private OffsetDateTime deletedAt;
+
+    /** Who trashed it; null when a machine actor did (see {@link #deletedByLabel}). */
+    @ManyToOne(fetch = FetchType.LAZY)
+    @JoinColumn(name = "deleted_by")
+    private User deletedBy;
+
+    @Column(name = "deleted_by_label", length = 255)
+    private String deletedByLabel;
+
     @Column(name = "created_at", nullable = false, updatable = false)
     private OffsetDateTime createdAt;
 
@@ -132,6 +144,15 @@ public class ProjectDoc {
 
     public String getUpdatedByLabel() { return updatedByLabel; }
     public void setUpdatedByLabel(String updatedByLabel) { this.updatedByLabel = updatedByLabel; }
+
+    public OffsetDateTime getDeletedAt() { return deletedAt; }
+    public void setDeletedAt(OffsetDateTime deletedAt) { this.deletedAt = deletedAt; }
+
+    public User getDeletedBy() { return deletedBy; }
+    public void setDeletedBy(User deletedBy) { this.deletedBy = deletedBy; }
+
+    public String getDeletedByLabel() { return deletedByLabel; }
+    public void setDeletedByLabel(String deletedByLabel) { this.deletedByLabel = deletedByLabel; }
 
     public OffsetDateTime getCreatedAt() { return createdAt; }
     public void setCreatedAt(OffsetDateTime createdAt) { this.createdAt = createdAt; }

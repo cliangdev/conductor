@@ -216,7 +216,7 @@ public class CommentService {
                     throw new BusinessException("documentId is required");
                 }
                 String documentId = t.documentId();
-                document = documentRepository.findByIdAndWorkItemId(documentId, t.workItemId())
+                document = documentRepository.findByIdAndWorkItemIdAndDeletedAtIsNull(documentId, t.workItemId())
                         .orElseThrow(() -> new EntityNotFoundException("Document not found in Work Item"));
                 html = DocumentContent.isHtml(document);
                 htmlSource = html;
@@ -396,6 +396,10 @@ public class CommentService {
         List<Comment> comments = switch (target) {
             case CommentTarget.WorkItemDocument t -> {
                 findWorkItemInProject(projectId, t.workItemId());
+                if (t.documentId() != null
+                        && !documentRepository.existsByIdAndWorkItemIdAndDeletedAtIsNull(t.documentId(), t.workItemId())) {
+                    throw new EntityNotFoundException("Document not found in Work Item");
+                }
                 yield t.documentId() == null
                         ? commentRepository.findListByWorkItemId(t.workItemId())
                         : commentRepository.findListByWorkItemIdAndDocumentId(t.workItemId(), t.documentId());
@@ -556,7 +560,7 @@ public class CommentService {
                 // The lookup is its own short read; the download below runs with no transaction of ours open.
                 Document d = inReadTx(() -> {
                     findWorkItemInProject(projectId, t.workItemId());
-                    return documentRepository.findByIdAndWorkItemId(t.documentId(), t.workItemId())
+                    return documentRepository.findByIdAndWorkItemIdAndDeletedAtIsNull(t.documentId(), t.workItemId())
                             .orElseThrow(() -> new EntityNotFoundException("Document not found in Work Item"));
                 });
                 String text = documentContentReader.read(d);
@@ -1153,7 +1157,7 @@ public class CommentService {
     }
 
     private ProjectDoc findProjectDocInProject(String projectId, String docId) {
-        ProjectDoc doc = projectDocRepository.findById(docId)
+        ProjectDoc doc = projectDocRepository.findByIdAndDeletedAtIsNull(docId)
                 .orElseThrow(() -> new EntityNotFoundException("Document not found: " + docId));
         if (!doc.getProject().getId().equals(projectId)) {
             throw new EntityNotFoundException("Document not found: " + docId);
@@ -1162,7 +1166,7 @@ public class CommentService {
     }
 
     private void requireProjectDoc(String projectId, String docId) {
-        if (!projectDocRepository.existsByIdAndProjectId(docId, projectId)) {
+        if (!projectDocRepository.existsByIdAndProjectIdAndDeletedAtIsNull(docId, projectId)) {
             throw new EntityNotFoundException("Document not found: " + docId);
         }
     }
@@ -1173,6 +1177,7 @@ public class CommentService {
         if (comment.getWorkItem() == null || !comment.getWorkItem().getId().equals(workItemId)) {
             throw new EntityNotFoundException("Comment not found");
         }
+        requireDocumentNotTrashed(comment);
         return comment;
     }
 
@@ -1187,7 +1192,20 @@ public class CommentService {
         if (!projectId.equals(owningProject)) {
             throw new EntityNotFoundException("Comment not found");
         }
+        // Every by-id comment path (v1 and v2, replies and suggestion decisions) comes through here: a thread on a
+        // trashed doc waits with it and is unreachable until the doc is restored.
+        if (comment.getProjectDoc() != null && comment.getProjectDoc().getDeletedAt() != null) {
+            throw new EntityNotFoundException("Comment not found");
+        }
+        requireDocumentNotTrashed(comment);
         return comment;
+    }
+
+    /** A thread on a trashed Work Item document waits with it (COND-162), as one on a trashed Project Doc does. */
+    private static void requireDocumentNotTrashed(Comment comment) {
+        if (comment.getDocument() != null && comment.getDocument().getDeletedAt() != null) {
+            throw new EntityNotFoundException("Comment not found");
+        }
     }
 
     private CommentReply findReply(Comment comment, String replyId) {

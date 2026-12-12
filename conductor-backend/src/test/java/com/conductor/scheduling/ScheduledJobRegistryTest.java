@@ -54,12 +54,13 @@ class ScheduledJobRegistryTest {
     private final SwitchbackSettleJob switchbackSettle = mock(SwitchbackSettleJob.class);
     private final DocumentStorageBackfill backfill = mock(DocumentStorageBackfill.class);
     private final ProjectDocWikiStorageBackfill contentBackfill = mock(ProjectDocWikiStorageBackfill.class);
+    private final com.conductor.trash.TrashPurgeService trashPurge = mock(com.conductor.trash.TrashPurgeService.class);
     private final com.conductor.search.SearchIndexReconciler reconciler = mock(com.conductor.search.SearchIndexReconciler.class);
 
     private ScheduledJobRegistry registry() {
         return new ScheduledJobRegistry(marketing, feeds, ingest, retention, memory, actions, daemon, handoff,
                 confirm, outcomes, webhooks, publish, engine, workflows, growthSignals, aiVisibility,
-                switchbackSettle, backfill, reconciler, contentBackfill);
+                switchbackSettle, backfill, reconciler, contentBackfill, trashPurge);
     }
 
     @Test
@@ -71,7 +72,7 @@ class ScheduledJobRegistryTest {
                 "publish-reconcile-stranded-targets", "webhook-retry", "post-publish-poll",
                 "workflow-stuck-run-cleanup", "workflow-local-pickup-timeout", "workflow-schedule-poll",
                 "marketing-growth-signals", "marketing-ai-visibility", "marketing-switchback-settle", "document-storage-backfill",
-                "search-index-reconcile", "project-doc-wiki-storage-backfill");
+                "search-index-reconcile", "project-doc-wiki-storage-backfill", "trash-purge");
     }
 
     @Test
@@ -100,6 +101,7 @@ class ScheduledJobRegistryTest {
         verify(backfill).run();
         verify(reconciler).run();
         verify(contentBackfill).run();
+        verify(trashPurge).run();
     }
 
     @Test
@@ -129,7 +131,7 @@ class ScheduledJobRegistryTest {
             ScheduledTaskRegistrar registrar = new ScheduledTaskRegistrar();
             ctx.getBean(InAppScheduledJobs.class).configureTasks(registrar);
             assertThat(registrar.getFixedDelayTaskList()).hasSize(16);
-            assertThat(registrar.getCronTaskList()).hasSize(5);
+            assertThat(registrar.getCronTaskList()).hasSize(6);
             registrar.getFixedDelayTaskList().forEach(t -> t.getRunnable().run());
             verify(runner).run("connector-feed-poll");
         });
@@ -149,6 +151,12 @@ class ScheduledJobRegistryTest {
         assertThat(((ScheduledJobDefinition.Trigger.FixedDelay) job.inAppTrigger()).delay())
                 .isEqualTo(java.time.Duration.ofMinutes(15));
         assertThat(job.leaseTtl()).isEqualTo(java.time.Duration.ofMinutes(5));
+    }
+
+    @Test
+    void trashPurgeRunsDailyAtAnOffPeakUtcTime() {
+        var job = registry().find("trash-purge").orElseThrow();
+        assertThat(job.inAppTrigger()).isEqualTo(new ScheduledJobDefinition.Trigger.Cron("0 7 4 * * *"));
     }
 
     @Test

@@ -951,7 +951,7 @@ export const TOOLS = [
   },
   {
     name: 'write_knowledge_pages',
-    description: "Create, update, or delete wiki pages atomically, plus settle the ingestion sources this batch reviewed. Updating an existing page requires its current version as baseVersion (read_knowledge_pages first) — a stale write returns a structured {conflict: true, conflicts: [{path, currentVersion, currentContent}]} result instead of throwing; merge and retry once. sourceIds are sources you filed into a page (marked PROCESSED); skipped (with a required reason each) are sources you reviewed and deliberately did not file (marked SKIPPED — the reason is shown to a human in the Inbox). Both may be set in one call; a source id belongs to exactly one — the same id in both is rejected. writes may be empty when sourceIds/skipped cover the batch, to settle sources with no page change. Verify with read_knowledge_sources.",
+    description: "Create, update, or delete wiki pages atomically (a delete moves the page to the Workspace trash, where an editor can restore it for 30 days; a later write to its path makes a new page, and deleting needs the Editor role), plus settle the ingestion sources this batch reviewed. Updating an existing page requires its current version as baseVersion (read_knowledge_pages first) — a stale write returns a structured {conflict: true, conflicts: [{path, currentVersion, currentContent}]} result instead of throwing; merge and retry once. sourceIds are sources you filed into a page (marked PROCESSED); skipped (with a required reason each) are sources you reviewed and deliberately did not file (marked SKIPPED — the reason is shown to a human in the Inbox). Both may be set in one call; a source id belongs to exactly one — the same id in both is rejected. writes may be empty when sourceIds/skipped cover the batch, to settle sources with no page change. Verify with read_knowledge_sources.",
     inputSchema: {
       type: 'object',
       properties: {
@@ -963,7 +963,7 @@ export const TOOLS = [
               path: { type: 'string', description: 'Wiki page path' },
               content: { type: 'string', description: 'Full page content (Markdown with frontmatter); omit when delete=true' },
               baseVersion: { type: 'number', description: 'Current version of the page being updated (required for updates; omit only when creating a new page)' },
-              delete: { type: 'boolean', description: 'Delete this page instead of writing content (optional)' },
+              delete: { type: 'boolean', description: 'Move this page to the trash instead of writing content (optional)' },
             },
             required: ['path'],
           },
@@ -1075,7 +1075,7 @@ export const TOOLS = [
   },
   {
     name: 'delete_project_doc',
-    description: 'Delete a project document. Irreversible — its version history and comments go with it. Verify with list_project_docs.',
+    description: 'Move a project document to the Workspace trash, with its version history and comments. It disappears from lists, search and reads, and can be restored by an editor from the Trash page for 30 days. Verify with list_project_docs.',
     inputSchema: {
       type: 'object',
       properties: {
