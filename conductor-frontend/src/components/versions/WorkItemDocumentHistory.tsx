@@ -23,13 +23,14 @@ interface Props {
   initialSelection?: HistorySelection | null
   onSelectionChange?: (selection: HistorySelection | null) => void
   linkFor?: (selection: HistorySelection) => string
+  onInitialApplied?: () => void
   /** The current document, shown until a version is chosen. */
   children: React.ReactNode
 }
 
 /** The shared history panel wired to a Work Item document: its version calls and its two viewers. */
 export function WorkItemDocumentHistory({
-  projectId, workItemId, filename, isHtml, token, onClose, restore, initialSelection, onSelectionChange, linkFor, children,
+  projectId, workItemId, filename, isHtml, token, onClose, restore, initialSelection, onSelectionChange, linkFor, onInitialApplied, children,
 }: Props) {
   const list = useCallback((cursor: string | null, namedOnly?: boolean) =>
     listWorkItemDocumentVersions(projectId, workItemId, filename, token, cursor, namedOnly),
@@ -60,7 +61,7 @@ export function WorkItemDocumentHistory({
     <VersionHistoryPanel listVersions={list} readVersion={read} renderVersion={render} onClose={onClose}
       contentType={contentTypeFromFilename(filename)}
       restore={restoreProps} namedFilter initialSelection={initialSelection}
-      onSelectionChange={onSelectionChange} linkFor={linkFor} renameVersion={restore ? rename : undefined}>
+      onSelectionChange={onSelectionChange} linkFor={linkFor} onInitialApplied={onInitialApplied} renameVersion={restore ? rename : undefined}>
       {children}
     </VersionHistoryPanel>
   )

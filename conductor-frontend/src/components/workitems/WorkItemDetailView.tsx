@@ -722,9 +722,15 @@ export function WorkItemDetailView({
     const p = new URLSearchParams(window.location.search)
     const doc = p.get('doc')
     const selection = parseSelection(p)
-    if (doc && selection) setHistoryLink({ doc, selection })
+    // A notification's comment link wins: it needs the current document on screen, not an old version.
+    if (doc && selection && !p.get('comment')) setHistoryLink({ doc, selection })
   }, [])
   const historyLinkApplied = useRef(false)
+  const clearHistoryLink = useCallback(() => setHistoryLink(null), [])
+  // History left open on a document the reader moved off: its parameters no longer describe the page.
+  useEffect(() => {
+    if (historyDocId !== null && !historyOpen) writeHistoryParams(null, null)
+  }, [historyDocId, historyOpen])
   useEffect(() => {
     if (!historyLink || historyLinkApplied.current || documentsLoading) return
     historyLinkApplied.current = true
@@ -1465,6 +1471,7 @@ export function WorkItemDetailView({
         token={accessToken!}
         onClose={closeHistory}
         initialSelection={historyLink?.selection}
+        onInitialApplied={clearHistoryLink}
         onSelectionChange={(selection) => writeHistoryParams(selectedDoc.filename, selection)}
         linkFor={historyLinkFor(selectedDoc.filename)}
         restore={canEdit ? { currentHash: selectedDoc.contentHash, onDone: () => void refreshAfterRestore(selectedDoc.id) } : undefined}

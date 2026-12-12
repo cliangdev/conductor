@@ -2,6 +2,11 @@ import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest'
 import { render, screen, waitFor, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 
+const toasts = vi.hoisted(() => ({ error: vi.fn(), success: vi.fn() }))
+vi.mock('@/components/ui/toast', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('@/components/ui/toast')>()),
+  toastError: toasts.error, toastSuccess: toasts.success,
+}))
 vi.mock('next/navigation', () => ({ useRouter: () => ({ push: vi.fn() }) }))
 vi.mock('next-themes', () => ({ useTheme: () => ({ resolvedTheme: 'light' }) }))
 vi.mock('@monaco-editor/react', () => ({ DiffEditor: () => <div data-testid="diff-editor" /> }))
@@ -20,7 +25,7 @@ vi.mock('@/lib/workflows', async (importOriginal) => {
 
 const ISSUE = { id: 'wi-1', title: 'My PRD', type: 'PRD', status: 'DRAFT', displayId: 'COND-42', createdBy: 'user-1',
   createdAt: '2026-07-01T00:00:00Z', updatedAt: '2026-07-10T00:00:00Z', workflow: 'ENGINEERING' }
-const DOCS = [{ id: 'doc-1', filename: 'prd.md', contentType: 'text/markdown', content: 'CURRENT CONTENT' }]
+let DOCS = [{ id: 'doc-1', filename: 'prd.md', contentType: 'text/markdown', content: 'CURRENT CONTENT' }]
 const calls: string[] = []
 let memberDenied = false
 
@@ -54,6 +59,7 @@ describe('History links', () => {
   let writeText: ReturnType<typeof vi.fn>
   beforeEach(() => {
     calls.length = 0
+    DOCS = [{ id: 'doc-1', filename: 'prd.md', contentType: 'text/markdown', content: 'CURRENT CONTENT' }]
     memberDenied = false
     writeText = vi.fn().mockResolvedValue(undefined)
     Object.defineProperty(navigator, 'clipboard', { value: { writeText }, configurable: true })
@@ -139,6 +145,69 @@ describe('History links', () => {
     page()
     expect(await screen.findByText(/Error:/)).toBeInTheDocument()
     expect(screen.queryByRole('complementary', { name: 'Version history' })).not.toBeInTheDocument()
+    expect(versionCalls()).toEqual([])
+  })
+
+  it('after Back to current and close, History opens on the list, not on the linked version again', async () => {
+    open('?doc=prd.md&version=7')
+    page()
+    await screen.findByText('Viewing version 7, not current')
+    await userEvent.click(screen.getByRole('button', { name: 'Back to current' }))
+    await userEvent.click(screen.getByRole('button', { name: 'Close history' }))
+    await waitFor(() => expect(screen.queryByRole('complementary', { name: 'Version history' })).not.toBeInTheDocument())
+    calls.length = 0
+    await userEvent.click(screen.getByRole('button', { name: 'History' }))
+    await screen.findByRole('complementary', { name: 'Version history' })
+    expect(screen.queryByText(/Viewing version/)).not.toBeInTheDocument()
+    expect(screen.getByTestId('markdown')).toHaveTextContent('CURRENT CONTENT')
+    expect(versionCalls().filter((u) => /\/versions\/\d+$/.test(u))).toEqual([])
+  })
+
+  it('the same holds for a compare link', async () => {
+    open('?doc=prd.md&compare=3..9&view=source')
+    page()
+    await screen.findByTestId('diff-editor')
+    await userEvent.click(screen.getByRole('button', { name: 'Close history' }))
+    await waitFor(() => expect(screen.queryByRole('complementary', { name: 'Version history' })).not.toBeInTheDocument())
+    await userEvent.click(screen.getByRole('button', { name: 'History' }))
+    await screen.findByRole('complementary', { name: 'Version history' })
+    expect(screen.queryByTestId('diff-editor')).not.toBeInTheDocument()
+  })
+
+  it('leaving for another document tab and coming back does not reopen the linked version', async () => {
+    DOCS = [...DOCS, { id: 'doc-2', filename: 'notes.md', contentType: 'text/markdown', content: 'NOTES' }]
+    open('?doc=prd.md&version=7')
+    page()
+    await screen.findByText('Viewing version 7, not current')
+    await userEvent.click(await screen.findByRole('tab', { name: /notes\.md/ }))
+    await screen.findByText('NOTES')
+    expect(window.location.search).toBe('')
+    await userEvent.click(screen.getByRole('tab', { name: /prd\.md/ }))
+    await screen.findByText('CURRENT CONTENT')
+    expect(screen.queryByText(/Viewing version/)).not.toBeInTheDocument()
+  })
+
+  it('a missing version also leaves the address, so a refresh does not repeat the notice', async () => {
+    open('?doc=prd.md&version=99')
+    page()
+    await screen.findByText(/Version 99 not found/)
+    await waitFor(() => expect(window.location.search).toBe(''))
+  })
+
+  it('Copy link without a clipboard shows an error instead of throwing', async () => {
+    Object.defineProperty(navigator, 'clipboard', { value: undefined, configurable: true })
+    open('?doc=prd.md&version=7')
+    page()
+    await userEvent.click(await screen.findByRole('button', { name: 'Copy link to version 7' }))
+    await waitFor(() => expect(toasts.error).toHaveBeenCalledWith('Couldn’t copy the link'))
+  })
+
+  it('a notification link (comment + doc) wins over history parameters and nothing breaks', async () => {
+    open('?comment=c1&doc=doc-1&version=7')
+    page()
+    expect(await screen.findByRole('button', { name: 'History' })).toBeInTheDocument()
+    expect(screen.queryByRole('complementary', { name: 'Version history' })).not.toBeInTheDocument()
+    expect(screen.getByTestId('markdown')).toHaveTextContent('CURRENT CONTENT')
     expect(versionCalls()).toEqual([])
   })
 })

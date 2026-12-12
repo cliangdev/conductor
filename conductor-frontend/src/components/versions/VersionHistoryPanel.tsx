@@ -54,6 +54,8 @@ export interface VersionHistoryPanelProps {
   onSelectionChange?: (selection: HistorySelection | null) => void
   /** Turns a selection into the absolute link to copy; without it no Copy link button is shown. */
   linkFor?: (selection: HistorySelection) => string
+  /** Called once the initial selection has been acted on (opened, or refused), so the owner stops passing it. */
+  onInitialApplied?: () => void
   /** The current document; replaced by the chosen version while one is being viewed. */
   children: React.ReactNode
 }
@@ -76,7 +78,7 @@ function sizeOf(bytes?: number | null): string | null {
  */
 export function VersionHistoryPanel({
   listVersions, readVersion, renderVersion, onClose, contentType, restore, namedFilter, renameVersion,
-  initialSelection, onSelectionChange, linkFor, children,
+  initialSelection, onSelectionChange, linkFor, onInitialApplied, children,
 }: VersionHistoryPanelProps) {
   const [versions, setVersions] = useState<VersionSummary[]>([])
   const [nextCursor, setNextCursor] = useState<string | null>(null)
@@ -208,11 +210,13 @@ export function VersionHistoryPanel({
   useEffect(() => {
     if (initialApplied.current || loading || error || latestNumber === undefined || !initialSelection) return
     initialApplied.current = true
+    onInitialApplied?.()
     const numbers = initialSelection.kind === 'version'
       ? [initialSelection.number] : [initialSelection.from, initialSelection.to]
     const missing = numbers.find((n) => n > latestNumber)
     if (missing !== undefined) {
       setNotice(`Version ${missing} not found.`)
+      onSelection.current?.(null) // a refresh must not repeat the notice
     } else if (initialSelection.kind === 'version') {
       view(initialSelection.number)
     } else {
@@ -234,9 +238,15 @@ export function VersionHistoryPanel({
 
   function copyLink() {
     if (!selection || !linkFor) return
-    navigator.clipboard.writeText(linkFor(selection))
-      .then(() => toastSuccess('Link copied'))
-      .catch(() => toastError('Couldn’t copy the link'))
+    const failed = () => toastError('Couldn’t copy the link')
+    // navigator.clipboard is missing on non-secure pages, and writeText can throw before it returns a promise.
+    try {
+      const write = navigator.clipboard?.writeText(linkFor(selection))
+      if (!write) { failed(); return }
+      write.then(() => toastSuccess('Link copied')).catch(failed)
+    } catch {
+      failed()
+    }
   }
   const copyLinkButton = selection && linkFor ? (
     <Button size="sm" variant="outline" onClick={copyLink}
