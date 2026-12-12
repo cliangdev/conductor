@@ -92,3 +92,26 @@ describe('VersionHistoryPanel paging', () => {
     await waitFor(() => expect(list).toHaveBeenCalledTimes(2))
   })
 })
+
+describe('VersionHistoryPanel Escape', () => {
+  it('closes on Escape from the panel, but not from a text field', async () => {
+    const onClose = vi.fn()
+    render(
+      <VersionHistoryPanel
+        listVersions={async () => ({ versions: [version(2, 5, 'Bryan', 'u1'), version(1, -600, 'Claude')] })}
+        readVersion={async (n) => ({ version: version(n, 0, 'Claude'), content: '' })}
+        renderVersion={() => null}
+        onClose={onClose}
+      >
+        <textarea aria-label="draft" />
+      </VersionHistoryPanel>,
+    )
+    await screen.findByText('v2')
+    await userEvent.type(screen.getByLabelText('draft'), 'x{Escape}')
+    expect(onClose).not.toHaveBeenCalled()
+
+    screen.getByRole('complementary', { name: 'Version history' }).focus()
+    await userEvent.keyboard('{Escape}')
+    expect(onClose).toHaveBeenCalledTimes(1)
+  })
+})

@@ -57,7 +57,11 @@ export function VersionHistoryPanel({
   useEffect(() => { panel.current?.focus() }, [])
   useEffect(() => {
     function onKeyDown(e: KeyboardEvent) {
-      if (e.key === 'Escape' && !e.defaultPrevented) onClose()
+      if (e.key !== 'Escape' || e.defaultPrevented) return
+      // Escape in a comment box, editor or popup belongs to it; closing here could drop a draft.
+      const target = e.target as HTMLElement | null
+      if (target?.closest?.('textarea,input,[contenteditable="true"]')) return
+      onClose()
     }
     window.addEventListener('keydown', onKeyDown)
     return () => window.removeEventListener('keydown', onKeyDown)
