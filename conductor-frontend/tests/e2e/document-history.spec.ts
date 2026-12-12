@@ -3,7 +3,7 @@ import { mkdtempSync, readFileSync } from 'node:fs'
 import os from 'node:os'
 import path from 'node:path'
 import { test, expect, type APIRequestContext, type Locator, type Page } from '@playwright/test'
-import { setActiveProjectInStorage } from './helpers'
+import { createProjectWithRetry, setActiveProjectInStorage } from './helpers'
 import { expectViewing, goBack, pickRowAction, versionRow, viewVersion } from './history-ui'
 
 /**
@@ -31,11 +31,7 @@ async function token(page: Page): Promise<string> {
 }
 
 async function createWorkItem(request: APIRequestContext, t: string, label: string) {
-  const project = await (
-    await request.post(`${BACKEND}/api/v1/projects`, {
-      data: { name: `${label} ${Date.now()}`, description: 'COND-138 journey' }, headers: authHeaders(t),
-    })
-  ).json()
+  const project = await createProjectWithRetry(request, authHeaders(t), BACKEND, `${label} ${Date.now()}`)
   const res = await request.post(`${BACKEND}/api/v2/projects/${project.id}/work-items`, {
     data: { workflow: 'ENGINEERING', type: 'PRD', title: `${label} PRD` }, headers: authHeaders(t),
   })
