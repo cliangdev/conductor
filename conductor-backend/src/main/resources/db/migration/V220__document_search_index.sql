@@ -23,13 +23,13 @@ CREATE TABLE document_search_index (
 CREATE INDEX idx_document_search_index_vector ON document_search_index USING GIN (search_vector);
 CREATE INDEX idx_document_search_index_project_kind ON document_search_index (project_id, kind);
 
--- shortcut: the backfill copies stored text as-is (the Java extractor's HTML stripping and image-marker
--- summary apply on the next save). Project docs and wiki pages are markdown today, so the vectors match.
-INSERT INTO document_search_index (kind, document_id, project_id, title, description, plain_text)
-SELECT 'project_doc', id, project_id, title, NULL, coalesce(content, '')
+-- The backfill copies stored text as-is and stamps each row with its source's updated_at; the
+-- SearchIndexReconciler job re-extracts and repairs rows an older backend revision left stale.
+INSERT INTO document_search_index (kind, document_id, project_id, title, description, plain_text, updated_at)
+SELECT 'project_doc', id, project_id, title, NULL, coalesce(content, ''), updated_at
 FROM project_docs;
 
-INSERT INTO document_search_index (kind, document_id, project_id, title, description, plain_text)
-SELECT 'wiki_page', id, project_id, title, description, body
+INSERT INTO document_search_index (kind, document_id, project_id, title, description, plain_text, updated_at)
+SELECT 'wiki_page', id, project_id, title, description, body, updated_at
 FROM knowledge_pages
 WHERE deleted = false;

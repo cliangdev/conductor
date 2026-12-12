@@ -35,7 +35,7 @@ public final class TestRegistries {
                 mock(WebhookRetryScheduler.class), mock(PostPublishScheduler.class),
                 mock(WorkflowExecutionEngine.class), mock(WorkflowScheduler.class), mock(GrowthSignalsJob.class),
                 mock(AiVisibilityJob.class), mock(SwitchbackSettleJob.class),
-                mock(DocumentStorageBackfill.class));
+                mock(DocumentStorageBackfill.class), mock(com.conductor.search.SearchIndexReconciler.class));
     }
 
     public static java.time.Duration fixedDelay(String job) {

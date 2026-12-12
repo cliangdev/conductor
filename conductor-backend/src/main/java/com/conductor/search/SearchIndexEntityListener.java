@@ -26,13 +26,13 @@ public class SearchIndexEntityListener {
     public void saved(Object entity) {
         if (entity instanceof ProjectDoc doc) {
             writer.upsert(SearchIndexWriter.KIND_PROJECT_DOC, doc.getId(), doc.getProject().getId(),
-                    doc.getTitle(), null, doc.getContent());
+                    doc.getTitle(), null, doc.getContent(), doc.getUpdatedAt());
         } else if (entity instanceof KnowledgePage page) {
             if (page.isDeleted()) {
                 writer.remove(SearchIndexWriter.KIND_WIKI_PAGE, page.getId());
             } else {
                 writer.upsert(SearchIndexWriter.KIND_WIKI_PAGE, page.getId(), page.getProjectId(),
-                        page.getTitle(), page.getDescription(), page.getBody());
+                        page.getTitle(), page.getDescription(), page.getBody(), page.getUpdatedAt());
             }
         }
     }

@@ -52,11 +52,12 @@ class ScheduledJobRegistryTest {
     private final AiVisibilityJob aiVisibility = mock(AiVisibilityJob.class);
     private final SwitchbackSettleJob switchbackSettle = mock(SwitchbackSettleJob.class);
     private final DocumentStorageBackfill backfill = mock(DocumentStorageBackfill.class);
+    private final com.conductor.search.SearchIndexReconciler reconciler = mock(com.conductor.search.SearchIndexReconciler.class);
 
     private ScheduledJobRegistry registry() {
         return new ScheduledJobRegistry(marketing, feeds, ingest, retention, memory, actions, daemon, handoff,
                 confirm, outcomes, webhooks, publish, engine, workflows, growthSignals, aiVisibility,
-                switchbackSettle, backfill);
+                switchbackSettle, backfill, reconciler);
     }
 
     @Test
@@ -67,7 +68,8 @@ class ScheduledJobRegistryTest {
                 "daemon-event-purge", "native-handoff-sweep", "native-publish-confirmation-poll",
                 "publish-reconcile-stranded-targets", "webhook-retry", "post-publish-poll",
                 "workflow-stuck-run-cleanup", "workflow-local-pickup-timeout", "workflow-schedule-poll",
-                "marketing-growth-signals", "marketing-ai-visibility", "marketing-switchback-settle", "document-storage-backfill");
+                "marketing-growth-signals", "marketing-ai-visibility", "marketing-switchback-settle", "document-storage-backfill",
+                "search-index-reconcile");
     }
 
     @Test
@@ -94,6 +96,7 @@ class ScheduledJobRegistryTest {
         verify(aiVisibility).run();
         verify(switchbackSettle).run();
         verify(backfill).run();
+        verify(reconciler).run();
     }
 
     @Test
@@ -122,7 +125,7 @@ class ScheduledJobRegistryTest {
         base.run(ctx -> {
             ScheduledTaskRegistrar registrar = new ScheduledTaskRegistrar();
             ctx.getBean(InAppScheduledJobs.class).configureTasks(registrar);
-            assertThat(registrar.getFixedDelayTaskList()).hasSize(14);
+            assertThat(registrar.getFixedDelayTaskList()).hasSize(15);
             assertThat(registrar.getCronTaskList()).hasSize(5);
             registrar.getFixedDelayTaskList().forEach(t -> t.getRunnable().run());
             verify(runner).run("connector-feed-poll");
