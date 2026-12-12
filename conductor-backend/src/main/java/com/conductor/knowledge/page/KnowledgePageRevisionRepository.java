@@ -10,6 +10,7 @@ import org.springframework.stereotype.Repository;
 import java.time.OffsetDateTime;
 import java.util.Collection;
 import java.util.List;
+import java.util.Optional;
 
 @Repository
 public interface KnowledgePageRevisionRepository extends JpaRepository<KnowledgePageRevision, String> {
@@ -68,13 +69,64 @@ public interface KnowledgePageRevisionRepository extends JpaRepository<Knowledge
         Long getSizeBytes();
         String getName();
         Integer getRestoredFrom();
+        String getContentHash();
+        String getAuthorId();
+        String getAuthorLabel();
+        String getAuthorDisplayName();
+        String getAuthorName();
+        String getAuthorEmail();
     }
 
-
-    @Query("SELECT r.id AS id, r.version AS version, r.changeKind AS changeKind, r.actor AS actor, "
-            + "r.createdAt AS createdAt, r.source AS source, r.sizeBytes AS sizeBytes, r.name AS name, "
-            + "r.restoredFrom AS restoredFrom FROM KnowledgePageRevision r WHERE r.page.id = :pageId ORDER BY r.version DESC")
+    // LEFT JOIN on the author: a revision written by an agent, a workflow or before history fields existed has none.
+    @Query("""
+            SELECT r.id AS id, r.version AS version, r.changeKind AS changeKind, r.actor AS actor,
+                   r.createdAt AS createdAt, r.source AS source, r.sizeBytes AS sizeBytes, r.name AS name,
+                   r.restoredFrom AS restoredFrom, r.contentHash AS contentHash, a.id AS authorId,
+                   r.authorLabel AS authorLabel, a.displayName AS authorDisplayName, a.name AS authorName,
+                   a.email AS authorEmail
+            FROM KnowledgePageRevision r LEFT JOIN User a ON a.id = r.authorId
+            WHERE r.page.id = :pageId ORDER BY r.version DESC""")
     List<HistoryRow> findHistoryByPageId(@Param("pageId") String pageId);
+
+    /** Newest first; {@code before} is exclusive (pass Integer.MAX_VALUE for the first page). */
+    @Query("""
+            SELECT r.id AS id, r.version AS version, r.changeKind AS changeKind, r.actor AS actor,
+                   r.createdAt AS createdAt, r.source AS source, r.sizeBytes AS sizeBytes, r.name AS name,
+                   r.restoredFrom AS restoredFrom, r.contentHash AS contentHash, a.id AS authorId,
+                   r.authorLabel AS authorLabel, a.displayName AS authorDisplayName, a.name AS authorName,
+                   a.email AS authorEmail
+            FROM KnowledgePageRevision r LEFT JOIN User a ON a.id = r.authorId
+            WHERE r.page.id = :pageId AND r.version < :before ORDER BY r.version DESC""")
+    List<HistoryRow> findHistoryPage(@Param("pageId") String pageId, @Param("before") int before, Pageable page);
+
+    /** Like {@link #findHistoryPage} but only revisions that have a name, so a page is always full. */
+    @Query("""
+            SELECT r.id AS id, r.version AS version, r.changeKind AS changeKind, r.actor AS actor,
+                   r.createdAt AS createdAt, r.source AS source, r.sizeBytes AS sizeBytes, r.name AS name,
+                   r.restoredFrom AS restoredFrom, r.contentHash AS contentHash, a.id AS authorId,
+                   r.authorLabel AS authorLabel, a.displayName AS authorDisplayName, a.name AS authorName,
+                   a.email AS authorEmail
+            FROM KnowledgePageRevision r LEFT JOIN User a ON a.id = r.authorId
+            WHERE r.page.id = :pageId AND r.version < :before AND r.name IS NOT NULL ORDER BY r.version DESC""")
+    List<HistoryRow> findNamedHistoryPage(@Param("pageId") String pageId, @Param("before") int before, Pageable page);
+
+    @Query("""
+            SELECT r.id AS id, r.version AS version, r.changeKind AS changeKind, r.actor AS actor,
+                   r.createdAt AS createdAt, r.source AS source, r.sizeBytes AS sizeBytes, r.name AS name,
+                   r.restoredFrom AS restoredFrom, r.contentHash AS contentHash, a.id AS authorId,
+                   r.authorLabel AS authorLabel, a.displayName AS authorDisplayName, a.name AS authorName,
+                   a.email AS authorEmail
+            FROM KnowledgePageRevision r LEFT JOIN User a ON a.id = r.authorId
+            WHERE r.page.id = :pageId AND r.version = :version""")
+    Optional<HistoryRow> findHistoryRow(@Param("pageId") String pageId, @Param("version") int version);
+
+    /** One revision of one page (the page is the project scope: callers resolve it from project + path first). */
+    Optional<KnowledgePageRevision> findByPage_IdAndVersion(String pageId, int version);
+
+    /** One UPDATE of the name column: never touches content. Returns rows changed. */
+    @Modifying
+    @Query("UPDATE KnowledgePageRevision r SET r.name = :name WHERE r.page.id = :pageId AND r.version = :version")
+    int updateName(@Param("pageId") String pageId, @Param("version") int version, @Param("name") String name);
 
     interface RevisionSourceRef {
         String getRevisionId();

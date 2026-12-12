@@ -30,6 +30,7 @@ import {
 } from './tools/delivery.js'
 import { DOCUMENT_TOOLS, findDocumentHandler } from './tools/documents/index.js'
 import { PROJECT_DOC_VERSION_TOOLS, findProjectDocVersionHandler } from './tools/project-doc-versions.js'
+import { KNOWLEDGE_REVISION_TOOLS, findKnowledgeRevisionHandler } from './tools/knowledge-revisions.js'
 import { TASK_TOOLS, findTaskHandler } from './tools/tasks.js'
 import { listComments, addComment, respondToComment } from './tools/comments.js'
 import {
@@ -1127,6 +1128,7 @@ export const TOOLS = [
   },
   // Read / compare / name for project doc versions live in ./tools/project-doc-versions.ts.
   ...PROJECT_DOC_VERSION_TOOLS,
+  ...KNOWLEDGE_REVISION_TOOLS,
   {
     name: 'upload_project_doc_image',
     description: 'Upload a local image file (png, jpeg, gif, webp) to a project document and get the Markdown snippet to embed. Include that snippet in the content you pass to write_project_doc — the link is stored as a stable reference and re-signed on every read, so it will not expire.',
@@ -2515,6 +2517,8 @@ export async function runMcpServer(): Promise<void> {
       if (documentHandler) return successResponse(await documentHandler(params, config))
       const projectDocVersionHandler = findProjectDocVersionHandler(name)
       if (projectDocVersionHandler) return successResponse(await projectDocVersionHandler(params, config))
+      const knowledgeRevisionHandler = findKnowledgeRevisionHandler(name)
+      if (knowledgeRevisionHandler) return successResponse(await knowledgeRevisionHandler(params, config))
       const taskHandler = findTaskHandler(name)
       if (taskHandler) return successResponse(await taskHandler(params, config))
       switch (name) {

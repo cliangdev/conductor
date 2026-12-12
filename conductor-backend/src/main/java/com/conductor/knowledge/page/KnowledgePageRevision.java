@@ -62,6 +62,9 @@ public class KnowledgePageRevision {
     @Column(name = "restored_from")
     private Integer restoredFrom;
 
+    @Column(name = "author_id", length = 36)
+    private String authorId;
+
     @Column(name = "author_label", length = 255)
     private String authorLabel;
 
@@ -120,6 +123,9 @@ public class KnowledgePageRevision {
 
     public Integer getRestoredFrom() { return restoredFrom; }
     public void setRestoredFrom(Integer restoredFrom) { this.restoredFrom = restoredFrom; }
+
+    public String getAuthorId() { return authorId; }
+    public void setAuthorId(String authorId) { this.authorId = authorId; }
 
     public String getAuthorLabel() { return authorLabel; }
     public void setAuthorLabel(String authorLabel) { this.authorLabel = authorLabel; }

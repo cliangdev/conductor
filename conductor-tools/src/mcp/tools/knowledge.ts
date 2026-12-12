@@ -113,6 +113,9 @@ export async function readKnowledgePages(
  */
 function parseConflictBody(err: unknown): KnowledgePageConflict[] | null {
   if (!(err instanceof Error)) return null
+  // An ApiError carries the problem's `conflicts` as a field; the message is only its one-line detail.
+  const direct = (err as { conflicts?: unknown }).conflicts
+  if (Array.isArray(direct)) return direct as KnowledgePageConflict[]
   const match = err.message.match(/^API error 409: ([\s\S]*)$/)
   if (!match) return null
   try {

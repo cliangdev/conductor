@@ -32,6 +32,8 @@ export class ApiError extends Error {
   readonly violations?: ApiViolation[]
   /** The document's current hash, carried by a document-write 409 (RFC 7807 extension property). */
   readonly currentContentHash?: string
+  /** A wiki write or restore 409's `conflicts` (path, currentVersion, currentContent), RFC 7807 extension property. */
+  readonly conflicts?: unknown[]
 
   constructor(
     status: number,
@@ -43,6 +45,7 @@ export class ApiError extends Error {
       fieldErrors?: ApiFieldError[]
       violations?: ApiViolation[]
       currentContentHash?: string
+      conflicts?: unknown[]
     } = {}
   ) {
     super(message)
@@ -54,6 +57,7 @@ export class ApiError extends Error {
     this.fieldErrors = opts.fieldErrors
     this.violations = opts.violations
     this.currentContentHash = opts.currentContentHash
+    this.conflicts = opts.conflicts
   }
 }
 
@@ -83,6 +87,7 @@ async function parseProblem(
   fieldErrors?: ApiFieldError[]
   violations?: ApiViolation[]
   currentContentHash?: string
+  conflicts?: unknown[]
 }> {
   const text = await response.text().catch(() => '')
   if (text) {
@@ -94,8 +99,9 @@ async function parseProblem(
       const fieldErrors = asFieldErrors(body['fieldErrors'])
       const violations = asViolations(body['violations'])
       const currentContentHash = typeof body['currentContentHash'] === 'string' ? body['currentContentHash'] : undefined
+      const conflicts = Array.isArray(body['conflicts']) ? (body['conflicts'] as unknown[]) : undefined
       const message = detail || title || text
-      return { message, code, detail, title, fieldErrors, violations, currentContentHash }
+      return { message, code, detail, title, fieldErrors, violations, currentContentHash, conflicts }
     } catch {
       // Not JSON — the raw text is the only detail there is.
       return { message: text }
