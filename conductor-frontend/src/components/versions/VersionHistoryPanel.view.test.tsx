@@ -48,4 +48,12 @@ describe('VersionHistoryPanel viewing a version', () => {
     await userEvent.click(screen.getByRole('button', { name: 'Retry' }))
     expect(await screen.findByTestId('old-version')).toHaveTextContent('recovered')
   })
+
+  it('renders a version over 150,000 characters whole, exactly as read', async () => {
+    const big = ('x'.repeat(99) + '\n').repeat(2_000) + 'y'.repeat(20_000)
+    setup(vi.fn(async (n: number) => ({ version: v(n, 0, 'A'), content: big })))
+    await userEvent.click(await screen.findByRole('button', { name: 'View version 7' }))
+    const node = await screen.findByTestId('old-version')
+    expect(node.textContent).toBe(big)
+  })
 })

@@ -4,10 +4,10 @@ import java.util.ArrayList;
 import java.util.List;
 
 /**
- * Reads a document's text the way the MCP {@code read_document} tool does: a whole read that fits in
- * {@link #MAX_RESULT_CHARS} comes back raw; anything larger, or any read with a line range, comes back as numbered
- * lines (six-wide number, tab, line), cut at the size cap with {@code nextOffset} to continue from. Lines are split
- * on LF only; a line over {@link #MAX_LINE_CHARS} is cut.
+ * The opt-in windowed read, for agents with a context budget (the MCP {@code read_document} rules): a read with
+ * an offset or limit comes back as numbered lines (six-wide number, tab, line), cut at {@link #MAX_RESULT_CHARS}
+ * with {@code nextOffset} to continue from. Lines are split on LF only; a line over {@link #MAX_LINE_CHARS} is cut.
+ * A read with neither is the whole text, raw: the web shows documents whole, like the current-document read.
  */
 public final class DocumentTextWindow {
 
@@ -22,7 +22,7 @@ public final class DocumentTextWindow {
 
     /** {@code overhead}: characters of the response around the content (the version summary and field names). */
     public static Window of(String text, Integer offset, Integer limit, int overhead) {
-        if (offset == null && limit == null && escapedLength(text) + overhead <= MAX_RESULT_CHARS) {
+        if (offset == null && limit == null) {
             return new Window(text, false, null);
         }
         List<String> lines = splitLines(text);

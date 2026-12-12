@@ -1201,10 +1201,11 @@ paths:
       summary: Read one version of a Work Item document
       description: |
         The text of one version, verified against the version's content hash (a missing object or a hash that
-        does not match is an error, never other content). Reads like the current document: a whole read up to
-        150,000 characters of serialized result is returned raw; a larger one, or one with `offset`/`limit`
-        (1-based line numbers), returns numbered lines (`%6d<TAB>line`), with `partial` and `nextOffset` when the
-        size cap cut it short. Viewing a version never changes the current document.
+        does not match is an error, never other content). Without `offset` and `limit` the whole text is returned
+        raw, like the current document. With either, the read is windowed for an agent's context budget: numbered
+        lines (`%6d<TAB>line`, 1-based, a line over 10,000 characters cut), at most 150,000 characters of serialized
+        result, with `partial` and `nextOffset` when the cap cut it short. Viewing a version never changes the
+        current document.
       operationId: getWorkItemDocumentVersion
       security:
         - bearerAuth: []

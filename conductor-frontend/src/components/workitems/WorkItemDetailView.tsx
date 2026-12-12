@@ -699,6 +699,12 @@ export function WorkItemDetailView({
     }
   }, [fullViewOpen])
 
+  const closeHistory = useCallback(() => {
+    setHistoryDocId(null)
+    // The button the panel was opened from is a new element once the document is back; focus it there.
+    setTimeout(() => document.getElementById('wi-history-button')?.focus(), 0)
+  }, [])
+
   function closeFullView() {
     setFullView(false)
     setFullViewClosed(true)
@@ -1225,8 +1231,13 @@ export function WorkItemDetailView({
         variant="outline"
         size="sm"
         className="h-8 gap-1.5 bg-background text-muted-foreground hover:text-foreground"
+        id="wi-history-button"
         aria-expanded={historyOpen}
         onClick={() => {
+          if (historyOpen) {
+            closeHistory()
+            return
+          }
           if (fullViewOpen) closeFullView()
           setHistoryDocId(selectedDoc?.id ?? null)
         }}
@@ -1384,7 +1395,7 @@ export function WorkItemDetailView({
         filename={selectedDoc.filename}
         isHtml={isHtml(selectedDoc)}
         token={accessToken!}
-        onClose={() => setHistoryDocId(null)}
+        onClose={closeHistory}
       >
         {mainContent}
       </WorkItemDocumentHistory>

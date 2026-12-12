@@ -72,12 +72,25 @@ class WorkItemDocumentVersionReadTest extends AbstractE2ETest {
 
     @Test
     @SuppressWarnings("rawtypes")
-    void aLargeVersionIsCutAtTheCapWithANextOffset() {
-        String big = ("x".repeat(99) + "\n").repeat(2_000); // 200,000 characters
+    void aLargeVersionIsReturnedWholeAndRawByDefault() {
+        String big = ("x".repeat(99) + "\n").repeat(2_000) + "y".repeat(20_000); // over 150,000, one 20,000 line
         put("spec.md", big);
         put("spec.md", "small\n");
 
         var resp = get("spec.md", 1, "", admin);
+        assertThat(resp.getStatusCode()).isEqualTo(HttpStatus.OK);
+        assertThat(resp.getBody().get("content")).isEqualTo(big);
+        assertThat(resp.getBody()).doesNotContainKeys("partial", "nextOffset");
+    }
+
+    @Test
+    @SuppressWarnings("rawtypes")
+    void aWindowedReadOfALargeVersionIsCutAtTheCapWithANextOffset() {
+        String big = ("x".repeat(99) + "\n").repeat(2_000); // 200,000 characters
+        put("spec.md", big);
+        put("spec.md", "small\n");
+
+        var resp = get("spec.md", 1, "?offset=1", admin);
         assertThat(resp.getStatusCode()).isEqualTo(HttpStatus.OK);
         assertThat(resp.getBody().get("partial")).isEqualTo(true);
         int next = (Integer) resp.getBody().get("nextOffset");

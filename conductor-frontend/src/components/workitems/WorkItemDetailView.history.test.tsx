@@ -80,4 +80,23 @@ describe('WorkItemDetailView History', () => {
     await userEvent.click(screen.getByRole('button', { name: 'Back to current' }))
     await waitFor(() => expect(screen.getByText('CURRENT CONTENT', { exact: false })).toBeInTheDocument())
   })
+
+  it('moves focus into the panel, toggles from the button, and Escape closes it with focus back on History', async () => {
+    render(<WorkItemDetailView projectId="proj-1" workItemId="wi-1" slug="ENGINEERING" />)
+    const button = await screen.findByRole('button', { name: 'History' })
+    await userEvent.click(button)
+    const panel = await screen.findByRole('complementary', { name: 'Version history' })
+    expect(panel).toHaveFocus()
+    expect(screen.getByRole('button', { name: 'History' })).toHaveAttribute('aria-expanded', 'true')
+
+    await userEvent.keyboard('{Escape}')
+    await waitFor(() => expect(screen.queryByRole('complementary', { name: 'Version history' })).not.toBeInTheDocument())
+    await waitFor(() => expect(screen.getByRole('button', { name: 'History' })).toHaveFocus())
+
+    // The same button opens it again and, with the panel open, closes it.
+    await userEvent.click(screen.getByRole('button', { name: 'History' }))
+    await screen.findByRole('complementary', { name: 'Version history' })
+    await userEvent.click(screen.getByRole('button', { name: 'History' }))
+    await waitFor(() => expect(screen.queryByRole('complementary', { name: 'Version history' })).not.toBeInTheDocument())
+  })
 })

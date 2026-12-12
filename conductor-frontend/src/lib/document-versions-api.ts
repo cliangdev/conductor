@@ -21,9 +21,6 @@ export interface VersionPage {
 export interface VersionContent {
   version: VersionSummary
   content: string
-  /** True when the server cut the content at its size cap; `content` is then numbered lines. */
-  partial?: boolean
-  nextOffset?: number | null
 }
 
 function documentPath(projectId: string, workItemId: string, filename: string): string {
@@ -37,15 +34,9 @@ export function listWorkItemDocumentVersions(
   return apiGet<VersionPage>(`${documentPath(projectId, workItemId, filename)}${query}`, token)
 }
 
-export async function readWorkItemDocumentVersion(
+export function readWorkItemDocumentVersion(
   projectId: string, workItemId: string, filename: string, number: number, token: string,
 ): Promise<VersionContent> {
-  const read = await apiGet<VersionContent>(
-    `${documentPath(projectId, workItemId, filename)}/${number}`, token)
-  return read.partial ? { ...read, content: stripLineNumbers(read.content) } : read
-}
-
-/** A cut read comes back as numbered lines ("%6d<TAB>line"); the number and tab are not document text. */
-export function stripLineNumbers(numbered: string): string {
-  return numbered.split('\n').map((row) => row.replace(/^ *\d+\t/, '')).join('\n')
+  // No offset or limit: the whole text, raw.
+  return apiGet<VersionContent>(`${documentPath(projectId, workItemId, filename)}/${number}`, token)
 }

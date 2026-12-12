@@ -51,6 +51,17 @@ export function VersionHistoryPanel({
   const [open, setOpen] = useState<Set<number>>(new Set())
   const sentinel = useRef<HTMLDivElement>(null)
   const inFlight = useRef(false)
+  const panel = useRef<HTMLElement>(null)
+
+  // Focus moves into the panel when it opens; Escape closes it (the owner returns focus to its button).
+  useEffect(() => { panel.current?.focus() }, [])
+  useEffect(() => {
+    function onKeyDown(e: KeyboardEvent) {
+      if (e.key === 'Escape' && !e.defaultPrevented) onClose()
+    }
+    window.addEventListener('keydown', onKeyDown)
+    return () => window.removeEventListener('keydown', onKeyDown)
+  }, [onClose])
 
   const loadFirst = useCallback(() => {
     setLoading(true)
@@ -115,10 +126,12 @@ export function VersionHistoryPanel({
 
   const left = viewing ? (
     <div className="flex flex-col min-w-0 flex-1">
-      <div className="flex items-center justify-between gap-3 rounded-md border border-status-progress/30 bg-status-progress/10 px-3 py-2 text-sm text-status-progress mb-3">
-        <span>Viewing version {viewing.number}, not current</span>
-        <Button size="sm" variant="outline" onClick={() => setViewing(null)}>Back to current</Button>
-      </div>
+      <Alert variant="warning" className="mb-3 items-center">
+        <div className="flex flex-1 items-center justify-between gap-3">
+          <span>Viewing version {viewing.number}, not current</span>
+          <Button size="sm" variant="outline" onClick={() => setViewing(null)}>Back to current</Button>
+        </div>
+      </Alert>
       {viewing.state === 'loading' && (
         <div className="space-y-3" aria-busy="true" aria-label="Loading version">
           <Skeleton className="h-4 w-2/3" /><Skeleton className="h-4 w-full" /><Skeleton className="h-4 w-5/6" />
@@ -134,11 +147,6 @@ export function VersionHistoryPanel({
       )}
       {viewing.state === 'ready' && viewing.read && (
         <>
-          {viewing.read.partial && (
-            <p className="text-xs text-foreground-subtle mb-2">
-              This version is large; only the first part is shown.
-            </p>
-          )}
           {renderVersion(viewing.read)}
         </>
       )}
@@ -151,8 +159,10 @@ export function VersionHistoryPanel({
     <div className="flex items-start gap-4 min-w-0">
       {left}
       <aside
+        ref={panel}
+        tabIndex={-1}
         aria-label="Version history"
-        className="w-72 shrink-0 sticky top-0 max-h-[calc(100vh-8rem)] flex flex-col rounded-lg border border-border bg-surface-raised"
+        className="w-72 shrink-0 sticky top-0 max-h-[calc(100vh-8rem)] flex flex-col outline-none rounded-lg border border-border bg-surface-raised"
       >
         <header className="flex items-center justify-between px-3 py-2.5 border-b border-border shrink-0">
           <h3 className="text-sm font-semibold text-foreground">Version history</h3>
