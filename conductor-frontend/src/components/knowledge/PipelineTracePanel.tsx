@@ -2,9 +2,8 @@
 
 // Per-item trace drawer (issue #342): given one anchor (a source, page, feed, or webhook event),
 // renders the ordered chain of pipeline stages that produced it, oldest first — styled as a vertical
-// connected-steps list, the same idiom as KnowledgeHistoryPanel, inside the shared Sheet slide-over
-// rather than that panel's hand-rolled absolute positioning (this drawer is opened from pages, like
-// Activity, that have no existing `relative` ancestor to anchor an absolute panel to).
+// connected-steps list, inside the shared Sheet slide-over rather than hand-rolled absolute positioning
+// (this drawer is opened from pages, like Activity, that have no existing `relative` ancestor to anchor to).
 
 import { useEffect, useState } from 'react'
 import Link from 'next/link'

@@ -1,4 +1,5 @@
-import { apiGet, apiPatch, apiPost } from '@/lib/api'
+import { apiGet, apiPatch, apiPost, apiPut } from '@/lib/api'
+import type { RestoreResult, VersionContent, VersionSummary } from '@/lib/document-versions-api'
 
 // Reserved names seeded by the backend's KnowledgeWorkflowProvisioner — the librarian's workflow
 // name and agent slug are the same string on purpose. Single-sourced here so a backend rename
@@ -45,6 +46,15 @@ export interface KnowledgePageRevisionView {
   actor?: KnowledgeActor
   createdAt: string
   sourceRefs?: string[]
+  /** Absent on a server older than COND-158; a row from before history fields reads `migration`. */
+  source?: VersionSummary['source'] | null
+  sizeBytes?: number | null
+  name?: string | null
+  restoredFrom?: number | null
+  contentHash?: string | null
+  authorId?: string | null
+  /** The byline: a person's name, a key's name, "key (owner)" — or, on an old row, the actor kind. */
+  author?: string | null
 }
 
 // The Knowledge layout (rail) and the Home page both read the index, and the rail footer and Home both
@@ -277,6 +287,73 @@ export function listKnowledgeRevisions(
     `/api/v1/projects/${projectId}/knowledge/revisions?path=${encodeURIComponent(path)}`,
     token,
   )
+}
+
+const revisionsPath = (projectId: string) => `/api/v1/projects/${projectId}/knowledge/revisions`
+
+/** Old rows carry the actor kind as their byline; show it as a word, never a raw id. */
+const LEGACY_BYLINES: Record<string, string> = {
+  agent: 'Agent', librarian: 'Librarian', user: 'A person', workflow: 'Workflow',
+}
+
+function bylineOf(row: KnowledgePageRevisionView): string {
+  const author = row.author?.trim()
+  if (row.authorId) return author || 'Unknown'
+  if (!author) return 'Conductor'
+  return LEGACY_BYLINES[author.toLowerCase()] ?? author
+}
+
+function toSummary(row: KnowledgePageRevisionView): VersionSummary {
+  return {
+    number: row.version,
+    contentHash: row.contentHash,
+    sizeBytes: row.sizeBytes,
+    author: { userId: row.authorId, label: bylineOf(row) },
+    source: row.source ?? 'migration',
+    name: row.name,
+    restoredFrom: row.restoredFrom,
+    unavailableReason: row.changeKind === 'DELETE' ? 'Deleted the page' : null,
+    createdAt: row.createdAt,
+  }
+}
+
+/** One page of a wiki page's revisions, newest first. `limit` is always sent: without paging parameters the server returns a bare array. */
+export async function listKnowledgeRevisionPage(
+  projectId: string, path: string, token: string, cursor?: string | null, namedOnly = false,
+): Promise<{ versions: VersionSummary[]; nextCursor?: string | null }> {
+  const query = `?path=${encodeURIComponent(path)}&limit=50${namedOnly ? '&named=true' : ''}${cursor ? `&cursor=${encodeURIComponent(cursor)}` : ''}`
+  const page = await apiGet<{ revisions: KnowledgePageRevisionView[]; nextCursor?: string | null }>(
+    `${revisionsPath(projectId)}${query}`, token)
+  return { versions: page.revisions.map(toSummary), nextCursor: page.nextCursor }
+}
+
+/** The whole text of one revision (no offset or limit), frontmatter included. */
+export async function readKnowledgeRevision(
+  projectId: string, path: string, version: number, token: string,
+): Promise<VersionContent> {
+  const row = await apiGet<KnowledgePageRevisionView & { content?: string | null }>(
+    `${revisionsPath(projectId)}/${version}?path=${encodeURIComponent(path)}`, token)
+  return { version: toSummary(row), content: row.content ?? '' }
+}
+
+/** Saves a revision as a new version, against the page version the caller last saw; a stale one is a 409. */
+export async function restoreKnowledgeRevision(
+  projectId: string, path: string, version: number, baseVersion: number, token: string,
+): Promise<RestoreResult> {
+  const res = await apiPost<{ alreadyCurrent: boolean; revision?: KnowledgePageRevisionView | null }>(
+    `${revisionsPath(projectId)}/${version}/restore?path=${encodeURIComponent(path)}`,
+    { baseVersion },
+    token,
+  )
+  return { alreadyCurrent: res.alreadyCurrent, version: res.revision ? toSummary(res.revision) : null }
+}
+
+/** Names, renames or clears (empty name) a revision. */
+export async function nameKnowledgeRevision(
+  projectId: string, path: string, version: number, name: string, token: string,
+): Promise<VersionSummary> {
+  return toSummary(await apiPut<KnowledgePageRevisionView>(
+    `${revisionsPath(projectId)}/${version}/name?path=${encodeURIComponent(path)}`, { name }, token))
 }
 
 // ── Domains ──────────────────────────────────────────────────────────────────

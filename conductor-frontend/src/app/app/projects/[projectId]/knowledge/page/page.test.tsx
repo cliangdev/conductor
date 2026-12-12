@@ -91,8 +91,12 @@ vi.mock('@/components/markdown/MarkdownRenderer', () => ({
   MarkdownRenderer: ({ content }: { content: string }) => <div data-testid="markdown">{content}</div>,
 }))
 
-vi.mock('@/components/knowledge/KnowledgeHistoryPanel', () => ({
-  KnowledgeHistoryPanel: () => <div data-testid="history-panel" />,
+vi.mock('@/contexts/PermissionsContext', () => ({
+  useCan: () => true,
+}))
+
+vi.mock('@/components/versions/KnowledgePageHistory', () => ({
+  KnowledgePageHistory: () => <div data-testid="history-panel" />,
 }))
 
 import KnowledgePageRoute from './page'
