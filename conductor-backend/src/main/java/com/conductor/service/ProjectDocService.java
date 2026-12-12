@@ -111,6 +111,9 @@ public class ProjectDocService {
         }
     }
 
+    /** What a save wrote: the doc, and the version it recorded (null when the text was already current). */
+    public record Saved(ProjectDoc doc, DocVersion version) { }
+
     /** A save's text, hashed and (unless it changes nothing) already in storage when its transaction starts. */
     private record Staged(String text, String hash, long size, String storagePath) { }
 
@@ -306,6 +309,12 @@ public class ProjectDocService {
      */
     public ProjectDoc updateDoc(String projectId, String docId, String content, ProjectActor actor,
                                 String baseContentHash, boolean allowMissingBase, SaveOptions options) {
+        return save(projectId, docId, content, actor, baseContentHash, allowMissingBase, options).doc();
+    }
+
+    /** As {@link #updateDoc(String, String, String, ProjectActor, String, boolean, SaveOptions)}, naming the version the save wrote. */
+    public Saved save(String projectId, String docId, String content, ProjectActor actor,
+                      String baseContentHash, boolean allowMissingBase, SaveOptions options) {
         ProjectDoc current = getDoc(projectId, docId);
         requireBase(current, baseContentHash, allowMissingBase);
 
@@ -314,14 +323,14 @@ public class ProjectDocService {
         String stored = textOf(DocImageMarkers.normalize(content));
         String hash = DocumentContent.sha256Hex(stored);
         if (options.duringCommit() == null && hash.equals(contentHash(current))) {
-            return current;
+            return new Saved(current, null);
         }
         Staged staged = stage(projectId, docId, stored);
         return inTransaction(() -> commitUpdate(projectId, docId, staged, actor, baseContentHash,
                 allowMissingBase, options));
     }
 
-    private ProjectDoc commitUpdate(String projectId, String docId, Staged staged, ProjectActor actor,
+    private Saved commitUpdate(String projectId, String docId, Staged staged, ProjectActor actor,
                                     String baseContentHash, boolean allowMissingBase, SaveOptions options) {
         // Lock the row first so concurrent updates run one after the other and the hash check sees the current text.
         projectDocRepository.lockById(docId);
@@ -334,7 +343,7 @@ public class ProjectDocService {
             options.duringCommit().run();
         }
         if (staged.hash().equals(contentHash(doc))) {
-            return doc;
+            return new Saved(doc, null);
         }
 
         applyContent(doc, staged);
@@ -345,14 +354,14 @@ public class ProjectDocService {
         int nextVersion = docVersionRepository.findTopByDocIdOrderByVersionNumberDesc(docId)
                 .map(v -> v.getVersionNumber() + 1)
                 .orElse(1);
-        recordVersion(doc, nextVersion, staged, actor, options);
+        DocVersion recorded = recordVersion(doc, nextVersion, staged, actor, options);
 
         // Open comments follow their text to its new place, or are orphaned / flagged stale (CommentAnchorService).
         if (options.reanchor()) {
             commentAnchorService.reanchor(
                     new CommentTarget.ProjectDoc(docId), staged.text(), staged.hash(), "text/markdown");
         }
-        return doc;
+        return new Saved(doc, recorded);
     }
 
     private void requireBase(ProjectDoc doc, String baseContentHash, boolean allowMissingBase) {
@@ -446,7 +455,8 @@ public class ProjectDocService {
         doc.setSizeBytes(staged.size());
     }
 
-    private void recordVersion(ProjectDoc doc, int number, Staged staged, ProjectActor actor, SaveOptions options) {
+    private DocVersion recordVersion(ProjectDoc doc, int number, Staged staged, ProjectActor actor,
+                                     SaveOptions options) {
         DocVersion version = new DocVersion();
         version.setDoc(doc);
         version.setVersionNumber(number);
@@ -454,12 +464,17 @@ public class ProjectDocService {
         version.setContentHash(staged.hash());
         version.setStoragePath(staged.storagePath());
         version.setSizeBytes(staged.size());
-        version.setSource(options.source() != null ? options.source()
-                : DocumentVersionService.sourceFor(projectSecurityService.credentialType()));
+        String credentialSource = DocumentVersionService.sourceFor(projectSecurityService.credentialType());
+        // A restore by an agent's credential stays "agent" so History shows who really did it (restoredFrom says restore).
+        boolean agentRestore = DocumentVersionService.RESTORE.equals(options.source())
+                && DocumentVersionService.AGENT.equals(credentialSource);
+        version.setSource(options.source() != null && !agentRestore ? options.source() : credentialSource);
         version.setRestoredFrom(options.restoredFrom());
         version.setAuthor(actor.user());
-        version.setAuthorLabel(actor.label());
-        docVersionRepository.save(version);
+        // A key's name labels what it saved: beside its owner for a user key, alone for a project key.
+        String keyName = projectSecurityService.credentialName();
+        version.setAuthorLabel(keyName != null ? keyName : actor.label());
+        return docVersionRepository.save(version);
     }
 
     /*

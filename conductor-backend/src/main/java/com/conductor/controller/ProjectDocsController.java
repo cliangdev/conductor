@@ -1,7 +1,6 @@
 package com.conductor.controller;
 
 import com.conductor.entity.DocFolder;
-import com.conductor.entity.DocVersion;
 import com.conductor.entity.ProjectDoc;
 import com.conductor.entity.User;
 import com.conductor.generated.api.ProjectDocsApi;
@@ -15,16 +14,20 @@ import com.conductor.generated.model.DocCommentReplyResponse;
 import com.conductor.generated.model.DocCommentResponse;
 import com.conductor.generated.model.DocFolderResponse;
 import com.conductor.generated.model.DocImageUploadResponse;
+import com.conductor.exception.ForbiddenException;
+import com.conductor.generated.model.DocVersionPage;
 import com.conductor.generated.model.DocVersionResponse;
 import com.conductor.generated.model.DocVersionSummaryResponse;
+import com.conductor.generated.model.NameDocVersionRequest;
 import com.conductor.generated.model.ProjectDocResponse;
 import com.conductor.generated.model.ProjectDocSearchResult;
 import com.conductor.generated.model.ProjectDocSummaryResponse;
 import com.conductor.generated.model.RenameDocRequest;
 import com.conductor.generated.model.RenameFolderRequest;
+import com.conductor.generated.model.RestoreDocVersionRequest;
+import com.conductor.generated.model.RestoreDocVersionResponse;
 import com.conductor.generated.model.SetDocTaskStateRequest;
 import com.conductor.generated.model.UpdateDocRequest;
-import com.conductor.repository.DocVersionRepository;
 import com.conductor.repository.ProjectDocRepository;
 import com.conductor.service.ProjectActor;
 import com.conductor.service.DocCommentService;
@@ -33,10 +36,13 @@ import com.conductor.service.view.CommentWithRepliesView;
 import com.conductor.service.DocImageMarkers;
 import com.conductor.service.DocFolderService;
 import com.conductor.service.DocVersionService;
+import com.conductor.service.DocumentTextWindow;
+import com.conductor.service.DocumentVersionService;
 import com.conductor.service.ProjectDocService;
 import com.conductor.service.ProjectSecurityService;
 import com.conductor.service.StorageService;
 import com.conductor.service.ClientVersion;
+import jakarta.persistence.EntityNotFoundException;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.beans.factory.annotation.Value;
@@ -252,27 +258,73 @@ public class ProjectDocsController implements ProjectDocsApi {
     // --- Version endpoints ---
 
     @Override
-    public ResponseEntity<List<DocVersionSummaryResponse>> listDocVersions(String projectId, String docId) {
-        requireDocAccess(projectId);
-        List<DocVersionRepository.Summary> versions = docVersionService.listVersions(projectId, docId);
-        List<DocVersionSummaryResponse> response = versions.stream()
-                .map(this::toVersionSummaryResponse)
-                .collect(Collectors.toList());
-        return ResponseEntity.ok(response);
+    public ResponseEntity<Object> listDocVersions(String projectId, String docId, Integer limit, String cursor,
+                                                  Boolean named) {
+        requireVersionAccess(projectId);
+        // Expand/contract: with no paging parameter the answer is the bare array older clients (CLI 0.71) expect.
+        boolean paged = limit != null || (cursor != null && !cursor.isBlank()) || named != null;
+        if (!paged) {
+            return ResponseEntity.ok(docVersionService.listVersions(projectId, docId).stream()
+                    .map(DocVersionService::entryOf)
+                    .map(ProjectDocsController::toVersionSummaryResponse)
+                    .collect(Collectors.toList()));
+        }
+        DocVersionService.Page page = docVersionService.listPage(projectId, docId, limit, cursor,
+                Boolean.TRUE.equals(named));
+        return ResponseEntity.ok(new DocVersionPage(page.versions().stream()
+                .map(ProjectDocsController::toVersionSummaryResponse)
+                .collect(Collectors.toList())).nextCursor(page.nextCursor()));
     }
 
     @Override
-    public ResponseEntity<DocVersionResponse> getDocVersion(String projectId, String docId, String versionId) {
-        requireDocAccess(projectId);
-        DocVersion version = docVersionService.getVersion(projectId, docId, versionId);
-        return ResponseEntity.ok(toVersionResponse(version));
+    public ResponseEntity<DocVersionResponse> getDocVersion(String projectId, String docId, String versionId,
+                                                            Integer offset, Integer limit) {
+        requireVersionAccess(projectId);
+        DocVersionService.Content read = docVersionService.readVersion(projectId, docId, versionId);
+        // With neither offset nor limit the whole text, as before; the read cap applies to a windowed read.
+        DocumentTextWindow.Window window = DocumentTextWindow.of(read.text(), offset, limit, 1_000);
+        DocVersionResponse body = toVersionSummaryBody(read.entry());
+        body.setContent(renderImages(window.content(), projectId));
+        if (window.partial()) {
+            body.setPartial(true);
+            body.setNextOffset(window.nextOffset());
+        }
+        return ResponseEntity.ok(body);
     }
 
     @Override
-    public ResponseEntity<ProjectDocResponse> restoreDocVersion(String projectId, String docId, String versionId) {
-        ProjectActor actor = requireDocEditor(projectId);
-        ProjectDoc doc = docVersionService.restoreVersion(projectId, docId, versionId, actor);
-        return ResponseEntity.ok(toDocResponse(doc));
+    public ResponseEntity<RestoreDocVersionResponse> restoreDocVersion(
+            String projectId, String docId, String versionId, String xConductorClient,
+            RestoreDocVersionRequest restoreDocVersionRequest) {
+        ProjectActor actor = requireVersionEditor(projectId);
+        String base = restoreDocVersionRequest == null ? null : restoreDocVersionRequest.getBaseContentHash();
+        // Transition (expand/contract): CLI 0.73.0 and later, and the web app, are held to the base hash; older and
+        // unidentified clients, which send none, are let through with a deprecation warning.
+        boolean strict = requireBaseHashForLegacyClients || ClientVersion.isCliAtLeast(xConductorClient, 0, 73, 0)
+                || ClientVersion.isWeb(xConductorClient);
+        boolean legacyRestore = !strict && (base == null || base.isBlank());
+        DocVersionService.RestoreOutcome outcome = docVersionService.restoreVersion(projectId, docId, versionId,
+                base, !strict, actor);
+        ResponseEntity.BodyBuilder response = ResponseEntity.ok();
+        if (legacyRestore) {
+            LOG.warn("legacy-project-doc-restore project={} doc={} client={} userAgent={}", projectId, docId,
+                    xConductorClient, userAgent());
+            response.header("Deprecation", "true").header(HttpHeaders.WARNING, LEGACY_WARNING);
+        }
+        RestoreDocVersionResponse body = toRestoreResponse(toDocResponse(outcome.doc()));
+        body.setAlreadyCurrent(outcome.alreadyCurrent());
+        if (outcome.version() != null) {
+            body.setVersion(toVersionSummaryResponse(outcome.version()));
+        }
+        return response.body(body);
+    }
+
+    @Override
+    public ResponseEntity<DocVersionSummaryResponse> nameDocVersion(String projectId, String docId, String versionId,
+                                                                    NameDocVersionRequest nameDocVersionRequest) {
+        requireVersionEditor(projectId);
+        return ResponseEntity.ok(toVersionSummaryResponse(docVersionService.nameVersion(projectId, docId, versionId,
+                nameDocVersionRequest.getName())));
     }
 
     // --- Comment endpoints ---
@@ -379,6 +431,25 @@ public class ProjectDocsController implements ProjectDocsApi {
         return projectSecurityService.requireProjectEditor(projectId);
     }
 
+    /** Version endpoints hide the Workspace from a non-member: the same 404 a missing doc gets. */
+    private ProjectActor requireVersionAccess(String projectId) {
+        try {
+            return requireDocAccess(projectId);
+        } catch (ForbiddenException notAMember) {
+            throw new EntityNotFoundException("Document not found");
+        }
+    }
+
+    /** As {@link #requireVersionAccess} for a write: a non-member gets the 404, a member who may not edit the 403. */
+    private ProjectActor requireVersionEditor(String projectId) {
+        try {
+            return requireDocEditor(projectId);
+        } catch (ForbiddenException refused) {
+            requireVersionAccess(projectId);
+            throw refused;
+        }
+    }
+
     // --- Mapping helpers ---
 
     private DocFolderResponse toFolderResponse(DocFolder folder) {
@@ -431,27 +502,52 @@ public class ProjectDocsController implements ProjectDocsApi {
         return result;
     }
 
-    private DocVersionResponse toVersionResponse(DocVersion version) {
-        DocVersionResponse response = new DocVersionResponse();
-        response.setId(version.getId());
-        response.setDocId(version.getDoc().getId());
-        response.setVersionNumber(version.getVersionNumber());
-        response.setContent(renderImages(projectDocService.readContent(version), version.getDoc().getProject().getId()));
-        response.setAuthorId(authorId(version.getAuthor()));
-        response.setAuthorName(displayName(version.getAuthor(), version.getAuthorLabel()));
-        response.setCreatedAt(version.getCreatedAt());
+    private static DocVersionSummaryResponse toVersionSummaryResponse(DocVersionService.Entry entry) {
+        DocumentVersionService.Summary v = entry.summary();
+        DocVersionSummaryResponse response = new DocVersionSummaryResponse();
+        response.setId(entry.id());
+        response.setDocId(entry.docId());
+        response.setVersionNumber(v.number());
+        response.setAuthorId(v.authorUserId());
+        response.setAuthorName(v.authorLabel());
+        response.setContentHash(v.contentHash());
+        response.setSizeBytes(v.sizeBytes());
+        response.setSource(DocVersionSummaryResponse.SourceEnum.fromValue(v.source()));
+        response.setName(v.name());
+        response.setRestoredFrom(v.restoredFrom());
+        response.setCreatedAt(v.createdAt());
         return response;
     }
 
-    private DocVersionSummaryResponse toVersionSummaryResponse(DocVersionRepository.Summary version) {
-        DocVersionSummaryResponse response = new DocVersionSummaryResponse();
-        response.setId(version.getId());
-        response.setDocId(version.getDocId());
-        response.setVersionNumber(version.getVersionNumber());
-        response.setAuthorId(version.getAuthorId());
-        response.setAuthorName(displayName(version.getAuthorLabel(), version.getAuthorDisplayName(),
-                version.getAuthorName(), version.getAuthorEmail()));
-        response.setCreatedAt(version.getCreatedAt());
+    private static DocVersionResponse toVersionSummaryBody(DocVersionService.Entry entry) {
+        DocVersionSummaryResponse s = toVersionSummaryResponse(entry);
+        DocVersionResponse response = new DocVersionResponse();
+        response.setId(s.getId());
+        response.setDocId(s.getDocId());
+        response.setVersionNumber(s.getVersionNumber());
+        response.setAuthorId(s.getAuthorId());
+        response.setAuthorName(s.getAuthorName());
+        response.setContentHash(s.getContentHash());
+        response.setSizeBytes(s.getSizeBytes());
+        response.setSource(DocVersionResponse.SourceEnum.fromValue(entry.summary().source()));
+        response.setName(s.getName());
+        response.setRestoredFrom(s.getRestoredFrom());
+        response.setCreatedAt(s.getCreatedAt());
+        return response;
+    }
+
+    private static RestoreDocVersionResponse toRestoreResponse(ProjectDocResponse doc) {
+        RestoreDocVersionResponse response = new RestoreDocVersionResponse();
+        response.setId(doc.getId());
+        response.setProjectId(doc.getProjectId());
+        response.setFolderId(doc.getFolderId());
+        response.setTitle(doc.getTitle());
+        response.setContent(doc.getContent());
+        response.setContentHash(doc.getContentHash());
+        response.setCreatedAt(doc.getCreatedAt());
+        response.setUpdatedAt(doc.getUpdatedAt());
+        response.setCreatedByName(doc.getCreatedByName());
+        response.setUpdatedByName(doc.getUpdatedByName());
         return response;
     }
 

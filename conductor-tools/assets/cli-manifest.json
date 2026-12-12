@@ -822,15 +822,42 @@
     },
     {
       "name": "list_project_doc_versions",
-      "description": "List a project document's edit history — version number, author and timestamp, newest first.",
+      "description": "List a project document's edit history, newest first, 50 per page: version number, author, source, size, hash, name. Metadata only.",
       "category": "project-docs"
     },
     {
-      "name": "restore_project_doc_version",
-      "description": "Roll a project document back to an earlier version, appended as a new version rather than a rewind.",
+      "name": "read_project_doc_version",
+      "description": "Read the text of one earlier version of a project document, with read_document's size cap and line ranges.",
       "category": "project-docs",
       "requiredParams": [
         "versionNumber"
+      ]
+    },
+    {
+      "name": "compare_project_doc_versions",
+      "description": "Compare two saved versions of a project document: a unified diff (cut at 50,000 characters) with total added and removed line counts.",
+      "category": "project-docs",
+      "requiredParams": [
+        "from",
+        "to"
+      ]
+    },
+    {
+      "name": "restore_project_doc_version",
+      "description": "Roll a project document back to an earlier version, appended as a new version rather than a rewind; needs the doc's current contentHash.",
+      "category": "project-docs",
+      "requiredParams": [
+        "versionNumber",
+        "baseContentHash"
+      ]
+    },
+    {
+      "name": "name_project_doc_version",
+      "description": "Give a saved version of a project document a name, rename it, or clear it. Changes only the name.",
+      "category": "project-docs",
+      "requiredParams": [
+        "versionNumber",
+        "name"
       ]
     },
     {
