@@ -2,7 +2,7 @@
 
 import { useCallback } from 'react'
 import { MarkdownRenderer } from '@/components/markdown/MarkdownRenderer'
-import { prepareHtmlDocument } from '@/components/markdown/htmlDocument'
+import { OldHtmlFrame } from '@/components/markdown/OldHtmlFrame'
 import {
   listWorkItemDocumentVersions, readWorkItemDocumentVersion, restoreWorkItemDocumentVersion, type VersionContent,
 } from '@/lib/document-versions-api'
@@ -41,13 +41,7 @@ export function WorkItemDocumentHistory({
   }
 
   const render = (v: VersionContent) => isHtml ? (
-    <iframe
-      // No bridge: an old version has no comments or selection to talk to.
-      srcDoc={prepareHtmlDocument(v.content, { bridge: '' })}
-      sandbox="allow-scripts"
-      className="h-[70vh] w-full rounded-lg border border-border"
-      title={`HTML document, version ${v.version.number}`}
-    />
+    <OldHtmlFrame content={v.content} title={`HTML document, version ${v.version.number}`} />
   ) : (
     <MarkdownRenderer content={v.content} />
   )

@@ -9,7 +9,7 @@ import { Alert } from '@/components/ui/alert'
 import { Button } from '@/components/ui/button'
 import { Select } from '@/components/ui/select'
 import { Skeleton } from '@/components/ui/skeleton'
-import { MAX_COMPARE_BYTES, isDiffableType, readDiffLayout, saveDiffLayout, utf8Size, type DiffLayout } from './compareGuard'
+import { MAX_COMPARE_BYTES, isRenderableType, isDiffableType, readDiffLayout, saveDiffLayout, utf8Size, type DiffLayout } from './compareGuard'
 import { countLineChanges, type LineChange, type LineDiffCount } from './lineDiff'
 
 const DiffEditor = dynamic(() => import('@monaco-editor/react').then((m) => m.DiffEditor), {
@@ -23,6 +23,8 @@ export interface VersionCompareProps {
   initialFrom: number
   initialTo: number
   readVersion: (number: number) => Promise<VersionContent>
+  /** Draws one version the way the document viewer does; with it, HTML and markdown can be compared rendered. */
+  renderVersion?: (read: VersionContent) => React.ReactNode
   contentType?: string | null
   /** Opens one version on its own (the link shown when no diff is drawn). */
   onOpenVersion: (number: number) => void
@@ -32,18 +34,19 @@ type State =
   | { kind: 'loading' }
   | { kind: 'error'; message: string }
   | { kind: 'skipped'; reason: 'size' | 'type' }
-  | { kind: 'ready'; from: string; to: string }
+  | { kind: 'ready'; from: string; to: string; fromRead: VersionContent; toRead: VersionContent }
 
 const sizeLabel = (bytes?: number | null) =>
   bytes == null ? 'size unknown' : bytes < 1024 ? `${bytes} B` : bytes < 1024 * 1024 ? `${Math.round(bytes / 1024)} KB` : `${(bytes / 1024 / 1024).toFixed(1)} MB`
 
 /** Compares two versions of a document as a source diff; nothing over 2 MB, and nothing that is not text, is diffed. */
 export function VersionCompare({
-  versions, initialFrom, initialTo, readVersion, contentType, onOpenVersion,
+  versions, initialFrom, initialTo, readVersion, renderVersion, contentType, onOpenVersion,
 }: VersionCompareProps) {
   const { resolvedTheme } = useTheme()
   const [from, setFrom] = useState(initialFrom)
   const [to, setTo] = useState(initialTo)
+  const [mode, setMode] = useState<'source' | 'rendered'>('source')
   const [layout, setLayout] = useState<DiffLayout>('side-by-side')
   const [state, setState] = useState<State>({ kind: 'loading' })
   const [attempt, setAttempt] = useState(0)
@@ -79,7 +82,7 @@ export function VersionCompare({
         if (utf8Size(x.content) > MAX_COMPARE_BYTES || utf8Size(y.content) > MAX_COMPARE_BYTES) {
           setState({ kind: 'skipped', reason: 'size' })
         } else {
-          setState({ kind: 'ready', from: x.content, to: y.content })
+          setState({ kind: 'ready', from: x.content, to: y.content, fromRead: x, toRead: y })
         }
       })
       .catch((err) => live && setState({ kind: 'error', message: apiErrorMessage(err, 'Couldn’t load these versions.') }))
@@ -104,6 +107,8 @@ export function VersionCompare({
     const sub = editor.onDidUpdateDiff(read)
     unsubscribe.current = () => sub.dispose()
   }
+  const canRender = !!renderVersion && isRenderableType(contentType)
+  const rendered = mode === 'rendered' && canRender
   const identical = state.kind === 'ready' && state.from === state.to
 
   const picker = (label: string, value: number, set: (n: number) => void) => (
@@ -135,15 +140,19 @@ export function VersionCompare({
         {picker('From version', from, setFrom)}
         {picker('To version', to, setTo)}
         <div role="group" aria-label="Compare mode" className="flex gap-1.5">
-          <Button size="sm" variant="default" className="h-7 px-2 text-xs" aria-pressed>Source</Button>
-          <Button size="sm" variant="outline" className="h-7 px-2 text-xs" disabled aria-pressed={false}
-            title="Rendered view is not available yet">Rendered</Button>
+          <Button size="sm" variant={rendered ? 'outline' : 'default'} className="h-7 px-2 text-xs"
+            aria-pressed={!rendered} onClick={() => setMode('source')}>Source</Button>
+          <Button size="sm" variant={rendered ? 'default' : 'outline'} className="h-7 px-2 text-xs"
+            disabled={!canRender} aria-pressed={rendered} onClick={() => setMode('rendered')}
+            title={canRender ? undefined : 'Rendered view is only available for HTML and markdown'}>Rendered</Button>
         </div>
-        <div role="group" aria-label="Diff layout" className="flex gap-1.5">
-          {layoutButton('side-by-side', 'Side by side')}
-          {layoutButton('inline', 'Inline')}
-        </div>
-        {state.kind === 'ready' && !identical && (
+        {!rendered && (
+          <div role="group" aria-label="Diff layout" className="flex gap-1.5">
+            {layoutButton('side-by-side', 'Side by side')}
+            {layoutButton('inline', 'Inline')}
+          </div>
+        )}
+        {state.kind === 'ready' && !identical && !rendered && (
           <span className="ml-auto text-xs font-semibold text-foreground" aria-label="Lines changed">
             {counts ? `+${counts.added} −${counts.removed} lines` : 'Comparing…'}
           </span>
@@ -175,13 +184,24 @@ export function VersionCompare({
           <ul className="mt-2 space-y-1">{link(from, fromSummary)}{link(to, toSummary)}</ul>
         </div>
       )}
-      {identical && (
+      {identical && !rendered && (
         <div className="rounded-lg border border-border p-4">
           <h3 className="text-sm font-semibold text-foreground">No differences</h3>
           <p className="mt-1 text-xs text-foreground-subtle">Version {from} and version {to} have identical content.</p>
         </div>
       )}
-      {state.kind === 'ready' && !identical && (
+      {state.kind === 'ready' && rendered && renderVersion && (
+        // Stacked under 768px; read-only, nothing here can anchor a comment.
+        <div className="grid grid-cols-1 gap-3 md:grid-cols-2" data-testid="rendered-compare">
+          {([['From', from, state.fromRead], ['To', to, state.toRead]] as const).map(([label, n, read]) => (
+            <div key={label} className="min-w-0">
+              <h3 className="mb-1 text-xs font-semibold text-foreground-subtle">{label} · version {n}</h3>
+              {renderVersion(read)}
+            </div>
+          ))}
+        </div>
+      )}
+      {state.kind === 'ready' && !identical && !rendered && (
         <div className="h-[70vh] overflow-hidden rounded-lg border border-border">
           <DiffEditor
             height="100%"

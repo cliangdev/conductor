@@ -40,3 +40,9 @@ export function readDiffLayout(): DiffLayout {
 export function saveDiffLayout(layout: DiffLayout): void {
   try { window.localStorage.setItem(LAYOUT_KEY, layout) } catch { /* not kept; the switch still works */ }
 }
+
+/** Whether a content type can be drawn rendered in compare: HTML or markdown only. */
+export function isRenderableType(contentType: string | null | undefined): boolean {
+  const type = contentType?.split(';')[0]!.trim().toLowerCase()
+  return type === 'text/html' || type === 'text/markdown'
+}

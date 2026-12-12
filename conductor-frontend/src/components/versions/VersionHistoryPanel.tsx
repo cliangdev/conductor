@@ -225,7 +225,7 @@ export function VersionHistoryPanel({
         </div>
       </Alert>
       <VersionCompare versions={versions} initialFrom={comparing.from} initialTo={comparing.to}
-        readVersion={readVersion} contentType={contentType} onOpenVersion={view} />
+        readVersion={readVersion} renderVersion={renderVersion} contentType={contentType} onOpenVersion={view} />
     </div>
   ) : viewing ? (
     <div className="flex flex-col min-w-0 flex-1">
