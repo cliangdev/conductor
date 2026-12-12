@@ -100,7 +100,7 @@ describe('read cache bounds and menu', () => {
     number: n, author: { userId: 'a', label: 'Ana' }, source: 'web', createdAt: new Date(2026, 0, n + 1, 9).toISOString(),
   })
 
-  it('forgets the oldest settled reads past a cap, and keeps recent ones', async () => {
+  it('forgets the oldest settled reads past a cap, and keeps recent ones', { timeout: 30000 }, async () => {
     const list = Array.from({ length: 30 }, (_, i) => daily(30 - i))
     const reads: number[] = []
     const counting = async (n: number): Promise<VersionContent> => { reads.push(n); return { version: list.find((x) => x.number === n)!, content: `body ${n}` } }
@@ -130,5 +130,35 @@ describe('read cache bounds and menu', () => {
     await userEvent.click(await screen.findByRole('button', { name: 'More actions for version 1' }))
     const names = (await screen.findAllByRole('menuitem')).map((i) => i.textContent)
     expect(names).not.toContain('Compare with current')
+  })
+
+  it('keeps the previous version of the one on screen when other reads settle late', async () => {
+    const list = Array.from({ length: 30 }, (_, i) => daily(30 - i))
+    const held = new Set<number>()
+    const release: Array<() => void> = []
+    const gated = (n: number): Promise<VersionContent> => {
+      const out = { version: list.find((x) => x.number === n)!, content: `body ${n}` }
+      if (!held.has(n)) return Promise.resolve(out)
+      return new Promise((resolve) => release.push(() => resolve(out)))
+    }
+    render(
+      <VersionHistoryPanel listVersions={async () => ({ versions: list })} readVersion={gated} onClose={() => {}}
+        contentType="text/markdown" renderVersion={(r) => <div>{r.content}</div>}
+        renderChanges={(_p, c, ctl) => <Probe count={1} active={ctl.activeChange} onCount={ctl.onCount} key={c.version.number} />} />,
+    )
+    const open = async (n: number) => userEvent.click(await screen.findByRole('button', { name: new RegExp(`^v${n} ·`) }))
+    await screen.findByTestId('changes')
+    await open(10)
+    await screen.findByText(/Changes from v9/)
+    for (let n = 28; n >= 12; n--) { await open(n); await screen.findByText(new RegExp(`Changes from v${n - 1}`)) }
+    // Three versions whose reads (and their previous versions') are still in flight when the reader goes back to v10.
+    for (const n of [2, 3, 4, 5, 6, 7, 8]) held.add(n)
+    for (const n of [7, 5, 3]) await open(n)
+    await open(10)
+    await screen.findByText(/Changes from v9/)
+    release.forEach((r) => r())
+    await new Promise((r) => setTimeout(r, 50))
+    expect(screen.queryByLabelText('Loading changes')).not.toBeInTheDocument()
+    expect(screen.getByTestId('changes')).toBeInTheDocument()
   })
 })

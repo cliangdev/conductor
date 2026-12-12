@@ -91,6 +91,7 @@ const MAX_SETTLED_READS = 24
 function makeReader(readVersion: (number: number) => Promise<VersionContent>) {
   const pending = new Map<number, Promise<VersionContent>>()
   const settled = new Map<number, VersionContent>()
+  let pinned: ReadonlySet<number> = new Set()
   return {
     read(number: number): Promise<VersionContent> {
       let hit = pending.get(number)
@@ -103,7 +104,7 @@ function makeReader(readVersion: (number: number) => Promise<VersionContent>) {
           // Keep memory bounded: forget the oldest settled reads. A read still in flight is never in `settled`.
           for (const old of settled.keys()) {
             if (settled.size <= MAX_SETTLED_READS) break
-            if (old !== number) { settled.delete(old); pending.delete(old) }
+            if (old !== number && !pinned.has(old)) { settled.delete(old); pending.delete(old) }
           }
         }, () => { if (pending.get(number) === hit) pending.delete(number) })
       }
@@ -111,6 +112,8 @@ function makeReader(readVersion: (number: number) => Promise<VersionContent>) {
     },
     /** The content when it has already arrived, so the screen can draw it without a loading state. */
     peek: (number: number): VersionContent | undefined => settled.get(number),
+    /** Reads that must stay (the version on screen and the one it is compared with); eviction skips them. */
+    pin(numbers: ReadonlyArray<number | null | undefined>) { pinned = new Set(numbers.filter((n): n is number => n != null)) },
     clear() { pending.clear(); settled.clear() },
   }
 }
@@ -461,6 +464,8 @@ export function VersionHistoryPanel({
     : olderListed?.number ?? (nextCursor && viewing.number > 1 ? viewing.number - 1 : null)
   const inlineChanges = !!renderChanges && showChanges && view === 'rendered'
   const viewingNumber = viewing?.number
+  useEffect(() => { reader.pin([viewingNumber, previousNumber]) }, [reader, viewingNumber, previousNumber])
+
   // Starts with the selected read, not after it; both come from the shared cache.
   useEffect(() => {
     if (!inlineChanges || viewingNumber === undefined || previousNumber === null || reader.peek(previousNumber)) return
