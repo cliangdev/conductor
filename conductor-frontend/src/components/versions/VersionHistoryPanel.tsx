@@ -127,7 +127,7 @@ export function VersionHistoryPanel({
   const [showChanges, setShowChanges] = useState(true)
   const [view, setView] = useState<'rendered' | 'source'>('rendered')
   const [sheetOpen, setSheetOpen] = useState(false)
-  const [changeCount, setChangeCount] = useState(0)
+  const [changeCount, setChangeCount] = useState<number | null>(null)
   const [activeChange, setActiveChange] = useState<number | undefined>()
   const [previous, setPrevious] = useState<{ of: number; state: 'loading' | 'ready' | 'error'; read: VersionContent | null } | null>(null)
   const sentinel = useRef<HTMLDivElement>(null)
@@ -218,7 +218,7 @@ export function VersionHistoryPanel({
 
   const select = useCallback((number: number) => {
     setComparing(null)
-    setChangeCount(0)
+    setChangeCount(null)
     setActiveChange(undefined)
     setView('rendered')
     setViewing({ number, state: 'loading' })
@@ -423,7 +423,7 @@ export function VersionHistoryPanel({
 
   const onCount = useCallback((n: number) => setChangeCount(n), [])
   function step(delta: number) {
-    if (changeCount <= 0) return
+    if (changeCount === null || changeCount <= 0) return
     setActiveChange((a) => (a === undefined ? (delta > 0 ? 0 : changeCount - 1) : (a + delta + changeCount) % changeCount))
   }
 
@@ -496,19 +496,21 @@ export function VersionHistoryPanel({
   )
 
   const showStrip = !comparing && !!viewing && viewing.state === 'ready'
-  const edits = `${changeCount} ${changeCount === 1 ? 'edit' : 'edits'}`
+  const edits = `${changeCount ?? 0} ${changeCount === 1 ? 'edit' : 'edits'}`
   const strip = showStrip && (
     <div className="flex shrink-0 items-center gap-2 border-b border-border px-4 py-2 text-sm text-foreground-subtle md:px-8">
       <span>
-        {previousNumber === null ? 'First version' : `Changes from v${previousNumber}`}
-        {inlineChanges && previousNumber !== null && previous?.state === 'ready' && <> · {edits}</>}
+        {previousNumber === null ? 'First version'
+          : inlineChanges && previous?.state === 'ready' && changeCount === 0 ? `No changes from v${previousNumber}`
+            : `Changes from v${previousNumber}`}
+        {inlineChanges && previousNumber !== null && previous?.state === 'ready' && changeCount !== null && changeCount > 0 && <> · {edits}</>}
       </span>
-      {inlineChanges && previousNumber !== null && (
+      {inlineChanges && previousNumber !== null && changeCount !== null && changeCount >= 0 && (
         <span className="flex items-center">
           <Button variant="ghost" size="icon" className="h-7 w-7 max-md:h-11 max-md:w-11" aria-label="Previous change"
-            disabled={changeCount <= 0} onClick={() => step(-1)}><ArrowUp className="h-4 w-4" /></Button>
+            disabled={changeCount === 0} onClick={() => step(-1)}><ArrowUp className="h-4 w-4" /></Button>
           <Button variant="ghost" size="icon" className="h-7 w-7 max-md:h-11 max-md:w-11" aria-label="Next change"
-            disabled={changeCount <= 0} onClick={() => step(1)}><ArrowDown className="h-4 w-4" /></Button>
+            disabled={changeCount === 0} onClick={() => step(1)}><ArrowDown className="h-4 w-4" /></Button>
         </span>
       )}
       <div role="group" aria-label="View" className="ml-auto flex rounded-md border border-border-strong p-0.5">

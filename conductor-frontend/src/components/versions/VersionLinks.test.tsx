@@ -61,6 +61,8 @@ describe('History links', () => {
     calls.length = 0
     DOCS = [{ id: 'doc-1', filename: 'prd.md', contentType: 'text/markdown', content: 'CURRENT CONTENT' }]
     memberDenied = false
+    // These tests are about links, not the inline diff, so show versions plain.
+    window.localStorage.setItem('conductor.versions.showChanges', 'off')
     writeText = vi.fn().mockResolvedValue(undefined)
     Object.defineProperty(navigator, 'clipboard', { value: { writeText }, configurable: true })
   })
