@@ -158,3 +158,21 @@ describe('empty-body (204) responses', () => {
     await expect(apiGetPage('/x', 'tok')).rejects.toMatchObject({ status: 400 })
   })
 })
+
+describe('X-Conductor-Client', () => {
+  it('is sent as web by every helper, alongside the bearer token', async () => {
+    const fetchMock = vi.fn().mockResolvedValue(jsonResponse(200, {}))
+    vi.stubGlobal('fetch', fetchMock)
+    await apiGet('/a', 't')
+    await apiGetPage('/a', 't')
+    await apiPost('/a', {}, 't')
+    await apiPatch('/a', {}, 't')
+    await apiPut('/a', {}, 't')
+    await apiDelete('/a', 't')
+    expect(fetchMock).toHaveBeenCalledTimes(6)
+    for (const [, init] of fetchMock.mock.calls) {
+      expect(init.headers['X-Conductor-Client']).toBe('web')
+      expect(init.headers.Authorization).toBe('Bearer t')
+    }
+  })
+})

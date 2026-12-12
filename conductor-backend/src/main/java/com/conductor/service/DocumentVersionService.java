@@ -67,8 +67,17 @@ public class DocumentVersionService {
      * {@code api}, and an API key or run token (the CLI and MCP, so agents) {@code agent}.
      */
     public static String sourceFor(String credentialType) {
+        return sourceFor(credentialType, null);
+    }
+
+    /**
+     * As {@link #sourceFor(String)}, but a bearer token from a client that identifies itself as {@code web} through
+     * {@code X-Conductor-Client} (the browser app sends its JWT in the Authorization header) is {@code web} too.
+     */
+    public static String sourceFor(String credentialType, String clientHeader) {
         return switch (credentialType == null ? "UNKNOWN" : credentialType) {
             case "JWT_COOKIE" -> WEB;
+            case "JWT_HEADER" -> clientHeader != null && WEB.equalsIgnoreCase(clientHeader.trim()) ? WEB : API;
             case "USER_API_KEY", "PROJECT_API_KEY", "RUN_TOKEN" -> AGENT;
             default -> API;
         };
