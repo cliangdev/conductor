@@ -132,17 +132,35 @@ export async function readDocument(
       `"${params.filename}" has no readable text content (content type ${doc.contentType ?? 'unknown'})`
     )
   }
-  const text = doc.content
+  return windowText(
+    doc.content,
+    {
+      documentId: doc.id,
+      filename: doc.filename,
+      contentType: doc.contentType,
+      contentHash: doc.contentHash ?? null,
+      updatedAt: doc.updatedAt ?? null,
+    },
+    { offset, limit },
+    'read_document'
+  )
+}
+
+/**
+ * Applies read_document's window to already-fetched text: the whole raw text when it fits the cap and no range
+ * was asked for, otherwise numbered lines with `partial`/`nextOffset`. `meta` is merged into every result;
+ * `toolName` is the tool the "continue" notice tells the agent to call again.
+ */
+export function windowText(
+  text: string,
+  meta: Record<string, unknown>,
+  range: { offset?: number; limit?: number },
+  toolName: string
+): Record<string, unknown> {
+  const { offset, limit } = range
   const lines = splitLines(text)
   const totalLines = lines.length
-  const base = {
-    documentId: doc.id,
-    filename: doc.filename,
-    contentType: doc.contentType,
-    contentHash: doc.contentHash ?? null,
-    updatedAt: doc.updatedAt ?? null,
-    totalLines,
-  }
+  const base = { ...meta, totalLines }
 
   if (offset === undefined && limit === undefined) {
     const whole = { ...base, content: text }
@@ -163,7 +181,7 @@ export async function readDocument(
   if (r.clipped) {
     notes.push(
       `PARTIAL: returned lines ${r.first}-${r.last} of ${totalLines} (size cap of ${MAX_RESULT_CHARS} characters). ` +
-        `Call read_document again with offset=${r.last + 1} to continue.`
+        `Call ${toolName} again with offset=${r.last + 1} to continue.`
     )
   } else if (offset === undefined && limit === undefined) {
     notes.push(`Returned lines ${r.first}-${r.last} of ${totalLines}.`)
