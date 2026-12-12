@@ -36,22 +36,25 @@ public interface KnowledgePageRepository extends JpaRepository<KnowledgePage, St
     List<KnowledgePage> findByProjectIdAndPageTypeAndDeletedFalseOrderByPath(String projectId, String pageType);
 
     /**
-     * Full-text search over {@code search_vector} (native -- the generated tsvector column and the
+     * Full-text search over the derived {@code document_search_index} (native -- the tsvector column and the
      * {@code websearch_to_tsquery}/{@code ts_rank}/{@code ts_headline} functions have no JPQL equivalent).
      * {@code typeFilter}/{@code pathPrefix} are optional; pass null to skip either filter.
      */
     @Query(value = """
-            SELECT path AS path, page_type AS type, title AS title, description AS description,
-                   ts_headline('english', body, websearch_to_tsquery('english', :q),
+            SELECT p.path AS path, p.page_type AS type, p.title AS title, p.description AS description,
+                   ts_headline('english', i.plain_text, websearch_to_tsquery('english', :q),
                                'MaxFragments=1, MaxWords=35, MinWords=15') AS snippet,
-                   ts_rank(search_vector, websearch_to_tsquery('english', :q)) AS rank
-            FROM knowledge_pages
-            WHERE project_id = :projectId
-              AND deleted = false
-              AND search_vector @@ websearch_to_tsquery('english', :q)
-              AND (:typeFilter IS NULL OR page_type = :typeFilter)
-              AND (:pathPrefix IS NULL OR path LIKE :pathPrefix || '%')
-            ORDER BY rank DESC
+                   ts_rank(i.search_vector, websearch_to_tsquery('english', :q)) AS rank
+            FROM document_search_index i
+            JOIN knowledge_pages p ON p.id = i.document_id
+            WHERE i.kind = 'wiki_page'
+              AND i.project_id = :projectId
+              AND p.project_id = :projectId
+              AND p.deleted = false
+              AND i.search_vector @@ websearch_to_tsquery('english', :q)
+              AND (:typeFilter IS NULL OR p.page_type = :typeFilter)
+              AND (:pathPrefix IS NULL OR p.path LIKE :pathPrefix || '%')
+            ORDER BY rank DESC, p.path
             LIMIT :limit
             """, nativeQuery = true)
     List<SearchRow> search(@Param("projectId") String projectId, @Param("q") String query,

@@ -1,0 +1,48 @@
+package com.conductor.search;
+
+import com.conductor.entity.ProjectDoc;
+import com.conductor.knowledge.page.KnowledgePage;
+import jakarta.persistence.PostPersist;
+import jakarta.persistence.PostRemove;
+import jakarta.persistence.PostUpdate;
+import org.springframework.stereotype.Component;
+
+/**
+ * Keeps {@code document_search_index} in step with every Project Doc and wiki page write, inside the
+ * writer's own transaction. Hooking the entities (rather than each service) covers every writer,
+ * including ones added later. A tombstoned wiki page leaves the index.
+ */
+@Component
+public class SearchIndexEntityListener {
+
+    private final SearchIndexWriter writer;
+
+    public SearchIndexEntityListener(SearchIndexWriter writer) {
+        this.writer = writer;
+    }
+
+    @PostPersist
+    @PostUpdate
+    public void saved(Object entity) {
+        if (entity instanceof ProjectDoc doc) {
+            writer.upsert(SearchIndexWriter.KIND_PROJECT_DOC, doc.getId(), doc.getProject().getId(),
+                    doc.getTitle(), null, doc.getContent(), doc.getUpdatedAt());
+        } else if (entity instanceof KnowledgePage page) {
+            if (page.isDeleted()) {
+                writer.remove(SearchIndexWriter.KIND_WIKI_PAGE, page.getId());
+            } else {
+                writer.upsert(SearchIndexWriter.KIND_WIKI_PAGE, page.getId(), page.getProjectId(),
+                        page.getTitle(), page.getDescription(), page.getBody(), page.getUpdatedAt());
+            }
+        }
+    }
+
+    @PostRemove
+    public void removed(Object entity) {
+        if (entity instanceof ProjectDoc doc) {
+            writer.remove(SearchIndexWriter.KIND_PROJECT_DOC, doc.getId());
+        } else if (entity instanceof KnowledgePage page) {
+            writer.remove(SearchIndexWriter.KIND_WIKI_PAGE, page.getId());
+        }
+    }
+}

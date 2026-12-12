@@ -88,7 +88,7 @@ public interface ProjectDocRepository extends JpaRepository<ProjectDoc, String> 
     Optional<ProjectDoc> findByIdWithUsers(@Param("docId") String docId);
 
     /**
-     * Ranked full-text search over {@code search_vector} (native -- the generated tsvector column and
+     * Ranked full-text search over the derived {@code document_search_index} (native -- the generated tsvector column and
      * the {@code websearch_to_tsquery}/{@code ts_rank} functions have no JPQL equivalent; see
      * {@code KnowledgePageRepository#search} for the same pattern). Returns entities rather than a
      * projection: the controller's snippet extraction needs {@link ProjectDoc#getContent()} run through
@@ -103,10 +103,12 @@ public interface ProjectDocRepository extends JpaRepository<ProjectDoc, String> 
      * blank {@code q} before this is ever called.
      */
     @Query(value = """
-            SELECT * FROM project_docs
-            WHERE project_id = :projectId
-              AND search_vector @@ websearch_to_tsquery('english', :q)
-            ORDER BY ts_rank(search_vector, websearch_to_tsquery('english', :q)) DESC
+            SELECT d.* FROM project_docs d
+            JOIN document_search_index i ON i.kind = 'project_doc' AND i.document_id = d.id
+            WHERE i.project_id = :projectId
+              AND d.project_id = :projectId
+              AND i.search_vector @@ websearch_to_tsquery('english', :q)
+            ORDER BY ts_rank(i.search_vector, websearch_to_tsquery('english', :q)) DESC
             LIMIT :limit
             """, nativeQuery = true)
     List<ProjectDoc> searchByProjectIdAndQuery(@Param("projectId") String projectId, @Param("q") String query,

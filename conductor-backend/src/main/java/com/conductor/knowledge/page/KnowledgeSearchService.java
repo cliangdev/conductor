@@ -5,7 +5,7 @@ import org.springframework.transaction.annotation.Transactional;
 
 import java.util.List;
 
-/** Full-text search over the wiki bundle, backed by {@code knowledge_pages.search_vector}. */
+/** Full-text search over the wiki bundle, backed by the derived {@code document_search_index}. */
 @Service
 public class KnowledgeSearchService {
 
