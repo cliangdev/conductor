@@ -72,6 +72,19 @@ public interface ProjectDocRepository extends JpaRepository<ProjectDoc, String> 
             + "WHERE d.project.id = :projectId AND d.deletedAt IS NOT NULL ORDER BY d.deletedAt DESC")
     List<ProjectDoc> findTrashedByProjectId(@Param("projectId") String projectId);
 
+    /**
+     * Moves one live doc to the trash with an UPDATE of the three trash columns alone. Saving the loaded entity would
+     * write every column from what this transaction read, so an edit that committed in between would be overwritten
+     * with the text it replaced. Waits for a concurrent edit's row lock, then stamps the row as that edit left it.
+     *
+     * @return 0 when the doc is gone or already trashed
+     */
+    @org.springframework.data.jpa.repository.Modifying(flushAutomatically = true, clearAutomatically = true)
+    @Query("UPDATE ProjectDoc d SET d.deletedAt = :at, d.deletedBy = :by, d.deletedByLabel = :label "
+            + "WHERE d.id = :docId AND d.deletedAt IS NULL")
+    int trash(@Param("docId") String docId, @Param("at") OffsetDateTime at,
+              @Param("by") com.conductor.entity.User by, @Param("label") String label);
+
     @Query("SELECT d FROM ProjectDoc d LEFT JOIN FETCH d.folder WHERE d.id = :docId AND d.deletedAt IS NOT NULL")
     Optional<ProjectDoc> findTrashedById(@Param("docId") String docId);
 

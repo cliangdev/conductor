@@ -17,6 +17,16 @@ import org.springframework.test.util.ReflectionTestUtils;
 import java.time.OffsetDateTime;
 import java.util.List;
 import java.util.UUID;
+import java.util.concurrent.CompletableFuture;
+import java.util.concurrent.CountDownLatch;
+import java.util.concurrent.ExecutionException;
+import java.util.concurrent.TimeUnit;
+import java.util.concurrent.TimeoutException;
+import java.util.function.Consumer;
+
+import com.conductor.knowledge.page.KnowledgePageService;
+import com.conductor.service.DocumentService;
+import com.conductor.service.ProjectDocService;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
@@ -35,6 +45,11 @@ class TrashPurgeTest extends AbstractNoneWebIntegrationTest {
     @Autowired private ProjectRepository projectRepository;
     @Autowired private UserRepository userRepository;
     @Autowired private JdbcTemplate jdbc;
+    @Autowired private ProjectDocService projectDocService;
+    @Autowired private com.conductor.repository.ProjectDocRepository projectDocRepository;
+    @Autowired private org.springframework.transaction.PlatformTransactionManager transactionManager;
+    @Autowired private DocumentService documentService;
+    @Autowired private KnowledgePageService knowledgePageService;
 
     private InMemoryStorageService bucket = new InMemoryStorageService();
     private Object realStorage;
@@ -194,6 +209,80 @@ class TrashPurgeTest extends AbstractNoneWebIntegrationTest {
         TrashPurger.requireItemFolder("projects/p1/docs/d1/");
         TrashPurger.requireItemFolder("p1/knowledge/pg1/");
         TrashPurger.requireItemFolder("p1/issues/w1/d1/");
+    }
+
+
+    /** TP-141: a restore that arrives while a purge is deleting the files waits, then finds the item gone. */
+    @Test
+    void aRestoreDuringAPurgeWaitsAndThenFindsAProjectDocGone() throws Exception {
+        String doc = projectDoc("doc-race", ageHours(HOURS + 1));
+        assertRestoreWaitsForPurge(doc, "project_docs", id -> projectDocService.restoreDoc(projectId, id));
+    }
+
+    @Test
+    void aRestoreDuringAPurgeWaitsAndThenFindsAWorkItemDocumentGone() throws Exception {
+        String doc = workItemDocument("wi-race", ageHours(HOURS + 1));
+        assertRestoreWaitsForPurge(doc, "documents", id -> documentService.restoreDocument(projectId, id));
+    }
+
+    @Test
+    void aRestoreDuringAPurgeWaitsAndThenFindsAWikiPageGone() throws Exception {
+        String page = wikiPage("page-race", ageHours(HOURS + 1), "race.md");
+        jdbc.update("UPDATE knowledge_pages SET frontmatter = '{\"type\":\"note\"}'::jsonb WHERE id = ?", page);
+        assertRestoreWaitsForPurge(page, "knowledge_pages", id -> knowledgePageService.restorePage(projectId, id));
+    }
+
+    private void assertRestoreWaitsForPurge(String id, String table, Consumer<String> restore) throws Exception {
+        CountDownLatch storageEntered = new CountDownLatch(1);
+        CountDownLatch releaseStorage = new CountDownLatch(1);
+        InMemoryStorageService blocking = new InMemoryStorageService() {
+            @Override public void deleteByPrefix(String prefix) {
+                storageEntered.countDown();
+                try {
+                    if (!releaseStorage.await(30, TimeUnit.SECONDS)) {
+                        throw new IllegalStateException("test never released the storage delete");
+                    }
+                } catch (InterruptedException e) {
+                    Thread.currentThread().interrupt();
+                }
+                super.deleteByPrefix(prefix);
+            }
+        };
+        blocking.objects.putAll(bucket.objects);
+        ReflectionTestUtils.setField(purger, "storageService", blocking);
+
+        CompletableFuture<TrashPurgeService.Result> purging = CompletableFuture.supplyAsync(purge::purgeExpired);
+        try {
+            assertThat(storageEntered.await(30, TimeUnit.SECONDS)).isTrue();
+            CompletableFuture<Void> restoring = CompletableFuture.runAsync(() -> restore.accept(id));
+
+            assertThatThrownBy(() -> restoring.get(1, TimeUnit.SECONDS))
+                    .as("the restore must queue behind the purge's row lock")
+                    .isInstanceOf(TimeoutException.class);
+            releaseStorage.countDown();
+
+            assertThat(purging.get(30, TimeUnit.SECONDS).purged()).isEqualTo(1);
+            assertThatThrownBy(() -> restoring.get(30, TimeUnit.SECONDS))
+                    .isInstanceOf(ExecutionException.class)
+                    .hasRootCauseInstanceOf(jakarta.persistence.EntityNotFoundException.class);
+            assertThat(rows(table, id)).isZero();
+        } finally {
+            releaseStorage.countDown();
+        }
+    }
+
+    @Test
+    void trashingAProjectDocStampsOnlyTheTrashColumnsSoAConcurrentEditSurvives() {
+        String doc = projectDoc("doc-edit", null);
+        new org.springframework.transaction.support.TransactionTemplate(transactionManager).executeWithoutResult(st -> {
+            projectDocRepository.findById(doc).orElseThrow();
+            jdbc.update("UPDATE project_docs SET content = 'edited meanwhile' WHERE id = ?", doc);
+            assertThat(projectDocRepository.trash(doc, OffsetDateTime.now(), null, "tester")).isEqualTo(1);
+        });
+
+        assertThat(jdbc.queryForObject("SELECT content FROM project_docs WHERE id = ?", String.class, doc))
+                .isEqualTo("edited meanwhile");
+        assertThat(jdbc.queryForObject("SELECT deleted_at IS NOT NULL FROM project_docs WHERE id = ?", Boolean.class, doc)).isTrue();
     }
 
     private OffsetDateTime ageHours(int hours) {

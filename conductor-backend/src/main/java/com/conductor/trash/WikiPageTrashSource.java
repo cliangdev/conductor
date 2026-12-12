@@ -88,8 +88,8 @@ public class WikiPageTrashSource implements TrashSource {
                         rs.getString("project_id") + "/knowledge/" + rs.getString("id") + "/")),
                 cutoff, limit);
         return purger.purgeBatch(KIND, batch,
-                id -> count("SELECT count(*) FROM knowledge_pages WHERE id = ? AND deleted_at IS NOT NULL AND deleted_at <= ?",
-                        id, cutoff) > 0,
+                id -> locked("SELECT 1 FROM knowledge_pages WHERE id = ? AND deleted_at IS NOT NULL AND deleted_at <= ? FOR UPDATE",
+                        id, cutoff),
                 id -> {
                     boolean deleted = jdbc.update(
                             "DELETE FROM knowledge_pages WHERE id = ? AND deleted_at IS NOT NULL AND deleted_at <= ?", id, cutoff) == 1;
@@ -110,8 +110,8 @@ public class WikiPageTrashSource implements TrashSource {
                         rs.getString("project_id") + "/knowledge/" + rs.getString("id") + "/")),
                 id, projectId).stream().findFirst();
         purger.purgeNow(KIND, id, item,
-                pageId -> count("SELECT count(*) FROM knowledge_pages WHERE id = ? AND project_id = ? AND deleted_at IS NOT NULL",
-                        pageId, projectId) > 0,
+                pageId -> locked("SELECT 1 FROM knowledge_pages WHERE id = ? AND project_id = ? AND deleted_at IS NOT NULL FOR UPDATE",
+                        pageId, projectId),
                 pageId -> {
                     boolean deleted = jdbc.update(
                             "DELETE FROM knowledge_pages WHERE id = ? AND project_id = ? AND deleted_at IS NOT NULL",
@@ -121,6 +121,11 @@ public class WikiPageTrashSource implements TrashSource {
                     }
                     return deleted;
                 });
+    }
+
+    /** Locks the matching row until the purge's transaction ends; false when nothing matches. */
+    private boolean locked(String sql, Object... args) {
+        return !jdbc.queryForList(sql, Integer.class, args).isEmpty();
     }
 
     private long count(String sql, Object... args) {

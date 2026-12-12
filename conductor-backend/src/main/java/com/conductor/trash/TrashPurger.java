@@ -15,13 +15,15 @@ import java.util.function.Predicate;
 import java.util.regex.Pattern;
 
 /**
- * The part of a purge every kind shares (COND-163): for each expired item, its content folders go first, with no
- * transaction open, then a short transaction removes the row and what hangs off it. A failed step leaves the row, so the
- * next run finds the item again. Never logs content, only ids.
+ * The part of a purge every kind shares (COND-163): for each expired item, one transaction locks the row
+ * ({@code SELECT ... FOR UPDATE}, re-checking it is still trashed), deletes its content folders, then deletes the row and
+ * what hangs off it. Every restore takes the same row lock before it looks at {@code deleted_at}, so a restore that
+ * arrives meanwhile queues behind the purge and then finds the item gone (not found): a live item whose files are gone
+ * cannot happen. A failed storage delete rolls the transaction back, the row stays trashed, and the next run or the Admin
+ * retries. Never logs content, only ids.
  *
- * <p>shortcut: a restore that lands between the last re-check and the storage delete leaves a live item whose content
- * files are gone; the window is the few milliseconds of one delete call, and the re-check right before it keeps it that
- * small. Upgrade to a restore that refuses an item whose purge has started if that ever happens in practice.
+ * <p>Holding one pooled connection across the storage call is accepted: it is one item at a time, from a daily job or a
+ * single Admin click.
  */
 @Component
 public class TrashPurger {
@@ -57,18 +59,19 @@ public class TrashPurger {
     /**
      * Purges each item of the batch; one item's failure does not stop the rest.
      *
-     * @param stillExpired whether the item is still trashed and past the cutoff
+     * @param lockExpired  locks the item's row and says whether it is still trashed and past the cutoff; called inside
+     *                     the transaction, so the lock is held until the row is deleted
      * @param deleteRow    removes the row, its dependents and its index entry inside the transaction it is called in;
      *                     false when the item is no longer trashed past the cutoff (restored meanwhile)
      * @param remaining    expired items left after the batch
      */
-    public TrashPurgeService.Result purgeBatch(String kind, List<Expired> batch, Predicate<String> stillExpired,
+    public TrashPurgeService.Result purgeBatch(String kind, List<Expired> batch, Predicate<String> lockExpired,
                                                Predicate<String> deleteRow, LongSupplier remaining) {
         int purged = 0;
         int failed = 0;
         for (Expired item : batch) {
             try {
-                if (purgeOne(item, stillExpired, deleteRow)) {
+                if (purgeOne(item, lockExpired, deleteRow)) {
                     purged++;
                 }
             } catch (RuntimeException e) {
@@ -80,25 +83,27 @@ public class TrashPurger {
     }
 
     /** @return true when the item was purged, false when it was skipped because it is no longer expired */
-    boolean purgeOne(Expired item, Predicate<String> stillExpired, Predicate<String> deleteRow) {
+    boolean purgeOne(Expired item, Predicate<String> lockExpired, Predicate<String> deleteRow) {
         item.folders().forEach(TrashPurger::requireItemFolder);
-        if (!stillExpired.test(item.id())) {
-            return false;
-        }
-        for (String folder : item.folders()) {
-            storageService.deleteByPrefix(folder);
-        }
-        return Boolean.TRUE.equals(tx.execute(status -> deleteRow.test(item.id())));
+        return Boolean.TRUE.equals(tx.execute(status -> {
+            if (!lockExpired.test(item.id())) {
+                return false;
+            }
+            for (String folder : item.folders()) {
+                storageService.deleteByPrefix(folder);
+            }
+            return deleteRow.test(item.id());
+        }));
     }
 
     /**
-     * Purges one item an Admin chose, through the same folder guard, storage-then-row order and re-check as the daily
+     * Purges one item an Admin chose, through the same folder guard, lock, storage-then-row order and re-check as the daily
      * purge. A missing item (nothing selected) or one restored meanwhile is not found.
      */
-    public void purgeNow(String kind, String id, Optional<Expired> item, Predicate<String> stillTrashed,
+    public void purgeNow(String kind, String id, Optional<Expired> item, Predicate<String> lockTrashed,
                          Predicate<String> deleteRow) {
         Expired target = item.orElseThrow(() -> new EntityNotFoundException("Not in the trash: " + kind + " " + id));
-        if (!purgeOne(target, stillTrashed, deleteRow)) {
+        if (!purgeOne(target, lockTrashed, deleteRow)) {
             throw new EntityNotFoundException("Not in the trash: " + kind + " " + id);
         }
     }
