@@ -394,18 +394,15 @@ describe('CommentableHtmlDocument', () => {
       return { ...utils, win }
     }
 
-    it('lines each card up with its highlight, shifted by how far the frame has scrolled', async () => {
+    it('lists every card in one scrolling list, Whole document first, and keeps it still as the frame scrolls', async () => {
       const { win } = await twoPlaced()
-      fromFrame(win, bridge({ type: 'layout', scrollY: 100, viewportH: 800, tops: [{ id: 'high', top: 340 }, { id: 'low', top: 900 }] }))
-      const high = document.querySelector('[data-rail-id="high"]') as HTMLElement
-      const low = document.querySelector('[data-rail-id="low"]') as HTMLElement
-      // 340 (the highlight) - 8 (card header sits just above the text) - 100 (scrolled), + 16 because the
-      // rail reaches 16px above its top edge for the fade.
-      expect(high.style.transform).toBe('translate3d(0, 248px, 0)')
-      expect(low.style.transform).toBe('translate3d(0, 808px, 0)')
-
+      const list = screen.getByTestId('comment-rail-list')
+      expect(within(list).getByRole('region', { name: 'Whole document' })).toBeInTheDocument()
+      expect(cardIds(list)).toEqual(['high', 'low'])
       fromFrame(win, bridge({ type: 'layout', scrollY: 300, viewportH: 800, tops: [{ id: 'high', top: 340 }, { id: 'low', top: 900 }] }))
-      expect(high.style.transform).toBe('translate3d(0, 48px, 0)')
+      for (const id of ['high', 'low']) {
+        expect((document.querySelector(`[data-comment-id="${id}"]`) as HTMLElement).closest('[style*="transform"]')).toBeNull()
+      }
     })
 
     it('orders cards by position in the document', async () => {

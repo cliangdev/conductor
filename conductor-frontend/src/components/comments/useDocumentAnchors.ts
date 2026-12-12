@@ -141,7 +141,7 @@ function visibleBounds(el: Element | null): { top: number; bottom: number } {
 /**
  * Finds each thread's words in the rendered markdown and paints them with the CSS Custom Highlight API,
  * without touching the DOM (so react-markdown's output is left alone). Reports where each highlight
- * sits so the margin rail can line a card up with it, and tells the caller when one is clicked.
+ * sits (to order the comment list and place the narrow-screen markers), and tells the caller when one is clicked.
  *
  * - A quote comment is found with `findQuote` over the container's flattened text.
  * - An older line comment highlights the block whose `data-line-start..end` covers its line (snapping
