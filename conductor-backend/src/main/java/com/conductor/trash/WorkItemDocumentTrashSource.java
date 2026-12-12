@@ -10,6 +10,7 @@ import org.springframework.stereotype.Component;
 
 import java.time.OffsetDateTime;
 import java.util.List;
+import java.util.Optional;
 
 /** Work Item documents in the trash. */
 @Component
@@ -84,6 +85,29 @@ public class WorkItemDocumentTrashSource implements TrashSource {
                     return deleted;
                 },
                 () -> count("SELECT count(*) FROM documents WHERE deleted_at IS NOT NULL AND deleted_at <= ?", cutoff));
+    }
+
+    @Override
+    public void purgeNow(String projectId, String id) {
+        Optional<TrashPurger.Expired> item = jdbc.query(
+                "SELECT d.id, d.work_item_id, w.project_id FROM documents d JOIN work_items w ON w.id = d.work_item_id "
+                        + "WHERE d.id = ? AND w.project_id = ? AND d.deleted_at IS NOT NULL",
+                (rs, n) -> new TrashPurger.Expired(rs.getString("id"), List.of(
+                        rs.getString("project_id") + "/issues/" + rs.getString("work_item_id") + "/"
+                                + rs.getString("id") + "/")),
+                id, projectId).stream().findFirst();
+        String inProject = "SELECT count(*) FROM documents d JOIN work_items w ON w.id = d.work_item_id "
+                + "WHERE d.id = ? AND w.project_id = ? AND d.deleted_at IS NOT NULL";
+        purger.purgeNow(KIND, id, item,
+                docId -> count(inProject, docId, projectId) > 0,
+                docId -> {
+                    boolean deleted = jdbc.update("DELETE FROM documents WHERE id = ? AND deleted_at IS NOT NULL "
+                            + "AND work_item_id IN (SELECT id FROM work_items WHERE project_id = ?)", docId, projectId) == 1;
+                    if (deleted) {
+                        searchIndex.remove(SearchIndexWriter.KIND_WORK_ITEM_DOCUMENT, docId);
+                    }
+                    return deleted;
+                });
     }
 
     private long count(String sql, Object... args) {

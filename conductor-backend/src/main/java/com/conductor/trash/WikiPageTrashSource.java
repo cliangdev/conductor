@@ -11,6 +11,7 @@ import org.springframework.stereotype.Component;
 import java.time.OffsetDateTime;
 import java.util.HashMap;
 import java.util.List;
+import java.util.Optional;
 import java.util.Map;
 import java.util.Set;
 import java.util.stream.Collectors;
@@ -98,6 +99,28 @@ public class WikiPageTrashSource implements TrashSource {
                     return deleted;
                 },
                 () -> count("SELECT count(*) FROM knowledge_pages WHERE deleted_at IS NOT NULL AND deleted_at <= ?", cutoff));
+    }
+
+    /** A page whose deleted_at is null (a live page, or an older tombstone) is never selected. */
+    @Override
+    public void purgeNow(String projectId, String id) {
+        Optional<TrashPurger.Expired> item = jdbc.query(
+                "SELECT id, project_id FROM knowledge_pages WHERE id = ? AND project_id = ? AND deleted_at IS NOT NULL",
+                (rs, n) -> new TrashPurger.Expired(rs.getString("id"), List.of(
+                        rs.getString("project_id") + "/knowledge/" + rs.getString("id") + "/")),
+                id, projectId).stream().findFirst();
+        purger.purgeNow(KIND, id, item,
+                pageId -> count("SELECT count(*) FROM knowledge_pages WHERE id = ? AND project_id = ? AND deleted_at IS NOT NULL",
+                        pageId, projectId) > 0,
+                pageId -> {
+                    boolean deleted = jdbc.update(
+                            "DELETE FROM knowledge_pages WHERE id = ? AND project_id = ? AND deleted_at IS NOT NULL",
+                            pageId, projectId) == 1;
+                    if (deleted) {
+                        searchIndex.remove(SearchIndexWriter.KIND_WIKI_PAGE, pageId);
+                    }
+                    return deleted;
+                });
     }
 
     private long count(String sql, Object... args) {

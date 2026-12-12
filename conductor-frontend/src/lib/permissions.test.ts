@@ -19,6 +19,7 @@ const ADMIN_ONLY: Capability[] = [
   'members.manage',
   'notifications.manage',
   'integration.appCredential.manage',
+  'trash.purge',
 ]
 
 const ALL_CAPABILITIES: Capability[] = [...EDIT_CAPABILITIES, ...ADMIN_ONLY, 'review.submit']

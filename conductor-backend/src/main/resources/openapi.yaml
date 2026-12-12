@@ -1329,6 +1329,66 @@ paths:
               schema:
                 $ref: "#/components/schemas/ErrorResponse"
 
+  /projects/{projectId}/trash/{kind}/{id}:
+    delete:
+      tags:
+        - trash
+      summary: Permanently delete a trashed item
+      description: |
+        Purges the one trashed item now, the same way the daily purge does after 30 days: its content files, then the
+        row with its versions, comments and search entry. It cannot be undone. Admin only, and only a person signed in
+        to the web app: an API key, a project key or a run token gets 403 even when it belongs to an Admin. Another
+        member role gets 403; a non-member, a live item, an unknown id or kind, an old wiki tombstone and another
+        Workspace's item are 404. If storage fails the item stays in the trash and the call can be repeated (503).
+      operationId: deleteFromTrash
+      security:
+        - bearerAuth: []
+        - apiKeyAuth: []
+      parameters:
+        - name: projectId
+          in: path
+          required: true
+          schema:
+            type: string
+        - name: kind
+          in: path
+          required: true
+          schema:
+            type: string
+          description: The item's `kind` as the trash list gives it
+        - name: id
+          in: path
+          required: true
+          schema:
+            type: string
+      responses:
+        "204":
+          description: The item is permanently deleted
+        "401":
+          description: Not authenticated
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorResponse"
+        "403":
+          description: The caller is not an Admin, or is not a person signed in to the web app
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorResponse"
+        "404":
+          description: No such item in this Workspace's trash, or the caller is not a member
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorResponse"
+        "503":
+          description: Storage could not be cleared; the item is still in the trash and the call can be repeated
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorResponse"
+
   /projects/{projectId}/docs/{docId}/versions:
     get:
       tags:

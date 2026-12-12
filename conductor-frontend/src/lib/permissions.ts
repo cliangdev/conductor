@@ -24,6 +24,7 @@ export type Capability =
   | 'creative.manage' // create/edit/delete brand kits, Creative photos, and Creatives
   | 'marketing.target.manage' // set/clear a marketing overview metric target
   | 'milestone.manage' // create/edit/close/delete milestones (backend: ADMIN/CREATOR)
+  | 'trash.purge' // permanently delete a trashed item (backend: ADMIN, a person in the web app)
 
 // Capabilities held by CREATOR (the "write" role). ADMIN holds these plus the admin-only set.
 const CREATOR_CAPABILITIES: Capability[] = [
@@ -46,6 +47,7 @@ const ADMIN_ONLY_CAPABILITIES: Capability[] = [
   // Deciding which platform application every member's consent flow runs as is an admin call —
   // the backend endpoints gate on ADMIN too.
   'integration.appCredential.manage',
+  'trash.purge',
 ]
 
 const ROLE_CAPABILITIES: Record<MemberRole, Capability[]> = {
