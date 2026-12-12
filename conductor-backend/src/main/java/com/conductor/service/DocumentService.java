@@ -587,15 +587,16 @@ public class DocumentService {
             return resultOf(seenRow, false);
         }
 
-        String oldHashNamed = materialisePrevious(projectId, workItemId, seenRow, seen);
+        Materialised previous = materialisePrevious(projectId, workItemId, seenRow, seen);
+        String oldHashNamed = previous.path();
         String newPath = content == null ? null : objectPath(projectId, workItemId, seen.id(), newHash);
         if (newPath != null && !objectExists) {
             uploadToGcs(newPath, content.getBytes(StandardCharsets.UTF_8), contentType);
         }
         // A hash-named earlier version is never deleted by a save (see VersionCleanup); only a legacy mutable path is.
         boolean previousIsLegacy = isLegacyStoragePath(seen.storagePath(), seen.hash());
-        VersionCleanup cleanup = new VersionCleanup(seen.id(), previousIsLegacy ? seen.storagePath() : null,
-                objectExists ? null : newPath); // an earlier version's object is never ours to remove
+        String legacyToDelete = previousIsLegacy && !previous.keepLegacyObject() ? seen.storagePath() : null;
+        VersionCleanup cleanup = new VersionCleanup(legacyToDelete);
         // In a transaction of our own the lock query reads the row fresh; only a caller's transaction may hold a stale copy.
         boolean inCallersTransaction = TransactionSynchronizationManager.isActualTransactionActive();
         return commit(cleanup, () -> {
@@ -610,8 +611,7 @@ public class DocumentService {
                 try {
                     underLock.accept(locked); // before the hash check: a duplicate of a committed edit replays, not 409s
                 } catch (EditReplayed replay) {
-                    cleanup.replayed();
-                    throw replay;
+                        throw replay;
                 }
             }
             String lockedHash = Seen.of(locked).hash();
@@ -649,32 +649,42 @@ public class DocumentService {
         });
     }
 
+    /** {@code path}: the hash-named object the replaced content was written to, or null. */
+    private record Materialised(String path, boolean keepLegacyObject) {
+        static final Materialised NONE = new Materialised(null, false);
+    }
+
     /**
      * Before a save replaces content that is not at its hash-named object (text only in the row, or at a legacy
      * mutable path), writes that content to its hash-named object so the version recorded for it stays readable
      * after the row and the legacy object are gone. Runs before the transaction: no storage I/O under the lock.
-     * Returns that object's path, or null when nothing needed writing.
      *
-     * When the old text cannot be obtained (the legacy object is missing or corrupt) the save is refused with the
-     * reader's 503 error rather than going ahead: a save would delete the legacy object and orphan the version
-     * for good. Keeping the object and saving anyway was rejected because the document would then carry a version
-     * nobody can read and the next backfill would trip on it too; refusing leaves everything as it was.
+     * When the old text cannot be read (the legacy object is missing or corrupt, and the row has no text) the save
+     * still goes ahead: that text is already unreadable, and overwriting it is how a person or agent repairs the
+     * document. The legacy object is then kept for manual recovery, the versions are left as they were, and a
+     * WARN names the document and the path.
      */
-    private String materialisePrevious(String projectId, String workItemId, Document row, Seen seen) {
+    private Materialised materialisePrevious(String projectId, String workItemId, Document row, Seen seen) {
         if (versionService == null || seen.hash() == null
                 || (seen.storagePath() != null && !isLegacyStoragePath(seen.storagePath(), seen.hash()))) {
-            return null;
+            return Materialised.NONE;
         }
         String path = objectPath(projectId, workItemId, seen.id(), seen.hash());
         String text = row.getContent();
         if (text == null || !seen.hash().equals(DocumentContent.sha256Hex(text))) {
             if (seen.storagePath() == null) {
-                return null; // no text and no object: there is nothing to preserve
+                return Materialised.NONE; // no text and no object: there is nothing to preserve
             }
-            text = contentReader.readObject(seen.id(), seen.storagePath(), seen.hash());
+            try {
+                text = contentReader.readObject(seen.id(), seen.storagePath(), seen.hash());
+            } catch (DocumentContentMissingException | DocumentContentCorruptException e) {
+                LOG.warn("Document {} replaced content at {} could not be read ({}); saving anyway and keeping the object",
+                        seen.id(), seen.storagePath(), e.getClass().getSimpleName());
+                return new Materialised(null, true);
+            }
         }
         uploadToGcs(path, text.getBytes(StandardCharsets.UTF_8), row.getContentType());
-        return path;
+        return new Materialised(path, false);
     }
 
     private DocumentWriteResult create(String projectId, WorkItem workItem, String filename, String content,
@@ -715,7 +725,7 @@ public class DocumentService {
         document.setContentType(contentType);
         document.setStoragePath(path);
         document.setContent(rowCopyEnabled ? content : null);
-        return commit(new VersionCleanup(documentId, null, path), () -> {
+        return commit(new VersionCleanup(null), () -> {
             Document saved = documentRepository.save(document);
             flush();
             if (stamp != null) {
@@ -726,111 +736,56 @@ public class DocumentService {
     }
 
     /**
-     * An earlier hash-named version is deliberately kept (and removed with the document, see deleteDocument). Its name is its content, so a concurrent writer that
-     * reverts to that content finds the object already there, skips the upload, and commits a row pointing at it;
-     * deleting it after this save's commit could remove it from under that row, and there is no way to order the
-     * delete against the other writer's commit without holding a lock across storage I/O. Immutable versions are
-     * left for the deferred sweep. Only a legacy mutable path (referenced by this row alone) is deleted after commit.
+     * A hash-named object is never deleted by a save, committed or not. Its name is its content, so any number of
+     * rows (the document's current row, and any version of it) may point at the same object, and a writer that
+     * reverts to earlier content finds it already there and skips the upload. Deleting the "new" object of a
+     * save that was refused or rolled back could remove an earlier version's content, and there is no way to order
+     * a delete against another writer's commit without holding a lock across storage I/O. The same choice was made
+     * for Project Docs and the wiki. Only a legacy mutable path (a pre-hash object that this row alone used) is
+     * deleted, after a successful commit, and only when its content was first written to its hash-named object.
      *
-     * shortcut: cleanup is best effort, so an object can be orphaned (a crash between upload and commit, a failed
+     * shortcut: orphans are left behind (an upload that never committed, a refused or rolled-back save, a failed
      * delete after commit) and every replaced version stays until the document is deleted. Nothing sweeps them yet.
-     * Upgrade to a Cloud Scheduler sweep when the bucket's object count or storage cost for documents grows past N,
-     * or when a user asks to purge history. That sweep must treat only the rows' current {@code storage_path} as
-     * live, and leave a grace window for uploads that have not committed yet.
+     * Upgrade to a Cloud Scheduler sweep when bucket growth or the orphan count for documents becomes a problem, or
+     * when a user asks to purge history. That sweep must treat the row's {@code storage_path} and every
+     * {@code document_versions.storage_path} as live, and leave a grace window for uploads that have not committed.
      * Never use an age-based or noncurrent-version bucket lifecycle rule for these objects: current objects are
-     * never rewritten, so such a rule would delete them.
-     *
-     * Where the current database step ran: after a real commit the old object goes, after a rollback the new one. */
+     * never rewritten, so such a rule would delete them. */
     private final class VersionCleanup {
-        private final String documentId;
         private final String previousPath;
-        private final String newPath;
-        private volatile boolean replayed;
 
-        VersionCleanup(String documentId, String previousPath, String newPath) {
-            this.documentId = documentId;
+        VersionCleanup(String previousPath) {
             this.previousPath = previousPath;
-            this.newPath = newPath;
         }
 
         void committed() {
-            if (previousPath != null && !previousPath.equals(newPath)) {
+            if (previousPath != null) {
                 deleteQuietly(previousPath);
             }
-        }
-
-        /**
-         * The save did not commit. The new object goes unless the row points at it: another writer of identical
-         * content shares its name (the name is the content hash), and removing it would break that writer's row.
-         * shortcut: a same-content writer that uploaded but has not committed yet can still lose its object to this
-         * check-then-delete; upgrade to object generation preconditions if such races show up in the logs.
-         */
-        /**
-         * The save was not applied because an earlier call with the same key already committed. That call owns the
-         * object this one uploaded (same content, same name) and a later save may have moved the row on, so the
-         * "is it still referenced" check below cannot be trusted: leave storage alone.
-         */
-        void replayed() {
-            replayed = true;
-        }
-
-        void failed() {
-            if (newPath == null || replayed) {
-                return;
-            }
-            try {
-                String current = newTx == null
-                        ? documentRepository.findStoragePathById(documentId)
-                        : newTx.execute(s -> documentRepository.findStoragePathById(documentId));
-                if (newPath.equals(current)) {
-                    return;
-                }
-            } catch (RuntimeException e) {
-                LOG.warn("Could not check whether {} is referenced; leaving it in storage: {}", newPath, e.toString());
-                return;
-            }
-            deleteQuietly(newPath);
         }
     }
 
     /**
-     * Runs the database step in one short transaction (or inside the caller's, when there is one) and settles the
-     * storage objects when it ends: committed, the previous object is deleted; rolled back, the new one is.
+     * Runs the database step in one short transaction (or inside the caller's, when there is one). Only a real
+     * commit settles storage: the replaced legacy object is deleted. A rollback deletes nothing (see VersionCleanup).
      */
     private <T> T commit(VersionCleanup cleanup, Supplier<T> step) {
         if (tx == null) {
-            T result;
-            try {
-                result = step.get();
-            } catch (RuntimeException e) {
-                cleanup.failed();
-                throw e;
-            }
+            T result = step.get();
             cleanup.committed();
             return result;
         }
-        AtomicBoolean registered = new AtomicBoolean();
-        try {
-            return tx.execute(status -> {
-                TransactionSynchronizationManager.registerSynchronization(new TransactionSynchronization() {
-                    @Override
-                    public void afterCompletion(int outcome) {
-                        if (outcome == STATUS_COMMITTED) {
-                            cleanup.committed();
-                        } else {
-                            cleanup.failed();
-                        }
+        return tx.execute(status -> {
+            TransactionSynchronizationManager.registerSynchronization(new TransactionSynchronization() {
+                @Override
+                public void afterCompletion(int outcome) {
+                    if (outcome == STATUS_COMMITTED) {
+                        cleanup.committed();
                     }
-                });
-                registered.set(true);
-                return step.get();
+                }
             });
-        } catch (RuntimeException e) {
-            if (!registered.get()) {
-                cleanup.failed();
-            }
-            throw e;
-        }
+            return step.get();
+        });
     }
 
     /**

@@ -93,22 +93,23 @@ class DocumentVersionLegacyRowTest extends AbstractE2ETest {
     }
 
     @Test
-    void aMissingOrCorruptLegacyObjectRefusesTheSaveAndLosesNothing() {
+    void aMissingOrCorruptLegacyObjectDoesNotBlockTheSave_andTheObjectIsKept() {
         String legacyPath = projectId + "/issues/" + workItemId + "/" + docId + "/spec.md";
         legacy(null, DocumentContent.sha256Hex(ORIGINAL), legacyPath); // the object was never written: missing
 
-        var missing = putRaw(UPDATED, DocumentContent.sha256Hex(ORIGINAL));
-        assertThat(missing.getStatusCode().is5xxServerError()).as(String.valueOf(missing.getBody())).isTrue();
+        put(UPDATED, DocumentContent.sha256Hex(ORIGINAL));
+        assertThat(version(2)).as("the repair save reads back").isEqualTo(UPDATED);
 
+        // Corrupt: the row is back on its legacy path with bytes that do not hash to its hash.
+        String repaired = "# Plan\n\nRepaired again.\n";
         storage.upload(legacyPath, "tampered".getBytes(StandardCharsets.UTF_8), "text/markdown");
-        var corrupt = putRaw(UPDATED, DocumentContent.sha256Hex(ORIGINAL));
-        assertThat(corrupt.getStatusCode().is5xxServerError()).as(String.valueOf(corrupt.getBody())).isTrue();
+        jdbc.update("UPDATE documents SET content = NULL, content_hash = ?, storage_path = ? WHERE id = ?",
+                DocumentContent.sha256Hex(ORIGINAL), legacyPath, docId);
+        put(repaired, DocumentContent.sha256Hex(ORIGINAL));
 
-        assertThat(jdbc.queryForObject("SELECT storage_path FROM documents WHERE id = ?", String.class, docId))
-                .isEqualTo(legacyPath);
-        assertThat(jdbc.queryForObject("SELECT count(*) FROM document_versions WHERE document_id = ?",
-                Integer.class, docId)).isEqualTo(1);
-        assertThat(storage.download(legacyPath)).as("the legacy object is not deleted").isNotNull();
+        assertThat(version(3)).isEqualTo(repaired);
+        assertThat(new String(storage.download(legacyPath), StandardCharsets.UTF_8))
+                .as("the unreadable legacy object is kept for manual recovery").isEqualTo("tampered");
     }
 
     // ---------------------------------------------------------------------------------------------------
