@@ -2,6 +2,7 @@
 
 import type { ReactNode } from 'react'
 import { PermissionsProvider } from '@/contexts/PermissionsContext'
+import { usePathname } from 'next/navigation'
 import { useCurrentWorkspace } from '@/lib/navigation'
 
 /**
@@ -13,5 +14,9 @@ import { useCurrentWorkspace } from '@/lib/navigation'
  */
 export function AppPermissionsProvider({ children }: { children: ReactNode }) {
   const currentWorkspace = useCurrentWorkspace()
-  return <PermissionsProvider projectId={currentWorkspace?.id ?? ''}>{children}</PermissionsProvider>
+  // A project URL already names the workspace. Reading it from the path lets the role load at once
+  // on a cold page load, instead of waiting for the project list (which would leave the id empty and
+  // the role "resolved" as none, so a direct /edit URL bounced back to the view).
+  const projectIdFromPath = usePathname().match(/\/app\/projects\/([^/]+)/)?.[1]
+  return <PermissionsProvider projectId={projectIdFromPath ?? currentWorkspace?.id ?? ''}>{children}</PermissionsProvider>
 }
