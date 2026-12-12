@@ -115,10 +115,12 @@ function AlignedRail({
   render,
   contentRef,
   children,
+  className,
 }: {
   render: (offset: number) => React.ReactNode
   contentRef: React.RefObject<HTMLElement | null>
   children?: React.ReactNode
+  className?: string
 }) {
   const alignedRef = useRef<HTMLDivElement>(null)
   // Cards are laid out in the text's coordinates; this is how far the top of the rail's card area sits
@@ -154,7 +156,7 @@ function AlignedRail({
   }, [contentRef])
 
   return (
-    <div ref={alignedRef} className="relative min-h-0 flex-1">
+    <div ref={alignedRef} className={cn('relative min-h-0 flex-1', className)}>
       {render(offset)}
       {children}
     </div>
@@ -608,7 +610,7 @@ export function CommentableDocument({
   // The docked rail: title, filters, Whole document, then the cards lined up with their highlights.
   const railBody = (
     <>
-      <div className="shrink-0 space-y-3 border-b border-border pb-3">
+      <div className="shrink-0 space-y-3 border-b border-border-strong pb-3">
         <h2 className="text-[11.5px] font-semibold uppercase tracking-[0.06em] text-muted-foreground">
           Comments · {total}
         </h2>
@@ -618,7 +620,8 @@ export function CommentableDocument({
 
       <AlignedRail
         contentRef={contentRef}
-        render={(offset) => <MarginRail items={railNodes} activeId={activeId} offset={offset} />}
+        className="mt-4"
+        render={(offset) => <MarginRail items={railNodes} activeId={activeId} offset={offset} fadeTop={16} />}
       >
         {/* Until the highlights have been found there is nothing to line up with, so threads are just listed. */}
         {unreported.length > 0 && (

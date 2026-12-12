@@ -54,3 +54,18 @@ export function layoutRail(
   })
   return { positions, totalHeight }
 }
+
+/**
+ * Holds cards whose highlight has scrolled above the rail's top `edge` at that edge, like a sticky
+ * header, for as far as the card is tall; after that the card scrolls away with its highlight. A card
+ * is then never cut off by the edge while its highlight is near it (nor one whose highlight sits above
+ * a tall rail header and can never scroll down to it), and it leaves without a jump: at `top =
+ * edge - height` both rules give `edge`.
+ */
+export function holdAtEdge(items: RailLayoutItem[], edge: number): RailLayoutItem[] {
+  return items.map((i) => {
+    if (i.top >= edge) return i
+    const top = i.top >= edge - i.height ? edge : i.top + i.height
+    return top === i.top ? i : { ...i, top }
+  })
+}

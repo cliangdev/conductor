@@ -1,5 +1,5 @@
 import { describe, it, expect } from 'vitest'
-import { layoutRail, RAIL_GAP, type RailLayoutItem } from './layoutRail'
+import { holdAtEdge, layoutRail, RAIL_GAP, type RailLayoutItem } from './layoutRail'
 
 function noOverlap(items: RailLayoutItem[], positions: Record<string, number>, gap = RAIL_GAP) {
   const sorted = items.slice().sort((a, b) => positions[a.id] - positions[b.id])
@@ -84,5 +84,23 @@ describe('layoutRail', () => {
 
   it('handles an empty rail', () => {
     expect(layoutRail([], null)).toEqual({ positions: {}, totalHeight: 0 })
+  })
+})
+
+describe('holdAtEdge', () => {
+  const card = (top: number, height = 100) => ({ id: 'a', top, height })
+
+  it('leaves a card below the edge where it is', () => {
+    expect(holdAtEdge([card(250)], 200)[0].top).toBe(250)
+  })
+
+  it('holds a card at the edge while its highlight is less than its height above it', () => {
+    expect(holdAtEdge([card(199)], 200)[0].top).toBe(200)
+    expect(holdAtEdge([card(100)], 200)[0].top).toBe(200)
+  })
+
+  it('then lets it scroll away without a jump', () => {
+    expect(holdAtEdge([card(99)], 200)[0].top).toBe(199)
+    expect(holdAtEdge([card(0)], 200)[0].top).toBe(100)
   })
 })

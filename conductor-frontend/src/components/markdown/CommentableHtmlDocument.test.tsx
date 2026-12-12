@@ -399,12 +399,13 @@ describe('CommentableHtmlDocument', () => {
       fromFrame(win, bridge({ type: 'layout', scrollY: 100, viewportH: 800, tops: [{ id: 'high', top: 340 }, { id: 'low', top: 900 }] }))
       const high = document.querySelector('[data-rail-id="high"]') as HTMLElement
       const low = document.querySelector('[data-rail-id="low"]') as HTMLElement
-      // 340 (the highlight) - 8 (card header sits just above the text) - 100 (scrolled).
-      expect(high.style.transform).toBe('translate3d(0, 232px, 0)')
-      expect(low.style.transform).toBe('translate3d(0, 792px, 0)')
+      // 340 (the highlight) - 8 (card header sits just above the text) - 100 (scrolled), + 16 because the
+      // rail reaches 16px above its top edge for the fade.
+      expect(high.style.transform).toBe('translate3d(0, 248px, 0)')
+      expect(low.style.transform).toBe('translate3d(0, 808px, 0)')
 
       fromFrame(win, bridge({ type: 'layout', scrollY: 300, viewportH: 800, tops: [{ id: 'high', top: 340 }, { id: 'low', top: 900 }] }))
-      expect(high.style.transform).toBe('translate3d(0, 32px, 0)')
+      expect(high.style.transform).toBe('translate3d(0, 48px, 0)')
     })
 
     it('orders cards by position in the document', async () => {

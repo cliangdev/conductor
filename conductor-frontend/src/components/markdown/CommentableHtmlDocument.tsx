@@ -628,7 +628,7 @@ function HtmlDocumentFrame({
 
   const railBody = (
     <>
-      <div ref={railTopRef} className="shrink-0 space-y-3 border-b border-border pb-3">
+      <div ref={railTopRef} className="shrink-0 space-y-3 border-b border-border-strong pb-3">
         <h2 className="text-[11.5px] font-semibold uppercase tracking-[0.06em] text-muted-foreground">
           Comments · {total}
         </h2>
@@ -636,8 +636,8 @@ function HtmlDocumentFrame({
         {wholeSection}
       </div>
 
-      <div ref={alignedRef} className="relative min-h-0 flex-1">
-        <MarginRail items={railNodes} activeId={activeId} offset={layout.scrollY + railOffset} />
+      <div ref={alignedRef} className="relative mt-4 min-h-0 flex-1">
+        <MarginRail items={railNodes} activeId={activeId} offset={layout.scrollY + railOffset} fadeTop={16} />
         {/* Until the frame has said it is ready there is nothing to line up with, so threads are just listed. */}
         {readyCount === 0 && unreported.length > 0 && (
           <div className="absolute inset-0 space-y-2 overflow-y-auto bg-background">

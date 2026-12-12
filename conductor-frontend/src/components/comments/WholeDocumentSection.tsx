@@ -1,6 +1,6 @@
 'use client'
 
-import { useEffect, useRef, useState, type ReactNode } from 'react'
+import { useCallback, useEffect, useRef, useState, type CSSProperties, type ReactNode } from 'react'
 import { ChevronDownIcon, ChevronRightIcon, MessageSquarePlusIcon } from 'lucide-react'
 import { Button } from '@/components/ui/button'
 import { CommentComposer } from './CommentComposer'
@@ -22,6 +22,9 @@ export function unplacedNote(quoted: string | null | undefined): ReactNode {
 export function legacyLineNote(lineNumber: number | undefined): ReactNode {
   return lineNumber ? `Was on line ${lineNumber}, before this document was shown as a page.` : 'Was on a line of an earlier version.'
 }
+
+/** How tall the fade at a cut edge of the list is (px). */
+const FADE = 24
 
 interface Props {
   /** The cards: comments about the document as a whole, and the ones whose text can't be found. */
@@ -45,6 +48,31 @@ export function WholeDocumentSection({ children, count, activeId, onCreate, clas
   const [open, setOpen] = useState(true)
   const listRef = useRef<HTMLDivElement>(null)
   const empty = !children || (Array.isArray(children) && children.length === 0)
+
+  // The list scrolls in its own box. Its cut edges fade, so a card running past one reads as "more
+  // below / above", never as a card hidden behind the next thing.
+  const [edges, setEdges] = useState({ above: false, below: false })
+  const measureEdges = useCallback(() => {
+    const el = listRef.current
+    if (!el) return
+    const above = el.scrollTop > 1
+    const below = el.scrollTop + el.clientHeight < el.scrollHeight - 1
+    setEdges((e) => (e.above === above && e.below === below ? e : { above, below }))
+  }, [])
+  useEffect(() => {
+    const el = listRef.current
+    if (!el || typeof ResizeObserver === 'undefined') return
+    measureEdges()
+    const ro = new ResizeObserver(measureEdges)
+    ro.observe(el)
+    for (const child of Array.from(el.children)) ro.observe(child)
+    return () => ro.disconnect()
+  }, [open, children, composing, measureEdges])
+  const fade = `linear-gradient(to bottom, ${edges.above ? `transparent, black ${FADE}px` : 'black'}, ${
+    edges.below ? `black calc(100% - ${FADE}px), transparent` : 'black'
+  })`
+  const listStyle: CSSProperties | undefined =
+    edges.above || edges.below ? { maskImage: fade, WebkitMaskImage: fade } : undefined
 
   // Stepping to one of these threads (‹ › or j / k) opens the section and scrolls its card into view,
   // once per thread, so folding the section again afterwards sticks.
@@ -74,7 +102,7 @@ export function WholeDocumentSection({ children, count, activeId, onCreate, clas
             type="button"
             aria-expanded={open}
             onClick={() => setOpen((o) => !o)}
-            className="-ml-1 inline-flex items-center gap-1 rounded px-1 uppercase hover:text-foreground focus:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+            className="-ml-1 inline-flex items-center gap-1 whitespace-nowrap rounded px-1 uppercase hover:text-foreground focus:outline-none focus-visible:ring-2 focus-visible:ring-ring"
           >
             {open ? <ChevronDownIcon className="h-3.5 w-3.5" /> : <ChevronRightIcon className="h-3.5 w-3.5" />}
             Whole document{count ? ` · ${count}` : ''}
@@ -84,19 +112,26 @@ export function WholeDocumentSection({ children, count, activeId, onCreate, clas
           <Button
             variant="ghost"
             size="sm"
-            className="h-7 px-2 text-xs"
+            className="h-7 shrink-0 px-2 text-xs"
+            aria-label="Comment on whole document"
             onClick={() => {
               setOpen(true)
               setComposing(true)
             }}
           >
             <MessageSquarePlusIcon className="mr-1.5 h-3.5 w-3.5" />
-            Comment on whole document
+            Comment
           </Button>
         )}
       </div>
       {open && (
-        <div ref={listRef} data-testid="whole-document-list" className="max-h-64 space-y-2 overflow-y-auto overscroll-contain">
+        <div
+          ref={listRef}
+          data-testid="whole-document-list"
+          onScroll={measureEdges}
+          style={listStyle}
+          className="max-h-64 space-y-2 overflow-y-auto overscroll-contain"
+        >
           {composing && onCreate && (
             <div className="rounded-lg border border-primary bg-card p-3 shadow-md">
               <CommentComposer

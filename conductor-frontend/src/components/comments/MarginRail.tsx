@@ -2,7 +2,7 @@
 
 import { useCallback, useEffect, useLayoutEffect, useRef, type ReactNode } from 'react'
 import { cn } from '@/lib/utils'
-import { layoutRail, RAIL_GAP } from './layoutRail'
+import { holdAtEdge, layoutRail, RAIL_GAP } from './layoutRail'
 
 export interface MarginRailItem {
   id: string
@@ -21,6 +21,12 @@ interface Props {
    */
   offset?: number
   gap?: number
+  /**
+   * Height of a fade above the rail's top edge (px). The rail reaches this far up into the space above
+   * it, and a card scrolled past the top fades out there instead of being cut off on a hard line that
+   * reads as one card hidden behind another. Cards are still placed against the original top.
+   */
+  fadeTop?: number
   className?: string
 }
 
@@ -31,25 +37,23 @@ interface Props {
  * change or the cards resize — so scrolling stays smooth. Viewer-agnostic: callers supply document-space
  * tops from whatever they highlight in.
  */
-export function MarginRail({ items, activeId, offset = 0, gap = RAIL_GAP, className }: Props) {
+export function MarginRail({ items, activeId, offset = 0, gap = RAIL_GAP, fadeTop = 0, className }: Props) {
   const elements = useRef(new Map<string, HTMLDivElement>())
   const heights = useRef(new Map<string, number>())
-  const latest = useRef({ items, activeId, offset, gap })
+  const latest = useRef({ items, activeId, offset, fadeTop, gap })
   const frame = useRef<number | null>(null)
   const observer = useRef<ResizeObserver | null>(null)
 
   const apply = useCallback(() => {
     frame.current = null
-    const { items, activeId, offset, gap } = latest.current
-    const { positions } = layoutRail(
-      items.map((i) => ({ id: i.id, top: i.top, height: heights.current.get(i.id) ?? 0 })),
-      activeId,
-      gap
-    )
+    const { items, activeId, offset, fadeTop, gap } = latest.current
+    // `offset` is where the rail's top edge falls in the document's coordinates.
+    const measured = items.map((i) => ({ id: i.id, top: i.top, height: heights.current.get(i.id) ?? 0 }))
+    const { positions } = layoutRail(holdAtEdge(measured, offset), activeId, gap)
     for (const [id, el] of elements.current) {
       const y = positions[id]
       if (y === undefined) continue
-      el.style.transform = `translate3d(0, ${Math.round(y - offset)}px, 0)`
+      el.style.transform = `translate3d(0, ${Math.round(y - offset + fadeTop)}px, 0)`
       el.style.visibility = 'visible'
     }
   }, [])
@@ -80,7 +84,7 @@ export function MarginRail({ items, activeId, offset = 0, gap = RAIL_GAP, classN
   // applied in the same commit: cards that were just added are measured first and never flash at the
   // top. Resizes of a card (reply typed, "Show more") come through the ResizeObserver, one per frame.
   useLayoutEffect(() => {
-    latest.current = { items, activeId, offset, gap }
+    latest.current = { items, activeId, offset, fadeTop, gap }
     for (const i of items) {
       if (!heights.current.has(i.id)) {
         const el = elements.current.get(i.id)
@@ -92,7 +96,7 @@ export function MarginRail({ items, activeId, offset = 0, gap = RAIL_GAP, classN
       frame.current = null
     }
     apply()
-  }, [items, activeId, offset, gap, apply])
+  }, [items, activeId, offset, fadeTop, gap, apply])
 
   useEffect(
     () => () => {
@@ -102,7 +106,18 @@ export function MarginRail({ items, activeId, offset = 0, gap = RAIL_GAP, classN
   )
 
   return (
-    <div className={cn('relative h-full overflow-hidden', className)}>
+    <div
+      className={cn('absolute inset-x-0 bottom-0 overflow-hidden', className)}
+      style={
+        fadeTop > 0
+          ? {
+              top: -fadeTop,
+              maskImage: `linear-gradient(to bottom, transparent, black ${fadeTop}px)`,
+              WebkitMaskImage: `linear-gradient(to bottom, transparent, black ${fadeTop}px)`,
+            }
+          : { top: 0 }
+      }
+    >
       {items.map((item) => (
         <div
           key={item.id}
