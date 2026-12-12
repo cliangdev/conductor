@@ -21,6 +21,13 @@ import { setActiveProjectInStorage } from './helpers'
  * spec clears the job's lease row and restarts the backend with its zone shifted (journeys/compose.trash-purge-tz.yml)
  * so 04:07 falls about two minutes ahead, then waits for the job's "Trash purge:" log line. The default configuration
  * is restored afterwards.
+ *
+ * Safety: the purge removes EVERY row trashed more than 720 h ago in the stack's database, so the spec refuses to run
+ * unless PW_BACKEND is localhost and the compose project name starts with `cond138-` (override: TP204_ALLOW_ANY_PROJECT=1),
+ * and it fails before the purge if any row other than its own three is already that old.
+ *
+ * Restore: the restart afterwards runs `docker compose up` with docker-compose.yml alone, which silently resets any other
+ * override the project was started with (for example journeys/compose.row-copy-off.yml): re-apply it after the run.
  */
 const BACKEND = process.env.PW_BACKEND ?? 'http://localhost:8080'
 const COMPOSE = process.env.PW_COMPOSE_PROJECT
@@ -28,6 +35,16 @@ const UPLOADS = process.env.PW_LOCAL_UPLOADS ?? path.resolve(__dirname, '../../.
 const ROOT = path.resolve(__dirname, '../../..')
 const COMPOSE_FILE = path.join(ROOT, 'docker-compose.yml')
 const TZ_OVERRIDE = path.join(__dirname, 'journeys/compose.trash-purge-tz.yml')
+
+const LOCAL_BACKEND = /^https?:\/\/(localhost|127\.0\.0\.1)(:\d+)?$/
+/** Throws unless the stack looks like a throwaway local one: the purge deletes by age across the whole database. */
+function assertThrowawayStack() {
+  if (!LOCAL_BACKEND.test(BACKEND)) throw new Error(`Refusing to run against ${BACKEND}: local stack only`)
+  if (!COMPOSE!.startsWith('cond138-') && process.env.TP204_ALLOW_ANY_PROJECT !== '1') {
+    throw new Error(`Refusing compose project "${COMPOSE}": the trash purge deletes every row trashed over 720 h ago in its database. `
+      + 'Use a project named cond138-*, or set TP204_ALLOW_ANY_PROJECT=1 if this stack is disposable.')
+  }
+}
 
 const authHeaders = (token: string, extra: Record<string, string> = {}) => ({
   Authorization: `Bearer ${token}`, 'Content-Type': 'application/json', ...extra,
@@ -88,6 +105,7 @@ test.describe('TP-204 Trash: delete, restore, delete, purge (AC-P0-8, AC-P1-1)',
   const get = async (request: APIRequestContext, t: string, url: string) => request.get(`${BACKEND}${url}`, { headers: authHeaders(t) })
 
   test('three kinds go to the Trash, come back whole, and a purge past 720 h removes every trace', async ({ page, request }) => {
+    assertThrowawayStack()
     const t = await token(page)
     const stamp = Date.now()
     const out = (name: string) => test.info().outputPath(name)
@@ -212,7 +230,8 @@ test.describe('TP-204 Trash: delete, restore, delete, purge (AC-P0-8, AC-P1-1)',
     for (const [name, kind] of [[docTitle, 'Doc'], [filename, 'Work Item document'], [wikiTitle, 'Wiki page']] as const) {
       await expect(trashRow(name)).toBeVisible({ timeout: 20000 })
       await expect(trashRow(name)).toContainText(kind)
-      await expect(trashRow(name)).toContainText('30 days left')
+      // Whole days left, a started day counting (TrashService.daysLeft rounds up): just deleted reads 30; allow 29 for a slow clock edge.
+      await expect(trashRow(name)).toContainText(/\b(29|30) days left/)
     }
     await page.screenshot({ path: out('tp204-3-trash-three.png') })
     for (const name of [docTitle, filename, wikiTitle]) {
@@ -304,33 +323,59 @@ test.describe('TP-204 Trash: delete, restore, delete, purge (AC-P0-8, AC-P1-1)',
     for (const q of aged) expect(sql(q)).toBe('UPDATE 1')
     console.log(`TP204 rows before purge: ${JSON.stringify(counts())}; stored files: ${JSON.stringify(stored())}`)
 
-    try {
-      // The lease row (kept in the database) would otherwise keep the job from starting again within 12 h of its last start.
-      sql(`delete from scheduled_job_lease where job_name = 'trash-purge'`)
-      // The job's cron is 04:07 in the JVM's zone; pick the zone in which that instant is ~2 minutes from now.
-      const fireAt = new Date(Math.ceil((Date.now() + 120_000) / 60_000) * 60_000)
-      const utcMinute = fireAt.getUTCHours() * 60 + fireAt.getUTCMinutes()
-      let offset = 4 * 60 + 7 - utcMinute // minutes the zone must differ from UTC
-      if (offset < -14 * 60) offset += 24 * 60
-      const tz = `GMT${offset < 0 ? '-' : '+'}${String(Math.floor(Math.abs(offset) / 60)).padStart(2, '0')}:${String(Math.abs(offset) % 60).padStart(2, '0')}`
-      console.log(`TP204 restarting the backend with ${tz}; trash-purge cron should fire at ${fireAt.toISOString()}`)
-      dc(['-f', TZ_OVERRIDE, 'up', '-d', '--no-deps', 'backend'], { TP204_TZ: tz })
-      await expect.poll(async () => (await request.get(`${BACKEND}/api/v1/health`).catch(() => null))?.ok() ?? false,
-        { timeout: 120000, intervals: [3000] }).toBe(true)
+    // Nothing but this journey's three rows may be old enough for the purge to take.
+    const eligible = sql(`select id from project_docs where deleted_at < now() - interval '720 hours'
+      union all select id from documents where deleted_at < now() - interval '720 hours'
+      union all select id from knowledge_pages where deleted_at < now() - interval '720 hours'`).split('\n').filter(Boolean).sort()
+    expect(eligible, 'rows other than this journey own already past 720 h in trash: refusing to purge them').toEqual([j.doc.id, j.wi.docId, j.wiki.id].sort())
 
-      await expect.poll(() => /Trash purge: purged=\d+/.test(dc(['logs', '--no-log-prefix', 'backend'])),
-        { timeout: 360000, intervals: [5000], message: 'the trash-purge job never logged a run' }).toBe(true)
+    const healthy = async () => (await request.get(`${BACKEND}/api/v1/health`).catch(() => null))?.ok() ?? false
+    const waitHealthy = async (ms: number) => {
+      for (const end = Date.now() + ms; Date.now() < end;) {
+        if (await healthy()) return true
+        await new Promise((r) => setTimeout(r, 3000))
+      }
+      return false
+    }
+    const purgeRun = () => dc(['logs', '--no-log-prefix', 'backend']).split('\n').map((l) => /Trash purge: purged=(\d+) failed=(\d+) remaining=(\d+)/.exec(l)).find(Boolean)
+    // A cron tick missed because the backend started slowly is a day away, so each attempt picks a tick 4 minutes out,
+    // restarts, and if the backend was not healthy with a minute to spare, recomputes and restarts once more.
+    const START_MARGIN_MS = 240_000
+    let run: RegExpExecArray | null | undefined
+    try {
+      for (let attempt = 1; attempt <= 2 && !run; attempt++) {
+        // The lease row (kept in the database) would otherwise keep the job from starting again within 12 h of its last start.
+        sql(`delete from scheduled_job_lease where job_name = 'trash-purge'`)
+        // The job's cron is 04:07 in the JVM's zone; pick the zone in which that instant is ~4 minutes from now.
+        const fireAt = new Date(Math.ceil((Date.now() + START_MARGIN_MS) / 60_000) * 60_000)
+        const utcMinute = fireAt.getUTCHours() * 60 + fireAt.getUTCMinutes()
+        let offset = 4 * 60 + 7 - utcMinute // minutes the zone must differ from UTC
+        if (offset < -14 * 60) offset += 24 * 60
+        const tz = `GMT${offset < 0 ? '-' : '+'}${String(Math.floor(Math.abs(offset) / 60)).padStart(2, '0')}:${String(Math.abs(offset) % 60).padStart(2, '0')}`
+        console.log(`TP204 attempt ${attempt}: restarting the backend with ${tz}; trash-purge cron should fire at ${fireAt.toISOString()}`)
+        dc(['-f', TZ_OVERRIDE, 'up', '-d', '--no-deps', 'backend'], { TP204_TZ: tz })
+        const up = await waitHealthy(180_000)
+        if (!up) throw new Error('the backend did not become healthy after the restart')
+        if (Date.now() > fireAt.getTime() - 60_000) { console.log('TP204 backend started too late for this tick; retrying'); continue }
+        for (const end = fireAt.getTime() + 120_000; Date.now() < end && !run;) {
+          run = purgeRun()
+          if (!run) await new Promise((r) => setTimeout(r, 5000))
+        }
+      }
+      if (!run) throw new Error('the trash-purge job never logged a run (two attempts)')
       const lines = dc(['logs', '--no-log-prefix', 'backend']).split('\n').filter((l) => /Trash purge:|trash-purge/.test(l))
       console.log(`TP204 purge log:\n${lines.join('\n')}`)
-      const run = lines.map((l) => /purged=(\d+) failed=(\d+) remaining=(\d+)/.exec(l)).find(Boolean)!
-      expect(Number(run[1])).toBeGreaterThanOrEqual(3)
+      expect(Number(run[1])).toBe(3)
       expect(Number(run[2])).toBe(0)
       expect(Number(run[3])).toBe(0)
     } finally {
-      // Back to the default zone, whatever happened above.
-      dc(['up', '-d', '--no-deps', 'backend'])
-      await expect.poll(async () => (await request.get(`${BACKEND}/api/v1/health`).catch(() => null))?.ok() ?? false,
-        { timeout: 120000, intervals: [3000] }).toBe(true)
+      // Back to the default zone, whatever happened above. A plain bounded loop: nothing here may mask the original error.
+      try {
+        dc(['up', '-d', '--no-deps', 'backend'])
+        await waitHealthy(180_000)
+      } catch (restoreErr) {
+        console.error(`TP204 could not restore the backend: ${restoreErr}`)
+      }
     }
 
     // ---- 8. nothing is left: rows, versions, stored objects, listing, URLs -------------------------------------
@@ -348,17 +393,21 @@ test.describe('TP-204 Trash: delete, restore, delete, purge (AC-P0-8, AC-P1-1)',
     expect((await get(request, t2, urls.wi)).status()).toBe(404)
     expect(await wikiLive()).toHaveLength(0)
 
+    const docGone = page.waitForResponse((r) => r.url().endsWith(`/api/v1/projects/${projectId}/docs/${j.doc.id}`) && r.request().method() === 'GET')
     await page.goto(`/app/projects/${projectId}/docs/${j.doc.id}`)
-    await expect(page.getByText(/Error:/)).toBeVisible({ timeout: 20000 })
+    expect((await docGone).status()).toBe(404)
+    await expect(page.getByText(/^Error:/)).toBeVisible({ timeout: 20000 })
     await expect(page.getByText(docTexts[1])).toHaveCount(0)
     await page.screenshot({ path: out('tp204-11-doc-url-gone.png') })
     await page.goto(`/app/projects/${projectId}/knowledge/page?path=${encodeURIComponent(j.wiki.path)}`)
     await expect(page.getByText("This page doesn't exist.")).toBeVisible({ timeout: 20000 })
     await page.screenshot({ path: out('tp204-12-wiki-url-gone.png') })
     await page.goto(`/app/projects/${projectId}/engineering/issues/${j.wi.displayId}?doc=${filename}`)
-    await expect(page.getByText(wiTexts[1])).toHaveCount(0)
+    // The Work Item itself still exists: wait for its page to render (its title) before asserting the document is not shown.
+    await expect(page.getByText(`TP-204 PRD ${stamp}`).first()).toBeVisible({ timeout: 30000 })
     await page.waitForLoadState('networkidle')
     await expect(page.getByText(wiTexts[1])).toHaveCount(0)
+    await expect(page.getByText(wiTexts[0])).toHaveCount(0)
     await page.screenshot({ path: out('tp204-13-wi-url-gone.png') })
   })
 })
