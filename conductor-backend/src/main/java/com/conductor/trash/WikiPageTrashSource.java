@@ -4,6 +4,8 @@ import com.conductor.entity.User;
 import com.conductor.knowledge.page.KnowledgePage;
 import com.conductor.knowledge.page.KnowledgePageService;
 import com.conductor.repository.UserRepository;
+import org.springframework.jdbc.core.JdbcTemplate;
+import com.conductor.search.SearchIndexWriter;
 import org.springframework.stereotype.Component;
 
 import java.time.OffsetDateTime;
@@ -21,10 +23,17 @@ public class WikiPageTrashSource implements TrashSource {
 
     private final KnowledgePageService pages;
     private final UserRepository users;
+    private final JdbcTemplate jdbc;
+    private final SearchIndexWriter searchIndex;
+    private final TrashPurger purger;
 
-    public WikiPageTrashSource(KnowledgePageService pages, UserRepository users) {
+    public WikiPageTrashSource(KnowledgePageService pages, UserRepository users, JdbcTemplate jdbc,
+                               SearchIndexWriter searchIndex, TrashPurger purger) {
         this.pages = pages;
         this.users = users;
+        this.jdbc = jdbc;
+        this.searchIndex = searchIndex;
+        this.purger = purger;
     }
 
     @Override
@@ -63,5 +72,36 @@ public class WikiPageTrashSource implements TrashSource {
 
     private static String linkOf(String projectId) {
         return "/app/projects/" + projectId + "/knowledge";
+    }
+
+    /**
+     * Pages trashed since the trash existed only: an older tombstone (deleted = true, no deleted_at) is not in the trash
+     * and is never purged. Revisions (with the DELETE one) and links go with the row (ON DELETE CASCADE).
+     */
+    @Override
+    public TrashPurgeService.Result purgeOlderThan(OffsetDateTime cutoff, int limit) {
+        List<TrashPurger.Expired> batch = jdbc.query(
+                "SELECT id, project_id FROM knowledge_pages WHERE deleted_at IS NOT NULL AND deleted_at <= ? "
+                        + "ORDER BY deleted_at LIMIT ?",
+                (rs, n) -> new TrashPurger.Expired(rs.getString("id"), List.of(
+                        rs.getString("project_id") + "/knowledge/" + rs.getString("id") + "/")),
+                cutoff, limit);
+        return purger.purgeBatch(KIND, batch,
+                id -> count("SELECT count(*) FROM knowledge_pages WHERE id = ? AND deleted_at IS NOT NULL AND deleted_at <= ?",
+                        id, cutoff) > 0,
+                id -> {
+                    boolean deleted = jdbc.update(
+                            "DELETE FROM knowledge_pages WHERE id = ? AND deleted_at IS NOT NULL AND deleted_at <= ?", id, cutoff) == 1;
+                    if (deleted) {
+                        searchIndex.remove(SearchIndexWriter.KIND_WIKI_PAGE, id);
+                    }
+                    return deleted;
+                },
+                () -> count("SELECT count(*) FROM knowledge_pages WHERE deleted_at IS NOT NULL AND deleted_at <= ?", cutoff));
+    }
+
+    private long count(String sql, Object... args) {
+        Long n = jdbc.queryForObject(sql, Long.class, args);
+        return n == null ? 0 : n;
     }
 }

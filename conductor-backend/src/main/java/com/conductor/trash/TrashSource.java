@@ -1,5 +1,6 @@
 package com.conductor.trash;
 
+import java.time.OffsetDateTime;
 import java.util.List;
 
 /**
@@ -21,4 +22,10 @@ public interface TrashSource {
      * @return the item as it is now named and placed
      */
     TrashRestored restore(String projectId, String id);
+
+    /**
+     * Permanently removes up to {@code limit} items of this kind trashed at or before {@code cutoff}, oldest first:
+     * content files, then the row, its versions and its index entry. An item whose step fails stays for the next run.
+     */
+    TrashPurgeService.Result purgeOlderThan(OffsetDateTime cutoff, int limit);
 }
