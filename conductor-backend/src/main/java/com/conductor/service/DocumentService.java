@@ -212,9 +212,12 @@ public class DocumentService {
         DocumentVersionService.Located version = versionService.find(document.getId(), number)
                 .orElseThrow(() -> new EntityNotFoundException("Version not found"));
         String hash = version.summary().contentHash();
-        if (hash == null || Long.valueOf(0).equals(version.summary().sizeBytes())) {
+        if ((hash == null && version.storagePath() == null) || Long.valueOf(0).equals(version.summary().sizeBytes())) {
             // Contentless or empty: never recorded now, but an old link may point at one. It reads as empty text.
             return new VersionContent(version.summary(), "");
+        }
+        if (hash == null) {
+            throw new DocumentContentMissingException(document.getId(), version.storagePath(), null);
         }
         String text = readVersionText(projectId, workItemId, document, version, hash);
         return new VersionContent(version.summary(), text);
@@ -275,11 +278,11 @@ public class DocumentService {
                 .orElseThrow(() -> new EntityNotFoundException("Document not found"));
         String seenHash = Seen.of(seen).hash();
         requireBase(seenHash, baseContentHash, false);
-        if (old.version().contentHash() == null) {
+        String oldHash = old.version().contentHash();
+        if (oldHash == null) {
             // A contentless version reads as empty text but holds nothing to restore.
             throw new DocumentContentMissingException(seen.getId(), null, null);
         }
-        String oldHash = old.version().contentHash();
         if (oldHash.equals(seenHash)) {
             return new RestoreOutcome(null, true);
         }

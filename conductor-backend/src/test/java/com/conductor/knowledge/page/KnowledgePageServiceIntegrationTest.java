@@ -182,10 +182,40 @@ class KnowledgePageServiceIntegrationTest extends AbstractNoneWebIntegrationTest
         assertThat(second.nextCursor()).isNull();
     }
 
+    @Test
+    void legacyRevisionWithBodyAndNoHashSizeOrPathStaysListedAndReadable_butOneWithAnEmptyBodyIsHidden() {
+        Actor actor = new Actor("user", "u-1", null);
+        for (int i = 0; i < 3; i++) {
+            pageService.batchWrite(projectId, List.of(new PageWrite("notes/l.md", doc("note", "L", "Body " + i),
+                    i == 0 ? null : i, false)), List.of(), actor);
+        }
+        String pageId = pageRepository.findByProjectIdAndPath(projectId, "notes/l.md").orElseThrow().getId();
+        // As V90/V222 leave an old row: text in the row, no storage object, no size.
+        KnowledgePageRevision legacy = revisionRepository.findByPage_IdAndVersion(pageId, 1).orElseThrow();
+        legacy.setStoragePath(null);
+        legacy.setSizeBytes(null);
+        legacy.setBody("Legacy body.");
+        revisionRepository.saveAndFlush(legacy);
+        KnowledgePageRevision blank = revisionRepository.findByPage_IdAndVersion(pageId, 2).orElseThrow();
+        blank.setContentHash(null);
+        blank.setStoragePath(null);
+        blank.setSizeBytes(null);
+        blank.setBody("");
+        revisionRepository.saveAndFlush(blank);
+
+        assertThat(pageService.getRevisionPage(projectId, "notes/l.md", 50, null, false).revisions())
+                .extracting(RevisionView::version).containsExactly(3, 1);
+        assertThat(pageService.readRevision(projectId, "notes/l.md", 1).content()).contains("Legacy body.");
+    }
+
     private void shape(String pageId, int version, String hash, Long size) {
         KnowledgePageRevision revision = revisionRepository.findByPage_IdAndVersion(pageId, version).orElseThrow();
         revision.setContentHash(hash);
         revision.setSizeBytes(size);
+        if (hash == null) { // no hash is contentless only when no storage object and no row text remain either
+            revision.setStoragePath(null);
+            revision.setBody(null);
+        }
         revisionRepository.saveAndFlush(revision);
     }
 

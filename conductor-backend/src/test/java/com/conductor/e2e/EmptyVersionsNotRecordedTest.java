@@ -132,7 +132,29 @@ class EmptyVersionsNotRecordedTest extends AbstractE2ETest {
         assertThat(numbers(get(url(versions + "?limit=1&cursor=" + first.get("nextCursor"))))).containsExactly(1);
     }
 
+    @Test
+    void legacyProjectDocVersionWithTextAndNoHashStaysListedAndReadable_butOneWithEmptyTextIsHidden() {
+        var created = post("/api/v1/projects/" + projectId + "/docs", Map.of("title", "Plan", "content", "one\n"));
+        String docId = (String) created.get("id");
+        // Exactly what V223 leaves: no hash, no size, no storage path, the text in the row.
+        insertLegacyDocVersion(docId, 2, "legacy text\n");
+        insertLegacyDocVersion(docId, 3, "");
+        insertLegacyDocVersion(docId, 4, null);
+
+        String versions = "/api/v1/projects/" + projectId + "/docs/" + docId + "/versions";
+        assertThat(numbers(get(url(versions + "?limit=50")))).containsExactly(2, 1);
+        String legacyId = jdbc.queryForObject("SELECT id FROM doc_versions WHERE doc_id = ? AND version_number = 2",
+                String.class, docId);
+        assertThat(get(url(versions + "/" + legacyId)).get("content")).isEqualTo("legacy text\n");
+    }
+
     // --- helpers ---
+
+    private void insertLegacyDocVersion(String docId, int number, String content) {
+        jdbc.update("INSERT INTO doc_versions (id, doc_id, version_number, content, author_label, created_at) "
+                + "VALUES (?, ?, ?, ?, 'Seeder', now())", UUID.randomUUID().toString(), docId, number, content);
+    }
+
 
     private void insertWorkItemVersion(String docId, int number, String hash, Long size, String name) {
         jdbc.update("INSERT INTO document_versions (id, document_id, version_number, content_hash, size_bytes, "
