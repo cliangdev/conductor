@@ -20,6 +20,15 @@ public interface ProjectRepository extends JpaRepository<Project, String> {
     boolean existsByKey(String key);
 
     /**
+     * Takes a Postgres transaction-scoped advisory lock, released at commit or rollback. Key allocation takes it
+     * before checking which keys are free, so two workspaces created at once can't both pick the same key: the
+     * second waits until the first has committed its row, then sees it. Workspace creation is rare, so one lock for
+     * all keys costs nothing measurable.
+     */
+    @Query(value = "SELECT 1 FROM (SELECT pg_advisory_xact_lock(:lockId)) AS held", nativeQuery = true)
+    Integer lockKeyAllocation(@Param("lockId") long lockId);
+
+    /**
      * The project row, locked for the rest of the transaction. Work Item creation takes this before reading
      * {@code MAX(sequence_number) + 1}: two creates in the same project that read the maximum concurrently
      * compute the same next number, and the second one dies on {@code uq_work_items_project_sequence} with a
