@@ -22,6 +22,8 @@ Conductor must be reachable and the project linked, because the test plan's resu
 
 ## Ground rules
 
+- **Writing for people.** Load `conductor-plain-language` with the Skill tool before your first message to the user. Its Part A shapes every chat message; its Part B shapes the test plan rows, `decisions.md`, `retro.md` and the PR body you write.
+- **Show where the run is.** At the start, create one checklist item per step (Steps 1–9) with TaskCreate, and mark each as it starts and ends. Start each progress message with the step count, for example `Step 5 of 9: 2 of 6 tasks merged, T4 in fix round 2.`
 - **Never work in the user's checkout.** All work happens in worktrees you create. Never stash, commit or reset the user's own working tree.
 - **Context block.** Every prompt to a coder, verifier or reviewer, whether a first spawn, a fresh replacement, a resume, a re-run or a `fix`-mode review, carries: `prdIssueId` ({issueId}), `prdFilename`, `test-plan.md` on that Work Item (read-only for them), the worktree path and branch, and for a task its `workItemId` and `sessionKey`. Never a path to an issue document. The agent's own Inputs section lists the rest.
 - **The repo's `CLAUDE.md` decides** the worktree location, build and gate commands, rules for heavy jobs, commit and PR conventions, and whether PR CI runs. Read it in Step 4. Where it is silent, use the defaults here.
@@ -45,7 +47,7 @@ Conductor must be reachable and the project linked, because the test plan's resu
 **If no argument was provided**, use the issue discussed in the conversation. If there is none, list recent issues with `list_work_items` and ask with AskUserQuestion:
 
 ```json
-{"questions": [{"question": "Which issue would you like to implement?", "header": "Select Issue",
+{"questions": [{"question": "Which PRD should I build?", "header": "PRD",
   "options": [{"label": "{title}", "description": "{displayId} — {status}"}], "multiSelect": false}]}
 ```
 
@@ -119,7 +121,7 @@ Call `get_work_item_tree({issueId})`.
    4. Otherwise: `git -C <repo> worktree add <path> -b feat/{displayId} --no-track origin/<default>`.
    5. Note whether `origin/feat/{displayId}` exists. If it does, the branch is already pushed, which changes how a failed merge is undone (5f).
 4. **Baseline.** In the integration worktree, run CLAUDE.md's setup, then a quick compile or typecheck. If the baseline is red before any change, stop. Report that the default branch is broken; this run didn't cause it.
-5. Print the integration worktree path and branch.
+5. Print one line: `Step 4 of 9: workspace ready at {integration worktree path} on feat/{displayId}.`
 
 ---
 
@@ -358,18 +360,22 @@ Re-query the ready queue after each merge, and start newly unblocked tasks as sl
 
 ## Final Summary
 
+Lead with the next action (`conductor-plain-language` Part A). Known gaps always appear in full, never shortened.
+
 ```
-## Implementation Complete
+Next: review the PR: {pr_url}
 
-Issue: {displayId} — {PRD title}
-Branch: feat/{displayId}   Worktree: {integration worktree path}
-PR: {pr_url}
+{displayId} — {PRD title}: {N} of {T} tasks merged into feat/{displayId}.
+Now works:   ← at most 5 lines, then "+{k} more in the PR body"
+- {what a user can now do, one line per merged task}
 
-Tasks: {N} done, {M} open (see Known gaps)
-Review: {open findings: 0 critical, 0 important, K minor deferred}
-Test plan: {P} passed, {F} failed, {R} not run of {N} cases (test-plan.md)
-Local gate: {command} → {pass}
+Test plan: {P} passed, {F} failed, {R} not run of {total} cases (test-plan.md)
+Local gate: {command}: {pass | fail}
 CI: {green | not run on push | still running}
+Review: {0 critical, 0 important open; K minor listed in the PR}
+
+Known gaps:   ← omit when there are none
+- {task or finding}: {reason}
 ```
 
-Keep the integration worktree for follow-up fixes (`/conductor:fix` works in it). Remove it and its branch once the PR merges, following CLAUDE.md's cleanup steps.
+Keep the integration worktree ({integration worktree path}) for follow-up fixes: `/conductor:fix` works in it. Remove it and its branch once the PR merges, following CLAUDE.md's cleanup steps.

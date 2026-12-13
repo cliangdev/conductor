@@ -2,7 +2,7 @@
 name: conductor-marketing-publish
 description: Schedules and tracks a Post on a Conductor publishing Workflow through the MCP tools: gathers the copy, destinations and timing, checks the content, creates the Post with create_post, reports the confirmation table, and follows it through review and publishing with get_post_status. Use to post, schedule or publish content to a connected account, or to check where a scheduled post stands. Entry point: /conductor:marketing publish.
 user-invocable: true
-allowed-tools: mcp__conductor__*, AskUserQuestion, Read, Glob, Grep
+allowed-tools: mcp__conductor__*, AskUserQuestion, Skill, Read, Glob, Grep
 ---
 
 # Conductor Marketing Publish
@@ -20,6 +20,12 @@ the platform names as examples.
 If the destination needs artwork that does not exist yet — a photo turned into on-brand ad
 creative, not just an attached file — make it first with the `conductor-marketing-create` skill (`/conductor:marketing create`), then come
 back here with the rendered frames to attach and schedule.
+
+## Writing for people
+
+Load `conductor-plain-language` with the Skill tool before your first message to the person. Its
+Part A shapes every chat message. The Post's copy is the person's or the publish pack's: never
+reword it (Part C).
 
 ## Step 1 — Gather three things, and ask rather than guess
 
@@ -187,9 +193,10 @@ Whenever the Post's Creative has a music track (a CAROUSEL's slideshow, a CLIP's
 option in `get_post_status`; a MOTION or CLIP is always a video), so the person sees which
 destinations carry the music.
 
-Under it, say in one sentence who has to act next — "waiting for a reviewer; approval schedules it
-automatically" — and, where a TikTok destination is involved, that the creator records their consent
-in their own browser, which no tool can do for them (see "TikTok consent" below). A Post ID you cannot show in this table is a Post
+Above the table, the first line is who has to act next and what they do (Part A), for example
+"Next: a reviewer approves MK-12; approval schedules it automatically." Under the table, repeat
+nothing it already shows. Where a TikTok destination is involved, say that the creator records their
+consent in their own browser, which no tool can do for them (see "TikTok consent" below). A Post ID you cannot show in this table is a Post
 you cannot claim to have created.
 
 ## TikTok consent

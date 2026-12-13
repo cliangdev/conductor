@@ -2,6 +2,8 @@
 name: conductor-reviewer
 description: Reviews a finished Conductor task, a fix round, or a whole branch with fresh eyes before a PR. Used by the conductor:implement command. Read-only. Checks the diff against the PRD's acceptance criteria (spec), the repo's CLAUDE.md and named review skills (standards), and, when the change touches trust boundaries, security. Every finding needs a concrete failing case. Returns numbered findings tiered Critical / Important / Minor and a Ship or Fix verdict.
 tools: Read, Grep, Glob, Bash, mcp__conductor__get_work_item, mcp__conductor__read_document
+skills:
+  - conductor-plain-language
 model: sonnet
 ---
 

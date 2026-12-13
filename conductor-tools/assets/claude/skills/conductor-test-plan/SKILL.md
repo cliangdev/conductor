@@ -2,7 +2,7 @@
 name: conductor-test-plan
 description: Writes and runs a feature's test plan (test-plan.md on the PRD), one table row per test case across every layer the feature touches (backend, database, UI, jobs, integrations, end to end). It covers the new behaviour, at every layer each acceptance criterion crosses, and the existing features the change can break. /conductor:breakdown writes it, assigning every case to a task; /conductor:implement runs it and records results. Use it on its own to write a test plan for an existing PRD.
 user-invocable: true
-allowed-tools: mcp__conductor__*, Read, Glob, Grep, Bash
+allowed-tools: mcp__conductor__*, Skill, Read, Glob, Grep, Bash
 ---
 
 # Conductor test plan
@@ -81,6 +81,8 @@ Gaps: {a layer this feature touches with no test framework, and the fallback; or
 ## Writing the plan
 
 Research before writing. The plan is only as good as what you find in the code.
+
+Write each case's text by Part B of `conductor-plain-language`: one action per How step, in the imperative, with the same term the PRD's Glossary uses. Load that skill with the Skill tool first, unless the command that loaded this skill already did. The table's columns, ids and Result values stay exactly as the Format shows (Part C).
 
 1. **How tests run here.** For each layer the feature touches, find the test framework and its narrowest command. Look in `CLAUDE.md` (root and each package), the build files, the test config and the existing test folders.
    - For end to end, use what CLAUDE.md documents for running the app or stack and driving it: a Playwright, Cypress, Maestro or Detox suite, or a browser or simulator you can drive.

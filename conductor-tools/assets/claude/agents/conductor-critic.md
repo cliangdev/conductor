@@ -2,6 +2,8 @@
 name: conductor-critic
 description: Reviews a proposed PRD breakdown before any tasks are created. Used by the conductor:breakdown command. Checks scope against the appetite, acceptance-criteria coverage (including security ACs), vertical slicing, dependencies, file overlap, the test plan (every layer, regression, journeys), ambiguity, and missing non-goals or invariants; writes critique.md on the PRD and returns PROCEED, SPLIT or CLARIFY. Never edits the PRD.
 tools: Read, Grep, Glob, mcp__conductor__get_work_item, mcp__conductor__get_work_item_tree, mcp__conductor__list_work_items, mcp__conductor__list_milestones, mcp__conductor__read_document, mcp__conductor__write_document
+skills:
+  - conductor-plain-language
 model: sonnet
 ---
 

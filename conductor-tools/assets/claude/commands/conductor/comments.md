@@ -1,7 +1,7 @@
 ---
 name: conductor:comments
 description: Work through the open comment threads on a Conductor document — a PRD, marketing brief, wiki page or any Work Item document or project doc. Reads each document once, decides per thread whether to edit, answer, ask or leave it, edits each document with exact-match edits saved through the hash check, replies on every thread, and resolves only when asked.
-allowed-tools: mcp__conductor__*, AskUserQuestion, Read, Glob, Grep
+allowed-tools: mcp__conductor__*, AskUserQuestion, Skill, Read, Glob, Grep
 ---
 
 # /conductor:comments
@@ -20,6 +20,10 @@ Documents here are any text a team keeps in Conductor — a PRD, a campaign brie
 - `--resolve` lets you resolve threads you fully handled. Without it, never resolve: leave that to the human.
 
 If no target is given, ask for one.
+
+## Writing for people
+
+Load `conductor-plain-language` with the Skill tool before your first message to the user. Its Part A shapes every chat message. Its Part B shapes your thread replies and the text you add to a document; Part C keeps you from rewording text you were not asked to change.
 
 ## Step 1 — Resolve the target
 
@@ -75,9 +79,15 @@ Only after the edit has succeeded may you say `Changed:`. Add `resolve: true` on
 
 ## Step 7 — Check and summarise
 
-Call `list_comments` once more to confirm your replies landed, then finish with a short table:
+Call `list_comments` once more to confirm your replies landed. Then finish with the summary. Its first line is the next action (`conductor-plain-language` Part A): the threads waiting on a person, or `Next: nothing; every thread is handled.`
+
+```
+Next: answer {k} threads waiting on you: {thread quote or line, document}   ← list every one
+
+{n} threads handled: {e} edited, {a} answered, {q} asked, {l} left, {r} resolved.
+```
 
 | Thread | Document | Quote or line | Decision | Resolved |
 |--------|----------|---------------|----------|----------|
 
-Follow it with one line per document edited, and any thread waiting on a human.
+Follow the table with one line per document edited.
