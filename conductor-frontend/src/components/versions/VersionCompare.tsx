@@ -42,6 +42,12 @@ type State =
   | { kind: 'skipped'; reason: 'size' | 'type' }
   | { kind: 'ready'; from: string; to: string; fromRead: VersionContent; toRead: VersionContent }
 
+/**
+ * The narrowest compare area that still gets two columns. Monaco's own fallback (900px) almost always fired beside
+ * the version list, silently drawing Inline while the toggle said Side by side; below this width the toggle says so.
+ */
+export const SIDE_BY_SIDE_MIN_WIDTH = 600
+
 const sizeLabel = (bytes?: number | null) =>
   bytes == null ? 'size unknown' : bytes < 1024 ? `${bytes} B` : bytes < 1024 * 1024 ? `${Math.round(bytes / 1024)} KB` : `${(bytes / 1024 / 1024).toFixed(1)} MB`
 
@@ -58,6 +64,22 @@ export function VersionCompare({
   const [attempt, setAttempt] = useState(0)
   const [counts, setCounts] = useState<LineDiffCount | null>(null)
   const unsubscribe = useRef<(() => void) | null>(null)
+  // The compare area's width; null until measured (and where ResizeObserver is missing), which keeps the choice.
+  const [width, setWidth] = useState<number | null>(null)
+  const sectionRef = useRef<HTMLElement | null>(null)
+  useEffect(() => {
+    const el = sectionRef.current
+    if (!el || typeof ResizeObserver === 'undefined') return
+    const observer = new ResizeObserver((entries) => {
+      const w = entries[0]?.contentRect.width
+      if (w != null) setWidth(w)
+    })
+    observer.observe(el)
+    return () => observer.disconnect()
+  }, [])
+  const roomForTwo = width == null || width >= SIDE_BY_SIDE_MIN_WIDTH
+  // What is actually drawn: the saved choice, unless there is no room for two columns.
+  const shownLayout: DiffLayout = layout === 'side-by-side' && !roomForTwo ? 'inline' : layout
 
   const changed = useRef(onChange)
   useEffect(() => { changed.current = onChange })
@@ -139,13 +161,18 @@ export function VersionCompare({
     </li>
   )
 
-  const layoutButton = (value: DiffLayout, text: string) => (
-    <Button size="sm" variant={layout === value ? 'default' : 'outline'} className="h-7 px-2 text-xs"
-      aria-pressed={layout === value} onClick={() => chooseLayout(value)}>{text}</Button>
-  )
+  const layoutButton = (value: DiffLayout, text: string) => {
+    const tooNarrow = value === 'side-by-side' && !roomForTwo
+    return (
+      <Button size="sm" variant={shownLayout === value ? 'default' : 'outline'} className="h-7 px-2 text-xs"
+        aria-pressed={shownLayout === value} disabled={tooNarrow}
+        title={tooNarrow ? 'Side by side needs a wider window' : undefined}
+        onClick={() => chooseLayout(value)}>{text}</Button>
+    )
+  }
 
   return (
-    <section aria-label="Compare versions" className="min-w-0 flex-1">
+    <section ref={sectionRef} aria-label="Compare versions" className="min-w-0 flex-1">
       <div className="mb-3 flex flex-wrap items-center gap-3">
         {!hideControls && picker('From version', from, setFrom)}
         {!hideControls && picker('To version', to, setTo)}
@@ -223,7 +250,7 @@ export function VersionCompare({
             options={{
               readOnly: true,
               originalEditable: false,
-              renderSideBySide: layout === 'side-by-side',
+              renderSideBySide: shownLayout === 'side-by-side',
               renderIndicators: true,
               ignoreTrimWhitespace: false,
               maxComputationTime: 5000,
@@ -232,8 +259,8 @@ export function VersionCompare({
               minimap: { enabled: false },
               scrollBeyondLastLine: false,
               fontSize: 13,
-              // Phones have no room for two columns even when asked for.
-              useInlineViewWhenSpaceIsLimited: true,
+              // The width check above decides (and the toggle shows it); Monaco's own 900px fallback stays off.
+              useInlineViewWhenSpaceIsLimited: false,
             }}
           />
         </div>
