@@ -89,7 +89,7 @@ src/
 
 **Key env vars**: `NEXT_PUBLIC_API_URL`, `NEXT_PUBLIC_FIREBASE_*`
 
-**Run**: `npm run dev` · **Test**: `npx vitest`
+**Run**: `npm run dev` · **Test**: `npx vitest` · **UI checks** (visual + a11y, Docker): `scripts/pw-docker.sh --project=visual` — see `conductor-frontend/README.md`
 
 ## conductor-tools
 

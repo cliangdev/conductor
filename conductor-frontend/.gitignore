@@ -42,3 +42,4 @@ test-results/
 
 # slideshow preview fonts, copied from @cliangdev/creative-render by scripts/copy-slideshow-fonts.mjs
 /public/slideshow-fonts/
+next-start.log
