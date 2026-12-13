@@ -87,9 +87,13 @@ public class DocumentVersionService {
      * Adds the next version of {@code locked}. Call it only in the transaction that holds the document row's lock
      * (the save's commit step): the lock is what makes the next number safe, and the unique (document, number)
      * constraint is the backstop. Numbers are never reused because versions are only removed with their document.
-     * Returns the new version's summary for a restore, null for any other save.
+     * Returns the new version's summary for a restore, null for any other save or when there is nothing to record
+     * (see {@link #hasContent}).
      */
     public Summary record(Document locked, String contentHash, Long sizeBytes, Stamp stamp) {
+        if (!hasContent(contentHash, sizeBytes)) {
+            return null;
+        }
         String id = UUID.randomUUID().toString();
         versionRepository.insertNext(id, locked.getId(), contentHash, sizeBytes,
                 locked.getContentType(), locked.getStoragePath(), stamp.authorId(), stamp.authorLabel(),
@@ -98,6 +102,14 @@ public class DocumentVersionService {
         // is held to a small query budget).
         return stamp.restoredFrom() == null ? null
                 : versionRepository.findById(id).map(v -> summariesOf(List.of(v)).get(0)).orElse(null);
+    }
+
+    /**
+     * Whether a save made something worth a version: a null hash means no content was saved and 0 bytes means empty
+     * text, and a version of neither can be read back or compared. Shared by every kind of document.
+     */
+    public static boolean hasContent(String contentHash, Long sizeBytes) {
+        return contentHash != null && (sizeBytes == null || sizeBytes > 0);
     }
 
     /** The newest version of a document, or empty. */

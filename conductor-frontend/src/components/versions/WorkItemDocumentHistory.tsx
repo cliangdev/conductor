@@ -6,9 +6,10 @@ import { OldHtmlFrame } from '@/components/markdown/OldHtmlFrame'
 import {
   listWorkItemDocumentVersions, nameWorkItemDocumentVersion, readWorkItemDocumentVersion, restoreWorkItemDocumentVersion, type VersionContent,
 } from '@/lib/document-versions-api'
-import { contentTypeFromFilename } from './compareGuard'
+import { contentTypeFromFilename, isRenderableType } from './compareGuard'
+import { InlineChanges } from './inlineChanges/InlineChanges'
 import type { HistorySelection } from './historyLink'
-import { VersionHistoryPanel } from './VersionHistoryPanel'
+import { VersionHistoryPanel, type VersionHistoryPanelProps } from './VersionHistoryPanel'
 
 interface Props {
   projectId: string
@@ -24,13 +25,15 @@ interface Props {
   onSelectionChange?: (selection: HistorySelection | null) => void
   linkFor?: (selection: HistorySelection) => string
   onInitialApplied?: () => void
-  /** The current document, shown until a version is chosen. */
-  children: React.ReactNode
+  /** Inline changes (see VersionHistoryPanel); the diff renderer is the owner's to supply. */
+  renderChanges?: VersionHistoryPanelProps['renderChanges']
+  /** Sizing for history mode. */
+  className?: string
 }
 
 /** The shared history panel wired to a Work Item document: its version calls and its two viewers. */
 export function WorkItemDocumentHistory({
-  projectId, workItemId, filename, isHtml, token, onClose, restore, initialSelection, onSelectionChange, linkFor, onInitialApplied, children,
+  projectId, workItemId, filename, isHtml, token, onClose, restore, initialSelection, onSelectionChange, linkFor, onInitialApplied, renderChanges, className,
 }: Props) {
   const list = useCallback((cursor: string | null, namedOnly?: boolean) =>
     listWorkItemDocumentVersions(projectId, workItemId, filename, token, cursor, namedOnly),
@@ -57,12 +60,18 @@ export function WorkItemDocumentHistory({
     <MarkdownRenderer content={v.content} />
   )
 
+  const contentType = contentTypeFromFilename(filename)
+  const kind = isHtml ? 'html' : 'markdown'
+  const changes: VersionHistoryPanelProps['renderChanges'] = (previous, current, ctl) => (
+    <InlineChanges previous={previous} current={current} kind={kind} activeChange={ctl.activeChange} onCount={ctl.onCount} />
+  )
+  const offerChanges = renderChanges ?? (isHtml || isRenderableType(contentType) ? changes : undefined)
+
   return (
     <VersionHistoryPanel listVersions={list} readVersion={read} renderVersion={render} onClose={onClose}
-      contentType={contentTypeFromFilename(filename)}
+      contentType={contentType}
       restore={restoreProps} namedFilter initialSelection={initialSelection}
-      onSelectionChange={onSelectionChange} linkFor={linkFor} onInitialApplied={onInitialApplied} renameVersion={restore ? rename : undefined}>
-      {children}
-    </VersionHistoryPanel>
+      onSelectionChange={onSelectionChange} linkFor={linkFor} onInitialApplied={onInitialApplied} renameVersion={restore ? rename : undefined}
+      renderChanges={offerChanges} className={className} />
   )
 }

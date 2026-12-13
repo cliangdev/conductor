@@ -219,9 +219,8 @@ export default function DocDetailPage() {
             onSelectionChange={writeHistoryParams}
             linkFor={historyLinkFor}
             restore={canEditDoc ? { currentHash: doc.contentHash, onDone: handleRestored } : undefined}
-          >
-            {current}
-          </ProjectDocHistory>
+            className="rounded-none border-0"
+          />
         ) : current}
       </div>
     </div>

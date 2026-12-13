@@ -1,5 +1,5 @@
 import { expect, test } from '@playwright/test'
-import { ROUTE_MANIFEST, resolveRoute } from '../routes.manifest'
+import { ROUTE_MANIFEST, ROUTE_VARIANTS, resolveRoute } from '../routes.manifest'
 import { assertNoCrash, installMockApp, openRoute, trackPageErrors } from './mock-api'
 import { measureOverflow } from './overflow'
 
@@ -26,11 +26,15 @@ for (const mode of ['light', 'dark'] as const) {
       await installMockApp(context, baseURL!)
     })
 
-    for (const { route, skip, knownPageError } of ROUTE_MANIFEST) {
-      test(route, async ({ page }, testInfo) => {
+    const entries = [
+      ...ROUTE_MANIFEST.map((e) => ({ ...e, search: '', title: e.route })),
+      ...ROUTE_VARIANTS.map((v) => ({ route: v.route, search: v.search, title: `${v.route}${v.search} (${v.name})`, skip: undefined, knownPageError: undefined })),
+    ]
+    for (const { route, search, title, skip, knownPageError } of entries) {
+      test(title, async ({ page }, testInfo) => {
         test.skip(!!skip, skip)
         const pageErrors = trackPageErrors(page)
-        await openRoute(page, resolveRoute(route), { dark: mode === 'dark' })
+        await openRoute(page, resolveRoute(route) + search, { dark: mode === 'dark' })
         await assertNoCrash(page, pageErrors, route, knownPageError ? [knownPageError.pattern] : [], (msgs) =>
           testInfo.annotations.push({ type: 'hydration-mismatch', description: msgs.join(' | ') }),
         )

@@ -1,5 +1,5 @@
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest'
-import { render, screen, waitFor, within } from '@testing-library/react'
+import { render, screen, waitFor } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 
 const toasts = vi.hoisted(() => ({ error: vi.fn(), success: vi.fn() }))
@@ -61,6 +61,8 @@ describe('History links', () => {
     calls.length = 0
     DOCS = [{ id: 'doc-1', filename: 'prd.md', contentType: 'text/markdown', content: 'CURRENT CONTENT' }]
     memberDenied = false
+    // These tests are about links, not the inline diff, so show versions plain.
+    window.localStorage.setItem('conductor.versions.showChanges', 'off')
     writeText = vi.fn().mockResolvedValue(undefined)
     Object.defineProperty(navigator, 'clipboard', { value: { writeText }, configurable: true })
   })
@@ -69,7 +71,7 @@ describe('History links', () => {
   it('opens the compare of versions 3 and 9 from a link, in the view the link names', async () => {
     open('?doc=prd.md&compare=3..9&view=source')
     page()
-    expect(await screen.findByText('Comparing versions, not current')).toBeInTheDocument()
+    expect(await screen.findByRole('heading', { level: 2, name: 'Comparing v3 → v9' })).toBeInTheDocument()
     expect(await screen.findByTestId('diff-editor')).toBeInTheDocument()
     expect(screen.getByRole('combobox', { name: /^From/ })).toHaveValue('3')
     expect(screen.getByRole('combobox', { name: /^To/ })).toHaveValue('9')
@@ -80,18 +82,17 @@ describe('History links', () => {
   it('opens version 7 from a link', async () => {
     open('?doc=prd.md&version=7')
     page()
-    expect(await screen.findByText('Viewing version 7, not current')).toBeInTheDocument()
+    expect(await screen.findByRole('heading', { level: 2, name: /^v7 · / })).toBeInTheDocument()
     expect(await screen.findByTestId('markdown')).toHaveTextContent('TEXT OF 7')
+    expect(screen.queryByText(/not current/)).not.toBeInTheDocument()
   })
 
   it('Copy link on a version puts an absolute link with the document and version on the clipboard', async () => {
     open('')
     page()
     await userEvent.click(await screen.findByRole('button', { name: 'History' }))
-    const panel = await screen.findByRole('complementary', { name: 'Version history' })
-    await userEvent.click(await within(panel).findByRole('button', { expanded: false }))
-    await userEvent.click(await within(panel).findByRole('button', { name: 'View version 7' }))
-    await userEvent.click(await screen.findByRole('button', { name: 'Copy link to version 7' }))
+    await userEvent.click(await screen.findByRole('button', { name: 'More actions for version 7' }))
+    await userEvent.click(await screen.findByRole('menuitem', { name: 'Copy link' }))
     const copied = new URL(writeText.mock.calls[0]![0] as string)
     expect(copied.origin).toBe(window.location.origin)
     expect(copied.pathname).toBe('/app/projects/proj-1/engineering/prds/COND-42')
@@ -115,9 +116,9 @@ describe('History links', () => {
   it('closing History removes the parameters from the address', async () => {
     open('?doc=prd.md&version=7')
     page()
-    await screen.findByText('Viewing version 7, not current')
+    await screen.findByRole('heading', { level: 2, name: /^v7 · / })
     expect(window.location.search).toContain('version=7')
-    await userEvent.click(screen.getByRole('button', { name: 'Close history' }))
+    await userEvent.click(screen.getByRole('button', { name: 'Exit history' }))
     await waitFor(() => expect(window.location.search).toBe(''))
   })
 
@@ -126,8 +127,9 @@ describe('History links', () => {
     page()
     expect(await screen.findByText(/Version 99 not found/)).toBeInTheDocument()
     expect(screen.getByRole('complementary', { name: 'Version history' })).toBeInTheDocument()
-    expect(screen.getByTestId('markdown')).toHaveTextContent('CURRENT CONTENT')
-    expect(versionCalls().filter((u) => /\/versions\/\d+$/.test(u))).toEqual([])
+    // The current version (9) is shown instead; the missing one is never asked for.
+    expect(await screen.findByTestId('markdown')).toHaveTextContent('TEXT OF 9')
+    expect(versionCalls().filter((u) => /\/versions\/\d+$/.test(u)).map((u) => u.split('/').pop())).toEqual(['9'])
   })
 
   it.each(['?doc=prd.md&version=abc', '?doc=prd.md&compare=3..x', '?doc=prd.md&compare=3', '?doc=prd.md&version=-1',
@@ -135,7 +137,7 @@ describe('History links', () => {
     open(search)
     page()
     expect(await screen.findByRole('button', { name: 'History' })).toBeInTheDocument()
-    expect(screen.queryByRole('complementary', { name: 'Version history' })).not.toBeInTheDocument()
+    expect(screen.queryByRole('region', { name: 'Document history' })).not.toBeInTheDocument()
     expect(versionCalls()).toEqual([])
   })
 
@@ -144,31 +146,31 @@ describe('History links', () => {
     open('?doc=prd.md&compare=3..9&view=source')
     page()
     expect(await screen.findByText(/Error:/)).toBeInTheDocument()
-    expect(screen.queryByRole('complementary', { name: 'Version history' })).not.toBeInTheDocument()
+    expect(screen.queryByRole('region', { name: 'Document history' })).not.toBeInTheDocument()
     expect(versionCalls()).toEqual([])
   })
 
   it('after Back to current and close, History opens on the list, not on the linked version again', async () => {
     open('?doc=prd.md&version=7')
     page()
-    await screen.findByText('Viewing version 7, not current')
-    await userEvent.click(screen.getByRole('button', { name: 'Back to current' }))
-    await userEvent.click(screen.getByRole('button', { name: 'Close history' }))
-    await waitFor(() => expect(screen.queryByRole('complementary', { name: 'Version history' })).not.toBeInTheDocument())
+    await screen.findByRole('heading', { level: 2, name: /^v7 · / })
+    await userEvent.click(screen.getByRole('button', { name: 'Exit history' }))
+    await waitFor(() => expect(screen.queryByRole('region', { name: 'Document history' })).not.toBeInTheDocument())
     calls.length = 0
     await userEvent.click(screen.getByRole('button', { name: 'History' }))
     await screen.findByRole('complementary', { name: 'Version history' })
-    expect(screen.queryByText(/Viewing version/)).not.toBeInTheDocument()
-    expect(screen.getByTestId('markdown')).toHaveTextContent('CURRENT CONTENT')
-    expect(versionCalls().filter((u) => /\/versions\/\d+$/.test(u))).toEqual([])
+    expect(await screen.findByTestId('markdown')).toHaveTextContent('TEXT OF 9')
+    expect(screen.getByRole('heading', { level: 2 })).toHaveTextContent(/^v9 · /)
+    expect(versionCalls().filter((u) => /\/versions\/\d+$/.test(u)).map((u) => u.split('/').pop())).toEqual(['9'])
   })
 
   it('the same holds for a compare link', async () => {
     open('?doc=prd.md&compare=3..9&view=source')
     page()
     await screen.findByTestId('diff-editor')
-    await userEvent.click(screen.getByRole('button', { name: 'Close history' }))
-    await waitFor(() => expect(screen.queryByRole('complementary', { name: 'Version history' })).not.toBeInTheDocument())
+    await userEvent.click(screen.getByRole('button', { name: 'Back to version' }))
+    await userEvent.click(screen.getByRole('button', { name: 'Exit history' }))
+    await waitFor(() => expect(screen.queryByRole('region', { name: 'Document history' })).not.toBeInTheDocument())
     await userEvent.click(screen.getByRole('button', { name: 'History' }))
     await screen.findByRole('complementary', { name: 'Version history' })
     expect(screen.queryByTestId('diff-editor')).not.toBeInTheDocument()
@@ -178,13 +180,16 @@ describe('History links', () => {
     DOCS = [...DOCS, { id: 'doc-2', filename: 'notes.md', contentType: 'text/markdown', content: 'NOTES' }]
     open('?doc=prd.md&version=7')
     page()
-    await screen.findByText('Viewing version 7, not current')
+    await screen.findByRole('heading', { level: 2, name: /^v7 · / })
+    // History mode hides the document tabs; leaving it brings them back.
+    expect(screen.queryByRole('tab', { name: /notes\.md/ })).not.toBeInTheDocument()
+    await userEvent.click(screen.getByRole('button', { name: 'Exit history' }))
     await userEvent.click(await screen.findByRole('tab', { name: /notes\.md/ }))
     await screen.findByText('NOTES')
-    expect(window.location.search).toBe('')
+    expect(new URLSearchParams(window.location.search).has('version')).toBe(false)
     await userEvent.click(screen.getByRole('tab', { name: /prd\.md/ }))
     await screen.findByText('CURRENT CONTENT')
-    expect(screen.queryByText(/Viewing version/)).not.toBeInTheDocument()
+    expect(screen.queryByRole('region', { name: 'Document history' })).not.toBeInTheDocument()
   })
 
   it('a missing version also leaves the address, so a refresh does not repeat the notice', async () => {
@@ -198,7 +203,8 @@ describe('History links', () => {
     Object.defineProperty(navigator, 'clipboard', { value: undefined, configurable: true })
     open('?doc=prd.md&version=7')
     page()
-    await userEvent.click(await screen.findByRole('button', { name: 'Copy link to version 7' }))
+    await userEvent.click(await screen.findByRole('button', { name: 'More actions for version 7' }))
+    await userEvent.click(await screen.findByRole('menuitem', { name: 'Copy link' }))
     await waitFor(() => expect(toasts.error).toHaveBeenCalledWith('Couldn’t copy the link'))
   })
 
@@ -206,7 +212,7 @@ describe('History links', () => {
     open('?comment=c1&doc=doc-1&version=7')
     page()
     expect(await screen.findByRole('button', { name: 'History' })).toBeInTheDocument()
-    expect(screen.queryByRole('complementary', { name: 'Version history' })).not.toBeInTheDocument()
+    expect(screen.queryByRole('region', { name: 'Document history' })).not.toBeInTheDocument()
     expect(screen.getByTestId('markdown')).toHaveTextContent('CURRENT CONTENT')
     expect(versionCalls()).toEqual([])
   })

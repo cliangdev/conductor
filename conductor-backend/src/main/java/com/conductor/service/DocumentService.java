@@ -212,6 +212,10 @@ public class DocumentService {
         DocumentVersionService.Located version = versionService.find(document.getId(), number)
                 .orElseThrow(() -> new EntityNotFoundException("Version not found"));
         String hash = version.summary().contentHash();
+        if ((hash == null && version.storagePath() == null) || Long.valueOf(0).equals(version.summary().sizeBytes())) {
+            // Contentless or empty: never recorded now, but an old link may point at one. It reads as empty text.
+            return new VersionContent(version.summary(), "");
+        }
         if (hash == null) {
             throw new DocumentContentMissingException(document.getId(), version.storagePath(), null);
         }
@@ -274,12 +278,17 @@ public class DocumentService {
                 .orElseThrow(() -> new EntityNotFoundException("Document not found"));
         String seenHash = Seen.of(seen).hash();
         requireBase(seenHash, baseContentHash, false);
-        if (old.version().contentHash().equals(seenHash)) {
+        String oldHash = old.version().contentHash();
+        if (oldHash == null) {
+            // A contentless version reads as empty text but holds nothing to restore: a 422, not a storage fault.
+            throw new com.conductor.exception.UnprocessableEntityException("This version has no text to restore");
+        }
+        if (oldHash.equals(seenHash)) {
             return new RestoreOutcome(null, true);
         }
         checkSize(old.content());
         String contentType = seen.getContentType() != null ? seen.getContentType() : "text/markdown";
-        String hashNamed = objectPath(projectId, workItemId, seen.getId(), old.version().contentHash());
+        String hashNamed = objectPath(projectId, workItemId, seen.getId(), oldHash);
         boolean objectExists = versionService.find(seen.getId(), number)
                 .map(v -> hashNamed.equals(v.storagePath())).orElse(false);
         DocumentVersionService.Stamp stamp = versionStamp(actor, null).restoring(number);

@@ -3,6 +3,7 @@ import { existsSync, readdirSync } from 'node:fs'
 import path from 'node:path'
 import { test, expect, type APIRequestContext, type Locator, type Page } from '@playwright/test'
 import { setActiveProjectInStorage } from './helpers'
+import { versionRow, viewVersion } from './history-ui'
 
 /**
  * COND-138 TP-204 (AC-P0-8 Trash, AC-P1-1 permanent delete): a Project Doc, a Work Item document and a wiki page are
@@ -73,7 +74,7 @@ async function token(page: Page): Promise<string> {
 
 async function expandGroups(panel: Locator) {
   await expect(panel.getByRole('status', { name: 'Loading history' })).toBeHidden()
-  await expect(panel.getByRole('button', { name: /View version|\d+ saves/ }).first()).toBeVisible()
+  await expect(panel.locator('[data-version]').or(panel.getByRole('button', { name: /\d+ saves/ })).first()).toBeVisible()
   const groups = panel.getByRole('button', { name: /\d+ saves/, expanded: false })
   while ((await groups.count()) > 0) await groups.first().click()
 }
@@ -252,8 +253,8 @@ test.describe('TP-204 Trash: delete, restore, delete, purge (AC-P0-8, AC-P1-1)',
     await page.getByRole('button', { name: 'History' }).click()
     let panel = page.getByRole('complementary', { name: 'Version history' })
     await expandGroups(panel)
-    for (const n of [1, 2]) await expect(panel.getByRole('button', { name: `View version ${n}` })).toBeVisible()
-    await panel.getByRole('button', { name: 'View version 1' }).click()
+    for (const n of [1, 2]) await expect(versionRow(panel, n)).toBeVisible()
+    await viewVersion(panel, 1)
     await expect(page.getByText(docTexts[0])).toBeVisible({ timeout: 15000 })
     await page.screenshot({ path: out('tp204-5-doc-restored-history.png') })
 
@@ -262,8 +263,8 @@ test.describe('TP-204 Trash: delete, restore, delete, purge (AC-P0-8, AC-P1-1)',
     await page.locator('#wi-history-button').click()
     panel = page.getByRole('complementary', { name: 'Version history' })
     await expandGroups(panel)
-    for (const n of [1, 2]) await expect(panel.getByRole('button', { name: `View version ${n}` })).toBeVisible()
-    await panel.getByRole('button', { name: 'View version 1' }).click()
+    for (const n of [1, 2]) await expect(versionRow(panel, n)).toBeVisible()
+    await viewVersion(panel, 1)
     await expect(page.getByText(wiTexts[0])).toBeVisible({ timeout: 15000 })
     await page.screenshot({ path: out('tp204-6-wi-restored-history.png') })
 
@@ -272,8 +273,8 @@ test.describe('TP-204 Trash: delete, restore, delete, purge (AC-P0-8, AC-P1-1)',
     await page.getByRole('button', { name: 'History' }).click()
     panel = page.getByRole('complementary', { name: 'Version history' })
     await expandGroups(panel)
-    for (const n of [1, 2]) await expect(panel.getByRole('button', { name: `View version ${n}` })).toBeVisible()
-    await panel.getByRole('button', { name: 'View version 1' }).click()
+    for (const n of [1, 2]) await expect(versionRow(panel, n)).toBeVisible()
+    await viewVersion(panel, 1)
     await expect(page.getByText(wikiTexts[0])).toBeVisible({ timeout: 15000 })
     await page.screenshot({ path: out('tp204-7-wiki-restored-history.png') })
 

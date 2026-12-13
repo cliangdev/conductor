@@ -24,11 +24,10 @@ vi.mock('@/lib/document-versions-api', () => ({
 describe('rendered compare isolation (TP-26)', () => {
   it('puts old HTML in sandboxed frames set up exactly as the viewer sets them up, never in the app DOM', async () => {
     const { container } = render(
-      <WorkItemDocumentHistory projectId="p" workItemId="w" filename="page.html" isHtml token="t" onClose={vi.fn()}>
-        <div>current</div>
-      </WorkItemDocumentHistory>,
+      <WorkItemDocumentHistory projectId="p" workItemId="w" filename="page.html" isHtml token="t" onClose={vi.fn()} />,
     )
-    await userEvent.click(await screen.findByRole('button', { name: 'Compare version 3 with current' }))
+    await userEvent.click(await screen.findByRole('button', { name: 'More actions for version 3' }))
+    await userEvent.click(await screen.findByRole('menuitem', { name: 'Compare with current' }))
     await screen.findByTestId('diff-editor')
     await userEvent.click(screen.getByRole('button', { name: 'Rendered' }))
     const frames = await screen.findAllByTitle(/HTML document, version/)

@@ -32,15 +32,17 @@ public interface DocumentVersionRepository extends JpaRepository<DocumentVersion
                     @Param("source") String source, @Param("restoredFrom") Integer restoredFrom,
                     @Param("createdAt") java.time.OffsetDateTime createdAt);
 
-    /** Newest first; {@code before} is exclusive (pass Integer.MAX_VALUE for the first page). */
+    /** Newest first; {@code before} is exclusive (pass Integer.MAX_VALUE for the first page). Hides contentless and
+     * empty versions (0 bytes, or no hash and no storage object: V213 gave every row with content a hash). */
     @Query("select v from DocumentVersion v where v.documentId = :documentId and v.versionNumber < :before "
+            + "and (v.sizeBytes is null or v.sizeBytes > 0) and (v.contentHash is not null or v.storagePath is not null) "
             + "order by v.versionNumber desc")
     List<DocumentVersion> findPage(@Param("documentId") String documentId, @Param("before") int before,
                                    Pageable page);
 
     /** Like {@link #findPage} but only versions that have a name, so a page is always full. */
     @Query("select v from DocumentVersion v where v.documentId = :documentId and v.versionNumber < :before "
-            + "and v.name is not null order by v.versionNumber desc")
+            + "and (v.sizeBytes is null or v.sizeBytes > 0) and (v.contentHash is not null or v.storagePath is not null) and v.name is not null order by v.versionNumber desc")
     List<DocumentVersion> findNamedPage(@Param("documentId") String documentId, @Param("before") int before,
                                         Pageable page);
 

@@ -85,7 +85,11 @@ public interface KnowledgePageRevisionRepository extends JpaRepository<Knowledge
                    r.authorLabel AS authorLabel, a.displayName AS authorDisplayName, a.name AS authorName,
                    a.email AS authorEmail
             FROM KnowledgePageRevision r LEFT JOIN User a ON a.id = r.authorId
-            WHERE r.page.id = :pageId ORDER BY r.version DESC""")
+            WHERE r.page.id = :pageId AND (r.changeKind = com.conductor.knowledge.page.KnowledgePageRevision.ChangeKind.DELETE
+                 OR ((r.sizeBytes IS NULL OR r.sizeBytes > 0)
+                     AND (r.contentHash IS NOT NULL OR r.storagePath IS NOT NULL OR (r.body IS NOT NULL AND r.body <> '')
+                          OR (r.frontmatter IS NOT NULL AND CAST(r.frontmatter AS string) NOT IN ('{}', 'null')))))
+            ORDER BY r.version DESC""")
     List<HistoryRow> findHistoryByPageId(@Param("pageId") String pageId);
 
     /** Newest first; {@code before} is exclusive (pass Integer.MAX_VALUE for the first page). */
@@ -96,7 +100,11 @@ public interface KnowledgePageRevisionRepository extends JpaRepository<Knowledge
                    r.authorLabel AS authorLabel, a.displayName AS authorDisplayName, a.name AS authorName,
                    a.email AS authorEmail
             FROM KnowledgePageRevision r LEFT JOIN User a ON a.id = r.authorId
-            WHERE r.page.id = :pageId AND r.version < :before ORDER BY r.version DESC""")
+            WHERE r.page.id = :pageId AND r.version < :before AND (r.changeKind = com.conductor.knowledge.page.KnowledgePageRevision.ChangeKind.DELETE
+                 OR ((r.sizeBytes IS NULL OR r.sizeBytes > 0)
+                     AND (r.contentHash IS NOT NULL OR r.storagePath IS NOT NULL OR (r.body IS NOT NULL AND r.body <> '')
+                          OR (r.frontmatter IS NOT NULL AND CAST(r.frontmatter AS string) NOT IN ('{}', 'null')))))
+            ORDER BY r.version DESC""")
     List<HistoryRow> findHistoryPage(@Param("pageId") String pageId, @Param("before") int before, Pageable page);
 
     /** Like {@link #findHistoryPage} but only revisions that have a name, so a page is always full. */
@@ -107,7 +115,11 @@ public interface KnowledgePageRevisionRepository extends JpaRepository<Knowledge
                    r.authorLabel AS authorLabel, a.displayName AS authorDisplayName, a.name AS authorName,
                    a.email AS authorEmail
             FROM KnowledgePageRevision r LEFT JOIN User a ON a.id = r.authorId
-            WHERE r.page.id = :pageId AND r.version < :before AND r.name IS NOT NULL ORDER BY r.version DESC""")
+            WHERE r.page.id = :pageId AND r.version < :before AND r.name IS NOT NULL AND (r.changeKind = com.conductor.knowledge.page.KnowledgePageRevision.ChangeKind.DELETE
+                 OR ((r.sizeBytes IS NULL OR r.sizeBytes > 0)
+                     AND (r.contentHash IS NOT NULL OR r.storagePath IS NOT NULL OR (r.body IS NOT NULL AND r.body <> '')
+                          OR (r.frontmatter IS NOT NULL AND CAST(r.frontmatter AS string) NOT IN ('{}', 'null')))))
+            ORDER BY r.version DESC""")
     List<HistoryRow> findNamedHistoryPage(@Param("pageId") String pageId, @Param("before") int before, Pageable page);
 
     @Query("""

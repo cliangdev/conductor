@@ -44,7 +44,10 @@ public interface DocVersionRepository extends JpaRepository<DocVersion, String> 
                    a.email AS authorEmail, v.contentHash AS contentHash, v.sizeBytes AS sizeBytes,
                    v.source AS source, v.name AS name, v.restoredFrom AS restoredFrom, v.createdAt AS createdAt
             FROM DocVersion v LEFT JOIN v.author a
-            WHERE v.doc.id = :docId ORDER BY v.versionNumber DESC""")
+            WHERE v.doc.id = :docId
+              AND (v.sizeBytes IS NULL OR v.sizeBytes > 0)
+              AND (v.contentHash IS NOT NULL OR v.storagePath IS NOT NULL OR (v.content IS NOT NULL AND v.content <> ''))
+            ORDER BY v.versionNumber DESC""")
     List<Summary> findSummariesByDocId(@Param("docId") String docId);
 
     /** Newest first; {@code before} is exclusive (pass Integer.MAX_VALUE for the first page). */
@@ -54,7 +57,9 @@ public interface DocVersionRepository extends JpaRepository<DocVersion, String> 
                    a.email AS authorEmail, v.contentHash AS contentHash, v.sizeBytes AS sizeBytes,
                    v.source AS source, v.name AS name, v.restoredFrom AS restoredFrom, v.createdAt AS createdAt
             FROM DocVersion v LEFT JOIN v.author a
-            WHERE v.doc.id = :docId AND v.versionNumber < :before ORDER BY v.versionNumber DESC""")
+            WHERE v.doc.id = :docId AND v.versionNumber < :before
+              AND (v.sizeBytes IS NULL OR v.sizeBytes > 0)
+              AND (v.contentHash IS NOT NULL OR v.storagePath IS NOT NULL OR (v.content IS NOT NULL AND v.content <> '')) ORDER BY v.versionNumber DESC""")
     List<Summary> findPage(@Param("docId") String docId, @Param("before") int before, Pageable page);
 
     /** Like {@link #findPage} but only versions that have a name, so a page is always full. */
@@ -65,6 +70,8 @@ public interface DocVersionRepository extends JpaRepository<DocVersion, String> 
                    v.source AS source, v.name AS name, v.restoredFrom AS restoredFrom, v.createdAt AS createdAt
             FROM DocVersion v LEFT JOIN v.author a
             WHERE v.doc.id = :docId AND v.versionNumber < :before AND v.name IS NOT NULL
+              AND (v.sizeBytes IS NULL OR v.sizeBytes > 0)
+              AND (v.contentHash IS NOT NULL OR v.storagePath IS NOT NULL OR (v.content IS NOT NULL AND v.content <> ''))
             ORDER BY v.versionNumber DESC""")
     List<Summary> findNamedPage(@Param("docId") String docId, @Param("before") int before, Pageable page);
 

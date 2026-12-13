@@ -247,9 +247,8 @@ function KnowledgePageContent() {
             onSelectionChange={writeHistoryParams}
             linkFor={historyLinkFor}
             restore={canEdit && page.version > 0 ? { currentVersion: page.version, onDone: refreshPage } : undefined}
-          >
-            {current}
-          </KnowledgePageHistory>
+            className="rounded-none border-0"
+          />
         ) : current}
       </div>
 

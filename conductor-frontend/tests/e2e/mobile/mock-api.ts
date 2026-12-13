@@ -121,6 +121,28 @@ const PRD_MARKDOWN = [
   '## Scope', '', 'Editors stay desktop-only. The shell, lists and detail pages become responsive.',
 ].join('\n')
 
+/**
+ * Version history of wi-1's prd.md (newest first): the current version, a named one, a sitting of three saves by
+ * one agent (folded into one row), a version whose text is gone, and the first one.
+ */
+const HISTORY_AUTHOR = (userId: string | null, label: string) => ({ userId, label })
+const hv = (number: number, createdAt: string, author: { userId: string | null; label: string }, extra: Record<string, unknown> = {}) => ({
+  number, author, source: author.userId ? 'web' : 'agent', sizeBytes: 600 + number * 40, createdAt, contentHash: `hash${number}`, ...extra,
+})
+const PAT = HISTORY_AUTHOR('user-1', 'Pat Example')
+const SAM = HISTORY_AUTHOR('user-2', 'Sam Reviewer')
+const RELEASE = HISTORY_AUTHOR(null, 'Release agent')
+export const PRD_VERSIONS = [
+  hv(7, '2026-12-08T09:40:00.000Z', PAT),
+  hv(6, '2026-12-08T08:15:00.000Z', SAM, { name: 'Approved for build' }),
+  hv(5, '2026-12-07T16:09:00.000Z', RELEASE),
+  hv(4, '2026-12-07T16:05:00.000Z', RELEASE),
+  hv(3, '2026-12-07T16:02:00.000Z', RELEASE),
+  hv(2, '2026-12-06T11:30:00.000Z', PAT, { unavailableReason: 'This version deleted the document, so there is no text to show.' }),
+  hv(1, '2026-12-05T10:00:00.000Z', PAT),
+]
+const prdVersionText = (n: number) => n === 7 ? PRD_MARKDOWN : `${PRD_MARKDOWN}\n\nDraft ${n}: an earlier wording of the scope.`
+
 const RUNS = [
   ['run-1', 'SUCCESS', 'MANUAL'], ['run-2', 'FAILED', 'SCHEDULE'], ['run-3', 'SUCCESS', 'WEBHOOK'], ['run-4', 'RUNNING', 'MANUAL'],
 ].map(([id, status, triggerType], i) => ({
@@ -325,6 +347,10 @@ const SEEDED: Rule[] = [
   [/\/work-items\/wi-1$/, { ...ISSUES[0], description: 'Make Conductor usable on a phone.' }],
   [/\/work-items\/wi-1\/documents$/, [{ id: 'doc-prd', filename: 'prd.md', contentType: 'text/markdown' }]],
   [/\/work-items\/wi-1\/documents\/doc-prd$/, { id: 'doc-prd', filename: 'prd.md', contentType: 'text/markdown', content: PRD_MARKDOWN, contentHash: 'h1' }],
+  [/\/work-items\/wi-1\/documents\/prd\.md\/versions$/, { versions: PRD_VERSIONS, nextCursor: null }],
+  [/\/work-items\/wi-1\/documents\/prd\.md\/versions\/(\d+)$/, (m: RegExpMatchArray) => ({
+    version: PRD_VERSIONS.find((v) => v.number === Number(m[1])), content: prdVersionText(Number(m[1])),
+  })],
   [/\/work-items\/wi-1\/reviewers$/, [{ userId: 'user-2', name: 'Sam Reviewer', email: 'sam@example.com' }]],
   [/\/work-items\/wi-1\/comments$/, [
     { id: 'c-1', body: 'Can we cap the tab bar at four items?', authorId: 'user-2', authorName: 'Sam Reviewer', createdAt: NOW, replies: [], resolved: false },

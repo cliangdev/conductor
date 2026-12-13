@@ -1,5 +1,5 @@
 import { describe, it, expect, vi, beforeEach } from 'vitest'
-import { render, screen } from '@testing-library/react'
+import { render, screen, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 
 const api = vi.hoisted(() => ({
@@ -42,6 +42,13 @@ function twelveThenOne() {
   return list
 }
 
+const rowName = (n: number) => new RegExp(`^v${n} ·`)
+async function menuItem(n: number, item: string) {
+  await userEvent.click(await screen.findByRole('button', { name: `More actions for version ${n}` }))
+  await userEvent.click(await screen.findByRole('menuitem', { name: item }))
+}
+const inList = () => within(screen.getByRole('complementary', { name: 'Version history' }))
+
 async function openHistory() {
   render(<DocDetailPage />)
   await screen.findByText('current text')
@@ -50,6 +57,7 @@ async function openHistory() {
 
 describe('Project Doc page History', () => {
   beforeEach(() => {
+    window.localStorage.setItem('conductor.versions.showChanges', 'off') // these tests are about the plain version
     vi.clearAllMocks()
     perms.canEdit = true
     window.history.replaceState(null, '', '/')
@@ -63,20 +71,30 @@ describe('Project Doc page History', () => {
 
   it('groups 12 agent saves and 1 person save into 2 entries, and expanding shows the 12 (AC-P0-4.1)', async () => {
     await openHistory()
-    await screen.findByText('v14')
+    await inList().findByText(rowName(14))
     expect(screen.getByText(/12 saves/)).toBeInTheDocument()
-    expect(screen.queryByText('v7')).not.toBeInTheDocument()
+    expect(inList().queryByText(rowName(7))).not.toBeInTheDocument()
 
-    await userEvent.click(screen.getByRole('button', { name: /Claude/ }))
-    for (let n = 2; n <= 13; n++) expect(screen.getByText(`v${n}`)).toBeInTheDocument()
+    await userEvent.click(screen.getByRole('button', { name: /12 saves/ }))
+    for (let n = 2; n <= 13; n++) expect(inList().getByText(rowName(n))).toBeInTheDocument()
     expect(api.listDocVersionPage).toHaveBeenCalledWith('proj-1', 'pd-1', 'tok', null, undefined)
   })
 
-  it('views a version by its id, read-only, in place of the current doc', async () => {
+  it('opens on the current version by its id, read-only, in place of the current doc', async () => {
     await openHistory()
-    await userEvent.click(await screen.findByRole('button', { name: 'View version 14' }))
     expect(await screen.findByText('body of id-14')).toBeInTheDocument()
     expect(api.readDocVersion).toHaveBeenCalledWith('proj-1', 'pd-1', 'id-14', 'tok')
+    expect(screen.queryByText('current text')).not.toBeInTheDocument()
+    expect(screen.getByText('Current version')).toBeInTheDocument()
+  })
+
+  it('shows another version when its row is clicked, and Escape returns to the doc', async () => {
+    await openHistory()
+    await userEvent.click(await screen.findByRole('button', { name: /12 saves/ }))
+    await userEvent.click(await screen.findByRole('button', { name: rowName(7) }))
+    expect(await screen.findByText('body of id-7')).toBeInTheDocument()
+    await userEvent.keyboard('{Escape}')
+    expect(await screen.findByText('current text')).toBeInTheDocument()
   })
 
   it('restores version 3 against the hash the page holds, then reloads the doc (AC-P0-4.3)', async () => {
@@ -85,7 +103,7 @@ describe('Project Doc page History', () => {
     })
     api.restoreDocVersion.mockResolvedValue({ version: version(10, 100, 'Bryan', 'u1', { source: 'restore', restoredFrom: 3 }), alreadyCurrent: false })
     await openHistory()
-    await userEvent.click(await screen.findByRole('button', { name: 'Restore version 3' }))
+    await menuItem(3, 'Restore this version')
     await userEvent.click(screen.getByRole('button', { name: 'Restore' }))
 
     await vi.waitFor(() => expect(api.restoreDocVersion).toHaveBeenCalledWith('proj-1', 'pd-1', 'id-3', 'hash9', 'tok'))
@@ -96,19 +114,22 @@ describe('Project Doc page History', () => {
     api.listDocVersionPage.mockResolvedValue({ versions: [version(9, 90, 'Bryan', 'u1'), version(3, 0, 'Ada', 'u2')] })
     api.restoreDocVersion.mockResolvedValue({ version: version(10, 100, 'Bryan', 'u1', { source: 'restore', restoredFrom: 3 }), alreadyCurrent: false })
     await openHistory()
-    await userEvent.click(await screen.findByRole('button', { name: 'Restore version 3' }))
+    await menuItem(3, 'Restore this version')
     const commentReads = () => http.apiGet.mock.calls.filter(([path]) => String(path).includes('/comments')).length
     await vi.waitFor(() => expect(commentReads()).toBeGreaterThan(0))
     const before = commentReads()
     await userEvent.click(screen.getByRole('button', { name: 'Restore' }))
+    await vi.waitFor(() => expect(api.getDoc).toHaveBeenCalledTimes(2))
+    // The doc is drawn again (and reads its comments afresh) when history mode is left.
+    await userEvent.click(await screen.findByRole('button', { name: 'Exit history' }))
     await vi.waitFor(() => expect(commentReads()).toBeGreaterThan(before))
   })
 
   it('a 409 on restore shows the conflict prompt', async () => {
     api.restoreDocVersion.mockRejectedValue({ status: 409, detail: 'changed' })
     await openHistory()
-    await userEvent.click(await screen.findByRole('button', { name: /Claude/ }))
-    await userEvent.click(await screen.findByRole('button', { name: 'Restore version 2' }))
+    await userEvent.click(await screen.findByRole('button', { name: /12 saves/ }))
+    await menuItem(2, 'Restore this version')
     await userEvent.click(screen.getByRole('button', { name: 'Restore' }))
     expect(await screen.findByText('This document changed')).toBeInTheDocument()
   })
@@ -122,11 +143,11 @@ describe('Project Doc page History', () => {
   it('a member without edit rights can view and compare but sees no Restore or naming (AC-P0-4.4)', async () => {
     perms.canEdit = false
     await openHistory()
-    await screen.findByRole('button', { name: 'View version 14' })
-    await userEvent.click(screen.getByRole('button', { name: /Claude/ }))
-    expect(screen.getByRole('button', { name: 'Compare version 7 with current' })).toBeInTheDocument()
+    await userEvent.click(await screen.findByRole('button', { name: /12 saves/ }))
+    await userEvent.click(await screen.findByRole('button', { name: 'More actions for version 7' }))
+    const items = (await screen.findAllByRole('menuitem')).map((i) => i.textContent)
+    expect(items).toEqual(['Compare with current', 'Compare with…', 'Copy link'])
     expect(screen.queryByRole('button', { name: /Restore/ })).not.toBeInTheDocument()
-    expect(screen.queryByRole('button', { name: /name/i })).not.toBeInTheDocument()
     expect(api.restoreDocVersion).not.toHaveBeenCalled()
   })
 
