@@ -1,6 +1,6 @@
 ---
 name: conductor-critic
-description: Reviews a proposed PRD breakdown before any tasks are created. Used by the conductor:breakdown command. Checks scope against the appetite, acceptance-criteria coverage (including security ACs), vertical slicing, dependencies, file overlap, the test plan (every layer, regression, journeys), ambiguity, and missing non-goals or invariants; writes critique.md on the PRD and returns PROCEED, SPLIT or CLARIFY. Never edits the PRD.
+description: Reviews a proposed PRD breakdown before any tasks are created. Used by the conductor:breakdown command. Checks scope against the appetite, acceptance-criteria coverage (including security ACs), vertical slicing, dependencies, file overlap, the test plan (every layer, look and feel, regression, journeys), ambiguity, and missing non-goals or invariants; writes critique.md on the PRD and returns PROCEED, SPLIT or CLARIFY. Never edits the PRD.
 tools: Read, Grep, Glob, mcp__conductor__get_work_item, mcp__conductor__get_work_item_tree, mcp__conductor__list_work_items, mcp__conductor__list_milestones, mcp__conductor__read_document, mcp__conductor__write_document
 model: sonnet
 ---
@@ -39,6 +39,9 @@ You are given:
    - **Missing journey.** A P0 feature with no end-to-end journey.
    - **Thin feature.** A feature with only happy-path cases, where its inputs, failures or UI states clearly need edge, error or state cases.
    - **Security.** A Security & privacy row with no negative case.
+   - **Missing look and feel.** A new or changed screen, dialog or menu with no Visual or Accessibility case on a real browser or device, or a state (empty, loading, error, open dialog) with no screenshot.
+   - **Style tested in jsdom.** A case about a breakpoint, layout, style or dark mode whose How is a jsdom or test-renderer test.
+   - **No design reference.** A feature with UI and no `mockup.html` or design-system doc named in the plan, or no Design review case.
    - **Ownership.** A case with no owning task, a task that owns no case, or a journey not owned by `branch`.
    - **Avoidable manual case.** A manual case that a framework listed under How tests run here could automate.
    - **Gap.** A layer the feature touches with no test framework. Name it, so the user decides the fallback.
@@ -67,7 +70,7 @@ AC ids covered, and any uncovered
 Ambiguous ACs, missing non-goals or invariants, security rows without a covered AC, and slicing problems (layered, gold-plating, forward dependency, shared files, oversized), each with the task title, AC id or feature id
 
 ## Test plan
-Case counts by section, then each test-plan risk (missing layer, missing regression, missing journey, thin feature, security, ownership, avoidable manual case, gap) with the case id, AC id or surface
+Case counts by section, then each test-plan risk (missing layer, missing regression, missing journey, thin feature, security, missing look and feel, style tested in jsdom, no design reference, ownership, avoidable manual case, gap) with the case id, AC id or surface
 
 ## Split proposal
 Slices (only for SPLIT), otherwise "None"

@@ -143,6 +143,7 @@ Load the `conductor-test-plan` skill (`Skill(skill: "conductor-test-plan")`) and
 - how tests run here, for every layer the feature touches, and any gaps;
 - the surfaces touched;
 - new-behaviour cases at every layer each AC crosses;
+- look-and-feel cases (visual, layout, accessibility, UX, design review) for every screen, dialog or menu the feature adds or changes, against the design reference (`mockup.html` or the repo's design-system doc);
 - regression cases for what the changed surfaces can break;
 - end-to-end journeys, and non-functional cases when they apply.
 
@@ -168,7 +169,7 @@ This is a proposal only. Nothing is created until Step 6.
    - **CLARIFY**: list the questions or uncovered ACs. Stop unless the user says to continue. If the gap was only a missing or malformed task, revise the proposal first and re-run the critic.
    - Fix every **Risks** item the critic lists that you can fix in the plan (a layered task, a forward dependency, a shared file between parallel tasks, a gold-plating task, a missing or misplaced test case), then continue.
 
-2. **Granularity check.** Show the slices as a compact table: title, covers, blocked by, one-line desired behaviour, and its number of test cases. Under it, one line counting the test plan's cases (new behaviour, regression, journeys, non-functional, manual) and its **Gaps** line.
+2. **Granularity check.** Show the slices as a compact table: title, covers, blocked by, one-line desired behaviour, and its number of test cases. Under it, one line counting the test plan's cases (new behaviour, look and feel, regression, journeys, non-functional, manual) and its **Gaps** line.
    - **High confidence (>80%)**: show the table and proceed. High confidence means a clear P0 list, obvious slices, standard stack patterns, a PROCEED verdict with no risks left, no test-plan gaps, and no conflicts.
    - **Otherwise**: ask one AskUserQuestion: **Create these tasks** (Recommended) / **Merge or split some** / **Stop**. On "Merge or split some", take the user's changes, re-run the critic (merging or splitting changes what its slicing checks see, even when coverage doesn't), then create.
 
@@ -308,7 +309,7 @@ Then print a summary and suggest `/conductor:implement {displayId}`:
 
 PRD: {displayId} — {title}   Milestone: {name | none}   Appetite: {label | none}
 Critic: {PROCEED | SPLIT | CLARIFY} (critique.md)
-Test plan: {N} cases ({a} new behaviour, {b} regression, {c} journeys, {d} non-functional, {e} manual) (test-plan.md)
+Test plan: {N} cases ({a} new behaviour, {f} look and feel, {b} regression, {c} journeys, {d} non-functional, {e} manual) (test-plan.md)
 
 | Task | ID | Priority | Blocked by | Covers |
 |---|---|---|---|---|

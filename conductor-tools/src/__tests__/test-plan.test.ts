@@ -39,6 +39,18 @@ describe('conductor-test-plan skill', () => {
     expect(skill).toContain('**Only the orchestrator edits `test-plan.md`.**')
   })
 
+  it('requires look-and-feel cases on a real browser or device, judged against a design reference', () => {
+    expect(skill).toContain('## Look and feel')
+    for (const kind of ['**Visual**', '**Layout**', '**Accessibility**', '**UX**', '**Design review**']) {
+      expect(skill).toContain(kind)
+    }
+    expect(skill).toContain('**while it is open**')
+    expect(skill).toContain('**Design reference.**')
+    expect(skill).toContain('Treat a jsdom or test-renderer test as proof of layout, a breakpoint, a style or dark mode.')
+    expect(skill).toContain('the only way a visual baseline image may be updated')
+    expect(skill).not.toContain('only where the repo already tests it')
+  })
+
   it('has no local file, daemon or scaffold step left', () => {
     for (const stale of ['scaffold_document', 'absolutePath', 'testPlanPath', 'sync process', 'Headless run', 'with the Write tool']) {
       expect(skill).not.toContain(stale)
@@ -66,7 +78,7 @@ describe('test plan wiring', () => {
 
   it('the critic checks layers, regression, journeys and ownership', () => {
     const critic = read('agents/conductor-critic.md')
-    for (const check of ['**Missing layer.**', '**Missing regression.**', '**Missing journey.**', '**Ownership.**']) {
+    for (const check of ['**Missing layer.**', '**Missing regression.**', '**Missing journey.**', '**Ownership.**', '**Missing look and feel.**', '**Style tested in jsdom.**', '**No design reference.**']) {
       expect(critic).toContain(check)
     }
   })
@@ -87,6 +99,16 @@ describe('test plan wiring', () => {
     expect(md).toContain('Journey cases are owned by `branch`')
     expect(md).toContain('Then re-run the local gate (the fix may break something else)')
     expect(read('skills/conductor-test-plan/SKILL.md')).toContain('Its task is always `branch`')
+  })
+
+  it('implement runs look-and-feel cases and a design review of screenshots, never updating baselines to pass', () => {
+    const md = read('commands/conductor/implement.md')
+    expect(md).toContain('5. **Look and feel.**')
+    expect(md).toContain('Never update a baseline just to make a case pass.')
+    expect(md).toContain('`conductor-reviewer` in `design` mode')
+    expect(read('agents/conductor-reviewer.md')).toContain('## Design mode')
+    expect(read('agents/conductor-coder.md')).toContain('never in jsdom, which has no CSS or layout')
+    expect(read('skills/conductor-prd/SKILL.md')).toContain('**No mockup: the design system is the reference**')
   })
 
   it('coder, verifier and reviewer work from the cases', () => {

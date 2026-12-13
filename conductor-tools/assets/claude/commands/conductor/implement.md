@@ -271,6 +271,11 @@ Re-query the ready queue after each merge, and start newly unblocked tasks as sl
    4. Stop everything you started.
    - **A journey fails:** one fix wave, as for the gate (Context block in every prompt). Then re-run the local gate (the fix may break something else) and the failing journeys. Still failing: list them under Known gaps.
    - **The app can't run here** (CLAUDE.md documents no way to run it, or it won't start): mark the journeys `not run: {reason}`, list them under Known gaps and continue. Never mark a journey `pass` without driving it.
+5. **Look and feel.** On the same running app, after the journeys:
+   1. Run every Visual, Layout and Accessibility case not yet run on this tip (the repo's screenshot, overflow and accessibility suites), where CI compares them (for browsers, the pinned Playwright container).
+   2. **A screenshot differs:** it is a failing case unless an **Intended change** row names that baseline. Never update a baseline just to make a case pass. An intended update goes in the PR, and the body lists each changed image.
+   3. **Design review.** Capture a screenshot of every new state the plan lists (default, empty, loading, error, each open dialog; light and dark when the product has both; desktop and the smallest supported width). Save them under the run's evidence folder. Then spawn a fresh `conductor-reviewer` in `design` mode with the screenshot paths, the design reference (`mockup.html` on the PRD, or the repo's design-system doc) and the PRD's UI copy. It reads the images and returns findings against the reference: tokens, spacing, type, primitives, alignment, dark mode, copy, states. Critical and Important findings go through one fix wave, as for a journey.
+   4. Record each result in the test plan, with the screenshot paths as evidence.
 
 ---
 
@@ -281,7 +286,8 @@ Re-query the ready queue after each merge, and start newly unblocked tasks as sl
 3. **Body:** follow `.github/pull_request_template.md` and CLAUDE.md's PR rules (length, diagrams) when present. In any case include:
    - **What**: one bullet per task (its desired behaviour).
    - **Testing**:
-     - a link to `test-plan.md` on the PRD, and a count of its cases by section (new behaviour, regression, journeys, non-functional): passed, failed, not run;
+     - a link to `test-plan.md` on the PRD, and a count of its cases by section (new behaviour, look and feel, regression, journeys, non-functional): passed, failed, not run;
+     - the design-review screenshots (attach the key states) and every baseline image the PR changes;
      - the layers covered (for example backend API, database, mobile UI, end to end);
      - the local gate command and its result;
      - every failed or not-run case, with its reason;

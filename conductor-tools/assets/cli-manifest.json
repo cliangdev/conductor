@@ -219,7 +219,7 @@
       },
       {
         "name": "conductor-critic",
-        "description": "Reviews a proposed PRD breakdown for scope against the appetite, acceptance-criteria and security coverage, vertical slicing, dependencies, file overlap, the test plan (every layer, regression, journeys), ambiguity and missing non-goals. Writes critique.md and returns PROCEED, SPLIT or CLARIFY. Spawned by conductor:breakdown."
+        "description": "Reviews a proposed PRD breakdown for scope against the appetite, acceptance-criteria and security coverage, vertical slicing, dependencies, file overlap, the test plan (every layer, look and feel, regression, journeys), ambiguity and missing non-goals. Writes critique.md and returns PROCEED, SPLIT or CLARIFY. Spawned by conductor:breakdown."
       },
       {
         "name": "conductor-verifier",
@@ -227,7 +227,7 @@
       },
       {
         "name": "conductor-reviewer",
-        "description": "Read-only fresh-eyes review of a task, a fix round or a whole branch: spec (the PRD's acceptance criteria, and tests missing against the test plan), standards (the repo's CLAUDE.md and named review skills) and, when trust boundaries are touched, security. Every finding needs a concrete case; returns tiered findings and a Ship or Fix verdict. Spawned by conductor:implement."
+        "description": "Read-only fresh-eyes review of a task, a fix round or a whole branch: spec (the PRD's acceptance criteria, and tests missing against the test plan), standards (the repo's CLAUDE.md and named review skills) and, when trust boundaries are touched, security; in design mode, screenshots of the running app against the mockup or design system. Every finding needs a concrete case; returns tiered findings and a Ship or Fix verdict. Spawned by conductor:implement."
       },
       {
         "name": "conductor-marketing-strategist",
@@ -257,7 +257,7 @@
       },
       {
         "name": "conductor-test-plan",
-        "description": "A feature's test plan (test-plan.md on the PRD): one row per case across every layer the feature touches, covering the new behaviour and the existing features the change can break, plus end-to-end journeys. Written by /conductor:breakdown, run and updated by /conductor:implement."
+        "description": "A feature's test plan (test-plan.md on the PRD): one row per case across every layer the feature touches, covering the new behaviour, how the UI looks and feels on a real browser (visual, layout, accessibility, UX), the existing features the change can break, plus end-to-end journeys. Written by /conductor:breakdown, run and updated by /conductor:implement."
       },
       {
         "name": "conductor-marketing-create",
