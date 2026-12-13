@@ -45,7 +45,8 @@ This applies the same way to MCP tool descriptions — see
 Every command, skill and agent whose text a person reads loads the `conductor-plain-language` skill
 (`assets/claude/skills/conductor-plain-language/SKILL.md`). Part A shapes chat while a command runs:
 lead with the state or the next action, show the step count, end with one next action. Part B shapes
-the documents it writes, with the core rules of ASD-STE100 Simplified Technical English. Part C lists
+the documents it writes to the plain-language standard ISO 24495-1, using the writing rules of
+ASD-STE100 Simplified Technical English. Part C lists
 what the rules never touch: creative copy, quoted text, code and machine-read formats.
 
 - A command or skill loads it with the Skill tool (add `Skill` to its `allowed-tools`).

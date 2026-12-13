@@ -208,7 +208,7 @@ Run all four checks before asking for approval, and fix what fails.
 
 ## Phase 6: Submit
 
-1. Print a summary of 6-10 lines. Line 1 is the decision you ask for: `Next: submit PRD {displayId} for review, or keep refining.` Then the problem in one sentence, the P0 and P1 feature names, the appetite, and the assumptions the user should know about (at most 5, then `+N more in Decisions`).
+1. Print a summary of 6-10 lines. Line 1 is the decision you ask for: `Next: submit PRD {displayId} for review, or keep refining.` Then the problem in one sentence, the P0 and P1 feature names, the appetite, and every assumption the user should know about. Group them under short labels when there are more than 5; never hide one behind a count.
 2. Ask once with AskUserQuestion: **Submit for review** (Recommended) / **Keep refining**.
    - **Keep refining** (or free-text feedback, or Conductor comments): first read the PRD again (Ground rules), then revise it in place with `edit_document`, answer their questions, and ask again only when they say they are done. To work through comments left in Conductor, `/conductor:comments` does the same job.
    - **Submit for review**:

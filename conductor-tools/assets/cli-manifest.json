@@ -261,7 +261,7 @@
       },
       {
         "name": "conductor-plain-language",
-        "description": "How every Conductor command and agent writes for people: chat that leads with the next action and shows the step count, and documents in the core rules of ASD-STE100 Simplified Technical English. Creative copy, quotes, code and machine-read formats are exempt. Loaded automatically; not run on its own."
+        "description": "How every Conductor command and agent writes for people: chat that leads with the next action and shows the step count, and documents to the plain-language standard ISO 24495-1, using the writing rules of ASD-STE100 Simplified Technical English. Creative copy, quotes, code and machine-read formats are exempt. Loaded automatically; not run on its own."
       },
       {
         "name": "conductor-marketing-create",
