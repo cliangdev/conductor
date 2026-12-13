@@ -35,6 +35,9 @@ import java.util.stream.Collectors;
 @Service
 public class ProjectService {
 
+    /** Advisory lock id for workspace key allocation (COND-196); any constant not used by another lock. */
+    static final long KEY_ALLOCATION_LOCK = 0x50524f4a4b4559L; // "PROJKEY"
+
     private final ProjectRepository projectRepository;
     private final ProjectMemberRepository projectMemberRepository;
     private final ProjectSecurityService projectSecurityService;
@@ -78,6 +81,8 @@ public class ProjectService {
         project.setName(name);
         project.setDescription(description);
         project.setCreatedBy(creator);
+        // Held until this transaction ends, so a concurrent create waits and then sees this key as taken.
+        projectRepository.lockKeyAllocation(KEY_ALLOCATION_LOCK);
         project.setKey(resolveUniqueKey(name));
         projectRepository.save(project);
 
