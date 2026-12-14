@@ -98,3 +98,31 @@ describe('VersionCompare layout honours the choice', () => {
     expect(screen.getByRole('button', { name: 'Inline' })).toHaveAttribute('aria-pressed', 'true')
   })
 })
+
+describe('VersionCompare with the layout chosen by its host', () => {
+  const renderControlled = (layout: 'side-by-side' | 'inline', onRoomChange = vi.fn()) => render(
+    <VersionCompare versions={versions} initialFrom={1} initialTo={2} readVersion={read} hideControls
+      layout={layout} onRoomChange={onRoomChange} contentType="text/markdown" onOpenVersion={() => {}} />,
+  )
+
+  it('draws no layout buttons of its own, and follows the layout it is given', async () => {
+    renderControlled('inline')
+    await screen.findByTestId('diff-editor')
+    expect(screen.queryByRole('button', { name: 'Side by side' })).not.toBeInTheDocument()
+    expect(screen.queryByRole('button', { name: 'Inline' })).not.toBeInTheDocument()
+    expect(lastOptions().renderSideBySide).toBe(false)
+  })
+
+  it('still falls back to inline below the minimum width, and tells the host there is no room', async () => {
+    currentWidth = SIDE_BY_SIDE_MIN_WIDTH - 1
+    const onRoomChange = vi.fn()
+    renderControlled('side-by-side', onRoomChange)
+    await screen.findByTestId('diff-editor')
+    expect(lastOptions().renderSideBySide).toBe(false)
+    expect(onRoomChange).toHaveBeenLastCalledWith(false)
+
+    setWidth(1000)
+    expect(lastOptions().renderSideBySide).toBe(true)
+    expect(onRoomChange).toHaveBeenLastCalledWith(true)
+  })
+})

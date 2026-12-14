@@ -212,8 +212,8 @@ public class DocumentVersionService {
     }
 
     /**
-     * Who a version shows as: the owner's name; a key's name alone; or both, "key (owner)", for a save made with a
-     * user's key. {@code ownerName} is the author user's name, null when it is not known. Shared by every kind of
+     * Who a version shows as: the owner's name; a key's name alone; or both, "owner via key", for a save made with a
+     * user's key (the person first, so a list of saves reads by who made them). {@code ownerName} is the author user's name, null when it is not known. Shared by every kind of
      * document.
      */
     public static String attribution(String authorId, String label, String ownerName) {
@@ -221,7 +221,7 @@ public class DocumentVersionService {
             return label;
         }
         String owner = ownerName == null ? "Unknown" : ownerName;
-        return label == null || label.isBlank() ? owner : label + " (" + owner + ")";
+        return label == null || label.isBlank() ? owner : owner + " via " + label;
     }
 
     /** A user's name, falling back to their email. */

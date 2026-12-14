@@ -15,7 +15,7 @@ function setup(opts: { canRestore?: boolean; run?: (n: number, base: string) => 
   const onDone = vi.fn()
   const run = opts.run ?? vi.fn(async () => ({ version: v(10, { source: 'restore', restoredFrom: 3 }), alreadyCurrent: false }))
   render(
-    <VersionHistoryPanel
+    <VersionHistoryPanel documentName="prd.md"
       listVersions={async () => ({ versions: nine })}
       readVersion={async (n) => ({ version: v(n), content: `text ${n}` })}
       renderVersion={(r) => <article>{r.content}</article>}
@@ -61,14 +61,15 @@ describe('restoring a version', () => {
     setup({ canRestore: false })
     expect(await openMenu(3)).not.toContain('Restore this version')
     await userEvent.keyboard('{Escape}')
-    await userEvent.click(await screen.findByRole('button', { name: /^v3 ·/ }))
+    await userEvent.click(await screen.findByRole('button', { name: /v3(?!\d)/ }))
     expect(screen.queryByRole('button', { name: /Restore/ })).not.toBeInTheDocument()
   })
 
   it('offers no Restore on the current version', async () => {
     setup()
-    expect(await openMenu(9)).not.toContain('Restore this version')
-    await userEvent.keyboard('{Escape}')
+    // Nothing to offer on the current version, so it has no menu (and no Restore button).
+    await screen.findByText('Current version')
+    expect(screen.queryByRole('button', { name: 'More actions for version 9' })).not.toBeInTheDocument()
     expect(screen.queryByRole('button', { name: 'Restore this version' })).not.toBeInTheDocument()
     expect(screen.getByText('Current version')).toBeInTheDocument()
   })
@@ -93,7 +94,7 @@ describe('restoring a version', () => {
 
   it('labels a restored version "Restored from version 3"', async () => {
     render(
-      <VersionHistoryPanel
+      <VersionHistoryPanel documentName="prd.md"
         listVersions={async () => ({ versions: [v(10, { source: 'restore', restoredFrom: 3 }), v(9)] })}
         readVersion={async (n) => ({ version: v(n), content: '' })}
         renderVersion={() => null}
@@ -105,7 +106,7 @@ describe('restoring a version', () => {
 
   it('labels an agent restore (source agent) "Restored from version 3" too', async () => {
     render(
-      <VersionHistoryPanel
+      <VersionHistoryPanel documentName="prd.md"
         listVersions={async () => ({ versions: [v(10, { source: 'agent', restoredFrom: 3 }), v(9)] })}
         readVersion={async (n) => ({ version: v(n), content: '' })}
         renderVersion={() => null}
@@ -119,7 +120,7 @@ describe('restoring a version', () => {
 describe('Restore this version in the top bar', () => {
   it('restores the version on screen after confirming', async () => {
     const { run } = setup()
-    await userEvent.click(await screen.findByRole('button', { name: /^v3 ·/ }))
+    await userEvent.click(await screen.findByRole('button', { name: /v3(?!\d)/ }))
     await userEvent.click(await screen.findByRole('button', { name: 'Restore this version' }))
     await userEvent.click(screen.getByRole('button', { name: 'Restore' }))
     expect(run).toHaveBeenCalledWith(3, 'hash9')
@@ -127,7 +128,7 @@ describe('Restore this version in the top bar', () => {
 
   it('goes back to the current version once the restore has landed', async () => {
     const { onDone } = setup()
-    await userEvent.click(await screen.findByRole('button', { name: /^v3 ·/ }))
+    await userEvent.click(await screen.findByRole('button', { name: /v3(?!\d)/ }))
     await userEvent.click(await screen.findByRole('button', { name: 'Restore this version' }))
     await userEvent.click(screen.getByRole('button', { name: 'Restore' }))
     await vi.waitFor(() => expect(onDone).toHaveBeenCalled())

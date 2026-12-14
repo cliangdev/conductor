@@ -2,7 +2,7 @@ import { describe, it, expect, vi } from 'vitest'
 import { render, screen } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import type { VersionContent, VersionSummary } from '@/lib/document-versions-api'
-import { HTML_DOCUMENT_CSP, HTML_FRAME_SANDBOX, prepareHtmlDocument } from '@/components/markdown/htmlDocument'
+import { HTML_DOCUMENT_CSP, HTML_FRAME_SANDBOX } from '@/components/markdown/htmlDocument'
 import { WorkItemDocumentHistory } from './WorkItemDocumentHistory'
 
 vi.mock('@monaco-editor/react', () => ({ DiffEditor: () => <div data-testid="diff-editor" /> }))
@@ -22,23 +22,21 @@ vi.mock('@/lib/document-versions-api', () => ({
 }))
 
 describe('rendered compare isolation (TP-26)', () => {
-  it('puts old HTML in sandboxed frames set up exactly as the viewer sets them up, never in the app DOM', async () => {
+  it('puts a compare of HTML versions in one sandboxed frame set up as the viewer sets them up, never in the app DOM', async () => {
     const { container } = render(
       <WorkItemDocumentHistory projectId="p" workItemId="w" filename="page.html" isHtml token="t" onClose={vi.fn()} />,
     )
     await userEvent.click(await screen.findByRole('button', { name: 'More actions for version 3' }))
     await userEvent.click(await screen.findByRole('menuitem', { name: 'Compare with current' }))
-    await screen.findByTestId('diff-editor')
-    await userEvent.click(screen.getByRole('button', { name: 'Rendered' }))
-    const frames = await screen.findAllByTitle(/HTML document, version/)
-    expect(frames).toHaveLength(2)
-    for (const f of frames) {
-      expect(f.getAttribute('sandbox')).toBe(HTML_FRAME_SANDBOX)
-      expect(f.getAttribute('sandbox')).not.toMatch(/allow-same-origin/)
-    }
-    const old = frames.find((f) => f.getAttribute('title')!.endsWith('version 3'))!
-    expect(old.getAttribute('srcdoc')).toBe(prepareHtmlDocument(evil, { bridge: '' }))
-    expect(old.getAttribute('srcdoc')).toContain(HTML_DOCUMENT_CSP)
+    // The pair opens in the same highlighted view: one sandboxed frame, drawn from the diff of the two versions.
+    const frames = await screen.findAllByTitle(/Version 9 with changes/)
+    expect(frames).toHaveLength(1)
+    const frame = frames[0]!
+    expect(frame.getAttribute('sandbox')).toBe(HTML_FRAME_SANDBOX)
+    expect(frame.getAttribute('sandbox')).not.toMatch(/allow-same-origin/)
+    expect(frame.getAttribute('srcdoc')).toContain(HTML_DOCUMENT_CSP)
+    // The old side's script is dropped from the diff, so it never reaches the frame either.
+    expect(frame.getAttribute('srcdoc')).not.toContain('window.parent.document.body.remove')
     // The script stays inside the frame's srcdoc; no script element reaches the app page.
     expect(container.querySelector('script')).toBeNull()
   })

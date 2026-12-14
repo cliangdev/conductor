@@ -12,7 +12,7 @@ type Read = (n: number) => Promise<{ version: VersionSummary; content: string }>
 
 function panel(readVersion: Read, versions = [v(8, 50), v(7, 20), v(6, 0)]) {
   return (
-    <VersionHistoryPanel
+    <VersionHistoryPanel documentName="prd.md"
       listVersions={async () => ({ versions })}
       readVersion={readVersion}
       renderVersion={(r) => <article data-testid="old-version">{r.content}</article>}
@@ -22,7 +22,7 @@ function panel(readVersion: Read, versions = [v(8, 50), v(7, 20), v(6, 0)]) {
   )
 }
 
-const row = (n: number) => screen.findByRole('button', { name: new RegExp(`^v${n} ·`) })
+const row = (n: number) => screen.findByRole('button', { name: new RegExp(`v${n}(?!\\d)`) })
 /** The items of a version's ⋮ menu, with the menu closed again afterwards. */
 async function menuItems(n: number): Promise<string[]> {
   await userEvent.click(await screen.findByRole('button', { name: `More actions for version ${n}` }))

@@ -96,7 +96,7 @@ class DocumentVersionAgentAttributionTest extends AbstractE2ETest {
 
     private void assertAuthoredByOwnerThroughKey(Map<String, Object> author) {
         assertThat(author.get("userId")).isEqualTo(ownerId);
-        assertThat((String) author.get("label")).startsWith("laptop-" + tag + " (").endsWith(")");
+        assertThat((String) author.get("label")).endsWith(" via laptop-" + tag);
     }
 
     @Test

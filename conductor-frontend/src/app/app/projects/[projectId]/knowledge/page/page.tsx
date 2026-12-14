@@ -240,6 +240,7 @@ function KnowledgePageContent() {
             key={page.path}
             projectId={projectId}
             path={page.path}
+            title={page.title ?? page.path}
             token={accessToken!}
             onClose={closeHistory}
             initialSelection={historyLink}

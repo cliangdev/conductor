@@ -35,8 +35,8 @@ import { ProjectDocHistory } from './ProjectDocHistory'
 import { KnowledgePageHistory } from './KnowledgePageHistory'
 
 async function expectMarkedChange(container: HTMLElement) {
-  await userEvent.click(await screen.findByRole('button', { name: /^v2 ·/ }))
-  await screen.findByText(/Changes from v1 · 2 edits/)
+  await userEvent.click(await screen.findByRole('button', { name: /v2(?!\d)/ }))
+  await screen.findByText(/^v2 · 2 edits since /)
   expect(container.querySelector('del')?.textContent).toBe('old')
   expect(container.querySelector('ins')?.textContent).toBe('new')
 }
@@ -47,21 +47,21 @@ describe('history wrappers draw changes inline', () => {
     await expectMarkedChange(container)
   })
   it('Project Doc', async () => {
-    const { container } = render(<ProjectDocHistory projectId="p" docId="d" token="t" onClose={() => {}} />)
+    const { container } = render(<ProjectDocHistory title="Spec" projectId="p" docId="d" token="t" onClose={() => {}} />)
     await expectMarkedChange(container)
   })
   it('Knowledge page', async () => {
-    const { container } = render(<KnowledgePageHistory projectId="p" path="a/b.md" token="t" onClose={() => {}} />)
+    const { container } = render(<KnowledgePageHistory title="Page" projectId="p" path="a/b.md" token="t" onClose={() => {}} />)
     await expectMarkedChange(container)
   })
   it('Work Item HTML document is drawn in a frame with changes', async () => {
     render(<WorkItemDocumentHistory projectId="p" workItemId="w" filename="r.html" isHtml token="t" onClose={() => {}} />)
-    await userEvent.click(await screen.findByRole('button', { name: /^v2 ·/ }))
+    await userEvent.click(await screen.findByRole('button', { name: /v2(?!\d)/ }))
     expect(await screen.findByTitle('Version 2 with changes')).toBeInTheDocument()
   })
   it('does not offer Show changes for a non-text file', async () => {
     render(<WorkItemDocumentHistory projectId="p" workItemId="w" filename="data.bin" isHtml={false} token="t" onClose={() => {}} />)
-    await screen.findByRole('button', { name: /^v2 ·/ })
+    await screen.findByRole('button', { name: /v2(?!\d)/ })
     expect(screen.queryByRole('checkbox', { name: 'Show changes' })).not.toBeInTheDocument()
   })
 })

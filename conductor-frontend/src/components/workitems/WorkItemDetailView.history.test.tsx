@@ -87,7 +87,7 @@ describe('WorkItemDetailView History', () => {
     render(<WorkItemDetailView projectId="proj-1" workItemId="wi-1" slug="ENGINEERING" />)
     await userEvent.click(await screen.findByRole('button', { name: 'History' }))
     const panel = await screen.findByRole('complementary', { name: 'Version history' })
-    await userEvent.click(await within(panel).findByRole('button', { name: /^v1 ·/ }))
+    await userEvent.click(await within(panel).findByRole('button', { name: /v1(?!\d)/ }))
 
     await waitFor(() => expect(screen.getByTestId('markdown')).toHaveTextContent('OLD CONTENT'))
     expect(getUrls.some((u) => u.endsWith('/documents/prd.md/versions/1'))).toBe(true)
@@ -146,5 +146,41 @@ describe('WorkItemDetailView History', () => {
     await userEvent.click(screen.getByRole('button', { name: 'Exit history' }))
     await userEvent.click(await screen.findByRole('button', { name: 'History' }))
     expect(await screen.findByRole('region', { name: 'Document history' })).toBeInTheDocument()
+  })
+
+  it('names the document in the top bar, and the switcher moves history to another document without closing it', async () => {
+    DOCS = [
+      { id: 'doc-1', filename: 'prd.md', contentType: 'text/markdown', content: 'CURRENT CONTENT' },
+      { id: 'doc-2', filename: 'test-plan.md', contentType: 'text/markdown', content: 'PLAN CONTENT' },
+    ]
+    render(<WorkItemDetailView projectId="proj-1" workItemId="wi-1" slug="ENGINEERING" />)
+    await userEvent.click(await screen.findByRole('button', { name: 'History' }))
+    const region = await screen.findByRole('region', { name: 'Document history' })
+    expect(within(region).getByRole('heading', { level: 2 })).toHaveTextContent('prd.md')
+    expect(within(region).getByText('PRD')).toBeInTheDocument()
+
+    await userEvent.click(within(region).getByRole('button', { name: /switch document/ }))
+    await userEvent.click(await screen.findByRole('menuitem', { name: /test-plan\.md/ }))
+
+    await waitFor(() => expect(screen.getByRole('region', { name: 'Document history' })).toBeInTheDocument())
+    const next = screen.getByRole('region', { name: 'Document history' })
+    await waitFor(() => expect(within(next).getByRole('heading', { level: 2 })).toHaveTextContent('test-plan.md'))
+    expect(within(next).getByText('Test plan')).toBeInTheDocument()
+    expect(getUrls.some((u) => u.includes('/documents/test-plan.md/versions'))).toBe(true)
+    await waitFor(() => expect(new URLSearchParams(window.location.search).get('doc')).toBe('test-plan.md'))
+    await waitFor(() => expect(new URLSearchParams(window.location.search).get('version')).toBe('2'))
+  })
+
+  it('the switcher lists only documents that have content, so it never lands on an empty one', async () => {
+    DOCS = [
+      { id: 'doc-1', filename: 'prd.md', contentType: 'text/markdown', content: 'CURRENT CONTENT' },
+      { id: 'doc-2', filename: 'empty.md', contentType: 'text/markdown', content: '' },
+      { id: 'doc-3', filename: 'critique.md', contentType: 'text/markdown', content: 'CRITIQUE' },
+    ]
+    render(<WorkItemDetailView projectId="proj-1" workItemId="wi-1" slug="ENGINEERING" />)
+    await userEvent.click(await screen.findByRole('button', { name: 'History' }))
+    await userEvent.click(await screen.findByRole('button', { name: /switch document/ }))
+    expect(await screen.findByRole('menuitem', { name: /critique\.md/ })).toBeInTheDocument()
+    expect(screen.queryByRole('menuitem', { name: /empty\.md/ })).not.toBeInTheDocument()
   })
 })

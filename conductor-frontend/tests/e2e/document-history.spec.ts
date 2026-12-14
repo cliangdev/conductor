@@ -4,7 +4,7 @@ import os from 'node:os'
 import path from 'node:path'
 import { test, expect, type APIRequestContext, type Locator, type Page } from '@playwright/test'
 import { createProjectWithRetry, setActiveProjectInStorage } from './helpers'
-import { expectViewing, goBack, pickRowAction, versionRow, viewVersion } from './history-ui'
+import { chooseView, expectViewing, goBack, pickRowAction, versionRow, viewVersion } from './history-ui'
 
 /**
  * COND-138 journeys over a live stack: Work Item document history (TP-200) and the sandbox that keeps an old
@@ -129,20 +129,20 @@ test.describe('TP-200 document history journey', () => {
     await expect(panel).toBeVisible()
     await expandGroups(panel)
 
-    // Compare v1 with current from the row's ⋮ menu: source diff, then rendered side by side.
+    // Compare v1 with current from the row's ⋮ menu: the pair opens in the highlighted page, then as a source diff.
     await pickRowAction(panel, page, 1, 'Compare with current')
-    await expect(page.getByRole('heading', { level: 2, name: 'Comparing v1 → v4' })).toBeVisible()
+    await expect(page.getByText('v1 → v4')).toBeVisible()
     await expect(page).toHaveURL(/compare=1\.\.4/)
+    await expect(page).toHaveURL(/view=rendered/)
+    // A word-level diff: the old word is struck and the new one added, so no single phrase holds either sentence.
+    await expect(page.getByTestId('inline-changes').locator('del', { hasText: 'five' })).toBeVisible()
+    await expect(page.getByTestId('inline-changes').locator('ins', { hasText: 'three' })).toBeVisible()
+    await page.screenshot({ path: test.info().outputPath('tp200-4-compare-rendered.png') })
+    await chooseView(page, 'Source')
     await expect(page.locator('.monaco-diff-editor')).toBeVisible({ timeout: 30000 })
     await expect(page.getByLabel('Lines changed')).toContainText(/\+\d+/)
+    await expect(page).toHaveURL(/view=source/)
     await page.screenshot({ path: test.info().outputPath('tp200-3-compare-source.png') })
-    await page.getByRole('button', { name: 'Rendered', exact: true }).click()
-    const rendered = page.getByTestId('rendered-compare')
-    await expect(rendered).toBeVisible()
-    await expect(rendered).toContainText('five minutes')
-    await expect(rendered).toContainText('three minutes')
-    await expect(page).toHaveURL(/view=rendered/)
-    await page.screenshot({ path: test.info().outputPath('tp200-4-compare-rendered.png') })
     // Back from a compare returns to the version that was on screen before it: the current one, v4.
     await goBack(page, 'compare')
     await expectViewing(page, 4)
@@ -211,8 +211,9 @@ document.getElementById('out').textContent = JSON.stringify(r)
     await saveAsWeb(request, t, ids, 'prd.html', PROBE('Version two'), 'text/html', first.contentHash)
 
     await openDocument(page, ids, 'prd.html', '&compare=1..2&view=rendered')
-    await expect(page.getByRole('heading', { level: 2, name: 'Comparing v1 → v2' })).toBeVisible({ timeout: 20000 })
-    const rendered = page.getByTestId('rendered-compare')
+    await expect(page.getByText('v1 → v2')).toBeVisible({ timeout: 20000 })
+    // One frame: the pair drawn as one highlighted page. Only the newer version's script is in it (the old one is dropped).
+    const rendered = page.locator('iframe[title="Version 2 with changes"]')
     await expect(rendered).toBeVisible()
 
     // What the parent holds now; a same-origin frame could read or change all of it.
@@ -223,16 +224,12 @@ document.getElementById('out').textContent = JSON.stringify(r)
     expect(before.cookie).toContain('cond138_canary=parent-secret')
     expect(before.canary).toBe('parent-secret')
 
-    const frames = rendered.locator('iframe')
-    await expect(frames).toHaveCount(2)
-    for (let i = 0; i < 2; i++) {
-      const sandbox = await frames.nth(i).getAttribute('sandbox')
-      expect(sandbox).not.toBeNull()
-      expect(sandbox).not.toContain('allow-same-origin')
-    }
+    const sandbox = await rendered.getAttribute('sandbox')
+    expect(sandbox).not.toBeNull()
+    expect(sandbox).not.toContain('allow-same-origin')
 
-    for (let i = 0; i < 2; i++) {
-      const out = page.frameLocator('[data-testid=rendered-compare] iframe').nth(i).locator('#out')
+    for (let i = 0; i < 1; i++) {
+      const out = page.frameLocator('iframe[title="Version 2 with changes"]').locator('#out')
       // The script ran (otherwise this test would prove nothing) and every probe was refused or empty.
       await expect(out).not.toHaveText('pending', { timeout: 15000 })
       const probes = JSON.parse((await out.textContent()) ?? '{}') as Record<string, string>

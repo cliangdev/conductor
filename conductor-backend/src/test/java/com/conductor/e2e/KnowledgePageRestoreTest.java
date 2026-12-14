@@ -166,7 +166,7 @@ class KnowledgePageRestoreTest extends AbstractE2ETest {
         Map userRevision = (Map) viaUserKey.getBody().get("revision");
         assertThat(userRevision.get("source")).isEqualTo("agent");
         assertThat(userRevision.get("authorId")).isEqualTo(ownerId);
-        assertThat((String) userRevision.get("author")).startsWith("laptop-" + tag + " (").endsWith(")");
+        assertThat((String) userRevision.get("author")).endsWith(" via laptop-" + tag);
         assertThat(jdbc.queryForMap("SELECT author_id, author_label, source, restored_from FROM knowledge_page_revisions "
                 + "WHERE version = 4 AND page_id = (SELECT id FROM knowledge_pages WHERE project_id = ? AND path = ?)",
                 projectId, PATH)).containsEntry("author_id", ownerId).containsEntry("author_label", "laptop-" + tag)

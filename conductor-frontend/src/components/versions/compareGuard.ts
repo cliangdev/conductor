@@ -59,3 +59,16 @@ export function readShowChanges(): boolean {
 export function saveShowChanges(on: boolean): void {
   try { window.localStorage.setItem(SHOW_CHANGES_KEY, on ? 'on' : 'off') } catch { /* not kept; the switch still works */ }
 }
+
+const VIEW_MODE_KEY = 'conductor.versions.viewMode'
+
+/** Rendered or Source for a single version, as last chosen in this browser; Rendered unless saved otherwise. */
+export function readViewMode(): 'rendered' | 'source' {
+  try {
+    return window.localStorage.getItem(VIEW_MODE_KEY) === 'source' ? 'source' : 'rendered'
+  } catch { return 'rendered' }
+}
+
+export function saveViewMode(mode: 'rendered' | 'source'): void {
+  try { window.localStorage.setItem(VIEW_MODE_KEY, mode) } catch { /* not kept; the switch still works */ }
+}

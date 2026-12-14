@@ -7,6 +7,8 @@ import {
   listWorkItemDocumentVersions, nameWorkItemDocumentVersion, readWorkItemDocumentVersion, restoreWorkItemDocumentVersion, type VersionContent,
 } from '@/lib/document-versions-api'
 import { contentTypeFromFilename, isRenderableType } from './compareGuard'
+import { documentKindOf } from './documentKind'
+import { changedSections } from './inlineChanges/changedSections'
 import { InlineChanges } from './inlineChanges/InlineChanges'
 import type { HistorySelection } from './historyLink'
 import { VersionHistoryPanel, type VersionHistoryPanelProps } from './VersionHistoryPanel'
@@ -15,6 +17,9 @@ interface Props {
   projectId: string
   workItemId: string
   filename: string
+  /** The Work Item's documents history can switch between, and the switch itself (the owner keeps history open on it). */
+  documents?: { id: string; filename: string }[]
+  onSwitchDocument?: (id: string) => void
   isHtml: boolean
   token: string
   onClose: () => void
@@ -33,7 +38,7 @@ interface Props {
 
 /** The shared history panel wired to a Work Item document: its version calls and its two viewers. */
 export function WorkItemDocumentHistory({
-  projectId, workItemId, filename, isHtml, token, onClose, restore, initialSelection, onSelectionChange, linkFor, onInitialApplied, renderChanges, className,
+  projectId, workItemId, filename, documents, onSwitchDocument, isHtml, token, onClose, restore, initialSelection, onSelectionChange, linkFor, onInitialApplied, renderChanges, className,
 }: Props) {
   const list = useCallback((cursor: string | null, namedOnly?: boolean) =>
     listWorkItemDocumentVersions(projectId, workItemId, filename, token, cursor, namedOnly),
@@ -69,6 +74,9 @@ export function WorkItemDocumentHistory({
 
   return (
     <VersionHistoryPanel listVersions={list} readVersion={read} renderVersion={render} onClose={onClose}
+      documentName={filename} documentKind={documentKindOf(filename)} onSwitchDocument={onSwitchDocument}
+      documents={documents?.map((d) => ({ id: d.id, name: d.filename, kind: documentKindOf(d.filename) }))}
+      summarizeChanges={offerChanges ? (prev, cur) => changedSections(prev, cur, kind) : undefined}
       contentType={contentType}
       restore={restoreProps} namedFilter initialSelection={initialSelection}
       onSelectionChange={onSelectionChange} linkFor={linkFor} onInitialApplied={onInitialApplied} renameVersion={restore ? rename : undefined}

@@ -7,6 +7,7 @@ import {
 } from '@/lib/docs-api'
 import type { VersionContent } from '@/lib/document-versions-api'
 import type { HistorySelection } from './historyLink'
+import { changedSections } from './inlineChanges/changedSections'
 import { InlineChanges } from './inlineChanges/InlineChanges'
 import { VersionHistoryPanel, type VersionHistoryPanelProps } from './VersionHistoryPanel'
 
@@ -16,6 +17,8 @@ const MAX_LOOKUP_PAGES = 25
 interface Props {
   projectId: string
   docId: string
+  /** The doc's title as the page shows it. */
+  title: string
   token: string
   onClose: () => void
   /** Present only for someone who may edit: the hash of the doc as the page holds it, and a reload. */
@@ -32,7 +35,7 @@ interface Props {
 
 /** The shared history panel wired to a Project Doc. Its endpoints address a version by id; the panel speaks numbers. */
 export function ProjectDocHistory({
-  projectId, docId, token, onClose, restore, initialSelection, onSelectionChange, linkFor, onInitialApplied, renderChanges, className,
+  projectId, docId, title, token, onClose, restore, initialSelection, onSelectionChange, linkFor, onInitialApplied, renderChanges, className,
 }: Props) {
   // Ids seen so far. Owners key this component by doc, so a different doc starts with an empty map.
   const ids = useRef(new Map<number, string>())
@@ -77,6 +80,8 @@ export function ProjectDocHistory({
 
   return (
     <VersionHistoryPanel listVersions={list} readVersion={read} renderVersion={render} onClose={onClose}
+      documentName={title} documentKind="Doc"
+      summarizeChanges={(prev, cur) => changedSections(prev, cur, 'markdown')}
       contentType="text/markdown" restore={restoreProps} namedFilter initialSelection={initialSelection}
       onSelectionChange={onSelectionChange} linkFor={linkFor} onInitialApplied={onInitialApplied}
       renameVersion={restore ? rename : undefined}

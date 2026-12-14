@@ -19,7 +19,7 @@ function setup(opts: { canName?: boolean; versions?: VersionSummary[]; rename?: 
   }))
   const rename = opts.rename ?? vi.fn(async (n: number, name: string) => v(n, { name: name.trim() || null }))
   render(
-    <VersionHistoryPanel
+    <VersionHistoryPanel documentName="prd.md"
       listVersions={listVersions}
       readVersion={async (n) => ({ version: v(n), content: `text ${n}` })}
       renderVersion={(r) => <article>{r.content}</article>}
@@ -33,12 +33,12 @@ function setup(opts: { canName?: boolean; versions?: VersionSummary[]; rename?: 
 
 const menu = async (n: number) => userEvent.click(await screen.findByRole('button', { name: `More actions for version ${n}` }))
 const names = () => screen.getByRole('combobox', { name: 'Show versions' })
-const listed = (n: number) => screen.queryByRole('button', { name: new RegExp(`^v${n} ·`) })
+const listed = (n: number) => screen.queryByRole('button', { name: new RegExp(`v${n}(?!\\d)`) })
 
 describe('version names', () => {
   it('Named only lists the named version and hides unnamed ones', async () => {
     const { listVersions } = setup()
-    await screen.findByRole('button', { name: /^v8 ·/ })
+    await screen.findByRole('button', { name: /v8(?!\d)/ })
 
     await userEvent.selectOptions(names(), 'Named versions')
 
@@ -48,12 +48,12 @@ describe('version names', () => {
     expect(listed(8)).not.toBeInTheDocument()
 
     await userEvent.selectOptions(names(), 'All versions')
-    expect(await screen.findByRole('button', { name: /^v8 ·/ })).toBeInTheDocument()
+    expect(await screen.findByRole('button', { name: /v8(?!\d)/ })).toBeInTheDocument()
   })
 
   it('shows an empty note when nothing is named', async () => {
     setup({ versions: [v(2), v(1)] })
-    await screen.findByRole('button', { name: /^v2 ·/ })
+    await screen.findByRole('button', { name: /v2(?!\d)/ })
     await userEvent.selectOptions(names(), 'Named versions')
     expect(await screen.findByText('No named versions')).toBeInTheDocument()
   })
@@ -110,14 +110,14 @@ describe('version names', () => {
     setup({ canName: false })
     expect(await screen.findByRole('combobox', { name: 'Show versions' })).toBeInTheDocument()
     await menu(3)
-    expect(await screen.findByRole('menuitem', { name: 'Compare with…' })).toBeInTheDocument()
+    expect(await screen.findByRole('menuitem', { name: 'Compare with current' })).toBeInTheDocument()
     expect(screen.queryByRole('menuitem', { name: /Name version|Rename version/ })).not.toBeInTheDocument()
   })
 
   it('shows markup in a name as literal text', async () => {
     const hostile = '<b>bold</b><script>alert(1)</script>'
     const { container } = render(
-      <VersionHistoryPanel
+      <VersionHistoryPanel documentName="prd.md"
         listVersions={async () => ({ versions: [v(2, { name: hostile }), v(1)] })}
         readVersion={async (n) => ({ version: v(n), content: '' })}
         renderVersion={() => null}

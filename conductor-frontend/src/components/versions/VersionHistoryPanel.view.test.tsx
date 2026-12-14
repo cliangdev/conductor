@@ -10,7 +10,7 @@ const v = (number: number, minutes: number, label: string): VersionSummary => ({
 
 function setup(readVersion = vi.fn(async (n: number) => ({ version: v(n, 0, 'A'), content: `old text of ${n}` })), restore = false) {
   render(
-    <VersionHistoryPanel
+    <VersionHistoryPanel documentName="prd.md"
       listVersions={async () => ({ versions: [v(8, 50, 'A'), v(7, 20, 'B'), v(6, 0, 'C')] })}
       readVersion={readVersion}
       renderVersion={(r) => <article data-testid="old-version">{r.content}</article>}
@@ -21,7 +21,7 @@ function setup(readVersion = vi.fn(async (n: number) => ({ version: v(n, 0, 'A')
   return readVersion
 }
 
-const row = (n: number) => screen.findByRole('button', { name: new RegExp(`^v${n} ·`) })
+const row = (n: number) => screen.findByRole('button', { name: new RegExp(`v${n}(?!\\d)`) })
 
 describe('VersionHistoryPanel viewing a version', () => {
   it('opens on the current version, with no "not current" banner and no Restore', async () => {
@@ -39,8 +39,10 @@ describe('VersionHistoryPanel viewing a version', () => {
 
     expect(await screen.findByText('old text of 7')).toBeInTheDocument()
     expect(read).toHaveBeenCalledWith(7)
-    expect(screen.getByRole('heading', { level: 2 })).toHaveTextContent(/^v7 · .+ · B$/)
-    expect(screen.getByRole('button', { name: /^v7 ·/ })).toHaveAttribute('aria-current', 'true')
+    expect(screen.getByRole('heading', { level: 2 })).toHaveTextContent('prd.md')
+    expect(screen.getByText(/ · B$/)).toBeInTheDocument() // the change bar: when, and by whom
+    expect(screen.getByText(/^v7 · /)).toBeInTheDocument()
+    expect(screen.getByRole('button', { name: /v7(?!\d)/ })).toHaveAttribute('aria-current', 'true')
     expect(screen.queryByText(/not current/)).not.toBeInTheDocument()
   })
 
@@ -69,7 +71,7 @@ describe('VersionHistoryPanel viewing a version', () => {
     first.focus()
     await userEvent.keyboard('{ArrowDown}')
     expect(await screen.findByText('old text of 7')).toBeInTheDocument()
-    expect(screen.getByRole('button', { name: /^v7 ·/ })).toHaveFocus()
+    expect(screen.getByRole('button', { name: /v7(?!\d)/ })).toHaveFocus()
     await userEvent.keyboard('{ArrowDown}{Enter}')
     expect(read).toHaveBeenCalledWith(6)
   })
