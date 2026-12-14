@@ -322,7 +322,7 @@ class ProjectDocVersionRestoreTest extends AbstractE2ETest {
         Map version = (Map) resp.getBody().get("version");
         assertThat(version.get("source")).isEqualTo("agent");
         assertThat(version.get("authorId")).isEqualTo(ownerId);
-        assertThat((String) version.get("authorName")).startsWith("laptop-" + tag + " (").endsWith(")");
+        assertThat((String) version.get("authorName")).endsWith(" via laptop-" + tag);
         assertThat(jdbc.queryForMap("SELECT author_id, author_label FROM doc_versions WHERE version_number = 3 "
                 + "AND doc_id = ?", docId)).containsEntry("author_id", ownerId)
                 .containsEntry("author_label", "laptop-" + tag);
