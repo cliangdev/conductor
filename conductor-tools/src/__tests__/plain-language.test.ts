@@ -58,6 +58,7 @@ describe('conductor-plain-language', () => {
   it('exempts creative copy and machine-read formats', () => {
     expect(skill).toMatch(/\*\*Creative copy\.\*\*/)
     expect(skill).toMatch(/\*\*Machine-read formats\.\*\*/)
+    expect(skill).toMatch(/\*\*A subagent's report to the command that called it\.\*\* Give every item in full/)
   })
 
   it('stays short enough to load on every run', () => {

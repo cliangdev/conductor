@@ -6,7 +6,7 @@ user-invocable: false
 
 # Writing for people
 
-A person reads what you write, often between other tasks. They hold little in their head, so the page must hold it. Apply Part A to every chat message and Part B to every document you write. Part C lists what the rules never touch.
+A person reads what you write, often between other tasks. They hold little in their head, so the page must hold it. Apply Part A to every chat message a person reads and Part B to every document you write. Part C lists what the rules never touch.
 
 These rules shape how you present work. They never limit what you research, check or record.
 
@@ -55,5 +55,6 @@ Leave these exactly as they are or as their own rules say:
 - **Text quoted verbatim.** The user's words, reviewer-facing copy the user supplied, and comments or documents by other people.
 - **Code and literal values.** Code, identifiers, file paths, commands, error strings and log lines.
 - **Machine-read formats.** The PRD HTML contract and its ids (`P0-1`, `AC-P0-1.1`), the test-plan table, task-list JSON, agents' JSON verdicts, and tool call fields such as `report_step_run`. Change only the prose inside them.
+- **A subagent's report to the command that called it.** Give every item in full: every finding, every test case result, every uncovered AC. Never shorten a list in it. The command decides what the user sees.
 - **Text this run did not write.** When you edit an existing document, apply Part B only to what you add or change.
 - **Other languages.** When the user writes in another language, answer in it. Part A still applies; Part B is for English only.
