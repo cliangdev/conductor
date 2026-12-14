@@ -7,7 +7,7 @@ import type { VersionContent, VersionPage, VersionSummary } from '@/lib/document
 const v = (number: number, minutes: number): VersionSummary => ({
   number, author: { label: 'A' }, source: 'agent', createdAt: new Date(Date.UTC(2026, 11, 1, 12, minutes)).toISOString(),
 })
-const row = (n: number) => screen.findByRole('button', { name: new RegExp(`^v${n} ·`) })
+const row = (n: number) => screen.findByRole('button', { name: new RegExp(`v${n}(?!\\d)`) })
 
 describe('previous version across a page boundary', () => {
   it('loads the next page and names the nearest older LISTED version, never the hidden gap number', async () => {
@@ -17,13 +17,13 @@ describe('previous version across a page boundary', () => {
       : { versions: [v(12, 50), v(11, 40), v(10, 30)], nextCursor: 'p2' }))
     const readVersion = vi.fn(async (n: number) => ({ version: v(n, 0), content: `text ${n}` }))
     render(
-      <VersionHistoryPanel listVersions={listVersions} readVersion={readVersion}
+      <VersionHistoryPanel documentName="prd.md" listVersions={listVersions} readVersion={readVersion}
         renderVersion={(r) => <article data-testid="doc">{r.content}</article>}
         renderChanges={(prev, cur) => <article data-testid="doc">{prev?.content ?? 'none'}{' to '}{cur.content}</article>}
         onClose={() => {}} />,
     )
     await userEvent.click(await row(10))
-    expect(await screen.findByText('Changes from v8')).toBeInTheDocument()
+    expect(await screen.findByText(/^v10 · Changes since /)).toBeInTheDocument()
     expect(screen.queryByText(/v9/)).not.toBeInTheDocument()
     expect(listVersions).toHaveBeenCalledWith('p2')
     expect(readVersion).not.toHaveBeenCalledWith(9)
@@ -34,12 +34,12 @@ describe('previous version across a page boundary', () => {
     const listVersions = vi.fn(async (cursor: string | null): Promise<VersionPage> => (cursor
       ? { versions: [] } : { versions: [v(3, 20), v(2, 10)], nextCursor: 'p2' }))
     render(
-      <VersionHistoryPanel listVersions={listVersions} readVersion={async (n) => ({ version: v(n, 0), content: `t${n}` })}
+      <VersionHistoryPanel documentName="prd.md" listVersions={listVersions} readVersion={async (n) => ({ version: v(n, 0), content: `t${n}` })}
         renderVersion={(r) => <article>{r.content}</article>} onClose={() => {}} />,
     )
     await userEvent.click(await row(2))
-    expect(await screen.findByText('First version')).toBeInTheDocument()
-    expect(screen.queryByText(/Changes from/)).not.toBeInTheDocument()
+    expect(await screen.findByText('v2 · First version')).toBeInTheDocument()
+    expect(screen.queryByText(/since/)).not.toBeInTheDocument()
   })
 })
 
@@ -47,7 +47,7 @@ describe('when the next page cannot supply the previous version', () => {
   const failing = (next: (cursor: string | null) => Promise<VersionPage>) => {
     const listVersions = vi.fn(next)
     render(
-      <VersionHistoryPanel listVersions={listVersions} readVersion={async (n) => ({ version: v(n, 0), content: `t${n}` })}
+      <VersionHistoryPanel documentName="prd.md" listVersions={listVersions} readVersion={async (n) => ({ version: v(n, 0), content: `t${n}` })}
         renderVersion={(r) => <article data-testid="doc">{r.content}</article>}
         renderChanges={(prev, cur) => <article data-testid="doc">{prev ? 'diff ' : 'added '}{cur.content}</article>}
         onClose={() => {}} />,
@@ -62,11 +62,12 @@ describe('when the next page cannot supply the previous version', () => {
     expect(await screen.findAllByText(/Couldn.t load earlier versions/)).toHaveLength(2) // strip and body
     await new Promise((r) => setTimeout(r, 100))
     expect(list.mock.calls.filter(([c]) => c === 'p2')).toHaveLength(1)
-    expect(screen.queryByText('First version')).not.toBeInTheDocument()
+    expect(screen.queryByText(/First version/)).not.toBeInTheDocument()
     // Plain version, not the whole document marked as added; Source is off.
     expect(screen.getByTestId('doc')).toHaveTextContent('t2')
     expect(screen.getByTestId('doc')).not.toHaveTextContent('added')
-    expect(screen.getByRole('button', { name: 'Source' })).toBeDisabled()
+    await userEvent.click(screen.getByRole('button', { name: 'View' }))
+    expect(await screen.findByRole('menuitemradio', { name: 'Source' })).toHaveAttribute('aria-disabled', 'true')
   })
 
   it('treats an empty page with an unchanged cursor as a failed load, not a loop', async () => {
@@ -88,7 +89,7 @@ describe('when the next page cannot supply the previous version', () => {
     await screen.findAllByText(/Couldn.t load earlier versions/)
     fail = false
     await userEvent.click(screen.getByRole('button', { name: 'Retry' }))
-    expect(await screen.findByText('Changes from v1')).toBeInTheDocument()
+    expect(await screen.findByText(/^v2 · Changes since /)).toBeInTheDocument()
     expect(list.mock.calls.filter(([c]) => c === 'p2')).toHaveLength(2)
   })
 })
@@ -96,7 +97,7 @@ describe('when the next page cannot supply the previous version', () => {
 describe('keeping the old version on screen while the next loads', () => {
   type Read = (n: number) => Promise<VersionContent>
   const setup = (readVersion: Read) => render(
-    <VersionHistoryPanel
+    <VersionHistoryPanel documentName="prd.md"
       listVersions={async () => ({ versions: [v(8, 50), v(7, 20), v(6, 0)] })}
       readVersion={readVersion}
       renderVersion={(r) => <article data-testid="doc">{r.content}</article>}
@@ -120,8 +121,8 @@ describe('keeping the old version on screen while the next loads', () => {
     expect(stale.parentElement).toHaveAttribute('aria-busy', 'true')
     expect(screen.getByRole('status')).toHaveTextContent('Loading v7…')
     expect(screen.queryByLabelText('Loading version')).not.toBeInTheDocument()
-    // The top bar describes the selected version, not the dimmed one.
-    expect(screen.getByRole('heading', { level: 2 })).toHaveTextContent(/^v7 /)
+    // The top bar keeps naming the document.
+    expect(screen.getByRole('heading', { level: 2 })).toHaveTextContent('prd.md')
 
     release({ version: v(7, 20), content: 'text 7' })
     await waitFor(() => expect(screen.getByTestId('doc')).toHaveTextContent('text 7'))
@@ -144,7 +145,7 @@ describe('keeping the old version on screen while the next loads', () => {
   it('hides Restore while the selected version loads behind the dimmed one, then shows it', async () => {
     let release!: (r: VersionContent) => void
     render(
-      <VersionHistoryPanel
+      <VersionHistoryPanel documentName="prd.md"
         listVersions={async () => ({ versions: [v(8, 50), v(7, 20), v(6, 0)] })}
         readVersion={async (n) => (n === 7 ? new Promise((r) => { release = r }) : { version: v(n, 0), content: `text ${n}` })}
         renderVersion={(r) => <article data-testid="doc">{r.content}</article>}

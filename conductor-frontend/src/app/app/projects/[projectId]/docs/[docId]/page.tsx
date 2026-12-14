@@ -212,6 +212,7 @@ export default function DocDetailPage() {
             key={docId}
             projectId={projectId}
             docId={docId}
+            title={doc.title}
             token={accessToken!}
             onClose={closeHistory}
             initialSelection={historyLink}

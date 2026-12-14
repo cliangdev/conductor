@@ -7,6 +7,7 @@ import {
 } from '@/lib/knowledge-api'
 import type { VersionContent } from '@/lib/document-versions-api'
 import type { HistorySelection } from './historyLink'
+import { changedSections } from './inlineChanges/changedSections'
 import { InlineChanges } from './inlineChanges/InlineChanges'
 import { VersionHistoryPanel, type VersionHistoryPanelProps } from './VersionHistoryPanel'
 
@@ -14,6 +15,8 @@ interface Props {
   projectId: string
   /** The wiki page's path; owners key this component by it. */
   path: string
+  /** The page's title as the page shows it. */
+  title: string
   token: string
   onClose: () => void
   /** Present only for someone who may edit: the page's current version number, and a reload. */
@@ -34,7 +37,7 @@ interface Props {
  * panel's "hash" and is read back here.
  */
 export function KnowledgePageHistory({
-  projectId, path, token, onClose, restore, initialSelection, onSelectionChange, linkFor, onInitialApplied, renderChanges, className,
+  projectId, path, title, token, onClose, restore, initialSelection, onSelectionChange, linkFor, onInitialApplied, renderChanges, className,
 }: Props) {
   const list = useCallback((cursor: string | null, namedOnly?: boolean) =>
     listKnowledgeRevisionPage(projectId, path, token, cursor, namedOnly), [projectId, path, token])
@@ -65,6 +68,8 @@ export function KnowledgePageHistory({
 
   return (
     <VersionHistoryPanel listVersions={list} readVersion={read} renderVersion={render} onClose={onClose}
+      documentName={title} documentKind="Wiki page"
+      summarizeChanges={(prev, cur) => changedSections(prev, cur, 'markdown')}
       contentType="text/markdown" restore={restoreProps} namedFilter initialSelection={initialSelection}
       onSelectionChange={onSelectionChange} linkFor={linkFor} onInitialApplied={onInitialApplied}
       renameVersion={restore ? rename : undefined}

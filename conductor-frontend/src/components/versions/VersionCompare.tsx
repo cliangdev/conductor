@@ -34,6 +34,13 @@ export interface VersionCompareProps {
   onChange?: (state: { from: number; to: number; mode: 'source' | 'rendered' }) => void
   /** Embedded in history mode: no From/To pickers and no Rendered/Source switch (the host owns both), source diff only. */
   hideControls?: boolean
+  /**
+   * The diff layout, chosen by the host (history mode's View menu). When given, this component draws no Side by
+   * side / Inline buttons of its own, and still falls back to inline when the area is too narrow for two columns.
+   */
+  layout?: DiffLayout
+  /** Reports whether the area is wide enough for two columns, so the host can disable Side by side with a reason. */
+  onRoomChange?: (roomForTwo: boolean) => void
 }
 
 type State =
@@ -54,12 +61,14 @@ const sizeLabel = (bytes?: number | null) =>
 /** Compares two versions of a document as a source diff; nothing over 2 MB, and nothing that is not text, is diffed. */
 export function VersionCompare({
   versions, initialFrom, initialTo, readVersion, renderVersion, contentType, onOpenVersion, initialMode, onChange, hideControls,
+  layout: controlledLayout, onRoomChange,
 }: VersionCompareProps) {
   const { resolvedTheme } = useTheme()
   const [from, setFrom] = useState(initialFrom)
   const [to, setTo] = useState(initialTo)
   const [mode, setMode] = useState<'source' | 'rendered'>(initialMode ?? 'source')
-  const [layout, setLayout] = useState<DiffLayout>('side-by-side')
+  const [ownLayout, setLayout] = useState<DiffLayout>('side-by-side')
+  const layout = controlledLayout ?? ownLayout
   const [state, setState] = useState<State>({ kind: 'loading' })
   const [attempt, setAttempt] = useState(0)
   const [counts, setCounts] = useState<LineDiffCount | null>(null)
@@ -78,6 +87,9 @@ export function VersionCompare({
     return () => observer.disconnect()
   }, [])
   const roomForTwo = width == null || width >= SIDE_BY_SIDE_MIN_WIDTH
+  const roomChanged = useRef(onRoomChange)
+  useEffect(() => { roomChanged.current = onRoomChange })
+  useEffect(() => roomChanged.current?.(roomForTwo), [roomForTwo])
   // What is actually drawn: the saved choice, unless there is no room for two columns.
   const shownLayout: DiffLayout = layout === 'side-by-side' && !roomForTwo ? 'inline' : layout
 
@@ -183,7 +195,7 @@ export function VersionCompare({
             disabled={!canRender} aria-pressed={rendered} onClick={() => setMode('rendered')}
             title={canRender ? undefined : 'Rendered view is only available for HTML and markdown'}>Rendered</Button>
         </div>}
-        {!rendered && (
+        {!rendered && controlledLayout === undefined && (
           <div role="group" aria-label="Diff layout" className="flex gap-1.5">
             {layoutButton('side-by-side', 'Side by side')}
             {layoutButton('inline', 'Inline')}

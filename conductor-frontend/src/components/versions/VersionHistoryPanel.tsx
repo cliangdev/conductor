@@ -1,15 +1,18 @@
 'use client'
 
 import { useCallback, useEffect, useMemo, useReducer, useRef, useState } from 'react'
-import { ArrowDown, ArrowLeft, ArrowUp, Clock, Link2 } from 'lucide-react'
+import { ArrowDown, ArrowLeft, ArrowUp, ChevronDown, Clock, Link2 } from 'lucide-react'
 import { apiErrorMessage } from '@/lib/api'
 import type { RestoreResult, VersionContent, VersionPage, VersionSummary } from '@/lib/document-versions-api'
 import { useIsDesktop } from '@/lib/useBreakpoint'
 import { cn } from '@/lib/utils'
 import { Alert } from '@/components/ui/alert'
 import { Button } from '@/components/ui/button'
-import { Checkbox } from '@/components/ui/checkbox'
+import { Badge } from '@/components/ui/badge'
 import { ConfirmModal } from '@/components/ui/confirm-modal'
+import {
+  DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigger,
+} from '@/components/ui/dropdown-menu'
 import { EmptyState } from '@/components/ui/empty-state'
 import { HistoryListSkeleton } from '@/components/ui/history-list-skeleton'
 import { Input } from '@/components/ui/input'
@@ -18,13 +21,15 @@ import { Select } from '@/components/ui/select'
 import { Sheet } from '@/components/ui/sheet'
 import { Skeleton } from '@/components/ui/skeleton'
 import { toastError, toastSuccess } from '@/components/ui/toast'
-import { readShowChanges, saveShowChanges } from './compareGuard'
+import { readDiffLayout, readShowChanges, saveDiffLayout, saveShowChanges, type DiffLayout } from './compareGuard'
 import { groupVersions } from './groupVersions'
 import type { HistorySelection } from './historyLink'
-import { stampOf } from './historyFormat'
+import { stampOf, timeOf } from './historyFormat'
+import { sectionsText } from './inlineChanges/changedSections'
 import { VersionCompare } from './VersionCompare'
 import { VersionList } from './VersionList'
-import { VersionMenu, type VersionActions } from './VersionMenu'
+import type { VersionActions } from './VersionMenu'
+import { VersionViewMenu } from './VersionViewMenu'
 
 export interface VersionHistoryPanelProps {
   /** One page of versions, newest first; `cursor` is null for the first page. */
@@ -43,8 +48,22 @@ export interface VersionHistoryPanelProps {
     current: VersionContent,
     ctl: { activeChange?: number; onCount: (n: number) => void },
   ) => React.ReactNode
-  /** Leaves history mode (the ← in the top bar, or Escape). */
+  /**
+   * Which headings changed between a version and the one before it (empty when unknown). When given, the list says
+   * what each version edited; the panel computes it from versions it has read anyway, plus a small background
+   * prefetch for the newest ones. Wrappers that cannot draw inline changes leave it out.
+   */
+  summarizeChanges?: (previous: VersionContent | null, current: VersionContent) => string[]
+  /** Leaves history mode (the ← in the top bar, Done, or Escape). */
   onClose: () => void
+  /** The document's name, shown in the top bar so it is always clear which document's history this is. */
+  documentName: string
+  /** What kind of document it is (a chip beside the name); no chip when absent. */
+  documentKind?: string
+  /** The documents history can switch between; with more than one, the name becomes a dropdown. */
+  documents?: { id: string; name: string; kind?: string }[]
+  /** Called with the chosen document's id; the owner switches and keeps history open on it. */
+  onSwitchDocument?: (id: string) => void
   /** The document's content type; anything that is not text is not diffed in Compare. */
   contentType?: string | null
   /**
@@ -85,6 +104,9 @@ const EARLIER_FAILED = 'Couldn’t load earlier versions'
 
 /** Matches the server's limit, so the dialog can refuse before asking. */
 const MAX_VERSION_NAME_LENGTH = 100
+
+/** How many of the newest listed versions get their changed sections worked out in the background. */
+const PREFETCH_COUNT = 10
 
 /** Settled version texts a panel keeps; older ones are read again if asked for. */
 const MAX_SETTLED_READS = 24
@@ -127,7 +149,8 @@ function makeReader(readVersion: (number: number) => Promise<VersionContent>) {
  * in a sheet. The current document is never touched.
  */
 export function VersionHistoryPanel({
-  listVersions, readVersion, renderVersion, renderChanges, onClose, contentType, restore, namedFilter, renameVersion,
+  listVersions, readVersion, renderVersion, renderChanges, summarizeChanges, onClose, documentName, documentKind, documents,
+  onSwitchDocument, contentType, restore, namedFilter, renameVersion,
   initialSelection, onSelectionChange, linkFor, onInitialApplied, className,
 }: VersionHistoryPanelProps) {
   const isDesktop = useIsDesktop()
@@ -142,7 +165,10 @@ export function VersionHistoryPanel({
     { number: number; state: 'loading' | 'error' | 'ready'; read?: VersionContent; message?: string } | null
   >(null)
   const [comparing, setComparing] = useState<{ from: number; to: number } | null>(null)
-  const [compareState, setCompareState] = useState<{ from: number; to: number; mode: 'source' | 'rendered' } | null>(null)
+  // "Compare two": the list is picking the older version, then the newer (`from` is null until the first click).
+  const [picking, setPicking] = useState<{ from: number | null } | null>(null)
+  const [layout, setLayout] = useState<DiffLayout>('side-by-side')
+  const [roomForTwo, setRoomForTwo] = useState(true)
   const [notice, setNotice] = useState<string | null>(null)
   const initialApplied = useRef(!initialSelection)
   // The state twin of `initialApplied`: the default selection waits for it, so it never races a link's selection.
@@ -165,7 +191,7 @@ export function VersionHistoryPanel({
   const [view, setView] = useState<'rendered' | 'source'>('rendered')
   const [sheetOpen, setSheetOpen] = useState(false)
   // The renderer's count, tagged with the version it was reported for: a count never outlives its version.
-  const [counted, setCounted] = useState<{ number: number | undefined; count: number } | null>(null)
+  const [counted, setCounted] = useState<{ key: string; count: number } | null>(null)
   const [activeChange, setActiveChange] = useState<number | undefined>()
   // The previous version failed to read, so the selected one is shown plain (keyed by number; cleared on every select).
   const [previousFailed, setPreviousFailed] = useState<number | null>(null)
@@ -181,12 +207,18 @@ export function VersionHistoryPanel({
   const root = useRef<HTMLElement>(null)
 
   // Read after mount so the server and first client render agree.
-  useEffect(() => setShowChanges(readShowChanges()), [])
+  useEffect(() => { setShowChanges(readShowChanges()); setLayout(readDiffLayout()) }, [])
   function chooseShowChanges(on: boolean) {
     setShowChanges(on)
     saveShowChanges(on)
   }
+  function chooseLayout(next: DiffLayout) {
+    setLayout(next)
+    saveDiffLayout(next)
+  }
 
+  const pickingRef = useRef(false)
+  useEffect(() => { pickingRef.current = picking !== null }, [picking])
   const dialogOpen = confirming !== null || conflict || naming !== null || sheetOpen
   // Focus moves into history mode when it opens; Escape leaves it (the owner returns focus to its button).
   useEffect(() => { root.current?.focus() }, [])
@@ -196,6 +228,7 @@ export function VersionHistoryPanel({
       // Escape in a comment box, editor or popup belongs to it; closing here could drop a draft.
       const target = e.target as HTMLElement | null
       if (target?.closest?.('textarea,input,[contenteditable="true"],[role="menu"]')) return
+      if (pickingRef.current) { setPicking(null); return }
       onClose()
     }
     window.addEventListener('keydown', onKeyDown)
@@ -269,8 +302,8 @@ export function VersionHistoryPanel({
 
   const select = useCallback((number: number) => {
     setComparing(null)
+    setPicking(null)
     setActiveChange(undefined)
-    setView('rendered')
     setPreviousFailed(null)
     const cached = reader.peek(number)
     if (cached) {
@@ -309,11 +342,14 @@ export function VersionHistoryPanel({
   // shortcut: that is the closest saved text, not the document itself; compare the live text once it can be read here.
   const compareBase = currentNumber ?? latestNumber
 
-  function startCompare(from: number, to: number, mode: 'source' | 'rendered' = 'source') {
+  // The pair is always shown older to newer, however it was asked for.
+  function startCompare(a: number, b: number, mode: 'source' | 'rendered' = renderChanges ? 'rendered' : 'source') {
     setNotice(null)
     setSheetOpen(false)
-    setComparing({ from, to })
-    setCompareState({ from, to, mode })
+    setPicking(null)
+    setActiveChange(undefined)
+    if (renderChanges) setView(mode) // without inline changes a compare is always the source diff; the single view keeps its own
+    setComparing({ from: Math.min(a, b), to: Math.max(a, b) })
   }
 
   // A shared link opens once, after the list says which versions exist; nothing is read for a number that does not.
@@ -343,15 +379,18 @@ export function VersionHistoryPanel({
   }, [ready, loading, error, latestNumber, viewing, comparing, select])
 
   // A version inside a folded group opens its group, so the highlighted row is never hidden.
-  const selectedNumber = viewing?.number ?? null
+  const selectedNumber = comparing ? comparing.to : viewing?.number ?? null
   useEffect(() => {
     if (selectedNumber === null) return
     const group = groupVersions(shown).find((e) => e.kind === 'group' && e.versions.some((x) => x.number === selectedNumber))
     if (group?.kind === 'group') setOpen((s) => (s.has(group.versions[0]!.number) ? s : new Set(s).add(group.versions[0]!.number)))
   }, [selectedNumber, shown])
 
-  const selection: HistorySelection | null = comparing && compareState
-    ? { kind: 'compare', from: compareState.from, to: compareState.to, view: compareState.mode }
+  // Rendered compare needs the host's inline-changes renderer; without it the pair is a source diff.
+  const inlineAvailable = !!renderChanges
+  const effectiveView: 'rendered' | 'source' = inlineAvailable ? view : 'source'
+  const selection: HistorySelection | null = comparing
+    ? { kind: 'compare', from: comparing.from, to: comparing.to, view: effectiveView }
     : viewing ? { kind: 'version', number: viewing.number } : null
   const selectionKey = selection ? JSON.stringify(selection) : ''
   const onSelection = useRef(onSelectionChange)
@@ -458,11 +497,6 @@ export function VersionHistoryPanel({
       if (older) startCompare(older.number, v.number)
       else startCompare(v.number, compareBase)
     },
-    compareWith: (v) => {
-      const older = summaries.find((x) => x.number < v.number && !x.unavailableReason)
-      if ((v.number === currentNumber || v.number === compareBase) && older) startCompare(older.number, v.number)
-      else startCompare(v.number, compareBase ?? v.number)
-    },
     rename: renameVersion ? startNaming : undefined,
     copyLink: linkFor ? (v) => copyLink({ kind: 'version', number: v.number }) : undefined,
   }
@@ -484,7 +518,11 @@ export function VersionHistoryPanel({
   }, [previousStatus, loadingMore, fetchMore, versions.length])
   const inlineChanges = !!renderChanges && showChanges && view === 'rendered'
   const viewingNumber = viewing?.number
-  useEffect(() => { reader.pin([viewingNumber, previousNumber]) }, [reader, viewingNumber, previousNumber])
+  const compareFrom = comparing?.from
+  const compareTo = comparing?.to
+  useEffect(() => {
+    reader.pin([viewingNumber, previousNumber, compareFrom, compareTo])
+  }, [reader, viewingNumber, previousNumber, compareFrom, compareTo])
 
   // Starts with the selected read, not after it; both come from the shared cache.
   useEffect(() => {
@@ -496,10 +534,27 @@ export function VersionHistoryPanel({
     return () => { live = false }
   }, [inlineChanges, viewingNumber, previousNumber, reader])
 
-  const changeCount = counted && counted.number === viewingNumber ? counted.count : null
+  // A compare of two shows in the same highlighted view; both reads come from the shared cache.
+  const compareKey = comparing ? `${comparing.from}..${comparing.to}` : null
+  const compareRendered = !!comparing && effectiveView === 'rendered'
+  const [pairAttempt, setPairAttempt] = useState(0)
+  const [pair, setPair] = useState<{ key: string; from?: VersionContent; to?: VersionContent; error?: string } | null>(null)
+  useEffect(() => {
+    if (compareFrom === undefined || compareTo === undefined || !compareRendered) return
+    let live = true
+    const key = `${compareFrom}..${compareTo}`
+    Promise.all([reader.read(compareFrom), reader.read(compareTo)])
+      .then(([from, to]) => live && setPair({ key, from, to }))
+      .catch((err) => live && setPair({ key, error: apiErrorMessage(err, 'Couldn’t load these versions.') }))
+    return () => { live = false }
+  }, [reader, compareFrom, compareTo, compareRendered, pairAttempt])
+  const comparedPair = pair && pair.key === compareKey ? pair : null
+
+  const countKey = compareKey ?? String(viewingNumber)
+  const changeCount = counted && counted.key === countKey ? counted.count : null
   const onCount = useCallback((count: number) => {
-    setCounted((c) => (c && c.number === viewingNumber && c.count === count ? c : { number: viewingNumber, count }))
-  }, [viewingNumber])
+    setCounted((c) => (c && c.key === countKey && c.count === count ? c : { key: countKey, count }))
+  }, [countKey])
   function step(delta: number) {
     if (changeCount === null || changeCount <= 0) return
     setActiveChange((a) => (a === undefined ? (delta > 0 ? 0 : changeCount - 1) : (a + delta + changeCount) % changeCount))
@@ -519,13 +574,94 @@ export function VersionHistoryPanel({
   const stale = !!viewing && viewing.state !== 'error' && !pairReady && !!lastShown
   const noCount = useCallback(() => {}, [])
 
+  // ── What each version changed (the list's second line) ─────────────────────────────────────────────
+  // Kept apart from the read cache, so evicting a read never loses a summary. Computed from reads the panel already
+  // holds, and for the newest few in the background (two reads at a time, never blocking, failures leave none).
+  const sectionMap = useRef(new Map<number, string[]>())
+  const [, bumpSections] = useReducer((n: number) => n + 1, 0)
+  const summarizer = useRef(summarizeChanges)
+  useEffect(() => { summarizer.current = summarizeChanges })
+  const canSummarize = !!summarizeChanges
+  const summarize = useCallback((number: number) => {
+    const run = summarizer.current
+    if (!run || sectionMap.current.has(number)) return
+    const before = versions.find((x) => x.number < number && !x.unavailableReason)
+    if (!before) return
+    const cur = reader.peek(number)
+    const prev = reader.peek(before.number)
+    if (!cur || !prev) return
+    try {
+      sectionMap.current.set(number, run(prev, cur))
+      bumpSections()
+    } catch { /* no summary for this one */ }
+  }, [versions, reader])
+  useEffect(() => {
+    if (pairReady && viewingNumber !== undefined) summarize(viewingNumber)
+  }, [pairReady, viewingNumber, summarize])
+
+  const prefetchable = pairReady && !loading && !error
+  useEffect(() => {
+    if (!canSummarize || !prefetchable) return
+    const targets = versions.filter((x) => !x.unavailableReason).slice(0, PREFETCH_COUNT)
+    const queue: number[] = []
+    for (const t of targets) {
+      const before = versions.find((x) => x.number < t.number && !x.unavailableReason)
+      if (!before || sectionMap.current.has(t.number)) continue
+      for (const n of [t.number, before.number]) if (!queue.includes(n)) queue.push(n)
+    }
+    let live = true
+    async function worker() {
+      for (let n = queue.shift(); live && n !== undefined; n = queue.shift()) {
+        if (!reader.peek(n)) await reader.read(n).catch(() => undefined)
+        if (!live) return
+        targets.forEach((t) => summarize(t.number))
+      }
+    }
+    void Promise.all([worker(), worker()])
+    return () => { live = false }
+  }, [canSummarize, prefetchable, versions, reader, summarize])
+
+  const sectionsFor = (vs: VersionSummary[]): string | undefined => {
+    if (!canSummarize) return undefined
+    const union: string[] = []
+    for (const v of vs) for (const h of sectionMap.current.get(v.number) ?? []) if (!union.includes(h)) union.push(h)
+    return sectionsText(union)
+  }
+
   const loadingSkeleton = (label: string) => (
     <div className="space-y-3" aria-busy="true" aria-label={label}>
       <Skeleton className="h-4 w-2/3" /><Skeleton className="h-4 w-full" /><Skeleton className="h-4 w-5/6" />
     </div>
   )
 
+  // Phones always draw the source diff inline; desktops use the saved choice (the compare area may still force inline).
+  const diffLayout: DiffLayout = isDesktop ? layout : 'inline'
+  const shownLayout: DiffLayout = diffLayout === 'side-by-side' && !roomForTwo ? 'inline' : diffLayout
+
   const documentBody = (() => {
+    if (comparing) {
+      if (effectiveView === 'source') {
+        return (
+          <VersionCompare key={compareKey!} versions={versions} hideControls
+            initialFrom={comparing.from} initialTo={comparing.to} readVersion={reader.read}
+            contentType={contentType} onOpenVersion={select} layout={diffLayout} onRoomChange={setRoomForTwo} />
+        )
+      }
+      if (!comparedPair) return loadingSkeleton('Loading versions')
+      if (comparedPair.error || !comparedPair.from || !comparedPair.to) {
+        return (
+          <Alert variant="warning">
+            <div className="flex items-center justify-between gap-3">
+              <span>{comparedPair.error}</span>
+              <Button variant="link" size="sm" className="h-auto p-0" onClick={() => setPairAttempt((n) => n + 1)}>Retry</Button>
+            </div>
+          </Alert>
+        )
+      }
+      return showChanges && renderChanges
+        ? renderChanges(comparedPair.from, comparedPair.to, { activeChange, onCount })
+        : renderVersion(comparedPair.to)
+    }
     if (!viewing) return null
     if (viewing.state === 'error' || (viewing.state === 'ready' && !viewing.read)) {
       return (
@@ -562,7 +698,7 @@ export function VersionHistoryPanel({
       ) : (
         <VersionCompare key={`${previousNumber}..${viewing.number}`} versions={versions} hideControls
           initialFrom={previousNumber} initialTo={viewing.number} readVersion={reader.read}
-          contentType={contentType} onOpenVersion={select} />
+          contentType={contentType} onOpenVersion={select} layout={diffLayout} onRoomChange={setRoomForTwo} />
       )
     }
     if (renderChanges && showChanges) {
@@ -573,22 +709,27 @@ export function VersionHistoryPanel({
   })()
 
   // ── Pieces of the screen ───────────────────────────────────────────────────────────────────────────
-  const title = comparing
-    ? `Comparing v${comparing.from} → v${comparing.to}`
-    : viewing
-      ? [`v${viewing.number}`, selectedSummary && stampOf(selectedSummary.createdAt), selectedSummary?.author.label]
-        .filter(Boolean).join(' · ')
-      : 'Version history'
-
-  const restoreSelected = canRestoreSelected && viewing ? (
-    <Button size="sm" variant="outline" onClick={() => setConfirming(viewing.number)}>Restore this version</Button>
-  ) : null
-  const copyCompare = comparing && linkFor ? (
-    <Button size="sm" variant="outline" className="max-md:min-h-11"
-      onClick={() => copyLink(selection)} aria-label="Copy link to this compare">
-      <Link2 className="h-3.5 w-3.5 mr-1" />Copy link
-    </Button>
-  ) : null
+  const switchable = !!documents && documents.length > 1 && !!onSwitchDocument
+  const nameButton = switchable ? (
+    <DropdownMenu>
+      <DropdownMenuTrigger asChild>
+        <button type="button" aria-label={`${documentName}, switch document`}
+          className="inline-flex min-w-0 items-center gap-1 rounded text-left hover:bg-muted focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring max-md:min-h-11">
+          <span className="truncate">{documentName}</span>
+          <ChevronDown className="h-3.5 w-3.5 shrink-0 text-foreground-subtle" aria-hidden="true" />
+        </button>
+      </DropdownMenuTrigger>
+      <DropdownMenuContent align="start" className="max-w-[20rem]">
+        {documents.map((d) => (
+          <DropdownMenuItem key={d.id} className="max-md:min-h-11 cursor-pointer justify-between gap-3"
+            onSelect={() => { if (d.name !== documentName) onSwitchDocument(d.id) }}>
+            <span className="truncate">{d.name}</span>
+            {d.kind && <span className="shrink-0 text-xs text-foreground-subtle">{d.kind}</span>}
+          </DropdownMenuItem>
+        ))}
+      </DropdownMenuContent>
+    </DropdownMenu>
+  ) : <span className="truncate">{documentName}</span>
 
   const back = (
     <Button variant="ghost" size="icon" className="h-9 w-9 shrink-0 max-md:h-11 max-md:w-11"
@@ -598,47 +739,117 @@ export function VersionHistoryPanel({
     </Button>
   )
 
-  const showStrip = !comparing && !!viewing && viewing.state !== 'error' && (pairReady || stale)
-  const previousReady = previousNumber !== null && !!reader.peek(previousNumber)
-  const edits = `${changeCount ?? 0} ${changeCount === 1 ? 'edit' : 'edits'}`
-  const strip = showStrip && stale && lastShown && viewing ? (
-    <div className="flex shrink-0 items-center gap-2 border-b border-border px-4 py-2 text-sm text-foreground-subtle md:px-8">
-      <span className="opacity-60">
-        {lastShown.previousNumber === null ? 'First version' : `Changes from v${lastShown.previousNumber}`}
-      </span>
-      <span role="status">Loading v{viewing.number}…</span>
-    </div>
-  ) : showStrip && (
-    <div className="flex shrink-0 items-center gap-2 border-b border-border px-4 py-2 text-sm text-foreground-subtle md:px-8">
-      <span>
-        {previousStatus === 'unknown' ? EARLIER_FAILED
-          : previousNumber === null ? 'First version'
-          : inlineChanges && previousReady && changeCount === 0 ? `No changes from v${previousNumber}`
-            : `Changes from v${previousNumber}`}
-        {inlineChanges && previousNumber !== null && previousReady && changeCount !== null && changeCount > 0 && <> · {edits}</>}
-      </span>
-      {previousStatus === 'unknown' && (
-        <Button variant="link" size="sm" className="h-auto p-0" onClick={() => fetchMore(false)}>Retry</Button>
+  const topBar = (
+    <header className="flex shrink-0 items-center gap-2 border-b border-border px-3 py-2 max-md:py-1">
+      {back}
+      {documentKind && <Badge variant="outline" className="shrink-0">{documentKind}</Badge>}
+      <h2 className="flex min-w-0 items-center text-sm font-semibold text-foreground">{nameButton}</h2>
+      <span className="hidden shrink-0 text-sm text-foreground-subtle md:inline">Version history</span>
+      <span className="flex-1" />
+      {isDesktop && linkFor && selection && (
+        <Button size="sm" variant="outline" onClick={() => copyLink(selection)}
+          aria-label={comparing ? 'Copy link to this compare' : 'Copy link to this version'}>
+          <Link2 className="h-3.5 w-3.5 mr-1" />Copy link
+        </Button>
       )}
-      {inlineChanges && previousNumber !== null && changeCount !== null && changeCount >= 0 && (
+      <Button size="sm" className="max-md:min-h-11" onClick={onClose}>Done</Button>
+    </header>
+  )
+
+  // The change bar: which version (or pair) is on screen and what changed, with the controls that act on the page.
+  const showBar = comparing
+    ? true
+    : !!viewing && viewing.state !== 'error' && (pairReady || stale)
+  const previousReady = previousNumber !== null && !!reader.peek(previousNumber)
+  const editsText = (n: number) => `${n} ${n === 1 ? 'edit' : 'edits'}`
+  const barInline = comparing ? compareRendered && showChanges : inlineChanges
+  const canStep = barInline && !(!comparing && previousNumber === null) && changeCount !== null && changeCount >= 0
+
+  const barSummary = comparing ? undefined : stale && lastShown ? summaryOf(lastShown.number) ?? lastShown.read.version : selectedSummary
+  const fromSummary = comparing ? summaryOf(comparing.from) : undefined
+  const toSummary = comparing ? summaryOf(comparing.to) : undefined
+  const sinceSummary = previousNumber !== null ? summaryOf(previousNumber) : undefined
+  const since = sinceSummary ? timeOf(sinceSummary.createdAt) : previousNumber !== null ? `v${previousNumber}` : ''
+
+  const barLine1 = comparing ? (
+    <span>
+      Comparing {fromSummary ? timeOf(fromSummary.createdAt) : `v${comparing.from}`}
+      {' → '}{toSummary ? timeOf(toSummary.createdAt) : `v${comparing.to}`}
+    </span>
+  ) : barSummary ? (
+    <span className="flex min-w-0 items-center gap-1.5">
+      <span className="truncate">{stampOf(barSummary.createdAt)} · {barSummary.author.label}</span>
+      {barSummary.name && <Badge variant="outline" className="min-w-0 truncate" title={barSummary.name}>{barSummary.name}</Badge>}
+    </span>
+  ) : null
+
+  const compareLine2 = comparing
+    ? `v${comparing.from} → v${comparing.to}${barInline && changeCount !== null && changeCount > 0 ? ` · ${editsText(changeCount)}` : ''}`
+    : null
+  const sinceLine = (() => {
+    if (previousStatus === 'unknown') return EARLIER_FAILED
+    if (previousNumber === null) return 'First version'
+    if (inlineChanges && previousReady && changeCount === 0) return `No changes since ${since}`
+    if (inlineChanges && previousReady && changeCount !== null && changeCount > 0) return `${editsText(changeCount)} since ${since}`
+    return `Changes since ${since}`
+  })()
+  const barLine2 = comparing ? compareLine2 : stale && viewing ? (
+    <span role="status">Loading v{viewing.number}…</span>
+  ) : viewing ? (
+    <>
+      v{viewing.number} · {sinceLine}
+      {previousStatus === 'unknown' && (
+        <> <Button variant="link" size="sm" className="h-auto p-0" onClick={() => fetchMore(false)}>Retry</Button></>
+      )}
+    </>
+  ) : null
+
+  const stepButtons = canStep && (
+    <span className="flex items-center">
+      <Button variant="ghost" size="icon" className="h-8 w-8 max-md:h-11 max-md:w-11" aria-label="Previous change"
+        disabled={!changeCount} onClick={() => step(-1)}><ArrowUp className="h-4 w-4" /></Button>
+      <Button variant="ghost" size="icon" className="h-8 w-8 max-md:h-11 max-md:w-11" aria-label="Next change"
+        disabled={!changeCount} onClick={() => step(1)}><ArrowDown className="h-4 w-4" /></Button>
+    </span>
+  )
+
+  const canSource = comparing ? true : previousNumber !== null && previousStatus !== 'unknown'
+  const viewMenu = (
+    <VersionViewMenu
+      view={comparing ? effectiveView : view} onView={setView} canSource={canSource}
+      showLayout={isDesktop} layout={shownLayout} onLayout={chooseLayout} roomForTwo={roomForTwo}
+      highlight={renderChanges ? { on: showChanges, onChange: chooseShowChanges } : undefined} />
+  )
+
+  const restoreButton = canRestoreSelected && viewing && !comparing ? (
+    <Button size="sm" variant="outline" className="max-md:min-h-11" aria-label="Restore this version"
+      onClick={() => setConfirming(viewing.number)}>Restore</Button>
+  ) : null
+
+  const changeBar = showBar && (
+    <div className="flex shrink-0 flex-wrap items-center gap-x-3 gap-y-1 border-b border-border px-4 py-2 md:px-8">
+      <div className={cn('min-w-0 flex-1', stale && 'opacity-60')}>
+        <div className="text-sm font-semibold text-foreground">{barLine1}</div>
+        <div className="text-xs text-foreground-subtle">{barLine2}</div>
+      </div>
+      {isDesktop && stepButtons}
+      {viewMenu}
+      {isDesktop && !comparing && viewing && (
+        selectedIsCurrent ? <span className="text-sm text-foreground-subtle">Current version</span> : restoreButton
+      )}
+    </div>
+  )
+
+  const phoneBar = !isDesktop && (
+    <div className="flex shrink-0 items-center gap-1 border-t border-border bg-background px-2 pb-safe">
+      {stepButtons || (
         <span className="flex items-center">
-          <Button variant="ghost" size="icon" className="h-7 w-7 max-md:h-11 max-md:w-11" aria-label="Previous change"
-            disabled={changeCount === 0} onClick={() => step(-1)}><ArrowUp className="h-4 w-4" /></Button>
-          <Button variant="ghost" size="icon" className="h-7 w-7 max-md:h-11 max-md:w-11" aria-label="Next change"
-            disabled={changeCount === 0} onClick={() => step(1)}><ArrowDown className="h-4 w-4" /></Button>
+          <Button variant="ghost" size="icon" className="max-md:h-11 max-md:w-11" aria-label="Previous change" disabled><ArrowUp className="h-4 w-4" /></Button>
+          <Button variant="ghost" size="icon" className="max-md:h-11 max-md:w-11" aria-label="Next change" disabled><ArrowDown className="h-4 w-4" /></Button>
         </span>
       )}
-      <div role="group" aria-label="View" className="ml-auto flex rounded-md border border-border-strong p-0.5">
-        {(['rendered', 'source'] as const).map((mode) => (
-          <button key={mode} type="button" aria-pressed={view === mode}
-            disabled={mode === 'source' && (previousNumber === null || previousStatus === 'unknown')}
-            onClick={() => setView(mode)}
-            className={cn('rounded px-2.5 py-1 text-xs font-medium max-md:min-h-9 disabled:opacity-50',
-              view === mode ? 'bg-accent/15 text-foreground' : 'text-foreground-subtle hover:text-foreground')}>
-            {mode === 'rendered' ? 'Rendered' : 'Source'}
-          </button>
-        ))}
-      </div>
+      <Button variant="ghost" className="min-h-11 flex-1" onClick={() => setSheetOpen(true)}>Versions</Button>
+      {restoreButton}
     </div>
   )
 
@@ -646,18 +857,13 @@ export function VersionHistoryPanel({
   const documentArea = (
     <div className="min-w-0 flex-1 overflow-y-auto">
       <div aria-busy={stale || undefined}
-        className={cn('px-4 py-6 md:px-8', comparing || wideDocument ? '' : 'mx-auto max-w-[48rem]')}>
+        className={cn('px-4 py-6 md:px-8', (comparing && effectiveView === 'source') || wideDocument ? '' : 'mx-auto max-w-[48rem]')}>
         {alreadyCurrent && (
           <Alert variant="info" className="mb-3">That version is the same as the current document, so nothing changed.</Alert>
         )}
         {restoreError && <Alert variant="warning" className="mb-3">{restoreError}</Alert>}
         {notice && <Alert variant="warning" className="mb-3">{notice} Showing the current version.</Alert>}
-        {comparing ? (
-          <VersionCompare key={`${comparing.from}..${comparing.to}`} versions={versions}
-            initialMode={compareState?.mode} onChange={setCompareState} initialFrom={comparing.from} initialTo={comparing.to}
-            readVersion={reader.read} renderVersion={renderVersion} contentType={contentType}
-            onOpenVersion={select} />
-        ) : documentBody}
+        {documentBody}
       </div>
     </div>
   )
@@ -670,7 +876,32 @@ export function VersionHistoryPanel({
     </Select>
   )
 
-  const pick = (n: number) => { setNotice(null); select(n); setSheetOpen(false) }
+  const marks = new Map<number, 'From' | 'To'>()
+  if (picking?.from != null) marks.set(picking.from, 'From')
+  if (comparing) { marks.set(comparing.from, 'From'); marks.set(comparing.to, 'To') }
+
+  // Compare two: the first click is the older version, the second the newer; then the pair opens.
+  const pick = (n: number) => {
+    setNotice(null)
+    if (picking) {
+      if (picking.from === null) setPicking({ from: n })
+      else if (picking.from !== n) startCompare(picking.from, n)
+      return
+    }
+    select(n)
+    setSheetOpen(false)
+  }
+
+  const compareTwo = picking ? (
+    <div className="space-y-1.5">
+      <p role="status" className="text-xs text-foreground-subtle">Pick the older version, then the newer</p>
+      <Button size="sm" variant="outline" className="max-md:min-h-11" onClick={() => setPicking(null)}>Cancel</Button>
+    </div>
+  ) : (
+    <Button size="sm" variant="outline" className="max-md:min-h-11" disabled={versions.length < 2}
+      onClick={() => setPicking({ from: null })}>Compare two</Button>
+  )
+
   const listBody = (
     <>
       {loading && <div role="status" aria-label="Loading history"><HistoryListSkeleton /></div>}
@@ -695,7 +926,7 @@ export function VersionHistoryPanel({
       {!loading && !error && shown.length > 0 && (
         <VersionList entries={entries} selected={selectedNumber} currentNumber={currentNumber} expanded={open}
           onToggleGroup={(n) => setOpen((s) => { const next = new Set(s); if (!next.delete(n)) next.add(n); return next })}
-          onSelect={pick} actions={actions} />
+          onSelect={pick} actions={actions} marks={marks} picking={!!picking} sectionsText={sectionsFor} />
       )}
       {shownCursor && !error && (
         <div ref={sentinel} className="px-3 py-3 text-center">
@@ -709,9 +940,6 @@ export function VersionHistoryPanel({
         </div>
       )}
     </>
-  )
-  const showChangesBox = renderChanges && (
-    <Checkbox checked={showChanges} onCheckedChange={chooseShowChanges} label="Show changes" />
   )
 
   const nextNumber = (latestNumber ?? 0) + 1
@@ -790,44 +1018,31 @@ export function VersionHistoryPanel({
       )}
     >
       {dialogs}
-      <header className="flex shrink-0 items-center gap-2 border-b border-border px-3 py-2 max-md:py-1">
-        {back}
-        <h2 className="min-w-0 flex-1 truncate text-sm font-semibold text-foreground">{title}</h2>
-        {copyCompare}
-        {!comparing && viewing && isDesktop && (
-          selectedIsCurrent
-            ? <span className="text-sm text-foreground-subtle">Current version</span>
-            : restoreSelected
-        )}
-        {!isDesktop && (
-          <>
-            <Button size="sm" variant="outline" className="max-md:min-h-11" onClick={() => setSheetOpen(true)}>Versions</Button>
-            {!comparing && selectedSummary && (
-              <VersionMenu version={selectedSummary} actions={actions} triggerClassName="border border-border-strong" />
-            )}
-          </>
-        )}
-      </header>
-      {strip}
+      {topBar}
+      {changeBar}
       <div className="flex min-h-0 flex-1">
         {documentArea}
         {isDesktop && (
           <aside aria-label="Version history" className="flex w-[280px] shrink-0 flex-col border-l border-border">
             <div className="shrink-0 space-y-2 px-4 pt-4 pb-2">
-              <h3 className="text-sm font-semibold text-foreground">Version history</h3>
+              <div className="flex items-center justify-between gap-2">
+                <h3 className="text-sm font-semibold text-foreground">Versions</h3>
+                {!picking && compareTwo}
+              </div>
+              {picking && compareTwo}
               {filter}
             </div>
             <div className="min-h-0 flex-1 overflow-y-auto" aria-label="Versions, newest first">{listBody}</div>
-            {showChangesBox && <div className="shrink-0 border-t border-border px-4 py-3">{showChangesBox}</div>}
           </aside>
         )}
       </div>
+      {phoneBar}
       {!isDesktop && (
-        <Sheet open={sheetOpen} onOpenChange={setSheetOpen} side="bottom" title="Version history" showClose>
+        <Sheet open={sheetOpen} onOpenChange={setSheetOpen} side="bottom" title="Versions" showClose>
           <div className="space-y-3">
+            {compareTwo}
             {filter}
             <div className="-mx-4">{listBody}</div>
-            {showChangesBox}
           </div>
         </Sheet>
       )}

@@ -16,14 +16,13 @@ export interface VersionActions {
   canRestore: (v: VersionSummary) => boolean
   restore?: (v: VersionSummary) => void
   compareWithCurrent: (v: VersionSummary) => void
-  compareWith: (v: VersionSummary) => void
   rename?: (v: VersionSummary) => void
   copyLink?: (v: VersionSummary) => void
 }
 
 const ITEM = 'max-md:min-h-11 cursor-pointer'
 
-/** The ⋮ menu of one version: Restore, Compare with current, Compare with…, Name or Rename, Copy link. */
+/** The ⋮ menu of one version: Restore, Compare with current, Name or Rename, Copy link. */
 export function VersionMenu({
   version, actions, className, triggerClassName,
 }: { version: VersionSummary; actions: VersionActions; className?: string; triggerClassName?: string }) {
@@ -34,12 +33,12 @@ export function VersionMenu({
       && <DropdownMenuItem key="restore" className={ITEM} onSelect={() => actions.restore?.(version)}>Restore this version</DropdownMenuItem>,
     !isCurrent && actions.compareBase != null && actions.canCompareWithCurrent(version)
       && <DropdownMenuItem key="current" className={ITEM} onSelect={() => actions.compareWithCurrent(version)}>Compare with current</DropdownMenuItem>,
-    <DropdownMenuItem key="with" className={ITEM} onSelect={() => actions.compareWith(version)}>Compare with…</DropdownMenuItem>,
     actions.rename
       && <DropdownMenuItem key="name" className={ITEM} onSelect={() => actions.rename?.(version)}>{version.name ? 'Rename version' : 'Name version'}</DropdownMenuItem>,
     actions.copyLink
       && <DropdownMenuItem key="copy" className={ITEM} onSelect={() => actions.copyLink?.(version)}>Copy link</DropdownMenuItem>,
   ].filter(Boolean)
+  if (items.length === 0) return null
   return (
     <div className={className}>
       <DropdownMenu>

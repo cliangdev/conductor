@@ -71,10 +71,9 @@ describe('History links', () => {
   it('opens the compare of versions 3 and 9 from a link, in the view the link names', async () => {
     open('?doc=prd.md&compare=3..9&view=source')
     page()
-    expect(await screen.findByRole('heading', { level: 2, name: 'Comparing v3 → v9' })).toBeInTheDocument()
+    expect(await screen.findByText(/^Comparing .+ → .+$/)).toBeInTheDocument()
+    expect(screen.getByText('v3 → v9')).toBeInTheDocument()
     expect(await screen.findByTestId('diff-editor')).toBeInTheDocument()
-    expect(screen.getByRole('combobox', { name: /^From/ })).toHaveValue('3')
-    expect(screen.getByRole('combobox', { name: /^To/ })).toHaveValue('9')
     expect(versionCalls().some((u) => u.endsWith('/documents/prd.md/versions/3'))).toBe(true)
     expect(versionCalls().some((u) => u.endsWith('/documents/prd.md/versions/9'))).toBe(true)
   })
@@ -82,7 +81,8 @@ describe('History links', () => {
   it('opens version 7 from a link', async () => {
     open('?doc=prd.md&version=7')
     page()
-    expect(await screen.findByRole('heading', { level: 2, name: /^v7 · / })).toBeInTheDocument()
+    expect(await screen.findByText(/^v7 · /)).toBeInTheDocument()
+    expect(screen.getByRole('heading', { level: 2 })).toHaveTextContent('prd.md')
     expect(await screen.findByTestId('markdown')).toHaveTextContent('TEXT OF 7')
     expect(screen.queryByText(/not current/)).not.toBeInTheDocument()
   })
@@ -104,7 +104,8 @@ describe('History links', () => {
     open('?doc=prd.md&compare=3..9&view=source')
     page()
     await screen.findByTestId('diff-editor')
-    await userEvent.click(screen.getByRole('button', { name: 'Rendered' }))
+    await userEvent.click(screen.getByRole('button', { name: 'View' }))
+    await userEvent.click(await screen.findByRole('menuitemradio', { name: 'Rendered' }))
     await userEvent.click(screen.getByRole('button', { name: 'Copy link to this compare' }))
     const copied = new URL(writeText.mock.calls[0]![0] as string)
     expect(copied.searchParams.get('doc')).toBe('prd.md')
@@ -116,20 +117,21 @@ describe('History links', () => {
   it('closing History removes the parameters from the address', async () => {
     open('?doc=prd.md&version=7')
     page()
-    await screen.findByRole('heading', { level: 2, name: /^v7 · / })
+    await screen.findByText(/^v7 · /)
     expect(window.location.search).toContain('version=7')
     await userEvent.click(screen.getByRole('button', { name: 'Exit history' }))
     await waitFor(() => expect(window.location.search).toBe(''))
   })
 
-  it('a version that does not exist shows a plain notice and the list, and reads nothing', async () => {
+  it('a version that does not exist shows a plain notice and the list, and is never asked for', async () => {
     open('?doc=prd.md&version=99')
     page()
     expect(await screen.findByText(/Version 99 not found/)).toBeInTheDocument()
     expect(screen.getByRole('complementary', { name: 'Version history' })).toBeInTheDocument()
     // The current version (9) is shown instead; the missing one is never asked for.
     expect(await screen.findByTestId('markdown')).toHaveTextContent('TEXT OF 9')
-    expect(versionCalls().filter((u) => /\/versions\/\d+$/.test(u)).map((u) => u.split('/').pop())).toEqual(['9'])
+    // Version 99 is never asked for (the newest ones are read in the background for the list's summaries).
+    expect(versionCalls().some((u) => u.endsWith('/versions/99'))).toBe(false)
   })
 
   it.each(['?doc=prd.md&version=abc', '?doc=prd.md&compare=3..x', '?doc=prd.md&compare=3', '?doc=prd.md&version=-1',
@@ -153,15 +155,16 @@ describe('History links', () => {
   it('after Back to current and close, History opens on the list, not on the linked version again', async () => {
     open('?doc=prd.md&version=7')
     page()
-    await screen.findByRole('heading', { level: 2, name: /^v7 · / })
+    await screen.findByText(/^v7 · /)
     await userEvent.click(screen.getByRole('button', { name: 'Exit history' }))
     await waitFor(() => expect(screen.queryByRole('region', { name: 'Document history' })).not.toBeInTheDocument())
     calls.length = 0
     await userEvent.click(screen.getByRole('button', { name: 'History' }))
     await screen.findByRole('complementary', { name: 'Version history' })
     expect(await screen.findByTestId('markdown')).toHaveTextContent('TEXT OF 9')
-    expect(screen.getByRole('heading', { level: 2 })).toHaveTextContent(/^v9 · /)
-    expect(versionCalls().filter((u) => /\/versions\/\d+$/.test(u)).map((u) => u.split('/').pop())).toEqual(['9'])
+    expect(screen.getByText(/^v9 · /)).toBeInTheDocument()
+    // Version 7, which the link named, is not what opens.
+    expect(screen.queryByText(/^v7 · /)).not.toBeInTheDocument()
   })
 
   it('the same holds for a compare link', async () => {
@@ -180,7 +183,7 @@ describe('History links', () => {
     DOCS = [...DOCS, { id: 'doc-2', filename: 'notes.md', contentType: 'text/markdown', content: 'NOTES' }]
     open('?doc=prd.md&version=7')
     page()
-    await screen.findByRole('heading', { level: 2, name: /^v7 · / })
+    await screen.findByText(/^v7 · /)
     // History mode hides the document tabs; leaving it brings them back.
     expect(screen.queryByRole('tab', { name: /notes\.md/ })).not.toBeInTheDocument()
     await userEvent.click(screen.getByRole('button', { name: 'Exit history' }))
@@ -196,7 +199,7 @@ describe('History links', () => {
     open('?doc=prd.md&version=99')
     page()
     await screen.findByText(/Version 99 not found/)
-    await waitFor(() => expect(window.location.search).toBe(''))
+    await waitFor(() => expect(window.location.search).not.toContain('99'))
   })
 
   it('Copy link without a clipboard shows an error instead of throwing', async () => {

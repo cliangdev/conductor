@@ -20,7 +20,25 @@ export async function goBack(page: Page, from: 'compare' | 'history') {
   await page.getByRole('button', { name: from === 'compare' ? 'Back to version' : 'Exit history' }).click()
 }
 
-/** The version on screen reads "v<n> · ..." in the header. */
+/** The version on screen reads "v<n> · ..." on the change bar's second line. */
 export async function expectViewing(page: Page, n: number) {
-  await expect(page.getByRole('heading', { level: 2, name: new RegExp(`^v${n}\\b`) })).toBeVisible()
+  await expect(page.getByText(new RegExp(`^v${n} · `))).toBeVisible()
+}
+
+/** The View ▾ menu next to the page: pick Rendered or Source, or flip Highlight changes. */
+export async function chooseView(page: Page, item: 'Rendered' | 'Source') {
+  await page.getByRole('button', { name: 'View', exact: true }).click()
+  await page.getByRole('menuitemradio', { name: item, exact: true }).click()
+}
+
+export async function toggleHighlight(page: Page) {
+  await page.getByRole('button', { name: 'View', exact: true }).click()
+  await page.getByRole('menuitemcheckbox', { name: 'Highlight changes' }).click()
+}
+
+/** Compare two: the rail's button, then the older version, then the newer. */
+export async function compareTwo(panel: Locator, older: number, newer: number) {
+  await panel.getByRole('button', { name: 'Compare two' }).click()
+  await versionRow(panel, older).click()
+  await versionRow(panel, newer).click()
 }

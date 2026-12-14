@@ -55,7 +55,7 @@ beforeEach(() => {
   })
 })
 
-const rowName = (n: number) => new RegExp(`^v${n} ·`)
+const rowName = (n: number) => new RegExp(`v${n}(?!\\d)`)
 async function menuItem(n: number, item: string) {
   await userEvent.click(await screen.findByRole('button', { name: `More actions for version ${n}` }))
   await userEvent.click(await screen.findByRole('menuitem', { name: item }))
@@ -169,7 +169,7 @@ describe('Wiki page History', () => {
     await userEvent.click(await screen.findByRole('button', { name: /12 saves/ }))
     await userEvent.click(await screen.findByRole('button', { name: 'More actions for version 7' }))
     const items = (await screen.findAllByRole('menuitem')).map((i) => i.textContent)
-    expect(items).toEqual(['Compare with current', 'Compare with…', 'Copy link'])
+    expect(items).toEqual(['Compare with current', 'Copy link'])
     expect(screen.queryByRole('button', { name: /Restore/ })).not.toBeInTheDocument()
     expect(http.apiPost).not.toHaveBeenCalled()
   })

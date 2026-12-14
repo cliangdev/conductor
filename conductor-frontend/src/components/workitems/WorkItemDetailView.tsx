@@ -800,6 +800,15 @@ export function WorkItemDetailView({
     setTimeout(() => document.getElementById('wi-history-button')?.focus(), 0)
   }, [])
 
+  // The switcher in history mode's top bar: another document, with history still open on it. (Choosing a tab
+  // outside history closes it, as before.)
+  const switchHistoryDoc = useCallback((id: string) => {
+    setSelectedDocId(id)
+    setActiveTab(id)
+    setHistoryDocId(id)
+    setHistoryLink(null)
+  }, [])
+
   function closeFullView() {
     setFullView(false)
     setFullViewClosed(true)
@@ -1506,6 +1515,8 @@ export function WorkItemDetailView({
         projectId={projectId}
         workItemId={issueId}
         filename={selectedDoc.filename}
+        documents={documents.filter((d) => isMarkdown(d) || isHtml(d))}
+        onSwitchDocument={switchHistoryDoc}
         isHtml={isHtml(selectedDoc)}
         token={accessToken!}
         onClose={closeHistory}

@@ -3,7 +3,7 @@ import { existsSync, readdirSync, readFileSync, rmSync } from 'node:fs'
 import path from 'node:path'
 import { test, expect, type APIRequestContext, type Locator, type Page } from '@playwright/test'
 import { createProjectWithRetry, setActiveProjectInStorage } from './helpers'
-import { expectViewing, versionRow, viewVersion } from './history-ui'
+import { expectViewing, toggleHighlight, versionRow, viewVersion } from './history-ui'
 
 /**
  * COND-138 PR 2 journeys over a live local stack (docker compose): Project Doc save conflict (TP-202), the browser
@@ -152,13 +152,13 @@ test.describe('TP-202 Project Doc open in two tabs (AC-P0-3)', () => {
       // Each version row carries its author, the signed-in user, and a clock time ("v<n> · <time>").
       // (The collapsed-group header repeats the author too, so count inside the version rows only.)
       for (const n of [1, 2, 3]) await expect(versionRow(panel, n).getByText('playwright@example.com', { exact: true })).toHaveCount(1)
-      for (const n of [1, 2, 3]) await expect(versionRow(panel, n)).toContainText(/v\d+ · \d{1,2}:\d{2}/)
+      for (const n of [1, 2, 3]) await expect(versionRow(panel, n)).toContainText(/\d{1,2}:\d{2}.*v\d+/)
       await other.page.screenshot({ path: test.info().outputPath('tp202-2-history.png') })
 
       await viewVersion(panel, 2)
       await expectViewing(other.page, 2)
       // Changes are drawn inline by default; show v2 plain so its text reads as one piece.
-      await panel.getByRole('checkbox', { name: 'Show changes' }).uncheck()
+      await toggleHighlight(other.page)
       await expect(other.page.getByText('Saved from the first tab.')).toBeVisible()
       await other.page.screenshot({ path: test.info().outputPath('tp202-3-view-v2.png') })
     } finally {

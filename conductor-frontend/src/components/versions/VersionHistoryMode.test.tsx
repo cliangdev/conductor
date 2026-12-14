@@ -20,7 +20,7 @@ const read = async (n: number): Promise<VersionContent> => ({ version: LIST.find
 
 function setup(props: Partial<VersionHistoryPanelProps> = {}) {
   return render(
-    <VersionHistoryPanel listVersions={async () => ({ versions: LIST })} readVersion={read}
+    <VersionHistoryPanel documentName="prd.md" listVersions={async () => ({ versions: LIST })} readVersion={read}
       renderVersion={(r) => <div data-testid="plain">{r.content}</div>} onClose={() => {}} contentType="text/markdown" {...props} />,
   )
 }
@@ -39,7 +39,7 @@ describe('version list', () => {
     const list = within(await screen.findByRole('complementary', { name: 'Version history' }))
     await list.findByText('TODAY')
     expect(list.getByText('YESTERDAY')).toBeInTheDocument()
-    const rows = list.getAllByRole('button', { name: /^v\d+ ·/ })
+    const rows = list.getAllByRole('button', { name: /v\d+(?!\d)/ })
     expect(rows.map((r) => r.getAttribute('data-version'))).toEqual(['3', '2', '1'])
     expect(within(rows[0]!).getByText('Current')).toBeInTheDocument()
     expect(within(rows[1]!).getByText('Approved')).toBeInTheDocument()
@@ -53,13 +53,13 @@ describe('version list', () => {
 
   it('gives the same author the same dot colour, and different authors can differ', async () => {
     setup({ listVersions: async () => ({ versions: [ver(3, at(0, 12), 'Ana'), ver(2, at(0, 9), 'Cy'), ver(1, at(0, 6), 'Ana')] }) })
-    const dots = (await screen.findAllByRole('button', { name: /^v\d+ ·/ })).map((r) => r.querySelector('[aria-hidden="true"].rounded-full')!.className)
+    const dots = (await screen.findAllByRole('button', { name: /v\d+(?!\d)/ })).map((r) => r.querySelector('[aria-hidden="true"].rounded-full')!.className)
     expect(dots[0]).toBe(dots[2])
   })
 
   it('does not put buttons in the rows, only the ⋮ menu beside them', async () => {
     setup()
-    const row = await screen.findByRole('button', { name: /^v2 ·/ })
+    const row = await screen.findByRole('button', { name: /v2(?!\d)/ })
     expect(within(row).queryAllByRole('button')).toHaveLength(0)
   })
 })
@@ -70,7 +70,7 @@ describe('row menu', () => {
   it('offers Restore, Compare, Name and Copy link on an older version to someone who may edit', async () => {
     setup({ restore, renameVersion: vi.fn(), linkFor: () => 'https://x/y' })
     await menu(1)
-    expect(await items()).toEqual(['Restore this version', 'Compare with current', 'Compare with…', 'Name version', 'Copy link'])
+    expect(await items()).toEqual(['Restore this version', 'Compare with current', 'Name version', 'Copy link'])
   })
 
   it('says Rename on a named version', async () => {
@@ -82,16 +82,22 @@ describe('row menu', () => {
   it('offers neither Restore nor Name to a reader, nor Compare with current on the current version', async () => {
     setup()
     await menu(1)
-    expect(await items()).toEqual(['Compare with current', 'Compare with…'])
+    expect(await items()).toEqual(['Compare with current'])
     await userEvent.keyboard('{Escape}')
-    await menu(3)
-    expect(await items()).toEqual(['Compare with…'])
+    // Nothing is left to offer on the current version, so it has no menu at all.
+    expect(screen.queryByRole('button', { name: 'More actions for version 3' })).not.toBeInTheDocument()
+  })
+
+  it('has no Compare with… item: Compare two on the list replaces it', async () => {
+    setup({ linkFor: () => 'https://x/y' })
+    await menu(1)
+    expect(await items()).not.toContain('Compare with…')
   })
 
   it('never offers Restore on the current version', async () => {
-    setup({ restore })
+    setup({ restore, linkFor: () => 'https://x/y' })
     await menu(3)
-    expect(await items()).not.toContain('Restore this version')
+    expect(await items()).toEqual(['Copy link'])
   })
 })
 
@@ -110,22 +116,22 @@ describe('Show changes', () => {
 
   it('draws the version with its changes against the nearest older version, and counts the edits', async () => {
     setup({ renderChanges: changes })
-    await userEvent.click(await screen.findByRole('button', { name: /^v2 ·/ }))
+    await userEvent.click(await screen.findByRole('button', { name: /v2(?!\d)/ }))
     expect(await screen.findByTestId('changes')).toHaveTextContent('body 1 -> body 2 @-')
     expect(screen.queryByTestId('plain')).not.toBeInTheDocument()
-    expect(await screen.findByText(/Changes from v1/)).toHaveTextContent('Changes from v1 · 4 edits')
+    expect(await screen.findByText(/^v2 · 4 edits since /)).toBeInTheDocument()
   })
 
   it('passes null for the oldest version and disables the arrows when there are no changes', async () => {
     setup({ renderChanges: changes })
-    await userEvent.click(await screen.findByRole('button', { name: /^v1 ·/ }))
+    await userEvent.click(await screen.findByRole('button', { name: /v1(?!\d)/ }))
     expect(await screen.findByTestId('changes')).toHaveTextContent('none -> body 1')
     expect(screen.queryByRole('button', { name: 'Next change' })).not.toBeInTheDocument()
   })
 
   it('steps through the changes with the arrows', async () => {
     setup({ renderChanges: changes })
-    await userEvent.click(await screen.findByRole('button', { name: /^v2 ·/ }))
+    await userEvent.click(await screen.findByRole('button', { name: /v2(?!\d)/ }))
     await screen.findByText(/4 edits/)
     await userEvent.click(screen.getByRole('button', { name: 'Next change' }))
     expect(screen.getByTestId('changes')).toHaveTextContent('@0')
@@ -137,41 +143,48 @@ describe('Show changes', () => {
 
   it('switches to the plain version when unchecked, hides the count, and remembers the choice', async () => {
     const { unmount } = setup({ renderChanges: changes })
-    await userEvent.click(await screen.findByRole('button', { name: /^v2 ·/ }))
+    await userEvent.click(await screen.findByRole('button', { name: /v2(?!\d)/ }))
     await screen.findByText(/4 edits/)
-    await userEvent.click(screen.getByRole('checkbox', { name: 'Show changes' }))
+    await userEvent.click(screen.getByRole('button', { name: 'View' }))
+    await userEvent.click(await screen.findByRole('menuitemcheckbox', { name: 'Highlight changes' }))
 
     expect(await screen.findByTestId('plain')).toHaveTextContent('body 2')
     expect(screen.queryByTestId('changes')).not.toBeInTheDocument()
-    expect(screen.queryByText(/edits/)).not.toBeInTheDocument()
+    expect(screen.queryByText(/ edits? since /)).not.toBeInTheDocument()
     expect(screen.queryByRole('button', { name: 'Next change' })).not.toBeInTheDocument()
 
     unmount()
     setup({ renderChanges: changes })
-    expect(await screen.findByRole('checkbox', { name: 'Show changes' })).not.toBeChecked()
+    await userEvent.click(await screen.findByRole('button', { name: 'View' }))
+    expect(await screen.findByRole('menuitemcheckbox', { name: 'Highlight changes' })).toHaveAttribute('aria-checked', 'false')
     expect(await screen.findByTestId('plain')).toBeInTheDocument()
   })
 
   it('is on by default', async () => {
     setup({ renderChanges: changes })
-    expect(await screen.findByRole('checkbox', { name: 'Show changes' })).toBeChecked()
+    await userEvent.click(await screen.findByRole('button', { name: 'View' }))
+    expect(await screen.findByRole('menuitemcheckbox', { name: 'Highlight changes' })).toHaveAttribute('aria-checked', 'true')
   })
 
-  it('has no Show changes option and no count when the owner gives no renderChanges', async () => {
+  it('has no Highlight changes option and no count when the owner gives no renderChanges', async () => {
     setup()
     await screen.findByTestId('plain')
-    expect(screen.queryByRole('checkbox', { name: 'Show changes' })).not.toBeInTheDocument()
+    await userEvent.click(screen.getByRole('button', { name: 'View' }))
+    expect(await screen.findByRole('menuitemradio', { name: 'Rendered' })).toBeInTheDocument()
+    expect(screen.queryByRole('menuitemcheckbox', { name: 'Highlight changes' })).not.toBeInTheDocument()
     expect(screen.queryByText(/edits/)).not.toBeInTheDocument()
   })
 
   it('Source shows the source diff of the previous version against the selected one, with no pickers', async () => {
     setup({ renderChanges: changes })
-    await userEvent.click(await screen.findByRole('button', { name: /^v2 ·/ }))
+    await userEvent.click(await screen.findByRole('button', { name: /v2(?!\d)/ }))
     await screen.findByTestId('changes')
-    await userEvent.click(screen.getByRole('button', { name: 'Source' }))
+    await userEvent.click(screen.getByRole('button', { name: 'View' }))
+    await userEvent.click(await screen.findByRole('menuitemradio', { name: 'Source' }))
     expect(await screen.findByTestId('diff-editor')).toBeInTheDocument()
     expect(screen.queryByRole('combobox', { name: 'From version' })).not.toBeInTheDocument()
-    await userEvent.click(screen.getByRole('button', { name: 'Rendered' }))
+    await userEvent.click(screen.getByRole('button', { name: 'View' }))
+    await userEvent.click(await screen.findByRole('menuitemradio', { name: 'Rendered' }))
     expect(await screen.findByTestId('changes')).toBeInTheDocument()
   })
 })
@@ -184,20 +197,20 @@ describe('when the document is newer than the newest listed version', () => {
   it('gives no row the Current badge and offers Restore and Compare with current on every version, the newest included', async () => {
     setup({ listVersions: async () => ({ versions: hashed }), restore })
     const list = within(await screen.findByRole('complementary', { name: 'Version history' }))
-    await list.findAllByRole('button', { name: /^v\d+ ·/ })
+    await list.findAllByRole('button', { name: /v\d+(?!\d)/ })
     expect(list.queryByText('Current')).not.toBeInTheDocument()
     expect(screen.queryByText('Current version')).not.toBeInTheDocument()
     // The newest version is selected, and the top bar offers Restore as usual.
     expect(await screen.findByRole('button', { name: 'Restore this version' })).toBeInTheDocument()
     await menu(3)
-    expect(await items()).toEqual(['Restore this version', 'Compare with current', 'Compare with…'])
+    expect(await items()).toEqual(['Restore this version', 'Compare with current'])
   })
 
   it('compares the newest version with the nearest older one, never with itself', async () => {
     setup({ listVersions: async () => ({ versions: hashed }), restore })
     await menu(3)
     await userEvent.click(await screen.findByRole('menuitem', { name: 'Compare with current' }))
-    expect(await screen.findByRole('heading', { level: 2, name: 'Comparing v2 → v3' })).toBeInTheDocument()
+    expect(await screen.findByText('v2 → v3')).toBeInTheDocument()
   })
 
   it('marks the version whose hash is the document\'s as Current', async () => {

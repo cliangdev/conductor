@@ -33,7 +33,7 @@ const MARKDOWN_CLASSES = [
   '[&_[data-active]]:outline [&_[data-active]]:outline-2 [&_[data-active]]:outline-primary',
 ].join(' ')
 
-const markdownToHtml = (content: string, basePath?: string) => renderToStaticMarkup(<MarkdownRenderer content={content} basePath={basePath} />)
+export const markdownToHtml = (content: string, basePath?: string) => renderToStaticMarkup(<MarkdownRenderer content={content} basePath={basePath} />)
 
 type Computed = { html: string; changes: number; skipped: false } | { skipped: true }
 

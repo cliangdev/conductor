@@ -14,7 +14,7 @@ const v = (number: number): VersionSummary => ({
 function setup() {
   const read = vi.fn(async (n: number) => ({ version: v(n), content: `text ${n}` }))
   render(
-    <VersionHistoryPanel listVersions={async () => ({ versions: [v(8), v(7)] })} readVersion={read}
+    <VersionHistoryPanel documentName="prd.md" listVersions={async () => ({ versions: [v(8), v(7)] })} readVersion={read}
       renderVersion={(r) => <div data-testid="body">{r.content}</div>} onClose={() => {}} contentType="text/markdown" />,
   )
   return read
@@ -25,14 +25,14 @@ const menu = async (n: number) => userEvent.click(await screen.findByRole('butto
 describe('VersionHistoryPanel compare', () => {
   it('Compare with current opens the compare view in the document area, and the arrow goes back to the version', async () => {
     const read = setup()
-    await menu(8)
-    expect(screen.queryByRole('menuitem', { name: 'Compare with current' })).not.toBeInTheDocument()
-    await userEvent.keyboard('{Escape}')
+    await screen.findByRole('button', { name: 'More actions for version 7' })
+    // The current version has nothing to compare with itself, so it has no menu.
+    expect(screen.queryByRole('button', { name: 'More actions for version 8' })).not.toBeInTheDocument()
 
     await menu(7)
     await userEvent.click(await screen.findByRole('menuitem', { name: 'Compare with current' }))
     expect(await screen.findByTestId('diff-editor')).toBeInTheDocument()
-    expect(screen.getByRole('heading', { level: 2 })).toHaveTextContent('Comparing v7 → v8')
+    expect(screen.getByText('v7 → v8')).toBeInTheDocument()
     expect(read).toHaveBeenCalledWith(7)
     expect(read).toHaveBeenCalledWith(8)
     // The list stays; only the document area changes.
@@ -43,11 +43,10 @@ describe('VersionHistoryPanel compare', () => {
     expect(screen.queryByTestId('diff-editor')).not.toBeInTheDocument()
   })
 
-  it('Compare with… opens the compare view with From and To pickers', async () => {
+  it('has no Compare with… item in the row menu', async () => {
     setup()
     await menu(7)
-    await userEvent.click(await screen.findByRole('menuitem', { name: 'Compare with…' }))
-    expect(await screen.findByRole('combobox', { name: 'From version' })).toHaveValue('7')
-    expect(screen.getByRole('combobox', { name: 'To version' })).toHaveValue('8')
+    await screen.findByRole('menuitem', { name: 'Compare with current' })
+    expect(screen.queryByRole('menuitem', { name: 'Compare with…' })).not.toBeInTheDocument()
   })
 })
