@@ -10555,6 +10555,9 @@ components:
           description: Human-readable ID (e.g. "COND-42")
         unresolvedCommentCount:
           type: integer
+          description: >-
+            Open comments on the Work Item's documents, replies included: each open thread counts its first comment
+            plus every reply. Resolved threads and threads on deleted documents are left out.
         assignee:
           $ref: "#/components/schemas/WorkItemAssignee"
         scheduledFor:

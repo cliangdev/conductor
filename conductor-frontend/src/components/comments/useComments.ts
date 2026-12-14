@@ -83,6 +83,11 @@ let tempCounter = 0
  * resolve/reopen and delete. Changes show at once and are reverted, with a toast, if the server refuses.
  * Every call resolves (a failure is already reported), so callers can fire and forget.
  */
+/** What a comment count depends on: which threads there are, whether each is resolved, and its replies. */
+function countKey(list: Comment[]): string {
+  return list.map((c) => `${c.id}:${c.resolvedAt ?? ''}:${c.replies?.length ?? 0}`).sort().join('|')
+}
+
 export function useComments(target: CommentTarget, options: CommentsOptions): CommentsApi {
   const { token, currentUser } = options
   const { projectId } = target
@@ -104,6 +109,11 @@ export function useComments(target: CommentTarget, options: CommentsOptions): Co
   const reported = useRef(new Set<string>())
   const expectSince = useRef<number | null>(null)
   const pollStart = useRef<number | null>(null)
+
+  // The target whose list has been read at least once: a background re-read that finds other comments than
+  // the ones on screen (someone else's reply or thread, an @agent answer, a resolve elsewhere) tells the page,
+  // so counts shown outside the panel (document tabs, Activity) keep up. The first read of a target does not.
+  const loadedFor = useRef<string | null>(null)
 
   const setComments = useCallback((next: Comment[] | ((prev: Comment[]) => Comment[])) => {
     const value = typeof next === 'function' ? next(latest.current) : next
@@ -150,7 +160,10 @@ export function useComments(target: CommentTarget, options: CommentsOptions): Co
           }
         }
       }
+      const changed = loadedFor.current === startedFor && countKey(latest.current) !== countKey(data)
+      loadedFor.current = startedFor
       setComments(data)
+      if (changed) onChanged.current?.()
       if (finished) onDocumentChanged.current?.()
     } catch (err) {
       if (isStale()) return

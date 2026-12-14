@@ -139,6 +139,29 @@ describe('useComments', () => {
     expect(onChanged).toHaveBeenCalledTimes(1)
   })
 
+  it('tells the page when a background re-read finds a new reply, and not on the first read or when nothing changed', async () => {
+    const onChanged = vi.fn()
+    apiGet.mockResolvedValue([thread('c1')])
+    renderHook(() => useComments(target, { ...options, onChanged }))
+    await waitFor(() => expect(apiGet).toHaveBeenCalledTimes(1))
+    await act(async () => {})
+    expect(onChanged).not.toHaveBeenCalled()
+
+    // Coming back to the tab with nothing new: no call.
+    await act(async () => {
+      window.dispatchEvent(new Event('focus'))
+    })
+    await waitFor(() => expect(apiGet).toHaveBeenCalledTimes(2))
+    expect(onChanged).not.toHaveBeenCalled()
+
+    // Someone replied meanwhile: the page hears about it, so its tab counts catch up.
+    apiGet.mockResolvedValue([thread('c1', { replies: [{ id: 'r1', authorId: 'u2', authorName: 'Alex', content: 'agreed', createdAt: '2026-10-01T01:00:00Z' }] })])
+    await act(async () => {
+      window.dispatchEvent(new Event('focus'))
+    })
+    await waitFor(() => expect(onChanged).toHaveBeenCalledTimes(1))
+  })
+
   describe('stale responses', () => {
     function deferred<T>() {
       let resolve!: (v: T) => void
