@@ -9469,7 +9469,7 @@ components:
           description: Null when a machine actor (agent) authored this
         authorName:
           type: string
-          description: The author's name; a key's name alone for a project key, or "key (owner)" for a user's key.
+          description: The author's name; a key's name alone for a project key, or "owner via key" for a user's key.
         contentHash:
           type: string
           nullable: true
@@ -10689,7 +10689,7 @@ components:
         author:
           type: string
           nullable: true
-          description: The byline - a person's name, a key's name, or "key (owner)". Older revisions show the label they were given.
+          description: The byline - a person's name, a key's name, or "owner via key". Older revisions show the label they were given.
         authorId:
           type: string
           nullable: true
