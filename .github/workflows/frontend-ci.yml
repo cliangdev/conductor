@@ -73,3 +73,45 @@ jobs:
             conductor-frontend/playwright-report/
             conductor-frontend/test-results/
           if-no-files-found: ignore
+
+  # Visual baselines (1280px light and dark, plus one phone page) and axe-core accessibility scans, against
+  # a production build with the backend mocked in the browser. Runs in the same pinned Playwright image the
+  # baselines are made in (scripts/pw-docker.sh), so rendering matches. A pixel diff or a new a11y violation
+  # FAILS the run. To accept an intended visual change: `cd conductor-frontend &&
+  # scripts/pw-docker.sh --project=visual --update-snapshots`, commit the changed PNGs under
+  # tests/e2e/__screenshots__/linux, and call it out in the PR as an intended visual change.
+  # Keep the image tag in step with @playwright/test (pw-docker.sh fails if they differ).
+  visual-a11y:
+    name: visual-a11y
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    container:
+      image: mcr.microsoft.com/playwright:v1.62.0-noble
+    defaults:
+      run:
+        working-directory: conductor-frontend
+    env:
+      NEXT_PUBLIC_API_URL: http://api.mock.test
+      PW_BASE_URL: http://localhost:3100
+      CI: '1'
+    steps:
+      - uses: actions/checkout@9c091bb21b7c1c1d1991bb908d89e4e9dddfe3e0  # v7
+      - name: Install dependencies
+        run: npm ci
+      - name: Build
+        run: npm run build
+      - name: Start app
+        run: |
+          npx next start -p 3100 > next-start.log 2>&1 &
+          npx --yes wait-on@8 http://localhost:3100/login --timeout 60000
+      - name: Visual and accessibility checks
+        run: npx playwright test --project=visual --project=a11y --reporter=list,html
+      - name: Upload report, diffs and traces
+        if: failure()
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02  # v4
+        with:
+          name: visual-a11y-report
+          path: |
+            conductor-frontend/playwright-report/
+            conductor-frontend/test-results/
+          if-no-files-found: ignore

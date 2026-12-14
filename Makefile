@@ -34,11 +34,11 @@ ps:
 
 e2e:
 	docker compose up -d --wait || true
-	cd conductor-frontend && npx playwright test
+	cd conductor-frontend && npx playwright test --project=setup --project=e2e
 
 e2e-ui:
 	docker compose up -d --wait || true
-	cd conductor-frontend && npx playwright test --ui
+	cd conductor-frontend && npx playwright test --ui --project=setup --project=e2e
 
 cli-install:
 	cd conductor-tools && npm run build && npm link

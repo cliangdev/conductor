@@ -47,6 +47,24 @@ npm test
 cd .. && make e2e
 ```
 
+## UI quality checks
+
+Browser-level checks that Vitest/jsdom cannot do (CSS, layout, dark mode, accessibility). The API is mocked in the browser, so no backend is needed. CI job `visual-a11y` runs both and a failure blocks the PR.
+
+```bash
+# Run in the pinned Playwright Linux image (same rendering as CI). Builds and serves the app for you.
+scripts/pw-docker.sh --project=visual                      # pixel diff vs committed baselines
+scripts/pw-docker.sh --project=a11y                        # axe-core, WCAG 2.0/2.1/2.2 A and AA
+scripts/pw-docker.sh --project=visual --update-snapshots   # accept an intended visual change
+```
+
+- Baselines are Linux only (`tests/e2e/__screenshots__/linux`). Never commit macOS or locally rendered ones. After `--update-snapshots`, commit the PNGs and call the change out in the PR as an intended visual change.
+- Pages come from `tests/e2e/pages.ts`. Scan each dialog while it is open (axe skips hidden regions).
+- `KNOWN_VIOLATIONS` in `tests/e2e/a11y.ts` lists pre-existing violations per page, each with the exact element selectors axe printed and a reason. Matching is per element: a new element breaking an allowlisted rule still fails, and an entry whose element is fixed fails as stale until you remove it. Never add an entry to make a new violation pass; fix the UI.
+- `visual` baselines exist only for Linux. Run visual checks through `scripts/pw-docker.sh`, not plain `npx playwright test` on a Mac (`make e2e` runs only the `e2e` project).
+- The Docker image tag in `scripts/pw-docker.sh` and `.github/workflows/frontend-ci.yml` must match the `@playwright/test` version. Upgrade them together and regenerate the baselines.
+- Failed runs keep a trace (`npx playwright show-trace test-results/<test>/trace.zip`).
+
 ## Lint
 
 ```bash

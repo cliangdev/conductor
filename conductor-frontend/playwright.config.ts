@@ -6,7 +6,7 @@ export default defineConfig({
   testDir: './tests/e2e',
   // Vitest unit tests (*.test.ts) live next to the Playwright specs; only *.spec.ts is Playwright's.
   testMatch: '**/*.spec.ts',
-  // Platform in the path: Linux and macOS rasterise differently, so baselines are per platform.
+  // Platform in the path: Linux and macOS rasterise differently. Only `linux` baselines are committed.
   snapshotPathTemplate: '{testDir}/__screenshots__/{platform}/{testFilePath}/{arg}{ext}',
   fullyParallel: false,
   retries: 0,
@@ -14,7 +14,7 @@ export default defineConfig({
     baseURL,
     screenshot: 'only-on-failure',
     video: 'off',
-    trace: 'off',
+    trace: 'retain-on-failure',
   },
   projects: [
     {
@@ -25,7 +25,7 @@ export default defineConfig({
       // Live-stack specs: need a running backend and the `setup` login.
       name: 'e2e',
       dependencies: ['setup'],
-      testIgnore: [/mobile\//, /desktop-baseline\.spec\.ts/, /auth\.setup\.ts/],
+      testIgnore: [/mobile\//, /visual\//, /a11y\//, /auth\.setup\.ts/],
       use: { storageState: 'tests/e2e/.auth/user.json' },
     },
     {
@@ -51,11 +51,15 @@ export default defineConfig({
       },
     },
     {
-      // 1280px desktop baselines of the pages that exercise every shared primitive. Local-only:
-      // snapshots are committed for the platform they were taken on and CI does not run this project.
-      name: 'desktop-baseline',
-      testMatch: /desktop-baseline\.spec\.ts/,
-      use: { viewport: { width: 1280, height: 800 } },
+      // Visual baselines (1280px light and dark, plus one phone page). Backend-free; Linux baselines only,
+      // made with scripts/pw-docker.sh. Gates CI (job `visual-a11y`).
+      name: 'visual',
+      testMatch: /visual\/.*\.visual\.spec\.ts/,
+    },
+    {
+      // axe-core accessibility scans of the same pages (1280px). Backend-free.
+      name: 'a11y',
+      testMatch: /a11y\/.*\.spec\.ts/,
     },
   ],
 })
