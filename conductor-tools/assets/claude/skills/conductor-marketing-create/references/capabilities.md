@@ -27,7 +27,8 @@ needs changing until it fits.
   TikTok photo posts; one slide is a finished still). No brand layout is applied, so it only applies
   when the slides already exist as image files or library media. Slides are ordered per placement
   (`slides`, with `default` as the fallback) and each must match its placement's aspect. Reels,
-  Stories and YouTube cannot take its photos. With a library music track (`audio.source` `track`)
+  Stories and YouTube cannot take its photos; Pinterest takes a carousel's `2x3` slides (2 to 5) as a
+  carousel Pin, so a carousel meant for Pinterest needs a `2x3` placement. With a library music track (`audio.source` `track`)
   it also gets a 9:16 slideshow video (`slideshow.slideDurations`, 1 to 10 s per slide; `zoom` default on), because no platform accepts a chosen track on photos. Each
   destination then sends the photos (silent) or that video (`carouselAs`: `photos` or `video`).
   Pacing: always pass `slideshow.slideDurations` explicitly, per slide `clamp(2.4 + 0.14 x words, 3.0,
@@ -75,7 +76,7 @@ needs changing until it fits.
     silently. If a body line carries meaning (a claim, the product name, the accent phrase), use
     `card`, `split` or `bleed`, or move the line into the headline.
 - **Placements:** the kit's enabled placements (usually 9x16, 4x5, 1x1). You can also opt in to
-  `story`, `1.91x1`, `2x3` and `16x9`.
+  `story`, `1.91x1`, `2x3` (Pinterest, images only) and `16x9`.
 - **`typeOverrides`:** headline size per placement. Use this when text reads too small or too large;
   don't switch layouts to fix it.
 - **`layoutOverrides`:** photo height or focal point, for example to make the photo fill more of a

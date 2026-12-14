@@ -10,6 +10,7 @@ export const PLATFORM_NAME: Record<PublishPlatform, string> = {
   instagram: 'Instagram',
   youtube: 'YouTube',
   tiktok: 'TikTok',
+  pinterest: 'Pinterest',
 }
 
 const KNOWN_RATIOS: { w: number; h: number }[] = [

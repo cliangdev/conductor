@@ -130,6 +130,21 @@ describe('attach_creative_to_post pre-flight', () => {
       expect(ok['code']).toBeUndefined()
     })
 
+    it('does not count a Pinterest target, which takes 2x3 images and never the 9x16 frames or a video', async () => {
+      const pin = [{ platform: 'pinterest', format: 'feed' }]
+      expect((await run(pin, track))['code']).toBeUndefined()
+      mocked(apiPost).mockReset()
+      expect((await run(pin, { kind: 'CAROUSEL', version: 1 }))['code']).toBeUndefined()
+      mocked(apiPost).mockReset()
+      expect((await run(pin, track, { renderId: 'r1' }))['code']).toBeUndefined()
+      expect(apiPost).toHaveBeenCalled()
+    })
+
+    it('still blocks when a Pinterest target sits beside a TikTok one', async () => {
+      const both = [{ platform: 'pinterest', format: 'feed' }, { platform: 'tiktok', format: 'feed' }]
+      expect(await run(both, track)).toMatchObject({ code: 'SAFE_ZONE_TEXT' })
+    })
+
     it('ignores a destination with its own chosen media, which attach skips', async () => {
       const result = await run([{ platform: 'tiktok', format: 'feed', assetIds: ['a1'] }], track)
       expect(result['code']).toBeUndefined()

@@ -27,12 +27,13 @@ Route the format by platform before choosing a layout.
 | Instagram | Video (Reel) | Photo or carousel feed post |
 | Facebook | Video (Reel) | Photo or carousel feed post |
 | YouTube | Video (Short) | Photo post (YouTube has none) |
+| Pinterest | Image Pin or carousel Pin, 2:3 | Video (not supported through Conductor yet) |
 
 The reason, in one line: photo posts on Instagram and Facebook reach followers only, and a new
 account has none. A slideshow bound for Instagram, Facebook or YouTube goes as its MP4 (the preview's
 `slideshowVideoPath`; `carouselAs: "video"` on the destination), with a spoken first line once a
 voice is available and, until then, an honest note that it has none. Photo posts to those platforms
-stay possible when the person chooses them: say the reason once and offer the video form; the person
+stay possible when the person chooses them (Pinterest is the exception: it is image-first and search-driven, so a still or carousel Pin is the right form there, not a fallback): say the reason once and offer the video form; the person
 decides. Paid ads follow the ad's own placement rules and are not covered by this row.
 
 ## Safe zone (9:16, 1080x1920)
@@ -63,6 +64,7 @@ on top of the frames.
 | Instagram Stories | 9:16, 2 to 7 beats | Each story card is short; sequences aim for 3 to 5 beats | Taps forward and replies; completion of the sequence | Text on screen; stickers and links sit in the UI zones |
 | YouTube Shorts | Video 9:16 | Up to 3 minutes (older limits were 60 s) | Viewed vs swiped away, then average view duration | Sound on, captions on screen; title up to 100 characters |
 | Facebook | Reels 9:16; feed image or video 1:1 | Reels are short vertical video; feed video varies | Watch time, shares, meaningful comments | Most feed video is watched muted: captions are required |
+| Pinterest | Image Pin at 2:3 (1000x1500); a carousel Pin of 2 to 5 images, one shared ratio. JPEG or PNG, up to 20 MB each. No video yet | n/a: a Pin is a still | Saves and outbound clicks over a long tail; descriptive, searchable text; fresh, tall images | No sound. Title up to 100 characters (Conductor's Post title), description up to 800 (the caption). Add alt text (up to 500 characters) and a destination link. Each Pin is saved to one board, chosen per Post |
 
 ## Mapping to Conductor placements
 
@@ -74,7 +76,7 @@ on top of the frames.
 | `story` | vertical, sequence frames | Instagram and Facebook Stories |
 | `16x9` | landscape | YouTube (standard) |
 | `1.91x1` | wide link-ad | link ads |
-| `2x3` | tall pin | Pinterest |
+| `2x3` | 1000x1500 tall pin | Pinterest feed (images only; a carousel's `2x3` slides become a carousel Pin of up to 5) |
 
 The enabled placements come from the Brand Kit; a Creative can opt in to more via `placements`.
 `attach_creative_to_post` does the placement to destination mapping later; this skill stops at the

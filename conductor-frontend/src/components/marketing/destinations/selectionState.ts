@@ -17,6 +17,10 @@ import {
   normalizeYouTubeOptions,
   type YouTubePublishOptionValues,
 } from '@/components/marketing/YouTubePublishOptions'
+import {
+  normalizePinterestOptions,
+  type PinterestPublishOptionValues,
+} from '@/components/marketing/PinterestPublishOptions'
 import type { PostFormat } from '@/components/marketing/PostFormatSelector'
 import type { MediaAsset } from '@/components/workitems/MediaUploadPanel'
 import { isManual, targetKey } from './publishState'
@@ -29,6 +33,7 @@ export interface DestinationDraft {
   tiktok: Record<string, TikTokPublishOptionValues>
   instagram: Record<string, InstagramPublishOptionValues>
   youtube: Record<string, YouTubePublishOptionValues>
+  pinterest: Record<string, PinterestPublishOptionValues>
   content: Record<string, TargetContent>
   /** Only for a target whose server row carries `carouselAs` (a music CAROUSEL); absent otherwise. */
   carouselAs?: Record<string, CarouselAs>
@@ -40,6 +45,7 @@ export const EMPTY_DRAFT: DestinationDraft = {
   tiktok: {},
   instagram: {},
   youtube: {},
+  pinterest: {},
   content: {},
 }
 
@@ -86,6 +92,20 @@ export function seedYouTubeOptions(
     if (target.platform !== 'youtube') continue
     const key = targetKey(target.platform, target.connectionId)
     seeded[key] = normalizeYouTubeOptions(target.publishOptions ?? fallback[key])
+  }
+  return seeded
+}
+
+/** Same trap, for Pinterest's own option bag. */
+export function seedPinterestOptions(
+  targets: SelectedPublishTarget[],
+  fallback: Record<string, PinterestPublishOptionValues> = {}
+): Record<string, PinterestPublishOptionValues> {
+  const seeded: Record<string, PinterestPublishOptionValues> = {}
+  for (const target of targets) {
+    if (target.platform !== 'pinterest') continue
+    const key = targetKey(target.platform, target.connectionId)
+    seeded[key] = normalizePinterestOptions(target.publishOptions ?? fallback[key])
   }
   return seeded
 }
@@ -161,6 +181,7 @@ export function draftFromTargets(
     tiktok: { ...fallback.tiktok, ...seedTikTokOptions(targets, fallback.tiktok) },
     instagram: { ...fallback.instagram, ...seedInstagramOptions(targets, fallback.instagram) },
     youtube: { ...fallback.youtube, ...seedYouTubeOptions(targets, fallback.youtube) },
+    pinterest: { ...fallback.pinterest, ...seedPinterestOptions(targets, fallback.pinterest) },
     content: { ...fallback.content, ...seedContent(targets, fallback.content) },
     carouselAs: seedCarouselAs(targets, fallback.carouselAs),
   }
@@ -209,6 +230,10 @@ export function buildSelectionPayload(
     }
     if (o.platform === 'youtube') {
       const values = draft.youtube[key]
+      return values && Object.keys(values).length > 0 ? { publishOptions: values } : {}
+    }
+    if (o.platform === 'pinterest') {
+      const values = draft.pinterest[key]
       return values && Object.keys(values).length > 0 ? { publishOptions: values } : {}
     }
     return {}

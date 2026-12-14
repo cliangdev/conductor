@@ -15,7 +15,7 @@ import {
   type InsightsGroup,
 } from './types'
 
-const PLATFORMS: ReadonlySet<string> = new Set<PublishPlatform>(['facebook', 'instagram', 'youtube', 'tiktok'])
+const PLATFORMS: ReadonlySet<string> = new Set<PublishPlatform>(['facebook', 'instagram', 'youtube', 'tiktok', 'pinterest'])
 
 function groupLabel(group: InsightsGroup): string {
   if (group.label) return group.label
