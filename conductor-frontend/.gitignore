@@ -39,6 +39,9 @@ next-env.d.ts
 tests/e2e/.auth/
 playwright-report/
 test-results/
+# visual baselines are Linux-only (scripts/pw-docker.sh); never commit ones made on a Mac or Windows
+/tests/e2e/__screenshots__/darwin/
+/tests/e2e/__screenshots__/win32/
 
 # slideshow preview fonts, copied from @cliangdev/creative-render by scripts/copy-slideshow-fonts.mjs
 /public/slideshow-fonts/

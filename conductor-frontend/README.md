@@ -60,7 +60,8 @@ scripts/pw-docker.sh --project=visual --update-snapshots   # accept an intended 
 
 - Baselines are Linux only (`tests/e2e/__screenshots__/linux`). Never commit macOS or locally rendered ones. After `--update-snapshots`, commit the PNGs and call the change out in the PR as an intended visual change.
 - Pages come from `tests/e2e/pages.ts`. Scan each dialog while it is open (axe skips hidden regions).
-- `KNOWN_VIOLATIONS` in `tests/e2e/a11y.ts` lists pre-existing violations per page, each with a reason. Never add an entry to make a new violation pass; fix the UI. Remove the entry when you fix the UI.
+- `KNOWN_VIOLATIONS` in `tests/e2e/a11y.ts` lists pre-existing violations per page, each with the exact element selectors axe printed and a reason. Matching is per element: a new element breaking an allowlisted rule still fails, and an entry whose element is fixed fails as stale until you remove it. Never add an entry to make a new violation pass; fix the UI.
+- `visual` baselines exist only for Linux. Run visual checks through `scripts/pw-docker.sh`, not plain `npx playwright test` on a Mac (`make e2e` runs only the `e2e` project).
 - The Docker image tag in `scripts/pw-docker.sh` and `.github/workflows/frontend-ci.yml` must match the `@playwright/test` version. Upgrade them together and regenerate the baselines.
 - Failed runs keep a trace (`npx playwright show-trace test-results/<test>/trace.zip`).
 
