@@ -52,7 +52,7 @@ function ThreadNav({ index, total, onPrev, onNext, onShowAll }: Props['nav'] & {
           <ChevronLeftIcon className="h-4 w-4" />
         </button>
         <span data-testid="sheet-position">
-          {index === null ? '–' : index} of {total}
+          {index === null ? '–' : index} of {total} {total === 1 ? 'thread' : 'threads'}
         </span>
         <button
           type="button"

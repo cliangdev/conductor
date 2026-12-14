@@ -115,6 +115,17 @@ describe('CommentableHtmlDocument', () => {
     expect(srcdoc).toContain('<h1>Report</h1>')
   })
 
+  it('counts every comment, replies included', async () => {
+    const reply = (id: string) => ({ id, authorId: 'u2', authorName: 'Alex', content: 'agreed', createdAt: '2026-12-14T00:00:00Z' })
+    await renderDoc([
+      comment({ id: 'd1', kind: 'DOCUMENT', replies: [reply('d1r1')] }),
+      comment({ id: 'd2', kind: 'DOCUMENT', replies: [reply('d2r1'), reply('d2r2')] }),
+    ])
+    expect(await screen.findByRole('heading', { name: 'Comments · 5' })).toBeInTheDocument()
+    expect(screen.getByRole('region', { name: 'Whole document' })).toHaveTextContent('Whole document · 5')
+    expect(screen.getByTestId('rail-position')).toHaveTextContent('– of 2 threads')
+  })
+
   it('loads the comments of this document from the unified resource', async () => {
     await renderDoc()
     expect(apiGet).toHaveBeenCalledWith(

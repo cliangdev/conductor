@@ -83,7 +83,7 @@ export function RailHeader({ filter, onFilterChange, index, total, onPrev, onNex
           <ChevronLeftIcon className="h-3.5 w-3.5" />
         </button>
         <span data-testid="rail-position">
-          {index === null ? '–' : index} of {total}
+          {index === null ? '–' : index} of {total} {total === 1 ? 'thread' : 'threads'}
         </span>
         <button
           type="button"

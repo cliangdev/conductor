@@ -19,7 +19,7 @@ describe('RailHeader', () => {
 
   it('shows "2 of 7" and steps with the arrows', () => {
     const h = setup()
-    expect(screen.getByTestId('rail-position')).toHaveTextContent('2 of 7')
+    expect(screen.getByTestId('rail-position')).toHaveTextContent('2 of 7 threads')
     fireEvent.click(screen.getByRole('button', { name: 'Next thread' }))
     fireEvent.click(screen.getByRole('button', { name: 'Previous thread' }))
     expect(h.onNext).toHaveBeenCalledTimes(1)
@@ -28,7 +28,7 @@ describe('RailHeader', () => {
 
   it('shows a dash when no thread is focused, and disables the arrows with no threads', () => {
     setup({ index: null, total: 0 })
-    expect(screen.getByTestId('rail-position')).toHaveTextContent('– of 0')
+    expect(screen.getByTestId('rail-position')).toHaveTextContent('– of 0 threads')
     expect(screen.getByRole('button', { name: 'Next thread' })).toBeDisabled()
   })
 

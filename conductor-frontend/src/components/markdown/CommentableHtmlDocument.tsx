@@ -1,5 +1,6 @@
 'use client'
 
+import { commentsIn, commentsInEntries } from '@/components/comments/commentCount'
 import { docPaneClasses } from '@/components/comments/docPane'
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { MessageSquare } from 'lucide-react'
@@ -329,8 +330,8 @@ function HtmlDocumentFrame({
     return { placed, whole, resolvedStack, unreported }
   }, [comments, docPending, placement, layout.tops, inFilter, filter])
 
-  // Open threads (and drafts): the same threads ‹ › steps through, so "Comments · N" and "x of N" agree.
-  const total = comments.filter((c) => !isResolved(c)).length + docPending.length
+  // Every open comment, replies included, plus drafts. ‹ › steps through threads instead ("x of N threads").
+  const total = comments.filter((c) => !isResolved(c)).reduce((n, c) => n + commentsIn(c), 0) + docPending.length
 
   // Open threads in reading order, Whole document first: what ‹ › and j / k step through.
   const navIds = useMemo(
@@ -568,7 +569,7 @@ function HtmlDocumentFrame({
 
   const wholeSection = (
     <WholeDocumentSection
-      count={whole.length}
+      count={commentsInEntries(whole)}
       onCreate={
         reviewMode
           ? undefined
