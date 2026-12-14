@@ -239,13 +239,27 @@ describe('CommentableDocument', () => {
       comment({ id: 'r1', anchor: { exact: 'Second paragraph' }, status: 'RESOLVED', resolvedAt: '2026-10-02T00:00:00Z' }),
     ])
     expect(screen.getByRole('heading', { name: 'Comments · 3' })).toBeInTheDocument()
-    expect(screen.getByTestId('rail-position')).toHaveTextContent('– of 3')
+    expect(screen.getByTestId('rail-position')).toHaveTextContent('– of 3 threads')
     fireEvent.keyDown(document, { key: 'j' })
     expect(cardFor('d1')).toHaveAttribute('data-active', 'true')
-    expect(screen.getByTestId('rail-position')).toHaveTextContent('1 of 3')
+    expect(screen.getByTestId('rail-position')).toHaveTextContent('1 of 3 threads')
     fireEvent.keyDown(document, { key: 'j' })
     expect(cardFor('c1')).toHaveAttribute('data-active', 'true')
-    expect(screen.getByTestId('rail-position')).toHaveTextContent('2 of 3')
+    expect(screen.getByTestId('rail-position')).toHaveTextContent('2 of 3 threads')
+  })
+
+  it('counts every comment, replies included, while ‹ › still steps by thread', async () => {
+    const reply = (id: string) => ({ id, authorId: 'u2', authorName: 'Alex', content: 'agreed', createdAt: '2026-12-14T00:00:00Z' })
+    await renderDoc([
+      comment({ id: 'd1', kind: 'DOCUMENT', replies: [reply('d1r1')] }),
+      comment({ id: 'd2', kind: 'DOCUMENT', replies: [reply('d2r1')] }),
+      comment({ id: 'c1', anchor: { exact: 'Ship the thing' }, replies: [reply('c1r1'), reply('c1r2')] }),
+      comment({ id: 'x', anchor: { exact: 'Second paragraph' }, status: 'RESOLVED', resolvedAt: '2026-10-02T00:00:00Z', replies: [reply('xr1')] }),
+    ])
+    // Open: 2 + 2 + 3 comments in 3 threads; the resolved thread is not counted.
+    expect(screen.getByRole('heading', { name: 'Comments · 7' })).toBeInTheDocument()
+    expect(screen.getByRole('region', { name: 'Whole document' })).toHaveTextContent('Whole document · 4')
+    expect(screen.getByTestId('rail-position')).toHaveTextContent('– of 3 threads')
   })
 
   it('lists every thread in one scrolling list, Whole document first', async () => {
@@ -498,7 +512,8 @@ describe('CommentableDocument on narrower screens', () => {
     it('lists everything from "Comments · N", Whole document first', async () => {
       media(PHONE)
       await renderDoc([...two(), comment({ id: 'w', kind: 'DOCUMENT', content: 'about it all' })])
-      fireEvent.click(screen.getByRole('button', { name: /^Comments · 3$/ }))
+      // Three threads, one with a reply: four comments.
+      fireEvent.click(screen.getByRole('button', { name: /^Comments · 4$/ }))
       const sheet = await screen.findByRole('dialog')
       const whole = within(sheet).getByRole('region', { name: 'Whole document' })
       expect(within(whole).getByText('about it all')).toBeInTheDocument()
