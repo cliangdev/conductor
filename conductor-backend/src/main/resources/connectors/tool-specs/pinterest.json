@@ -55,6 +55,38 @@
         "created_at",
         "permalink"
       ]
+    },
+    {
+      "id": "get_pin_metrics",
+      "description": "Read the performance of up to 20 published Pins: impressions, saves, reactions, comments, Pin clicks and outbound clicks over the Pin's life (one Pinterest analytics call per Pin, so a Pin older than 89 days cannot be read); needs the pins:read scope",
+      "params": {
+        "post_ids": "Pin ids to read (required, list, at most 20)"
+      },
+      "outputKeys": [
+        "metrics"
+      ]
+    }
+  ],
+  "ingest": [
+    {
+      "id": "post_metrics",
+      "label": "Post performance",
+      "description": "Impressions, saves, reactions and clicks for every Pin published through this account, read back on a cadence and kept per Pin",
+      "mode": "SNAPSHOT",
+      "sink": "POST_METRICS",
+      "defaultIntervalMinutes": 360,
+      "quota": {
+        "maxCallsPerPull": 2,
+        "maxPostAgeDays": 89
+      }
+    },
+    {
+      "id": "channel_metrics",
+      "label": "Account stats",
+      "description": "Pinterest followers, impressions, saves, Pin clicks and outbound clicks (organic only), kept for the channel overview. Pinterest reports each day one to two days late, so recent days fill in as they become final",
+      "mode": "SNAPSHOT",
+      "sink": "CHANNEL_METRICS",
+      "defaultIntervalMinutes": 360
     }
   ]
 }

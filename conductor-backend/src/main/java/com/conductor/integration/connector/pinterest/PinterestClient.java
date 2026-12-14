@@ -1,6 +1,7 @@
 package com.conductor.integration.connector.pinterest;
 
 import com.conductor.integration.ConnectorHttp;
+import com.conductor.integration.connector.pinterest.model.PinterestAnalytics;
 import com.conductor.integration.connector.pinterest.model.PinterestBoard;
 import com.conductor.integration.connector.pinterest.model.PinterestBoardPage;
 import com.conductor.integration.connector.pinterest.model.PinterestPin;
@@ -23,9 +24,12 @@ import java.net.NoRouteToHostException;
 import java.net.URI;
 import java.net.UnknownHostException;
 import java.time.Duration;
+import java.time.LocalDate;
 import java.util.ArrayList;
+import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Locale;
+import java.util.Map;
 
 /**
  * Every Pinterest API v5 call the Pinterest connector makes, behind one seam. Anti-corruption layer:
@@ -44,7 +48,9 @@ import java.util.Locale;
  * permanent: see {@link PinterestApiException#mayHaveBeenProcessed()} and
  * {@link PinterestRequestOutcomeUnknownException}.
  *
- * <p>Rate limits (Standard tier, per user per app per minute): reads 1000, writes 100, analytics 60.
+ * <p>Rate limits (Standard tier, per user per app per minute): reads 1000, writes 100, analytics 60. The
+ * two analytics reads below ({@link #getAccountAnalytics}, {@link #getPinAnalytics}) both spend the analytics
+ * budget; the multi-Pin {@code GET /pins/analytics} is beta and not open to every app, so it is not used.
  *
  * <p>API reference: https://developers.pinterest.com/docs/api/v5/
  */
@@ -54,6 +60,10 @@ public class PinterestClient {
     static final String USER_ACCOUNT_PATH = "/user_account";
     static final String BOARDS_PATH = "/boards";
     static final String PINS_PATH = "/pins";
+    static final String USER_ANALYTICS_PATH = "/user_account/analytics";
+
+    /** The split bucket Pinterest files unsplit analytics under. */
+    static final String ANALYTICS_BUCKET_ALL = "ALL";
 
     /** Read deadline for a Pin create: Pinterest fetches the image(s) before it answers. */
     static final Duration CREATE_READ_TIMEOUT = Duration.ofSeconds(30);
@@ -213,6 +223,82 @@ public class PinterestClient {
             throw new PinterestApiException("Pinterest user_account returned no account id", 200, null, false);
         }
         return account;
+    }
+
+    /**
+     * The account's organic analytics for {@code from..to} (UTC days, at most 90 days back from today and at
+     * most 90 days wide), unsplit. {@code content_type=ORGANIC} keeps paid activity out: the report's social
+     * row is organic only. Needs {@code user_accounts:read}.
+     */
+    public PinterestAnalytics getAccountAnalytics(String accessToken, LocalDate from, LocalDate to,
+                                                  List<String> metricTypes) {
+        UriComponentsBuilder uri = UriComponentsBuilder.fromUriString(apiBase + USER_ANALYTICS_PATH)
+                .queryParam("start_date", from)
+                .queryParam("end_date", to)
+                .queryParam("metric_types", String.join(",", metricTypes))
+                .queryParam("content_type", "ORGANIC")
+                .queryParam("split_field", "NO_SPLIT");
+        return analytics(accessToken, uri, "account analytics read");
+    }
+
+    /**
+     * One Pin's analytics for {@code from..to} (same 90 day rules). {@code metric_types} is required by
+     * Pinterest. Needs {@code pins:read}. Costs one analytics call per Pin.
+     */
+    public PinterestAnalytics getPinAnalytics(String accessToken, String pinId, LocalDate from, LocalDate to,
+                                              List<String> metricTypes) {
+        UriComponentsBuilder uri = UriComponentsBuilder
+                .fromUriString(apiBase + PINS_PATH + "/" + pinId + "/analytics")
+                .queryParam("start_date", from)
+                .queryParam("end_date", to)
+                .queryParam("metric_types", String.join(",", metricTypes));
+        return analytics(accessToken, uri, "Pin analytics read");
+    }
+
+    /**
+     * Fetched as text and parsed with this class's own mapper: the template's converters are Jackson 3 and
+     * cannot produce a Jackson 2 tree. Unwraps the {@code ALL} bucket (or the only one).
+     */
+    private PinterestAnalytics analytics(String accessToken, UriComponentsBuilder uri, String operation) {
+        String body = get(accessToken, uri.build().encode().toUri(), String.class, operation);
+        JsonNode root;
+        try {
+            root = JSON.readTree(body == null || body.isBlank() ? "{}" : body);
+        } catch (Exception e) {
+            throw new PinterestApiException("Pinterest " + operation + " returned unreadable JSON", 200, null, false);
+        }
+        JsonNode bucket = root.has(ANALYTICS_BUCKET_ALL) ? root.get(ANALYTICS_BUCKET_ALL)
+                : root.size() == 1 ? root.elements().next() : null;
+        if (bucket == null || !bucket.isObject()) {
+            return PinterestAnalytics.empty();
+        }
+        List<PinterestAnalytics.Day> days = new ArrayList<>();
+        for (JsonNode day : bucket.path("daily_metrics")) {
+            String date = day.path("date").asText(null);
+            if (date == null) {
+                continue;
+            }
+            try {
+                days.add(new PinterestAnalytics.Day(LocalDate.parse(date), day.path("data_status").asText(null),
+                        numbers(day.path("metrics"))));
+            } catch (java.time.format.DateTimeParseException e) {
+                // A day we cannot place is a day we cannot report; skip it rather than guess.
+            }
+        }
+        return new PinterestAnalytics(days, numbers(bucket.path("summary_metrics")),
+                numbers(bucket.path("lifetime_metrics")));
+    }
+
+    private static Map<String, Double> numbers(JsonNode node) {
+        Map<String, Double> out = new LinkedHashMap<>();
+        if (node != null && node.isObject()) {
+            node.fields().forEachRemaining(e -> {
+                if (e.getValue().isNumber()) {
+                    out.put(e.getKey(), e.getValue().asDouble());
+                }
+            });
+        }
+        return out;
     }
 
     /** Every board of the authenticated user, following {@code bookmark} until Pinterest returns none. */

@@ -90,7 +90,9 @@ class PublishPlatformRegistryTest {
         assertThat(pinterest.publish().scheduleParam()).isNull();
         assertThat(pinterest.revoke()).isNull();
         assertThat(pinterest.confirm()).isNull();
-        assertThat(pinterest.metrics()).isNull();
+        // One analytics call per Pin against a 60/min budget: 20 Pins an action call, never more.
+        assertThat(pinterest.metrics().actionId()).isEqualTo("get_pin_metrics");
+        assertThat(pinterest.metrics().maxBatch()).isEqualTo(20);
         assertThat(pinterest.gates()).isEmpty();
         assertThat(pinterest.formats()).containsExactly(PostFormat.FEED);
         assertThat(pinterest.minLead()).isEqualTo(PublishPlatformRegistry.APP_MANAGED_MIN_LEAD);

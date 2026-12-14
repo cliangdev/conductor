@@ -80,10 +80,11 @@ class PinterestConnectorTest {
     }
 
     @Test
-    void toolSpecDeclaresTheFourActions() {
+    void toolSpecDeclaresTheFiveActionsAndBothMetricsFeeds() {
         assertThat(connector.getActions()).extracting(a -> a.id())
-                .containsExactly("list_boards", "get_account", "publish_pin", "get_pin");
-        assertThat(connector.getToolSpec().ingest()).isEmpty();
+                .containsExactly("list_boards", "get_account", "publish_pin", "get_pin", "get_pin_metrics");
+        assertThat(connector.getToolSpec().ingest()).extracting(i -> i.id())
+                .containsExactly("post_metrics", "channel_metrics");
     }
 
     // ---- completeAuthorization ---------------------------------------------------------------------

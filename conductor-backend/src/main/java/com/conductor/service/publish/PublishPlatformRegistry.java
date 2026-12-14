@@ -104,14 +104,14 @@ public class PublishPlatformRegistry {
                     APP_MANAGED_MIN_LEAD, null,
                     EnumSet.of(Gate.PRIVACY_LEVEL, Gate.CREATOR_CONSENT, Gate.CREATOR_DURATION_CAP)),
             // Pinterest has no scheduling and no idempotency key, so Conductor holds the Pin and creates it at
-            // fire time (APP_MANAGED); there is nothing to revoke or confirm. Metrics arrive in a later phase.
+            // fire time (APP_MANAGED); there is nothing to revoke or confirm. Metrics are one analytics call per Pin (60/min budget), so 20 per call.
             // `title` is the Post's title in its own right, and the caption is the Pin description.
             new PublishPlatform("pinterest", "Pinterest", "pinterest", "pinterest_pin", "Pinterest (manual)",
                     PublishLane.APP_MANAGED,
                     new PublishAction("publish_pin", "description", Map.of("title", CopySource.TITLE), Map.of(),
                             "pin_id", null),
                     null, null,
-                    null,
+                    new MetricsAction("get_pin_metrics", 20),
                     pinterestOptionParams(),
                     APP_MANAGED_MIN_LEAD, null,
                     Set.of()));

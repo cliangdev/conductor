@@ -2,6 +2,9 @@ package com.conductor.integration.connector.local;
 
 import com.conductor.integration.ActionConnector;
 import com.conductor.integration.ActionResult;
+import com.conductor.integration.ChannelMetricPoint;
+import com.conductor.integration.ChannelMetricsSource;
+import com.conductor.integration.MetricChannel;
 import com.conductor.integration.ConnectionContext;
 import com.conductor.integration.ConnectorCategory;
 import com.conductor.integration.ConnectorConfigField;
@@ -13,6 +16,7 @@ import org.springframework.context.annotation.Primary;
 import org.springframework.context.annotation.Profile;
 import org.springframework.stereotype.Component;
 
+import java.time.LocalDate;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
@@ -31,7 +35,7 @@ import java.util.UUID;
 @Component
 @Profile("local")
 @Primary
-public class LocalPinterestConnector implements OAuth2Connector, ActionConnector {
+public class LocalPinterestConnector implements OAuth2Connector, ActionConnector, ChannelMetricsSource {
 
     static final String CONFIG_ACCOUNT_ID = "accountId";
     static final String CONFIG_USERNAME = "username";
@@ -49,6 +53,7 @@ public class LocalPinterestConnector implements OAuth2Connector, ActionConnector
     private static final String ACTION_GET_ACCOUNT = "get_account";
     private static final String ACTION_PUBLISH_PIN = "publish_pin";
     private static final String ACTION_GET_PIN = "get_pin";
+    private static final String ACTION_GET_PIN_METRICS = "get_pin_metrics";
 
     /** Three boards, one per privacy level Pinterest reports. */
     static final List<Map<String, Object>> BOARDS = List.of(
@@ -151,6 +156,9 @@ public class LocalPinterestConnector implements OAuth2Connector, ActionConnector
         if (ACTION_GET_PIN.equals(actionId)) {
             return getPin(input);
         }
+        if (ACTION_GET_PIN_METRICS.equals(actionId)) {
+            return LocalMetrics.answerPinterest(input != null ? input : Map.of());
+        }
         return ActionResult.error("Unknown Pinterest action: " + actionId);
     }
 
@@ -179,6 +187,47 @@ public class LocalPinterestConnector implements OAuth2Connector, ActionConnector
         out.put("created_at", "2026-01-01T00:00:00");
         out.put("permalink", "https://www.pinterest.com/pin/" + pinId + "/");
         return ActionResult.ok(out);
+    }
+
+    // -- ChannelMetricsSource: deterministic account stats for the local stack ----------------------
+
+    @Override
+    public MetricChannel channel() { return MetricChannel.SOCIAL; }
+
+    @Override
+    public int backfillDays() { return 30; }
+
+    @Override
+    public int trailingDays() { return 3; }
+
+    /** Platforms are a closed set; a platform skipped this pull keeps the value stored earlier. */
+    @Override
+    public boolean prunesMissingDimensions() { return false; }
+
+    /** Followers is a reading; the other metrics are daily flows, as for the real connector. */
+    @Override
+    public boolean snapshot(String metric) { return "followers".equals(metric); }
+
+    /**
+     * Every day of the window (the overview reads full days ending yesterday), under the real connector's
+     * metric keys: followers, and the website_clicks, impressions, saves and pin_clicks daily flows.
+     */
+    @Override
+    public List<ChannelMetricPoint> pullDaily(ConnectionContext ctx, LocalDate from, LocalDate to) {
+        List<ChannelMetricPoint> points = new java.util.ArrayList<>();
+        for (LocalDate day = from; !day.isAfter(to); day = day.plusDays(1)) {
+            points.add(ChannelMetricPoint.of("followers", "pinterest", day,
+                    LocalChannelSeries.value("pin-followers", day, LOCAL_FOLLOWER_COUNT)));
+            points.add(ChannelMetricPoint.of("impressions", "pinterest", day,
+                    LocalChannelSeries.value("pin-impressions", day, 5200)));
+            points.add(ChannelMetricPoint.of("saves", "pinterest", day,
+                    LocalChannelSeries.value("pin-saves", day, 160)));
+            points.add(ChannelMetricPoint.of("pin_clicks", "pinterest", day,
+                    LocalChannelSeries.value("pin-clicks", day, 240)));
+            points.add(ChannelMetricPoint.of("website_clicks", "pinterest", day,
+                    LocalChannelSeries.value("pin-outbound", day, 90)));
+        }
+        return points;
     }
 
     private static Map<String, Object> board(String id, String name, String privacy) {

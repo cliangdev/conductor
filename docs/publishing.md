@@ -583,6 +583,16 @@ back); video Pins are not built yet. The Post's title is the Pin title and its c
   starts "Check the Pinterest profile before retrying": the Pin may be live, and Retry would duplicate it.
 - A personal (non-business) account is allowed with a warning; a missing link is a warning.
 - Placement: a Creative's `2x3` slides attach to a Pinterest feed target (see [`creatives.md`](creatives.md)).
+- **Metrics.** The `get_pin_metrics` action reads each Pin with one `GET /v5/pins/{id}/analytics` over the last
+  89 days (the widest window Pinterest allows, which is a Pin's whole life, since Pins are read for 89 days after
+  publishing). Pinterest's analytics budget is 60 calls a minute per user, so the feed reads at most 20 Pins an
+  action call and 2 calls a pull (40 Pins, never more than 40 analytics calls). The multi-Pin analytics endpoint is beta and not open to every
+  app, so it is not used. Mapping onto the snapshot: `IMPRESSION` is both `views` (what insights divide engagement by)
+  and `impressions`; `SAVE` is `saves`; `TOTAL_REACTIONS` is `likes` and `TOTAL_COMMENTS` is `comments`; `PIN_CLICK` and
+  `OUTBOUND_CLICK` ride in `extra` as `pin_clicks` and `outbound_clicks`. There is no `shares` or `reach`. A Pin Pinterest no
+  longer returns (404) is recorded as unavailable. Pinterest analytics land one to two days late and Pins keep
+  accruing for weeks, so a Pinterest destination counts as settled for baselines and verdicts after **7 days** (like
+  Facebook), not 72 hours. Image Pins have no opening or watch time, so there is no hook or hold rate.
 
 ## Firing on time
 
@@ -664,7 +674,7 @@ on the Integrations page's Feeds panel with the same health and backoff, and eve
 counters of that connection's published destinations — views, likes, comments and shares where the
 platform reports them — filing one `post_publish_target_metric` row per destination per period. Posts are
 read newest first, at most ten platform calls per pull (fifty ids a call on Meta and YouTube, twenty on
-TikTok), and only posts that fired in the last ninety days; a post the platform no longer returns is
+TikTok; Pinterest is one analytics call per Pin, so twenty Pins a call and two calls a pull), and only posts that fired in the last ninety days (eighty-nine on Pinterest); a post the platform no longer returns is
 recorded as unavailable rather than failing the pull. Every call carries a period-scoped idempotency key,
 so a retried pull replays the stored answer instead of spending the budget twice.
 
@@ -824,7 +834,7 @@ each step looks like in the logs — is [`publishing-live-test.md`](publishing-l
 - **Instagram stickers and links on stories** (polls, countdowns, the swipe-up/link sticker) aren't
   reachable at all — the Graph API's story-publishing endpoint doesn't expose them, not a gap in
   Conductor's own coverage.
-- **Pinterest video Pins and Pin metrics** are not built yet (images and carousels only).
+- **Pinterest video Pins** are not built yet (images and carousels only), so Pinterest has no watch-time metrics.
 - **New platforms** — Threads, Bluesky, LinkedIn and X — are still deferred. Adding one is
   the same shape of work as any other entry in `PublishPlatformRegistry` (see below); none is
   currently scheduled.

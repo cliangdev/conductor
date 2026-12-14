@@ -2,6 +2,9 @@ package com.conductor.integration.connector.pinterest;
 
 import com.conductor.integration.ActionConnector;
 import com.conductor.integration.ActionResult;
+import com.conductor.integration.ChannelMetricPoint;
+import com.conductor.integration.ChannelMetricsSource;
+import com.conductor.integration.MetricChannel;
 import com.conductor.integration.ConnectionContext;
 import com.conductor.integration.ConnectorCategory;
 import com.conductor.integration.ConnectorConfigField;
@@ -22,7 +25,9 @@ import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.context.annotation.Profile;
 import org.springframework.stereotype.Component;
 
+import java.time.Clock;
 import java.time.Duration;
+import java.time.LocalDate;
 import java.util.ArrayList;
 import java.util.LinkedHashMap;
 import java.util.List;
@@ -32,7 +37,8 @@ import java.util.Optional;
 /**
  * Pinterest connector: one connected Pinterest account per connection, via API v5. OAuth, account and
  * boards, plus organic image and carousel Pin publishing ({@link PinterestPublishAction}); metrics build
- * on it later.
+ * on it, and the two metrics feeds: account stats for the Social overview ({@link ChannelMetricsSource},
+ * see {@link PinterestChannelMetrics}) and per-Pin numbers for insights ({@link PinterestPostMetrics}).
  *
  * <p><b>Boards are cached on the connection.</b> {@link #completeAuthorization} stores the account's
  * boards ({@code id}, {@code name}, {@code privacy}) under {@link #CONFIG_BOARDS}, so the target picker can
@@ -58,7 +64,7 @@ import java.util.Optional;
  */
 @Component
 @Profile("!local")
-public class PinterestConnector implements OAuth2Connector, ActionConnector {
+public class PinterestConnector implements OAuth2Connector, ActionConnector, ChannelMetricsSource {
 
     static final String CONFIG_ACCOUNT_ID = "accountId";
     static final String CONFIG_USERNAME = "username";
@@ -94,6 +100,8 @@ public class PinterestConnector implements OAuth2Connector, ActionConnector {
 
     private final PinterestClient client;
     private final PinterestPublishAction publishAction;
+    private final PinterestChannelMetrics channelMetrics;
+    private final PinterestPostMetrics postMetrics;
 
     // @Autowired is load-bearing with several constructors: without it Spring looks for a no-arg
     // constructor and the context fails at deploy only, since @Profile("!local") beans never
@@ -108,8 +116,14 @@ public class PinterestConnector implements OAuth2Connector, ActionConnector {
     }
 
     PinterestConnector(PinterestClient client, PublishMediaResolver mediaResolver) {
+        this(client, mediaResolver, Clock.systemUTC());
+    }
+
+    PinterestConnector(PinterestClient client, PublishMediaResolver mediaResolver, Clock clock) {
         this.client = client;
         this.publishAction = new PinterestPublishAction(client, mediaResolver);
+        this.channelMetrics = new PinterestChannelMetrics(client);
+        this.postMetrics = new PinterestPostMetrics(client, clock);
     }
 
     @Override
@@ -271,6 +285,9 @@ public class PinterestConnector implements OAuth2Connector, ActionConnector {
         if (PinterestPublishAction.ACTION_GET_PIN.equals(actionId)) {
             return publishAction.getPin(input, ctx);
         }
+        if (PinterestPostMetrics.ACTION_GET_PIN_METRICS.equals(actionId)) {
+            return postMetrics.get(input, ctx);
+        }
         if (!ACTION_LIST_BOARDS.equals(actionId) && !ACTION_GET_ACCOUNT.equals(actionId)) {
             // A returned error is PERMANENT per the ActionConnector contract.
             return ActionResult.error("Unknown Pinterest action: " + actionId);
@@ -318,6 +335,44 @@ public class PinterestConnector implements OAuth2Connector, ActionConnector {
                     + "and grant every requested permission. " + e.getMessage();
         }
         return e.getMessage();
+    }
+
+    // ---- ChannelMetricsSource: account stats for the Social overview ----------------------------------
+
+    @Override
+    public MetricChannel channel() { return MetricChannel.SOCIAL; }
+
+    /**
+     * Pinterest serves 90 days of history, so the first pull fills the overview's trailing window at once
+     * (one less than the API's limit; see {@link PinterestChannelMetrics#BACKFILL_DAYS}).
+     */
+    @Override
+    public int backfillDays() { return PinterestChannelMetrics.BACKFILL_DAYS; }
+
+    /** Data lands one to two days late, so the last three days are re-read until Pinterest marks them ready. */
+    @Override
+    public int trailingDays() { return 3; }
+
+    /** One chunk covers the whole 90 day window the API allows. */
+    @Override
+    public int maxDaysPerPull() { return PinterestChannelMetrics.MAX_WINDOW_DAYS; }
+
+    /** Platforms are a closed set; a platform skipped this pull keeps the value stored earlier. */
+    @Override
+    public boolean prunesMissingDimensions() { return false; }
+
+    /** Followers is the reading at pull time; every other metric is a daily flow Pinterest finalises. */
+    @Override
+    public boolean snapshot(String metric) { return PinterestChannelMetrics.FOLLOWERS.equals(metric); }
+
+    /**
+     * Organic daily analytics (final days only) plus today's follower count; see
+     * {@link PinterestChannelMetrics} for the mapping. Every pull also exercises the access token, so the
+     * OAuth refresh runs well inside the 60 days an unused Pinterest refresh token lives.
+     */
+    @Override
+    public List<ChannelMetricPoint> pullDaily(ConnectionContext ctx, LocalDate from, LocalDate to) {
+        return channelMetrics.pullDaily(ctx, from, to);
     }
 
     private static void putIfPresent(Map<String, Object> target, String key, Object value) {

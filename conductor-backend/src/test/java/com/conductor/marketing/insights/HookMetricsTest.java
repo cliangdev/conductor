@@ -74,6 +74,14 @@ class HookMetricsTest {
     }
 
     @Test
+    void pinterestImagePinsNeverReportEither() {
+        assertThat(HookMetrics.of("pinterest", json(
+                "{\"reels_skip_rate\":30,\"avg_view_pct\":50,\"video_duration_s\":10,"
+                        + "\"pin_clicks\":12,\"outbound_clicks\":3}")))
+                .isEqualTo(HookMetrics.Rates.NONE);
+    }
+
+    @Test
     void tiktokNeverReportsEither() {
         assertThat(HookMetrics.of("tiktok", json(
                 "{\"reels_skip_rate\":30,\"opening_hold\":0.9,\"avg_view_pct\":50,\"video_duration_s\":10}")))

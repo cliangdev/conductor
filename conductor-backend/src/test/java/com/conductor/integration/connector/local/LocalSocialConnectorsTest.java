@@ -2,6 +2,8 @@ package com.conductor.integration.connector.local;
 
 import com.conductor.integration.ActionResult;
 import com.conductor.integration.Capability;
+import com.conductor.integration.ChannelMetricPoint;
+import com.conductor.integration.MetricChannel;
 import com.conductor.integration.ConnectionContext;
 import com.conductor.integration.Connector;
 import com.conductor.integration.ConnectorRegistry;
@@ -14,6 +16,7 @@ import java.io.InputStream;
 import java.lang.reflect.Field;
 import java.nio.charset.StandardCharsets;
 import java.time.Instant;
+import java.time.LocalDate;
 import java.util.List;
 import java.util.Map;
 
@@ -487,6 +490,47 @@ class LocalSocialConnectorsTest {
     void localPinterestRefusesAPublishWithNoBoardAndAReadWithNoPin() {
         assertThat(pinterest.invoke("publish_pin", Map.of("title", "x"), pinterestContext()).success()).isFalse();
         assertThat(pinterest.invoke("get_pin", Map.of(), pinterestContext()).success()).isFalse();
+    }
+
+    @Test
+    @SuppressWarnings("unchecked")
+    void localPinterestAnswersPinMetricsAndReportsAGonePinUnavailable() {
+        ActionResult result = pinterest.invoke("get_pin_metrics",
+                Map.of("post_ids", List.of("local-pin-abc", "local-pin-x-gone")), pinterestContext());
+
+        assertThat(result.success()).isTrue();
+        List<?> rows = (List<?>) result.output().get("metrics");
+        assertThat(rows).hasSize(2);
+        Map<?, ?> first = (Map<?, ?>) rows.get(0);
+        assertThat((Map<Object, Object>) first).containsEntry("post_id", "local-pin-abc").containsEntry("unavailable", false)
+                .containsKeys("views", "impressions", "saves", "likes", "comments", "pin_clicks", "outbound_clicks")
+                .doesNotContainKeys("reach", "shares");
+        assertThat((Map<Object, Object>) rows.get(1)).containsEntry("unavailable", true);
+        // The same Pin id reads the same shape on every call, so locally recorded snapshots are stable.
+        assertThat(((Map<?, ?>) ((List<?>) pinterest.invoke("get_pin_metrics",
+                Map.of("post_ids", List.of("local-pin-abc")), pinterestContext()).output().get("metrics")).get(0))
+                .keySet()).isEqualTo(first.keySet());
+    }
+
+    @Test
+    void localPinterestIsASocialSourceUnderTheRealMetricKeysForEveryDayOfTheWindow() {
+        LocalDate to = LocalDate.of(2026, 12, 9);
+        LocalDate from = to.minusDays(2);
+
+        List<ChannelMetricPoint> points = pinterest.pullDaily(pinterestContext(), from, to);
+
+        assertThat(pinterest.channel()).isEqualTo(MetricChannel.SOCIAL);
+        assertThat(pinterest.prunesMissingDimensions()).isFalse();
+        assertThat(pinterest.snapshot("followers")).isTrue();
+        assertThat(pinterest.snapshot("saves")).isFalse();
+        assertThat(points).extracting(ChannelMetricPoint::metric).containsOnly(
+                "followers", "impressions", "saves", "pin_clicks", "website_clicks");
+        assertThat(points).extracting(ChannelMetricPoint::dimensionKey).containsOnly("pinterest");
+        // Every day, including yesterday, so a fresh workspace's Pinterest row is not empty until tomorrow.
+        assertThat(points.stream().map(ChannelMetricPoint::day).distinct().toList())
+                .containsExactly(from, from.plusDays(1), to);
+        // A restated trailing day returns the same number.
+        assertThat(pinterest.pullDaily(pinterestContext(), from, to)).isEqualTo(points);
     }
 
     // ---- no network --------------------------------------------------------------------------------
