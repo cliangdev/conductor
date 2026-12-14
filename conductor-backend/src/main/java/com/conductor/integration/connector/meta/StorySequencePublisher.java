@@ -2,7 +2,7 @@ package com.conductor.integration.connector.meta;
 
 import com.conductor.integration.ActionResult;
 import com.conductor.integration.connector.meta.MetaConnector.MetaActions;
-import com.conductor.integration.connector.meta.MetaConnector.PublishMedia;
+import com.conductor.integration.media.PublishMedia;
 import com.fasterxml.jackson.core.JsonProcessingException;
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;

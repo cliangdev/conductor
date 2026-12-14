@@ -3849,7 +3849,8 @@ paths:
         Derived at request time from the project's ACTIVE social connections — nothing is stored.
         One target per (platform, connection): a Meta connection yields a `facebook` target and,
         only when the Page has a linked Instagram Business account, an `instagram` one; a YouTube
-        connection yields `youtube`; a TikTok connection yields `tiktok`. A platform the project has
+        connection yields `youtube`; a TikTok connection yields `tiktok`; a Pinterest connection yields
+        `pinterest`, carrying its cached `boards`. A platform the project has
         no connection for simply does not appear, and two accounts on the same platform appear as
         two targets with different `connectionId`s. `healthStatus`/`healthMessage` carry the last
         credential verdict so a picker can disable an unhealthy account and explain why. (COND-23.)
@@ -3880,6 +3881,64 @@ paths:
                 $ref: "#/components/schemas/ErrorResponse"
         "404":
           description: Project not found or caller is not a member
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorResponse"
+
+  /projects/{projectId}/publish-targets/connections/{connectionId}/board-syncs:
+    post:
+      tags:
+        - publish-targets
+      summary: Re-read a Pinterest connection's boards from Pinterest
+      description: >-
+        Pinterest boards change independently of Conductor, and the boards cached on a connection at connect
+        time are what the picker offers and the approval gate checks a Pin's `boardId` against. This
+        reads the account's boards from Pinterest now, replaces the cached list, and returns the
+        connection's refreshed `PublishTargetOption` (its `boards`). Requires an editor. Refused with 400 for
+        a connection that is not a Pinterest one, and with 400 when Pinterest cannot be reached or the
+        account must be reconnected; the cached list is then left as it was.
+      operationId: syncPublishTargetBoards
+      security:
+        - bearerAuth: []
+      parameters:
+        - name: projectId
+          in: path
+          required: true
+          schema:
+            type: string
+        - name: connectionId
+          in: path
+          required: true
+          schema:
+            type: string
+      responses:
+        "200":
+          description: The refreshed Pinterest publish target
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/PublishTargetOption"
+        "400":
+          description: Not a Pinterest connection, or Pinterest could not be read
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorResponse"
+        "401":
+          description: Not authenticated
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorResponse"
+        "403":
+          description: Caller is not an editor of the project
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorResponse"
+        "404":
+          description: Project or connection not found, or caller is not a member
           content:
             application/json:
               schema:
@@ -4117,7 +4176,7 @@ paths:
           schema:
             type: string
           description: >-
-            Restrict to one platform (facebook, instagram, tiktok, youtube). With `include=tags` it also filters
+            Restrict to one platform (facebook, instagram, tiktok, youtube, pinterest). With `include=tags` it also filters
             `byTag` and `playbookEffect`; `creatives` has never honoured it. Baselines stay per platform.
         - name: brandKitId
           in: query
@@ -11394,7 +11453,7 @@ components:
       properties:
         platform:
           type: string
-          description: facebook | instagram | youtube | tiktok
+          description: facebook | instagram | youtube | tiktok | pinterest
         state:
           type: string
           description: The target's lifecycle state (PENDING, HANDED_OFF, PUBLISHING, AWAITING_MANUAL, PUBLISHED, FAILED, REVOKED).
@@ -13093,6 +13152,23 @@ components:
           type: string
           format: date-time
 
+    PublishTargetBoard:
+      type: object
+      description: One Pinterest board of a connected account, as cached on its connection.
+      required:
+        - id
+        - name
+      properties:
+        id:
+          type: string
+          description: Pinterest's board id; what a Pinterest target's `boardId` option carries.
+        name:
+          type: string
+        privacy:
+          type: string
+          nullable: true
+          description: PUBLIC, PROTECTED or SECRET, as Pinterest reports it; null when it did not.
+
     PublishTargetOption:
       type: object
       description: >-
@@ -13111,11 +13187,12 @@ components:
             - instagram
             - youtube
             - tiktok
+            - pinterest
         connectorId:
           type: string
           nullable: true
           description: >-
-            Connector the target publishes through (meta, youtube, tiktok). Null on the MANUAL lane, which
+            Connector the target publishes through (meta, youtube, tiktok, pinterest). Null on the MANUAL lane, which
             publishes through no connector.
         connectionId:
           type: string
@@ -13195,6 +13272,18 @@ components:
           description: >-
             TikTok only: the platform app the connection was authorized under. A sandbox target gets a
             "Sandbox" badge and a schedule note; it is never blocked. Null for every other platform.
+        boards:
+          type: array
+          nullable: true
+          items:
+            $ref: "#/components/schemas/PublishTargetBoard"
+          description: >-
+            Pinterest only: the boards of the connected account, cached on the connection when it was
+            connected, in Pinterest's order. This is the only source for a Pinterest target's `boardId`
+            option, which `PublishOptionsValidator` checks against it at the approval gate. Null for every
+            other platform, for a MANUAL option, and for a Pinterest connection whose boards were never
+            cached (refresh them with `POST .../publish-targets/connections/{connectionId}/board-syncs`);
+            an empty list means the account has no boards.
         creatorNickname:
           type: string
           nullable: true
@@ -16093,6 +16182,7 @@ components:
             - instagram
             - youtube
             - tiktok
+            - pinterest
         connectorId:
           type: string
           nullable: true
@@ -16232,6 +16322,7 @@ components:
             - instagram
             - youtube
             - tiktok
+            - pinterest
         connectionId:
           type: string
           nullable: true
@@ -16294,6 +16385,13 @@ components:
         PUBLIC_TO_EVERYONE, MUTUAL_FOLLOW_FRIENDS, FOLLOWER_OF_CREATOR, SELF_ONLY), `disableComment`,
         `disableDuet`, `disableStitch` (booleans), `brandContentToggle` (boolean — paid partnership; TikTok
         refuses it combined with SELF_ONLY) and `brandOrganicToggle` (boolean — the creator's own brand).
+
+
+        Pinterest keys: `boardId` (string, required for an API-connected target — one of the connection's
+        cached boards, see `PublishTargetOption.boards`), `link` (absolute http(s) URL, at most 2048
+        characters; a Pin without one cannot drive clicks), `altText` (string, at most 500 characters,
+        single-image Pins only) and `aiModified` (boolean — declares the image as AI-modified). The Pin's
+        title is the Post's title (at most 100 characters) and its description the caption (at most 800).
 
 
         Conductor-only key (TikTok, Instagram, Facebook, YouTube; never sent to a platform): `carouselAs`

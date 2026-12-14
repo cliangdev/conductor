@@ -1,8 +1,9 @@
 package com.conductor.integration.connector.meta;
 
+import com.conductor.integration.media.PublishMediaResolver;
 import com.conductor.integration.ActionResult;
 import com.conductor.integration.ConnectionContext;
-import com.conductor.integration.connector.meta.MetaConnector.PublishMedia;
+import com.conductor.integration.media.PublishMedia;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.springframework.http.HttpEntity;
@@ -916,7 +917,7 @@ class InstagramPublishActionTest {
     }
 
     /** Mints a fresh URL per resolve, so a test can prove Meta got one created during the invocation. */
-    private static final class StubMediaResolver implements MetaConnector.PublishMediaResolver {
+    private static final class StubMediaResolver implements PublishMediaResolver {
 
         private List<PublishMedia> media = new ArrayList<>();
         private int resolveCalls;

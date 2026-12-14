@@ -105,7 +105,7 @@ Rules:
 - `creativeState` is the Creative's state after S6 (`READY`, or `DRAFT` if something still blocks it).
 - `platforms[]` items are shaped to drop straight into `create_post` targets or
   `set_publish_targets` targets: `platform`, `format` (`feed`, `reel` or `story`, and only one the destination's `formats` offers: at the time
-  of writing TikTok and YouTube are feed only, Facebook and Instagram offer all three),
+  of writing TikTok, YouTube and Pinterest are feed only, Facebook and Instagram offer all three),
   `captionOverride`, and `options`. Name `options` `publishOptions` for `set_publish_targets`. They
   carry no account: the publisher resolves the account (`account` or `connectionId`) from
   `list_publish_targets`. `captionOverride` is ignored on a story.
@@ -126,11 +126,13 @@ Rules:
   | Instagram | `altText` (at most 1000 characters) | a single feed image only |
   | Instagram | `audioName`, `shareToFeed`, `collaborators` (at most 3, not on a carousel) | reels only |
   | YouTube | `containsSyntheticMedia` | video |
+  | Pinterest | `link` (absolute http(s) URL), `altText` (at most 500 characters, single images only) | images |
+  | Pinterest | `aiModified` | images |
   | any of TikTok, Instagram, Facebook, YouTube | `carouselAs` (`photos` or `video`) | a CAROUSEL Creative with a music track only |
 
   Set only what the compliance check or the plan decided: leave a key out rather than writing a
   default. Keys that need a Post's own asset id (`coverAssetId`, `thumbnailAssetId`,
-  `photoCoverIndex`) are not known until media is attached to a Post, so the pack does not carry
+  `photoCoverIndex`) and Pinterest's `boardId` (one of the account's boards, chosen by the person) are not known until media is attached to a Post, so the pack does not carry
   them; the cover frame is in `publish-pack.md` for the publisher to act on.
 - `numbers` has one item per number on a card, slide or caption (empty array if none), each matching
   its source record. `bannedCopyCheck` is `"clean"` or a short note of the hit and its fix.

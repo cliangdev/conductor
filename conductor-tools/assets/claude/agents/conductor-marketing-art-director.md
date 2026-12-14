@@ -28,7 +28,8 @@ moving (the result or the odd thing), never a title card, logo or empty scene, a
 is not in it. Carry the script's Comment trigger and Loop lines into the direction. State the format
 per platform: TikTok takes a photo slideshow or video; Instagram, Facebook and YouTube take video
 only, so a slideshow bound for them goes as its MP4 (`carouselAs: "video"`), with a spoken first line
-once a voice is available and a plain note that it has none until then. For an organic post, frame 1
+once a voice is available and a plain note that it has none until then. Pinterest takes images only, at
+2:3 (`2x3`, 1000x1500), as a still or a carousel of up to 5. For an organic post, frame 1
 and slide 1 use the native look: plain platform-style text, no eyebrow label, no kit accent, no
 lockup, no CTA badge. Keep text out of the platform's UI
 (9:16 at 1080x1920: text at y >= 290, above y=1490, out of the right 15% column; see

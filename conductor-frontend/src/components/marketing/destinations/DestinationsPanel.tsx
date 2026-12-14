@@ -148,7 +148,7 @@ export function DestinationsPanel({
         <EmptyState
           icon={Share2}
           title="Nowhere to publish"
-          description={`Connect a Facebook Page, Instagram, YouTube or TikTok account in Integrations to choose where this ${lowerNoun} publishes.`}
+          description={`Connect a Facebook Page, Instagram, YouTube, TikTok or Pinterest account in Integrations to choose where this ${lowerNoun} publishes.`}
         />
       ) : (
         <>

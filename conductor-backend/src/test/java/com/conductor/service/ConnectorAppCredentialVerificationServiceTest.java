@@ -186,6 +186,22 @@ class ConnectorAppCredentialVerificationServiceTest {
     }
 
     @Test
+    void aProviderErrorBodyWithNoOauthErrorCodeIsCouldNotDetermine_notGuessedAtFromTheStatus() {
+        // Pinterest-shaped ({code, message}, per its OpenAPI spec for /oauth/token): no RFC 6749 "error"
+        // field, so neither a 400 nor a 401 can be read as "credentials ok" or "credentials wrong".
+        StubConnector google = googleConnector();
+        resolves(google, CredentialSource.DEPLOYMENT, "google-client-id", SECRET);
+        server.expect(requestTo("https://oauth2.googleapis.com/token"))
+                .andRespond(withStatus(HttpStatus.UNAUTHORIZED)
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .body("{\"code\":2,\"message\":\"Authentication failed.\"}"));
+
+        var report = service.verify(PROJECT_ID, google);
+
+        assertThat(report.status()).isEqualTo(ConnectorAppCredentialVerificationService.ReportStatus.UNKNOWN);
+    }
+
+    @Test
     void sendsTikTokTheClientIdUnderTheNameTikTokExpects() {
         StubConnector tiktok = tiktokConnector();
         resolves(tiktok, CredentialSource.PROJECT, "tiktok-key", SECRET);

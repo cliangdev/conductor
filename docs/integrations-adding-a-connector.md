@@ -41,6 +41,15 @@ capability interfaces it implements: `FetchConnector` (pull), `WebhookConnector`
    - `extraAuthorizationParams()` — extra query params on the consent URL (Google's default requests
      `access_type=offline&prompt=consent` for a refresh token; override if your provider's equivalent
      differs or isn't needed).
+   - `tokenEndpointAuth()` — how the client authenticates at `tokenUrl()`: `CLIENT_SECRET_POST`
+     (default; `client_id`/`client_secret` in the form body) or `CLIENT_SECRET_BASIC` (an
+     `Authorization: Basic base64(id:secret)` header and no credentials in the body; Pinterest needs
+     this). Applied to the code exchange, the refresh grant and the app-credential probe alike.
+
+   **Rotating refresh tokens.** If the provider returns a new `refresh_token` on refresh (Pinterest,
+   TikTok), the framework stores it with the new access token, and refreshes of one connection are
+   serialised across instances by a Postgres advisory lock, so a burst of feeds/publishes cannot
+   present an already-rotated token. Nothing to implement in the connector.
 
    **Who owns the app.** `appOwnership()` picks one of three models, and the default is right for
    most connectors.

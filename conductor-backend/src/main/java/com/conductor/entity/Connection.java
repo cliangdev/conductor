@@ -201,6 +201,23 @@ public class Connection implements EnvelopeEncrypted {
     public String getConnectedBy() { return connectedBy; }
     public void setConnectedBy(String connectedBy) { this.connectedBy = connectedBy; }
 
+    /**
+     * Copies the stored credential state of {@code source} (encrypted tokens, wrapped DEK, expiry) onto
+     * this instance. Used after a token refresh, which persists on a different instance re-read under the
+     * refresh lock, so a caller that still holds its own copy and saves it later does not write the old,
+     * since-rotated tokens back over the new ones.
+     */
+    public void copyCredentialsFrom(Connection source) {
+        if (source == null || source == this) {
+            return;
+        }
+        this.encryptedAccessToken = source.encryptedAccessToken;
+        this.encryptedRefreshToken = source.encryptedRefreshToken;
+        this.encryptedWebhookSecret = source.encryptedWebhookSecret;
+        this.kmsKeyReference = source.kmsKeyReference;
+        this.tokenExpiresAt = source.tokenExpiresAt;
+    }
+
     public String getToolMetadata() { return toolMetadata; }
     public void setToolMetadata(String toolMetadata) { this.toolMetadata = toolMetadata; }
 }

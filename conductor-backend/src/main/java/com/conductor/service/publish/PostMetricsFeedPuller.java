@@ -60,6 +60,12 @@ public class PostMetricsFeedPuller {
     /** What a connector's read action answers under. */
     static final String OUTPUT_METRICS = "metrics";
     static final String INPUT_POST_IDS = "post_ids";
+    /**
+     * Row flag: the connector did not read this post this call (a rate limit cut the batch short). Unlike a
+     * post missing from the answer, which is recorded {@code unavailable}, it is left alone: it stays due
+     * and is read on a later pull.
+     */
+    static final String ROW_NOT_READ = "not_read";
 
     private static final DateTimeFormatter PERIOD = DateTimeFormatter.ofPattern("yyyy-MM-dd'T'HH", Locale.ROOT);
 
@@ -229,6 +235,9 @@ public class PostMetricsFeedPuller {
         int written = 0;
         for (PostPublishTarget target : chunk) {
             Map<String, Object> row = byPostId.get(target.getPlatformPostId());
+            if (row != null && Boolean.TRUE.equals(row.get(ROW_NOT_READ))) {
+                continue;
+            }
             WorkItem post = target.getWorkItem();
             PostPublishTargetMetric snapshot = metricRepository
                     .findByTargetIdAndPeriodKey(target.getId(), periodKey)

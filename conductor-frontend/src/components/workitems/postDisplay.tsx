@@ -17,7 +17,7 @@ import { cn } from '@/lib/utils'
 /** Target states that are over: taken back. PENDING, HANDED_OFF, PUBLISHING, AWAITING_MANUAL, PUBLISHED and FAILED are live concerns. */
 const INACTIVE_STATES = ['REVOKED']
 
-const PLATFORMS: PublishPlatform[] = ['facebook', 'instagram', 'youtube', 'tiktok']
+const PLATFORMS: PublishPlatform[] = ['facebook', 'instagram', 'youtube', 'tiktok', 'pinterest']
 
 export interface Destination {
   platform: PublishPlatform

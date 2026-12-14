@@ -319,7 +319,7 @@ class MarketingOverviewQueryServiceIntegrationTest extends AbstractNoneWebIntegr
         assertThat(channel(overview, "ADS").connectHint().connectors()).singleElement()
                 .satisfies(c -> assertThat(c.name()).isEqualTo("Apple Search Ads"));
         assertThat(channel(overview, "SOCIAL").connectHint().connectors())
-                .extracting(c -> c.name()).containsExactly("Meta", "YouTube", "TikTok");
+                .extracting(c -> c.name()).containsExactly("Meta", "YouTube", "TikTok", "Pinterest");
         assertThat(channel(overview, "STORE").status()).isEqualTo("NOT_CONNECTED");
         assertThat(channel(overview, "STORE").connectHint().connectors()).singleElement()
                 .satisfies(c -> assertThat(c.name()).isEqualTo("App Store Connect"));

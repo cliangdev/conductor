@@ -7,13 +7,14 @@ import type { WorkflowView } from '@/types/workItem'
 import type { PublishPlatform, PublishTargetOption, SelectedPublishTarget } from './types'
 
 /** Render order, so the groups don't reshuffle as connections come and go. */
-export const PLATFORM_ORDER: PublishPlatform[] = ['facebook', 'instagram', 'youtube', 'tiktok']
+export const PLATFORM_ORDER: PublishPlatform[] = ['facebook', 'instagram', 'youtube', 'tiktok', 'pinterest']
 
 export const PLATFORM_LABELS: Record<PublishPlatform, string> = {
   facebook: 'Facebook',
   instagram: 'Instagram',
   youtube: 'YouTube',
   tiktok: 'TikTok',
+  pinterest: 'Pinterest',
 }
 
 /**

@@ -9,6 +9,7 @@ const MONOGRAM: Record<PublishPlatform, string> = {
   instagram: 'Ig',
   youtube: 'Yt',
   tiktok: 'Tt',
+  pinterest: 'Pi',
 }
 
 const NAME: Record<PublishPlatform, string> = {
@@ -16,6 +17,7 @@ const NAME: Record<PublishPlatform, string> = {
   instagram: 'Instagram',
   youtube: 'YouTube',
   tiktok: 'TikTok',
+  pinterest: 'Pinterest',
 }
 
 /**

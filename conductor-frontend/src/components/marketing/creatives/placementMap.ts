@@ -72,6 +72,8 @@ export function matches(key: string, d: DestinationLike): boolean {
       return p === 'instagram' && f === 'feed'
     case '1x1':
       return p === 'facebook' && f === 'feed'
+    case '2x3':
+      return p === 'pinterest' && f === 'feed'
     case 'story':
       return f === 'story'
     default:
@@ -115,6 +117,7 @@ function carouselPreference(d: DestinationLike): string[] | null {
   if (p === 'instagram' && f === 'feed') return ['4x5', '1x1']
   if (p === 'facebook' && f === 'feed') return ['1x1', '4x5']
   if (p === 'tiktok') return ['9x16', '4x5']
+  if (p === 'pinterest' && f === 'feed') return ['2x3']
   return null
 }
 
@@ -134,6 +137,7 @@ const PLATFORM_NAMES: Record<string, string> = {
   instagram: 'Instagram',
   facebook: 'Facebook',
   youtube: 'YouTube',
+  pinterest: 'Pinterest',
 }
 
 function kindWord(kind: CreativeKind): string {
@@ -152,6 +156,9 @@ function reasonFor(kind: CreativeKind, d: DestinationLike, groups: PlacementGrou
       ? 'YouTube needs a 16:9 or 9:16 video size, and this Creative has neither.'
       : `YouTube takes video only — this Creative is ${kindWord(kind)}.`
   }
+  if (p === 'pinterest' && isVideo) {
+    return 'Pinterest takes images only (video Pins are not supported yet).'
+  }
   if (kind === 'CAROUSEL' && (f === 'reel' || f === 'story')) {
     return `${name} ${f === 'reel' ? 'Reels take one video' : 'Stories take one item'} — this Creative is a carousel.`
   }
@@ -166,7 +173,9 @@ function reasonFor(kind: CreativeKind, d: DestinationLike, groups: PlacementGrou
             ? ['4x5']
             : p === 'facebook' && f === 'feed'
               ? ['1x1']
-              : null
+              : p === 'pinterest' && f === 'feed'
+                ? ['2x3']
+                : null
   if (!wanted) {
     return `${name} ${f === 'reel' ? 'Reels' : 'posts'} take a video, and this Creative is ${kindWord(kind)}.`
   }

@@ -8,8 +8,6 @@ import com.fasterxml.jackson.annotation.JsonValue;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.http.HttpEntity;
-import org.springframework.http.HttpHeaders;
-import org.springframework.http.MediaType;
 import org.springframework.http.ResponseEntity;
 import org.springframework.http.client.SimpleClientHttpRequestFactory;
 import org.springframework.stereotype.Service;
@@ -229,14 +227,11 @@ public class ConnectorAppCredentialVerificationService {
         MultiValueMap<String, String> form = new LinkedMultiValueMap<>();
         form.add("grant_type", "refresh_token");
         form.add("refresh_token", IMPOSSIBLE_REFRESH_TOKEN);
-        form.add(connector.clientIdParamName(), credentials.clientId());
-        form.add("client_secret", credentials.clientSecret());
-        HttpHeaders headers = new HttpHeaders();
-        headers.setContentType(MediaType.APPLICATION_FORM_URLENCODED);
+        HttpEntity<MultiValueMap<String, String>> request = TokenEndpointRequests.build(connector,
+                credentials.clientId(), credentials.clientSecret(), form);
 
         try {
-            ResponseEntity<String> response = restTemplate.postForEntity(connector.tokenUrl(),
-                    new HttpEntity<>(form, headers), String.class);
+            ResponseEntity<String> response = restTemplate.postForEntity(connector.tokenUrl(), request, String.class);
             // TikTok's token endpoint answers HTTP 200 with the failure in the body
             // ({"error": "invalid_grant", ...}), where Google answers 400. Read the body before
             // concluding anything from the status: a 200 that names an error is the same evidence as a
@@ -263,6 +258,10 @@ public class ConnectorAppCredentialVerificationService {
     }
 
     private Check classifyOAuthError(String provider, Map<String, Object> body, int statusCode) {
+        // Only an RFC 6749 "error" code is evidence. A provider with its own error shape (Pinterest's
+        // {code, message}) is deliberately left "could not determine" rather than guessed from the status:
+        // its spec does not say whether a 401 means bad client credentials or a bad token. (Pinterest's app
+        // is deployment-owned, so this probe is never run against it today.)
         String error = body.get("error") instanceof String value ? value.toLowerCase(Locale.ROOT) : null;
         if (error == null) {
             return indeterminate(provider + " rejected the probe with an unrecognised response (HTTP "

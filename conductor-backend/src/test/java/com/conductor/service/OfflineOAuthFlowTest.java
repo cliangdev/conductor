@@ -387,7 +387,8 @@ class OfflineOAuthFlowTest {
         assertThat(overriders).containsExactlyInAnyOrder(
                 LocalMetaConnector.class.getName(),
                 LocalYouTubeConnector.class.getName(),
-                LocalTikTokConnector.class.getName());
+                LocalTikTokConnector.class.getName(),
+                com.conductor.integration.connector.local.LocalPinterestConnector.class.getName());
     }
 
     /**

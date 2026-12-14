@@ -306,6 +306,7 @@ sets each inheriting destination's media by placement:
 | `9x16` | TikTok (its only format), and an Instagram target in `REEL` format |
 | `4x5` | an Instagram target in `FEED` format |
 | `1x1` | a Facebook target in `FEED` format |
+| `2x3` | a Pinterest target (feed only; images, never video) |
 | `story` | any target in `STORY` format — a story sequence's beats attach in order, and the target publishes them as that many stories (see [`publishing.md`](publishing.md#story-sequences)) |
 
 This mapping is one small, independently tested class, `CreativePlacementTargetMapper` — pure and
@@ -474,7 +475,7 @@ a CAROUSEL has no render yet.
 
 Attach picks one ordered list per destination (the full table, limits and the
 `MULTI_IMAGE_UNSUPPORTED` blocker are in [`publishing.md`](publishing.md#carousels-from-a-creative)):
-Instagram feed `4x5` else `1x1`; Facebook feed `1x1` else `4x5`; TikTok `9x16` else `4x5`. Reels,
+Instagram feed `4x5` else `1x1`; Facebook feed `1x1` else `4x5`; TikTok `9x16` else `4x5`; Pinterest `2x3` only (up to 5 slides). Reels,
 Stories and YouTube cannot take the photos (with a music track they can take the slideshow video
 instead).
 

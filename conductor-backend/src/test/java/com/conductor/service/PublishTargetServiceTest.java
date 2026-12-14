@@ -256,6 +256,73 @@ class PublishTargetServiceTest {
         });
     }
 
+    // ── Pinterest: one target per connected account, carrying its cached boards ─────────────────
+
+    private static Connection pinterestConnection(String id, String username, String boardsJson) {
+        return connection(id, "pinterest", "{\"accountId\":\"u-" + id + "\",\"username\":\"" + username + "\""
+                + (boardsJson == null ? "" : ",\"boards\":" + boardsJson) + "}");
+    }
+
+    @Test
+    void aPinterestConnectionYieldsAnAppManagedPinterestTargetWithItsBoards() {
+        connections("pinterest", pinterestConnection("conn-pin", "rexipe",
+                "[{\"id\":\"b1\",\"name\":\"Dinners\",\"privacy\":\"PUBLIC\"},{\"id\":\"b2\",\"name\":\"Prep\"}]"));
+
+        assertThat(connectedOnly(service.listAvailableTargets(PROJECT, caller))).singleElement().satisfies(option -> {
+            assertThat(option.platform()).isEqualTo("pinterest");
+            assertThat(option.connectorId()).isEqualTo("pinterest");
+            assertThat(option.connectionId()).isEqualTo("conn-pin");
+            assertThat(option.label()).isEqualTo("@rexipe");
+            assertThat(option.lane()).isEqualTo(PublishLane.APP_MANAGED);
+            assertThat(option.formats()).containsExactly("feed");
+            assertThat(option.optionKeys()).containsExactly("boardId", "link", "altText", "aiModified");
+            assertThat(option.boards()).containsExactly(
+                    new PublishTargetService.Board("b1", "Dinners", "PUBLIC"),
+                    new PublishTargetService.Board("b2", "Prep", null));
+            // Not a TikTok account: none of the creator options.
+            assertThat(option.privacyLevelOptions()).isNull();
+            assertThat(option.creatorNickname()).isNull();
+        });
+    }
+
+    @Test
+    void aPinterestConnectionWithNoCachedBoardsReportsNullAndOneWithNoBoardsReportsEmpty() {
+        connections("pinterest", pinterestConnection("conn-a", "a", null), pinterestConnection("conn-b", "b", "[]"));
+
+        List<PublishTargetService.TargetOption> options = connectedOnly(service.listAvailableTargets(PROJECT, caller));
+
+        assertThat(options).extracting(PublishTargetService.TargetOption::connectionId)
+                .containsExactly("conn-a", "conn-b");
+        assertThat(options.get(0).boards()).isNull();
+        assertThat(options.get(1).boards()).isEmpty();
+    }
+
+    @Test
+    void everyNonPinterestTargetReportsNoBoardsAndTheManualPinterestOptionIsOfferedToo() {
+        connections("youtube", youtubeConnection("conn-yt", "Acme Channel"));
+
+        List<PublishTargetService.TargetOption> all = service.listAvailableTargets(PROJECT, caller);
+
+        assertThat(all).allSatisfy(option -> assertThat(option.boards()).isNull());
+        assertThat(all).filteredOn(o -> o.lane() == PublishLane.MANUAL).extracting(PublishTargetService.TargetOption::platform)
+                .contains("pinterest");
+    }
+
+    @Test
+    void aPinterestTargetCanBeSelectedAndPersistsItsOptionsAndTheAppManagedLane() {
+        connections("pinterest", pinterestConnection("conn-pin", "rexipe", "[{\"id\":\"b1\",\"name\":\"Dinners\"}]"));
+
+        service.replaceSelection(PROJECT, WORK_ITEM, List.of(new PublishTargetService.TargetSelection("pinterest",
+                "conn-pin", java.util.Map.of("boardId", "b1", "link", "https://rexipe.io/x"), null, null, null)), caller);
+
+        assertThat(savedRows()).singleElement().satisfies(row -> {
+            assertThat(row.getPlatform()).isEqualTo("pinterest");
+            assertThat(row.getConnectorId()).isEqualTo("pinterest");
+            assertThat(row.getLane()).isEqualTo(PublishLane.APP_MANAGED);
+            assertThat(row.getPublishOptions()).contains("\"boardId\":\"b1\"").contains("\"link\"");
+        });
+    }
+
     @Test
     void aCachedPrivacyLevelListThatIsEmptyOrNotAListReportsNull() {
         connections("tiktok",
@@ -1189,7 +1256,7 @@ class PublishTargetServiceTest {
         assertThat(options).isNotEmpty();
         assertThat(options).allMatch(option -> option.lane() == PublishLane.MANUAL);
         assertThat(options).extracting(PublishTargetService.TargetOption::platform)
-                .containsExactlyInAnyOrder("facebook", "instagram", "youtube", "tiktok");
+                .containsExactlyInAnyOrder("facebook", "instagram", "youtube", "tiktok", "pinterest");
     }
 
     @Test
@@ -1218,7 +1285,7 @@ class PublishTargetServiceTest {
 
         List<PublishTargetService.TargetOption> options = service.listAvailableTargets(PROJECT, caller);
 
-        assertThat(options).filteredOn(option -> option.lane() == PublishLane.MANUAL).hasSize(4);
+        assertThat(options).filteredOn(option -> option.lane() == PublishLane.MANUAL).hasSize(5);
         assertThat(options).filteredOn(option -> option.lane() != PublishLane.MANUAL)
                 .extracting(PublishTargetService.TargetOption::platform)
                 .containsExactly("facebook", "instagram");

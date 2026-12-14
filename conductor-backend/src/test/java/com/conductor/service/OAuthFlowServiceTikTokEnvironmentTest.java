@@ -59,6 +59,7 @@ class OAuthFlowServiceTikTokEnvironmentTest {
                 creds, new ObjectMapper(), connectionHealthService, mock(ConnectionDisconnectService.class));
         ReflectionTestUtils.setField(service, "restTemplate", restTemplate);
         when(connectorRegistry.findOAuth2("tiktok")).thenReturn(Optional.of(connector));
+        FakeTokenStore.expired("rt").install(connectionService);
     }
 
     private Connection connection(String configJson) {
@@ -107,7 +108,7 @@ class OAuthFlowServiceTikTokEnvironmentTest {
         assertThat(token).isEqualTo("new-access");
         assertThat(posted(captor, "client_key")).isEqualTo("sbx-key");
         assertThat(posted(captor, "client_secret")).isEqualTo("sbx-secret");
-        verify(connectionService).updateAccessToken(eq(conn), eq("new-access"), any(OffsetDateTime.class));
+        verify(connectionService).updateTokens(any(Connection.class), eq("new-access"), org.mockito.ArgumentMatchers.isNull(), any(OffsetDateTime.class));
     }
 
     @Test

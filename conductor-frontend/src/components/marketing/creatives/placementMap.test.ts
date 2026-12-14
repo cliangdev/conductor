@@ -46,6 +46,14 @@ describe('matches (stills) — mirrors CreativePlacementTargetMapperTest', () =>
     ['1x1', 'facebook', 'REEL', false],
     ['story', 'facebook', 'REEL', false],
     ['2x3', 'facebook', 'FEED', false],
+    ['2x3', 'pinterest', 'FEED', true],
+    ['2x3', 'pinterest', 'STORY', false],
+    ['2x3', 'instagram', 'FEED', false],
+    ['2x3', 'tiktok', 'FEED', false],
+    ['9x16', 'pinterest', 'FEED', false],
+    ['4x5', 'pinterest', 'FEED', false],
+    ['1x1', 'pinterest', 'FEED', false],
+    ['story', 'pinterest', 'STORY', true],
     ['1x1', 'FACEBOOK', 'FEED', true],
   ])('%s on %s %s -> %s', (key, platform, format, expected) => {
     expect(matches(key as string, d(platform as string, format as string))).toBe(expected)
@@ -78,6 +86,8 @@ describe('matchesVideo — mirrors the backend video cases', () => {
     ['1x1', 'instagram', 'FEED', ['1x1'], false],
     ['story', 'instagram', 'STORY', ['story'], true],
     ['story', 'facebook', 'FEED', ['story'], false],
+    ['2x3', 'pinterest', 'FEED', ['2x3'], false],
+    ['9x16', 'pinterest', 'FEED', ['9x16'], false],
   ])('%s on %s %s present %j -> %s', (key, platform, format, present, expected) => {
     expect(matchesVideo(key as string, d(platform as string, format as string), new Set(present as string[]))).toBe(expected)
   })
@@ -98,6 +108,10 @@ describe('carouselPlacementFor — mirrors the backend carousel cases', () => {
     expect(carouselPlacementFor(d('tiktok'), S('4x5', '9x16'))).toBe('9x16')
     expect(carouselPlacementFor(d('tiktok'), S('4x5'))).toBe('4x5')
     expect(carouselPlacementFor(d('tiktok'), S('1x1'))).toBeNull()
+  })
+  it('Pinterest feed takes only 2x3', () => {
+    expect(carouselPlacementFor(d('pinterest'), S('2x3', '4x5', '9x16'))).toBe('2x3')
+    expect(carouselPlacementFor(d('pinterest'), S('4x5', '1x1', '9x16'))).toBeNull()
   })
   it('reels, stories and YouTube take none', () => {
     const all = S('4x5', '1x1', '9x16')
@@ -154,6 +168,24 @@ describe('placementFor', () => {
     expect(placementFor('CLIP', video, d('youtube'))).toMatchObject({ placementKey: '16x9' })
     expect(placementFor('CLIP', video, d('tiktok'))).toMatchObject({ placementKey: '9x16' })
     expect(placementFor('CLIP', video, d('facebook'))).toMatchObject({ placementKey: '9x16' })
+  })
+
+  it('Pinterest gets the 2x3 still and the whole 2x3 carousel, never a video', () => {
+    const withPin = groupFrames([frame('2x3'), frame('4x5')])
+    expect(placementFor('STILL', withPin, d('pinterest'))).toMatchObject({ placementKey: '2x3' })
+    const carousel = groupFrames([frame('2x3', 0), frame('2x3', 1), frame('4x5', 0)])
+    const r = placementFor('CAROUSEL', carousel, d('pinterest'))
+    expect(placementChip(r)).toBe('2:3 ×2')
+    const video = groupFrames([frame('9x16', null, true), frame('2x3', null, true)])
+    expect(placementFor('CLIP', video, d('pinterest'))).toEqual({
+      reason: 'Pinterest takes images only (video Pins are not supported yet).',
+    })
+  })
+
+  it('names the missing Pinterest size', () => {
+    expect(placementFor('STILL', groupFrames([frame('4x5')]), d('pinterest'))).toEqual({
+      reason: 'No 2:3 size (has 4:5); add one in the Creative.',
+    })
   })
 
   it('an unknown format reads as feed', () => {

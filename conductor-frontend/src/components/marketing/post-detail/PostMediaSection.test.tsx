@@ -65,6 +65,8 @@ function actions(): DestinationActions {
     setTikTokOptions: vi.fn(),
     setInstagramOptions: vi.fn(),
     setYouTubeOptions: vi.fn(),
+    setPinterestOptions: vi.fn(),
+    refreshBoards: vi.fn(async () => {}),
     setCarouselAs: vi.fn(),
     setContent: vi.fn(),
     retry: vi.fn(async () => {}),

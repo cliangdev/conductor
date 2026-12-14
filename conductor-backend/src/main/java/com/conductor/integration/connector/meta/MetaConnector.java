@@ -1,6 +1,8 @@
 package com.conductor.integration.connector.meta;
 
-import com.conductor.entity.Asset;
+import com.conductor.integration.media.PublishMedia;
+import com.conductor.integration.media.PublishMediaResolver;
+import com.conductor.integration.media.AssetPublishMediaResolver;
 import com.conductor.integration.ActionConnector;
 import com.conductor.integration.ActionResult;
 import com.conductor.integration.ChannelMetricPoint;
@@ -16,7 +18,6 @@ import com.conductor.integration.FieldType;
 import com.conductor.integration.OAuth2Connector;
 import com.conductor.repository.AssetRepository;
 import com.conductor.repository.PostPublishTargetRepository;
-import com.conductor.service.AssetService;
 import com.conductor.service.StorageService;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.context.annotation.Profile;
@@ -30,7 +31,6 @@ import java.util.Collection;
 import java.util.Comparator;
 import java.util.LinkedHashMap;
 import java.util.List;
-import java.util.Locale;
 import java.util.Map;
 import java.util.Optional;
 
@@ -430,112 +430,6 @@ public class MetaConnector implements OAuth2Connector, ActionConnector, ChannelM
         }
         String text = value.toString();
         return text.isBlank() ? null : text;
-    }
-
-    // ---- media resolution ------------------------------------------------------------------------
-
-    /**
-     * One piece of publishable media, with a read URL Meta can fetch. {@code gcsPath} is kept alongside
-     * it because Facebook's resumable video upload sends bytes rather than a URL.
-     */
-    public record PublishMedia(String url, String gcsPath, String contentType, Long sizeBytes) {
-
-        public boolean isVideo() {
-            return contentType != null && contentType.toLowerCase(Locale.ROOT).startsWith("video/");
-        }
-
-        public boolean isImage() {
-            return contentType != null && contentType.toLowerCase(Locale.ROOT).startsWith("image/");
-        }
-    }
-
-    /**
-     * How a publisher turns a Work Item handle into media Meta can fetch.
-     *
-     * <p><b>Every URL this returns must be minted by the call itself.</b> The publish payload carries a
-     * {@code work_item_id}, never a media URL, precisely so the signed read URL is created at fire time:
-     * Meta fetches the bytes during the publish/container-create call, and a URL signed when a human
-     * approved the post — possibly days earlier — would have expired by then.
-     */
-    public interface PublishMediaResolver {
-
-        /** This Work Item's uploaded media, in upload order, each with a freshly signed read URL. */
-        List<PublishMedia> resolve(String workItemId);
-
-        /**
-         * Exactly {@code assetIds}, in that order — what one destination chose to publish. Falls back to
-         * {@link #resolve(String)} when the list is empty, which is how an inheriting target reaches the
-         * Post's whole set.
-         *
-         * <p>Order is preserved because the caller's order is the post's order: Instagram crops every
-         * carousel item to the first one's aspect ratio.
-         */
-        default List<PublishMedia> resolve(String workItemId, List<String> assetIds) {
-            return resolve(workItemId);
-        }
-
-        /** The raw bytes behind a resolved item, for the upload paths that send content instead of a URL. */
-        default byte[] download(PublishMedia media) {
-            throw new IllegalStateException("This Meta connection cannot read media bytes for upload");
-        }
-    }
-
-    /**
-     * The production resolver: confirmed file uploads on the Work Item, signed for reading now. Only
-     * {@code UPLOADED} assets with a stored {@code gcs_path} qualify — a {@code PENDING} row names an
-     * object that may not exist, and handing Meta a URL to nothing fails the post at fire time.
-     */
-    static final class AssetPublishMediaResolver implements PublishMediaResolver {
-
-        /**
-         * Signed-read lifetime. Longer than the 15-minute preview URL because Meta may still be pulling a
-         * large video minutes after the call, and short enough that the URL is useless by the next
-         * scheduled post.
-         */
-        static final int MEDIA_URL_EXPIRY_MINUTES = 60;
-
-        private final AssetRepository assetRepository;
-        private final StorageService storageService;
-
-        AssetPublishMediaResolver(AssetRepository assetRepository, StorageService storageService) {
-            this.assetRepository = assetRepository;
-            this.storageService = storageService;
-        }
-
-        @Override
-        public List<PublishMedia> resolve(String workItemId) {
-            return resolve(workItemId, List.of());
-        }
-
-        @Override
-        public List<PublishMedia> resolve(String workItemId, List<String> assetIds) {
-            if (workItemId == null || workItemId.isBlank()) {
-                return List.of();
-            }
-            List<Asset> publishable = assetRepository.findAllByWorkItemId(workItemId).stream()
-                    .filter(AssetService::isUploadedFile)
-                    .filter(asset -> asset.getGcsPath() != null && !asset.getGcsPath().isBlank())
-                    .sorted(AssetService.PUBLISH_ORDER)
-                    .toList();
-            if (assetIds != null && !assetIds.isEmpty()) {
-                // The caller's order, not upload order: this is the destination's chosen sequence, and
-                // Instagram crops the whole carousel to whatever comes first.
-                Map<String, Asset> byId = new LinkedHashMap<>();
-                publishable.forEach(asset -> byId.put(asset.getId(), asset));
-                publishable = assetIds.stream().map(byId::get).filter(java.util.Objects::nonNull).toList();
-            }
-            return publishable.stream()
-                    .map(asset -> new PublishMedia(
-                            storageService.generateSignedUrl(asset.getGcsPath(), MEDIA_URL_EXPIRY_MINUTES),
-                            asset.getGcsPath(), asset.getContentType(), asset.getSizeBytes()))
-                    .filter(media -> media.url() != null && !media.url().isBlank())
-                    .toList();
-        }
-
-        @Override
-        public byte[] download(PublishMedia media) {
-            return storageService.download(media.gcsPath());
-        }
     }
 
     // ---- shared publisher helpers ----------------------------------------------------------------

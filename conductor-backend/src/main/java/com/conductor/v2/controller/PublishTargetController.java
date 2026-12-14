@@ -9,6 +9,7 @@ import com.conductor.generated.v2.model.PublishPreflightFinding;
 import com.conductor.generated.v2.model.PublishPreflightResponse;
 import com.conductor.generated.v2.model.PublishPreflightReview;
 import com.conductor.generated.v2.model.PublishPreflightTransition;
+import com.conductor.generated.v2.model.PublishTargetBoard;
 import com.conductor.generated.v2.model.PublishTargetOption;
 import com.conductor.generated.v2.model.PublishTargetResponse;
 import com.conductor.generated.v2.model.PublishTargetSelection;
@@ -27,6 +28,7 @@ import com.conductor.generated.v2.model.RecordPublishConsentRequest;
 import com.conductor.generated.v2.model.ReplacePublishTargetsRequest;
 import com.conductor.exception.ForbiddenException;
 import com.conductor.integration.connector.tiktok.TikTokCreatorInfoService;
+import com.conductor.service.PinterestBoardsService;
 import com.conductor.service.PublishConsentService;
 import com.conductor.service.TikTokConsentRequestService;
 import com.conductor.service.PublishTargetService;
@@ -62,15 +64,18 @@ public class PublishTargetController implements PublishTargetsApi {
     private final PublishConsentService publishConsentService;
     private final PublishPreflightService publishPreflightService;
     private final TikTokConsentRequestService consentRequestService;
+    private final PinterestBoardsService pinterestBoardsService;
 
     public PublishTargetController(PublishTargetService publishTargetService,
                                    PublishConsentService publishConsentService,
                                    PublishPreflightService publishPreflightService,
-                                   TikTokConsentRequestService consentRequestService) {
+                                   TikTokConsentRequestService consentRequestService,
+                                   PinterestBoardsService pinterestBoardsService) {
         this.publishTargetService = publishTargetService;
         this.publishConsentService = publishConsentService;
         this.publishPreflightService = publishPreflightService;
         this.consentRequestService = consentRequestService;
+        this.pinterestBoardsService = pinterestBoardsService;
     }
 
     @Override
@@ -106,6 +111,11 @@ public class PublishTargetController implements PublishTargetsApi {
                 .map(PublishTargetController::toOption)
                 .toList();
         return ResponseEntity.ok(body);
+    }
+
+    @Override
+    public ResponseEntity<PublishTargetOption> syncPublishTargetBoards(String projectId, String connectionId) {
+        return ResponseEntity.ok(toOption(pinterestBoardsService.refresh(projectId, connectionId, currentUser())));
     }
 
     @Override
@@ -290,6 +300,11 @@ public class PublishTargetController implements PublishTargetsApi {
                 .maxVideoPostDurationSec(option.maxVideoPostDurationSec())
                 .appEnvironment(option.appEnvironment() == null ? null
                         : PublishTargetOption.AppEnvironmentEnum.fromValue(option.appEnvironment()))
+                // Null, not empty, when a Pinterest connection never cached its boards: the picker offers a
+                // refresh for null and "no boards" for an empty list.
+                .boards(option.boards() == null ? null : option.boards().stream()
+                        .map(board -> new PublishTargetBoard(board.id(), board.name()).privacy(board.privacy()))
+                        .toList())
                 .optionKeys(option.optionKeys());
     }
 

@@ -7,6 +7,7 @@ import com.conductor.integration.Connector;
 import com.conductor.integration.ConnectorRegistry;
 import com.conductor.integration.DecryptedCredentials;
 import com.conductor.integration.IntegrationToolSpec;
+import com.conductor.integration.OAuthReauthRequiredException;
 import com.conductor.integration.ingest.ConnectorFeedProvisioner;
 import com.conductor.repository.ConnectionDataCacheRepository;
 import com.conductor.repository.ConnectionRepository;
@@ -20,6 +21,7 @@ import org.springframework.dao.DataIntegrityViolationException;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Propagation;
 import org.springframework.transaction.annotation.Transactional;
+import org.springframework.web.client.HttpClientErrorException;
 
 import java.time.OffsetDateTime;
 import java.util.HashMap;
@@ -39,6 +41,9 @@ public class ConnectionService {
 
     private static final Logger log = LoggerFactory.getLogger(ConnectionService.class);
 
+    /** Longest a refresh may wait on another instance's refresh of the same connection. */
+    static final String TOKEN_REFRESH_LOCK_TIMEOUT = "15s";
+
     private final ConnectionRepository connectionRepository;
     private final ConnectionDataCacheRepository cacheRepository;
     private final CredentialService credentialService;
@@ -54,6 +59,10 @@ public class ConnectionService {
     @Autowired
     @Lazy
     private ConnectionService self;
+
+    /** Field-injected (not a constructor arg) so tests that build this service by hand are unaffected. */
+    @jakarta.persistence.PersistenceContext
+    private jakarta.persistence.EntityManager entityManager;
 
     public ConnectionService(ConnectionRepository connectionRepository,
                              ConnectionDataCacheRepository cacheRepository,
@@ -173,12 +182,50 @@ public class ConnectionService {
         connectionRepository.save(c);
     }
 
-    /** Update only the access token (preserving the refresh token), reusing the same DEK. */
+    /**
+     * Persists a refreshed access token and expiry together with the refresh token the provider rotated
+     * to. A null or blank {@code newRefreshToken} means the provider did not rotate it, so the stored one
+     * is kept. Reuses the same DEK.
+     */
     @Transactional
-    public void updateAccessToken(Connection c, String newAccessToken, OffsetDateTime newExpiresAt) {
-        DecryptedCredentials current = credentialService.decryptTokens(c);
-        credentialService.putTokens(c, newAccessToken, current.refreshToken(), newExpiresAt);
+    public void updateTokens(Connection c, String newAccessToken, String newRefreshToken, OffsetDateTime newExpiresAt) {
+        String refreshToken = newRefreshToken != null && !newRefreshToken.isBlank()
+                ? newRefreshToken
+                : credentialService.decryptTokens(c).refreshToken();
+        credentialService.putTokens(c, newAccessToken, refreshToken, newExpiresAt);
         connectionRepository.save(c);
+    }
+
+    /**
+     * Runs {@code action} while holding a cross-instance lock on this connection's token refresh, handing it
+     * the connection freshly read inside the lock (so its stored tokens reflect any refresh that finished
+     * while this caller waited).
+     *
+     * <p>The lock is a Postgres transaction-scoped advisory lock rather than a {@code FOR UPDATE} row lock:
+     * the action calls a provider and records health on the same connection, and a row lock would stall every unrelated update of the connection row
+     * (health checks, config edits) for the duration of the HTTP call. The advisory lock excludes only other
+     * refreshers. It is released at commit/rollback, which is why this must be a real transaction.
+     *
+     * <p>The wait for the advisory lock is bounded by {@link #TOKEN_REFRESH_LOCK_TIMEOUT} so a pathological
+     * wait fails fast (as a transient lock-timeout error) rather than pinning a pooled connection. Callers
+     * on one instance should additionally queue on an in-JVM lock <em>before</em> entering here, so they
+     * wait without holding a database connection.
+     *
+     * <p>{@code noRollbackFor}: the action records health (e.g. marks the connection unhealthy) and then
+     * throws the provider's rejection; those two exceptions must reach the caller without rolling the
+     * health writes back. Anything else (a SQL failure, say) rolls back and surfaces as itself.
+     */
+    @Transactional(noRollbackFor = {HttpClientErrorException.class, OAuthReauthRequiredException.class})
+    public <T> T withTokenRefreshLock(String connectionId, java.util.function.Function<Connection, T> action) {
+        connectionRepository.setLocalLockTimeout(TOKEN_REFRESH_LOCK_TIMEOUT);
+        connectionRepository.lockTokenRefresh(connectionId);
+        Connection fresh = connectionRepository.findById(connectionId)
+                .orElseThrow(() -> new jakarta.persistence.EntityNotFoundException("Connection not found: " + connectionId));
+        // findById serves the persistence context's copy when the caller already loaded this connection in
+        // a transaction we joined, which would hide a refresh that finished while we waited for the lock.
+        // Force the read from the database.
+        entityManager.refresh(fresh);
+        return action.apply(fresh);
     }
 
     @Transactional

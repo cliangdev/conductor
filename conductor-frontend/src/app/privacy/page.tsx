@@ -151,6 +151,19 @@ export default function PrivacyPage() {
         according to Meta&rsquo;s Platform Terms and Developer Policies.
       </p>
 
+      <h2 id="pinterest">Pinterest</h2>
+      <p>
+        When a workspace administrator connects a Pinterest business account, Conductor reads the
+        account&rsquo;s ID, username and account type, and the names and IDs of its boards so the
+        team can choose where a Pin is saved. When a person in the workspace approves a post,
+        Conductor creates the Pin on the board they chose, with the image, title, description,
+        link and alt text the team wrote. It reads a Pin back only to record its link. Conductor
+        does not create or change boards, and does not read your other Pins, messages or followers.
+        This information is shown only to members of the workspace, we do not use it for
+        advertising or profiling or sell it, and we handle it according to Pinterest&rsquo;s
+        developer terms and policies.
+      </p>
+
       <h2 id="youtube">YouTube API Services</h2>
       <p>
         Conductor uses YouTube API Services when you connect a YouTube channel. By connecting one,

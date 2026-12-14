@@ -10,6 +10,7 @@ import { Select } from '@/components/ui/select'
 import { ShowDetails } from '@/components/ui/show-details'
 import { isVideoContentType, type MediaAsset } from '@/components/workitems/MediaUploadPanel'
 import { InstagramPublishOptions, isSingleImageTarget } from '@/components/marketing/InstagramPublishOptions'
+import { PinterestPublishOptions } from '@/components/marketing/PinterestPublishOptions'
 import { PostFormatSelector } from '@/components/marketing/PostFormatSelector'
 import { TargetContentEditor } from '@/components/marketing/TargetContentEditor'
 import { TikTokConsentCheckbox, TikTokConsentPreview, optionsSummary } from '@/components/marketing/TikTokConsentStep'
@@ -164,6 +165,18 @@ export function DestinationRowDetails({
             value={row.youtubeOptions}
             disabled={saving || locked}
             onChange={(next) => actions.setYouTubeOptions(row, next)}
+          />
+        )}
+        {showOptions && option.platform === 'pinterest' && (
+          <PinterestPublishOptions
+            idPrefix={idPrefix}
+            boards={option.boards}
+            onRefreshBoards={() => actions.refreshBoards(row)}
+            trackedLink={row.trackedLink}
+            isCarousel={row.effectiveAssets.length > 1}
+            value={row.pinterestOptions}
+            disabled={saving || locked}
+            onChange={(next) => actions.setPinterestOptions(row, next)}
           />
         )}
         <TargetContentEditor
