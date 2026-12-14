@@ -8,8 +8,6 @@ import com.fasterxml.jackson.annotation.JsonValue;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.http.HttpEntity;
-import org.springframework.http.HttpHeaders;
-import org.springframework.http.MediaType;
 import org.springframework.http.ResponseEntity;
 import org.springframework.http.client.SimpleClientHttpRequestFactory;
 import org.springframework.stereotype.Service;
@@ -229,14 +227,11 @@ public class ConnectorAppCredentialVerificationService {
         MultiValueMap<String, String> form = new LinkedMultiValueMap<>();
         form.add("grant_type", "refresh_token");
         form.add("refresh_token", IMPOSSIBLE_REFRESH_TOKEN);
-        form.add(connector.clientIdParamName(), credentials.clientId());
-        form.add("client_secret", credentials.clientSecret());
-        HttpHeaders headers = new HttpHeaders();
-        headers.setContentType(MediaType.APPLICATION_FORM_URLENCODED);
+        HttpEntity<MultiValueMap<String, String>> request = TokenEndpointRequests.build(connector,
+                credentials.clientId(), credentials.clientSecret(), form);
 
         try {
-            ResponseEntity<String> response = restTemplate.postForEntity(connector.tokenUrl(),
-                    new HttpEntity<>(form, headers), String.class);
+            ResponseEntity<String> response = restTemplate.postForEntity(connector.tokenUrl(), request, String.class);
             // TikTok's token endpoint answers HTTP 200 with the failure in the body
             // ({"error": "invalid_grant", ...}), where Google answers 400. Read the body before
             // concluding anything from the status: a 200 that names an error is the same evidence as a

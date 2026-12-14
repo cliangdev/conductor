@@ -55,6 +55,10 @@ public class ConnectionService {
     @Lazy
     private ConnectionService self;
 
+    /** Field-injected (not a constructor arg) so tests that build this service by hand are unaffected. */
+    @jakarta.persistence.PersistenceContext
+    private jakarta.persistence.EntityManager entityManager;
+
     public ConnectionService(ConnectionRepository connectionRepository,
                              ConnectionDataCacheRepository cacheRepository,
                              CredentialService credentialService,
@@ -176,9 +180,46 @@ public class ConnectionService {
     /** Update only the access token (preserving the refresh token), reusing the same DEK. */
     @Transactional
     public void updateAccessToken(Connection c, String newAccessToken, OffsetDateTime newExpiresAt) {
-        DecryptedCredentials current = credentialService.decryptTokens(c);
-        credentialService.putTokens(c, newAccessToken, current.refreshToken(), newExpiresAt);
+        updateTokens(c, newAccessToken, null, newExpiresAt);
+    }
+
+    /**
+     * Persists a refreshed access token and expiry together with the refresh token the provider rotated
+     * to. A null or blank {@code newRefreshToken} means the provider did not rotate it, so the stored one
+     * is kept. Reuses the same DEK.
+     */
+    @Transactional
+    public void updateTokens(Connection c, String newAccessToken, String newRefreshToken, OffsetDateTime newExpiresAt) {
+        String refreshToken = newRefreshToken != null && !newRefreshToken.isBlank()
+                ? newRefreshToken
+                : credentialService.decryptTokens(c).refreshToken();
+        credentialService.putTokens(c, newAccessToken, refreshToken, newExpiresAt);
         connectionRepository.save(c);
+    }
+
+    /**
+     * Runs {@code action} while holding a cross-instance lock on this connection's token refresh, handing it
+     * the connection freshly read inside the lock (so its stored tokens reflect any refresh that finished
+     * while this caller waited).
+     *
+     * <p>The lock is a Postgres transaction-scoped advisory lock rather than a {@code FOR UPDATE} row lock:
+     * the action calls a provider and records health on the same connection, and a row lock would stall every unrelated update of the connection row
+     * (health checks, config edits) for the duration of the HTTP call. The advisory lock excludes only other
+     * refreshers. It is released at commit/rollback, which is why this must be a real transaction.
+     *
+     * <p>{@code noRollbackFor = Exception.class}: the action records health (e.g. marks the connection
+     * unhealthy) and then throws; the exception must reach the caller without rolling those writes back.
+     */
+    @Transactional(noRollbackFor = Exception.class)
+    public <T> T withTokenRefreshLock(String connectionId, java.util.function.Function<Connection, T> action) {
+        connectionRepository.lockTokenRefresh(connectionId);
+        Connection fresh = connectionRepository.findById(connectionId)
+                .orElseThrow(() -> new jakarta.persistence.EntityNotFoundException("Connection not found: " + connectionId));
+        // findById serves the persistence context's copy when the caller already loaded this connection in
+        // a transaction we joined, which would hide a refresh that finished while we waited for the lock.
+        // Force the read from the database.
+        entityManager.refresh(fresh);
+        return action.apply(fresh);
     }
 
     @Transactional

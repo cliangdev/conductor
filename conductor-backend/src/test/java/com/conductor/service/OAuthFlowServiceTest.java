@@ -40,6 +40,7 @@ import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.anyString;
 import static org.mockito.ArgumentMatchers.eq;
+import static org.mockito.ArgumentMatchers.isNull;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.verify;
@@ -89,7 +90,11 @@ class OAuthFlowServiceTest {
                 mock(ConnectionDisconnectService.class));
         ReflectionTestUtils.setField(service, "restTemplate", restTemplate);
         ReflectionTestUtils.setField(service, "frontendUrl", "http://localhost:3000");
+        tokenStore = FakeTokenStore.expired("refresh-456");
+        tokenStore.install(connectionService);
     }
+
+    private FakeTokenStore tokenStore;
 
     /** A non-Google OAuth2 connector overriding every default, to prove the flow is connector-driven. */
     private static class FakeOAuth2Connector implements OAuth2Connector {
@@ -296,7 +301,7 @@ class OAuthFlowServiceTest {
         MultiValueMapAssertHelper.assertContains(requestCaptor.getValue(), "client_id", "acme-client-id");
         MultiValueMapAssertHelper.assertContains(requestCaptor.getValue(), "client_secret", "acme-client-secret");
         MultiValueMapAssertHelper.assertContains(requestCaptor.getValue(), "refresh_token", "refresh-456");
-        verify(connectionService).updateAccessToken(eq(conn), eq("new-access"), any(OffsetDateTime.class));
+        verify(connectionService).updateTokens(any(Connection.class), eq("new-access"), isNull(), any(OffsetDateTime.class));
     }
 
     @Test
@@ -320,7 +325,7 @@ class OAuthFlowServiceTest {
         assertThatThrownBy(() -> service.refreshAccessToken(conn, "refresh-456"))
                 .isInstanceOf(OAuthReauthRequiredException.class)
                 .hasMessageContaining("conn-1");
-        verify(connectionService, never()).updateAccessToken(any(), any(), any());
+        verify(connectionService, never()).updateTokens(any(), any(), any(), any());
     }
 
     @Test
@@ -482,7 +487,7 @@ class OAuthFlowServiceTest {
         assertThat(fresh.accessToken()).isEqualTo("new-access");
         assertThat(fresh.expiresAt()).isNull();
         assertThat(fresh.refreshToken()).isEqualTo("refresh-456");
-        verify(connectionService).updateAccessToken(eq(conn), eq("new-access"), any(OffsetDateTime.class));
+        verify(connectionService).updateTokens(any(Connection.class), eq("new-access"), isNull(), any(OffsetDateTime.class));
     }
 
     @Test
@@ -584,7 +589,12 @@ class OAuthFlowServiceTest {
 
     @SuppressWarnings({"unchecked", "rawtypes"})
     private ArgumentCaptor<HttpEntity> stubAcmeExchange(IntegrationOAuthState oauthState) {
-        when(connectorRegistry.findOAuth2("acme")).thenReturn(Optional.of(new FakeOAuth2Connector()));
+        return stubAcmeExchange(oauthState, new FakeOAuth2Connector());
+    }
+
+    @SuppressWarnings({"unchecked", "rawtypes"})
+    private ArgumentCaptor<HttpEntity> stubAcmeExchange(IntegrationOAuthState oauthState, OAuth2Connector acme) {
+        when(connectorRegistry.findOAuth2("acme")).thenReturn(Optional.of(acme));
         when(environment.getProperty("ACME_OAUTH_CLIENT_ID", "")).thenReturn("acme-client-id");
         when(environment.getProperty("ACME_OAUTH_CLIENT_SECRET", "")).thenReturn("acme-client-secret");
         when(oAuthStateRepository.findById(oauthState.getState())).thenReturn(Optional.of(oauthState));
@@ -634,5 +644,167 @@ class OAuthFlowServiceTest {
         service.handleCallback("code", state.getState(), BACKEND + "/api/v1/oauth/callback");
 
         MultiValueMapAssertHelper.assertContains(body.getValue(), "redirect_uri", BACKEND + "/api/v1/oauth/callback");
+    }
+
+    // ---- token endpoint client authentication ----
+
+    /** Same fake, but a provider that wants HTTP Basic client authentication at its token endpoint. */
+    private static class BasicAuthConnector extends FakeOAuth2Connector {
+        @Override
+        public TokenEndpointAuth tokenEndpointAuth() { return TokenEndpointAuth.CLIENT_SECRET_BASIC; }
+    }
+
+    private static final String ACME_BASIC =
+            "Basic " + java.util.Base64.getEncoder().encodeToString("acme-client-id:acme-client-secret".getBytes());
+
+    @SuppressWarnings("rawtypes")
+    private static void assertNoClientCredentialsInBody(HttpEntity entity) {
+        org.springframework.util.MultiValueMap<?, ?> body = (org.springframework.util.MultiValueMap<?, ?>) entity.getBody();
+        assertThat(body).isNotNull();
+        assertThat(body.containsKey("client_id")).isFalse();
+        assertThat(body.containsKey("client_secret")).isFalse();
+    }
+
+    @Test
+    @SuppressWarnings("rawtypes")
+    void codeExchange_withBasicClientAuth_sendsTheHeaderAndKeepsCredentialsOutOfTheBody() {
+        IntegrationOAuthState state = acmeState(BACKEND + "/api/v1/oauth/callback");
+        ArgumentCaptor<HttpEntity> request = stubAcmeExchange(state, new BasicAuthConnector());
+
+        service.handleCallback("code", state.getState(), BACKEND + "/api/v1/oauth/callback");
+
+        assertThat(request.getValue().getHeaders().getFirst(HttpHeaders.AUTHORIZATION)).isEqualTo(ACME_BASIC);
+        assertNoClientCredentialsInBody(request.getValue());
+        MultiValueMapAssertHelper.assertContains(request.getValue(), "grant_type", "authorization_code");
+        MultiValueMapAssertHelper.assertContains(request.getValue(), "code", "code");
+    }
+
+    @Test
+    @SuppressWarnings("rawtypes")
+    void codeExchange_withDefaultClientAuth_isUnchanged() {
+        IntegrationOAuthState state = acmeState(BACKEND + "/api/v1/oauth/callback");
+        ArgumentCaptor<HttpEntity> request = stubAcmeExchange(state);
+
+        service.handleCallback("code", state.getState(), BACKEND + "/api/v1/oauth/callback");
+
+        assertThat(request.getValue().getHeaders().getFirst(HttpHeaders.AUTHORIZATION)).isNull();
+        MultiValueMapAssertHelper.assertContains(request.getValue(), "client_id", "acme-client-id");
+        MultiValueMapAssertHelper.assertContains(request.getValue(), "client_secret", "acme-client-secret");
+    }
+
+    @Test
+    @SuppressWarnings({"unchecked", "rawtypes"})
+    void refresh_withBasicClientAuth_sendsTheHeaderAndKeepsCredentialsOutOfTheBody() {
+        when(connectorRegistry.findOAuth2("acme")).thenReturn(Optional.of(new BasicAuthConnector()));
+        stubAcmeCredentials();
+        ArgumentCaptor<HttpEntity> request = stubTokenResponses(Map.of("access_token", "a2", "expires_in", 3600));
+
+        service.refreshAccessToken(oauthConnection("acme", null), "refresh-456");
+
+        assertThat(request.getValue().getHeaders().getFirst(HttpHeaders.AUTHORIZATION)).isEqualTo(ACME_BASIC);
+        assertNoClientCredentialsInBody(request.getValue());
+        MultiValueMapAssertHelper.assertContains(request.getValue(), "grant_type", "refresh_token");
+        MultiValueMapAssertHelper.assertContains(request.getValue(), "refresh_token", "refresh-456");
+    }
+
+    // ---- rotating refresh tokens ----
+
+    private void stubAcmeCredentials() {
+        when(environment.getProperty("ACME_OAUTH_CLIENT_ID", "")).thenReturn("acme-client-id");
+        when(environment.getProperty("ACME_OAUTH_CLIENT_SECRET", "")).thenReturn("acme-client-secret");
+    }
+
+    /** Answers each token-endpoint call with the next response, capturing every request made. */
+    @SuppressWarnings({"unchecked", "rawtypes"})
+    private ArgumentCaptor<HttpEntity> stubTokenResponses(Map<String, Object> first, Map<String, Object>... rest) {
+        ArgumentCaptor<HttpEntity> captor = ArgumentCaptor.forClass(HttpEntity.class);
+        ResponseEntity[] following = new ResponseEntity[rest.length];
+        for (int i = 0; i < rest.length; i++) {
+            following[i] = ResponseEntity.ok(rest[i]);
+        }
+        when(restTemplate.exchange(eq("https://acme.example.com/oauth/token"), eq(HttpMethod.POST),
+                captor.capture(), eq(Map.class)))
+                .thenReturn((ResponseEntity) ResponseEntity.ok(first), following);
+        return captor;
+    }
+
+    @Test
+    @SuppressWarnings("rawtypes")
+    void refresh_persistsARotatedRefreshToken_andTheNextRefreshPresentsIt() {
+        when(connectorRegistry.findOAuth2("acme")).thenReturn(Optional.of(new FakeOAuth2Connector()));
+        stubAcmeCredentials();
+        // Both responses are already expired on arrival so the second refresh is not short-circuited.
+        ArgumentCaptor<HttpEntity> requests = stubTokenResponses(
+                Map.of("access_token", "a1", "refresh_token", "rotated-1", "expires_in", 1),
+                Map.of("access_token", "a2", "refresh_token", "rotated-2", "expires_in", 1));
+        Connection conn = oauthConnection("acme", null);
+
+        // The caller holds the token it read at the start; the second caller reads the store afresh, as
+        // a real caller would by decrypting the connection.
+        service.refreshAccessToken(conn, tokenStore.refreshToken);
+        assertThat(tokenStore.refreshToken).isEqualTo("rotated-1");
+        service.refreshAccessToken(conn, tokenStore.refreshToken);
+
+        assertThat(requests.getAllValues()).hasSize(2);
+        MultiValueMapAssertHelper.assertContains(requests.getAllValues().get(0), "refresh_token", "refresh-456");
+        MultiValueMapAssertHelper.assertContains(requests.getAllValues().get(1), "refresh_token", "rotated-1");
+        assertThat(tokenStore.refreshToken).isEqualTo("rotated-2");
+        verify(connectionService).updateTokens(any(Connection.class), eq("a1"), eq("rotated-1"), any(OffsetDateTime.class));
+        verify(connectionService).updateTokens(any(Connection.class), eq("a2"), eq("rotated-2"), any(OffsetDateTime.class));
+    }
+
+    @Test
+    void refresh_withoutARefreshTokenInTheResponse_keepsTheStoredOne() {
+        when(connectorRegistry.findOAuth2("acme")).thenReturn(Optional.of(new FakeOAuth2Connector()));
+        stubAcmeCredentials();
+        stubTokenResponses(Map.of("access_token", "a1", "expires_in", 3600));
+
+        service.refreshAccessToken(oauthConnection("acme", null), "refresh-456");
+
+        assertThat(tokenStore.accessToken).isEqualTo("a1");
+        assertThat(tokenStore.refreshToken).isEqualTo("refresh-456");
+        verify(connectionService).updateTokens(any(Connection.class), eq("a1"), isNull(), any(OffsetDateTime.class));
+    }
+
+    @Test
+    void withFreshToken_returnsAContextCarryingTheRotatedRefreshToken() {
+        when(connectorRegistry.findOAuth2("acme")).thenReturn(Optional.of(new FakeOAuth2Connector()));
+        stubAcmeCredentials();
+        stubTokenResponses(Map.of("access_token", "a1", "refresh_token", "rotated-1", "expires_in", 3600));
+
+        com.conductor.integration.ConnectionContext fresh = service.withFreshToken(
+                oauthConnection("acme", null), context("stale", java.time.Instant.now().minusSeconds(60)));
+
+        assertThat(fresh.accessToken()).isEqualTo("a1");
+        assertThat(fresh.refreshToken()).isEqualTo("rotated-1");
+    }
+
+    @Test
+    void refresh_byACallerHoldingAStaleRefreshToken_returnsTheStoredAccessTokenWithoutCallingTheProvider() {
+        when(connectorRegistry.findOAuth2("acme")).thenReturn(Optional.of(new FakeOAuth2Connector()));
+        stubAcmeCredentials();
+        // Another caller already refreshed: the store holds the rotated token and a fresh access token.
+        tokenStore.accessToken = "winner-access";
+        tokenStore.refreshToken = "rotated-by-winner";
+        tokenStore.expiresAt = java.time.Instant.now().plusSeconds(3600);
+
+        com.conductor.integration.ConnectionContext fresh = service.withFreshToken(
+                oauthConnection("acme", null), context("stale", java.time.Instant.now().minusSeconds(60)));
+
+        assertThat(fresh.accessToken()).isEqualTo("winner-access");
+        assertThat(fresh.refreshToken()).isEqualTo("rotated-by-winner");
+        verify(restTemplate, never()).exchange(anyString(), any(HttpMethod.class), any(HttpEntity.class), eq(Map.class));
+        verify(connectionService, never()).updateTokens(any(), any(), any(), any());
+    }
+
+    @Test
+    void refresh_takesTheRefreshLockForTheConnection() {
+        when(connectorRegistry.findOAuth2("acme")).thenReturn(Optional.of(new FakeOAuth2Connector()));
+        stubAcmeCredentials();
+        stubTokenResponses(Map.of("access_token", "a1", "expires_in", 3600));
+
+        service.refreshAccessToken(oauthConnection("acme", null), "refresh-456");
+
+        verify(connectionService).withTokenRefreshLock(eq("conn-1"), any());
     }
 }

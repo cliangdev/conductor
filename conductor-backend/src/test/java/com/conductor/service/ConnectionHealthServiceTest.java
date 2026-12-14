@@ -240,10 +240,12 @@ class ConnectionHealthServiceTest extends AbstractNoneWebIntegrationTest {
         when(environment.getProperty("ACME_OAUTH_CLIENT_ID", "")).thenReturn("acme-client-id");
         when(environment.getProperty("ACME_OAUTH_CLIENT_SECRET", "")).thenReturn("acme-client-secret");
         RestTemplate restTemplate = mock(RestTemplate.class);
+        ConnectionService lockedConnectionService = mock(ConnectionService.class);
+        FakeTokenStore.expired("refresh-456").install(lockedConnectionService);
 
         OAuthFlowService service = new OAuthFlowService(
                 mock(IntegrationOAuthStateRepository.class),
-                mock(ConnectionService.class),
+                lockedConnectionService,
                 registry,
                 // No project row stored, so this resolves the mocked deployment env vars above.
                 new ConnectorAppCredentialService(

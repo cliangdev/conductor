@@ -1,0 +1,26 @@
+{
+  "description": "Publish Pins to a connected Pinterest business account",
+  "actions": [
+    {
+      "id": "list_boards",
+      "description": "List every board of the connected Pinterest account (all privacy levels, paginated internally); needs the boards:read scope",
+      "params": {},
+      "outputKeys": [
+        "boards"
+      ]
+    },
+    {
+      "id": "get_account",
+      "description": "Read the connected Pinterest account: id, username, account type (BUSINESS or PINNER), business name, profile image and follower count; needs the user_accounts:read scope",
+      "params": {},
+      "outputKeys": [
+        "accountId",
+        "username",
+        "accountType",
+        "businessName",
+        "profileImage",
+        "followerCount"
+      ]
+    }
+  ]
+}

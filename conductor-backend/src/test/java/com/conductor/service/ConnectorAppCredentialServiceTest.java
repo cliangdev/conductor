@@ -529,6 +529,7 @@ class ConnectorAppCredentialServiceTest {
         ReflectionTestUtils.setField(flow, "restTemplate", restTemplate);
         ReflectionTestUtils.setField(flow, "frontendUrl", "http://localhost:3000");
         when(connectorRegistry.findOAuth2(CONNECTOR_ID)).thenReturn(Optional.of(connector));
+        FakeTokenStore.expired(null).install(connectionService);
         return flow;
     }
 

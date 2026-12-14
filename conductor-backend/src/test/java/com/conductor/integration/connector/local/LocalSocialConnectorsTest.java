@@ -36,22 +36,24 @@ class LocalSocialConnectorsTest {
     private static final String REAL_META = "com.conductor.integration.connector.meta.MetaConnector";
     private static final String REAL_YOUTUBE = "com.conductor.integration.connector.youtube.YouTubeConnector";
     private static final String REAL_TIKTOK = "com.conductor.integration.connector.tiktok.TikTokConnector";
+    private static final String REAL_PINTEREST = "com.conductor.integration.connector.pinterest.PinterestConnector";
 
     private final LocalMetaConnector meta = new LocalMetaConnector();
     private final LocalYouTubeConnector youtube = new LocalYouTubeConnector();
     private final LocalTikTokConnector tiktok = new LocalTikTokConnector();
+    private final LocalPinterestConnector pinterest = new LocalPinterestConnector();
 
     // ---- registration ------------------------------------------------------------------------------
 
     @Test
     void localSocialConnectorsRegisterUnderTheRealConnectorIds() {
-        ConnectorRegistry registry = new ConnectorRegistry(List.of(meta, youtube, tiktok));
+        ConnectorRegistry registry = new ConnectorRegistry(List.of(meta, youtube, tiktok, pinterest));
         registry.init();
 
         assertThat(registry.getAll()).extracting(Connector::getId)
-                .containsExactlyInAnyOrder("meta", "youtube", "tiktok");
+                .containsExactlyInAnyOrder("meta", "youtube", "tiktok", "pinterest");
 
-        for (String id : List.of("meta", "youtube", "tiktok")) {
+        for (String id : List.of("meta", "youtube", "tiktok", "pinterest")) {
             assertThat(registry.findOAuth2(id)).as("%s is an OAuth2 connector", id).isPresent();
             assertThat(registry.findAction(id)).as("%s is an action connector", id).isPresent();
             assertThat(registry.capabilitiesOf(registry.getById(id).orElseThrow()))
@@ -64,10 +66,12 @@ class LocalSocialConnectorsTest {
         assertThat(profileOf(LocalMetaConnector.class)).containsExactly("local");
         assertThat(profileOf(LocalYouTubeConnector.class)).containsExactly("local");
         assertThat(profileOf(LocalTikTokConnector.class)).containsExactly("local");
+        assertThat(profileOf(LocalPinterestConnector.class)).containsExactly("local");
 
         assertThat(profileOf(realClass(REAL_META))).containsExactly("!local");
         assertThat(profileOf(realClass(REAL_YOUTUBE))).containsExactly("!local");
         assertThat(profileOf(realClass(REAL_TIKTOK))).containsExactly("!local");
+        assertThat(profileOf(realClass(REAL_PINTEREST))).containsExactly("!local");
     }
 
     @Test
@@ -75,11 +79,13 @@ class LocalSocialConnectorsTest {
         assertThat(meta.getMetadata().id()).isEqualTo("meta");
         assertThat(youtube.getMetadata().id()).isEqualTo("youtube");
         assertThat(tiktok.getMetadata().id()).isEqualTo("tiktok");
+        assertThat(pinterest.getMetadata().id()).isEqualTo("pinterest");
 
         // Not singleInstance: a project holds one connection per Page / channel / creator.
         assertThat(meta.getSpec().singleInstance()).isFalse();
         assertThat(youtube.getSpec().singleInstance()).isFalse();
         assertThat(tiktok.getSpec().singleInstance()).isFalse();
+        assertThat(pinterest.getSpec().singleInstance()).isFalse();
 
         // The tool spec is loaded by connector id, so the stubs expose the real actions unchanged.
         assertThat(meta.getActions()).extracting(a -> a.id())
@@ -88,6 +94,7 @@ class LocalSocialConnectorsTest {
         assertThat(youtube.getActions()).extracting(a -> a.id())
                 .contains("publish_video", "unpublish_video", "get_video_status");
         assertThat(tiktok.getActions()).extracting(a -> a.id()).contains("publish_video");
+        assertThat(pinterest.getActions()).extracting(a -> a.id()).contains("list_boards", "get_account");
     }
 
     // ---- Meta account selection --------------------------------------------------------------------
@@ -423,6 +430,36 @@ class LocalSocialConnectorsTest {
         assertThat(youtube.invoke("publish_video", Map.of("title", "t"), tokenless).success()).isTrue();
     }
 
+    // ---- Pinterest ---------------------------------------------------------------------------------
+
+    @Test
+    void localPinterestCompletionCarriesTheAccountKeysTheRealConnectorWrites() {
+        OAuth2Connector.OAuthCompletion completion = pinterest.completeAuthorization(
+                new OAuth2Connector.OAuthCompletionRequest("local-token", null, null));
+
+        assertThat(completion.config()).containsKeys(
+                realConstant(REAL_PINTEREST, "CONFIG_ACCOUNT_ID"),
+                realConstant(REAL_PINTEREST, "CONFIG_USERNAME"),
+                realConstant(REAL_PINTEREST, "CONFIG_ACCOUNT_TYPE"),
+                realConstant(REAL_PINTEREST, "CONFIG_BUSINESS_NAME"));
+        assertThat(completion.label()).isEqualTo("@local-pinterest");
+        assertThat(pinterest.accountIdentity(completion.config())).contains("local-pinterest-1");
+        assertThat(pinterest.usesStubAuthorization()).isTrue();
+    }
+
+    @Test
+    void localPinterestListsThreeBoardsAndTheAccount() {
+        ActionResult boards = pinterest.invoke("list_boards", Map.of(), pinterestContext());
+        assertThat(boards.success()).isTrue();
+        assertThat((List<?>) boards.output().get("boards")).hasSize(3);
+
+        ActionResult account = pinterest.invoke("get_account", Map.of(), pinterestContext());
+        assertThat(account.success()).isTrue();
+        assertThat(account.output()).containsEntry("username", "local-pinterest").containsKey("followerCount");
+
+        assertThat(pinterest.invoke("nope", Map.of(), pinterestContext()).success()).isFalse();
+    }
+
     // ---- no network --------------------------------------------------------------------------------
 
     /**
@@ -433,7 +470,7 @@ class LocalSocialConnectorsTest {
     @Test
     void noLocalSocialConnectorReferencesAnHttpClient() {
         for (Class<?> type : List.of(LocalMetaConnector.class, LocalYouTubeConnector.class,
-                LocalTikTokConnector.class)) {
+                LocalTikTokConnector.class, LocalPinterestConnector.class)) {
             String constantPool = new String(classBytes(type), StandardCharsets.ISO_8859_1);
             assertThat(constantPool).as("%s references no HTTP client", type.getSimpleName())
                     .doesNotContain("org/springframework/web/client")
@@ -444,13 +481,14 @@ class LocalSocialConnectorsTest {
                     .doesNotContain("HttpURLConnection")
                     .doesNotContain("MetaGraphClient")
                     .doesNotContain("YouTubeDataClient")
-                    .doesNotContain("TikTokClient");
+                    .doesNotContain("TikTokClient")
+                    .doesNotContain("PinterestClient");
         }
     }
 
     @Test
     void noLocalSocialConnectorHoldsACollaboratorThatCouldCall() {
-        for (Object connector : List.of(meta, youtube, tiktok)) {
+        for (Object connector : List.of(meta, youtube, tiktok, pinterest)) {
             for (Field field : connector.getClass().getDeclaredFields()) {
                 assertThat(field.getType().getName())
                         .as("%s.%s", connector.getClass().getSimpleName(), field.getName())
@@ -473,6 +511,11 @@ class LocalSocialConnectorsTest {
     private ConnectionContext youtubeContext() {
         return new ConnectionContext("p", "youtube", "conn-yt", "local-token", null, null,
                 Map.of("channelId", "UC-local-conductor-dev", "channelTitle", "Local Dev Channel"), null);
+    }
+
+    private ConnectionContext pinterestContext() {
+        return new ConnectionContext("p", "pinterest", "conn-pin", "local-token", null, null,
+                Map.of("accountId", "local-pinterest-1", "username", "local-pinterest"), null);
     }
 
     private ConnectionContext tiktokContext() {

@@ -90,6 +90,7 @@ class OAuthMultiConnectionTest {
                 mock(ConnectionDisconnectService.class));
         ReflectionTestUtils.setField(service, "restTemplate", restTemplate);
         ReflectionTestUtils.setField(service, "frontendUrl", "http://localhost:3000");
+        FakeTokenStore.expired(null).install(connectionService);
     }
 
     // ---------------------------------------------------------------------------------------------

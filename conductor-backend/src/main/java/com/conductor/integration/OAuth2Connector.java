@@ -149,6 +149,30 @@ public interface OAuth2Connector extends Connector {
         return " ";
     }
 
+    /**
+     * How the client authenticates itself to {@link #tokenUrl()}, named after RFC 7591's
+     * {@code token_endpoint_auth_method}.
+     */
+    enum TokenEndpointAuth {
+        /** {@code client_id}/{@code client_secret} as form fields in the request body (the default). */
+        CLIENT_SECRET_POST,
+        /**
+         * HTTP Basic: {@code Authorization: Basic base64(clientId:clientSecret)}, with no client
+         * credentials in the body. Pinterest requires this.
+         */
+        CLIENT_SECRET_BASIC
+    }
+
+    /**
+     * How the code exchange and the refresh grant authenticate the client at {@link #tokenUrl()}.
+     * Defaults to {@link TokenEndpointAuth#CLIENT_SECRET_POST}, the pre-existing behaviour, so a
+     * connector that overrides nothing is unchanged. With {@link TokenEndpointAuth#CLIENT_SECRET_BASIC}
+     * the secret travels only in the {@code Authorization} header.
+     */
+    default TokenEndpointAuth tokenEndpointAuth() {
+        return TokenEndpointAuth.CLIENT_SECRET_POST;
+    }
+
     /** Extra query params appended to the consent URL, in iteration order. */
     default Map<String, String> extraAuthorizationParams() {
         Map<String, String> params = new LinkedHashMap<>();
