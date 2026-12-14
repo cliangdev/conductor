@@ -813,9 +813,11 @@ export function VersionHistoryPanel({
   const sinceSummary = previousNumber !== null ? summaryOf(previousNumber) : undefined
   const since = sinceSummary ? timeOf(sinceSummary.createdAt) : previousNumber !== null ? `v${previousNumber}` : ''
 
+  // Two saves in the same minute: the times can't tell them apart, so line 1 names the versions instead (and line 2 doesn't repeat them).
+  const sameMinute = !!fromSummary && !!toSummary && timeOf(fromSummary.createdAt) === timeOf(toSummary.createdAt)
   const barLine1 = comparing ? (
     <span>
-      {fromSummary && toSummary && timeOf(fromSummary.createdAt) === timeOf(toSummary.createdAt)
+      {sameMinute && toSummary
         ? `Comparing v${comparing.from} → v${comparing.to} · ${timeOf(toSummary.createdAt)}`
         : `Comparing ${fromSummary ? timeOf(fromSummary.createdAt) : `v${comparing.from}`} → ${toSummary ? timeOf(toSummary.createdAt) : `v${comparing.to}`}`}
     </span>
@@ -826,8 +828,9 @@ export function VersionHistoryPanel({
     </span>
   ) : null
 
+  const compareEdits = barInline && changeCount !== null && changeCount > 0 ? editsText(changeCount) : ''
   const compareLine2 = comparing
-    ? `v${comparing.from} → v${comparing.to}${barInline && changeCount !== null && changeCount > 0 ? ` · ${editsText(changeCount)}` : ''}`
+    ? (sameMinute ? compareEdits : `v${comparing.from} → v${comparing.to}${compareEdits ? ` · ${compareEdits}` : ''}`)
     : null
   const sinceLine = (() => {
     if (previousStatus === 'unknown') return EARLIER_FAILED

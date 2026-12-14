@@ -469,6 +469,8 @@ describe('row and header layout', () => {
       initialSelection: { kind: 'compare', from: 1, to: 4, view: 'rendered' } })
     expect(await screen.findByRole('button', { name: /saves/ })).toHaveTextContent(/^7:42\sPM · 4 saves/)
     expect(await screen.findByText(/^Comparing v1 → v4 · 7:42\sPM$/)).toBeInTheDocument()
+    // Line 1 already names the versions, so nothing else on the bar repeats them.
+    expect(screen.getAllByText(/v1 → v4/)).toHaveLength(1)
   })
 
   it('reads the document name at 16px semibold', async () => {

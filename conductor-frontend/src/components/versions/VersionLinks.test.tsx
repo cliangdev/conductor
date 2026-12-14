@@ -72,7 +72,7 @@ describe('History links', () => {
     open('?doc=prd.md&compare=3..9&view=source')
     page()
     expect(await screen.findByText(/^Comparing .+ → .+$/)).toBeInTheDocument()
-    expect(screen.getByText('v3 → v9')).toBeInTheDocument()
+    expect(screen.getByText(/v3 → v9/)).toBeInTheDocument()
     expect(await screen.findByTestId('diff-editor')).toBeInTheDocument()
     expect(versionCalls().some((u) => u.endsWith('/documents/prd.md/versions/3'))).toBe(true)
     expect(versionCalls().some((u) => u.endsWith('/documents/prd.md/versions/9'))).toBe(true)

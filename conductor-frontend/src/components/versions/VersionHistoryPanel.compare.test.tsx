@@ -32,7 +32,7 @@ describe('VersionHistoryPanel compare', () => {
     await menu(7)
     await userEvent.click(await screen.findByRole('menuitem', { name: 'Compare with current' }))
     expect(await screen.findByTestId('diff-editor')).toBeInTheDocument()
-    expect(screen.getByText('v7 → v8')).toBeInTheDocument()
+    expect(screen.getByText(/v7 → v8/)).toBeInTheDocument()
     expect(read).toHaveBeenCalledWith(7)
     expect(read).toHaveBeenCalledWith(8)
     // The list stays; only the document area changes.
