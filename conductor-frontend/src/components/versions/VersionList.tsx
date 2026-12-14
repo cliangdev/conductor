@@ -26,6 +26,7 @@ interface Props {
 
 /** "2:18–2:22 PM": the shared AM/PM is said once. */
 function rangeOf(from: string, to: string): string {
+  if (from === to) return from
   const tail = (t: string) => /\s*[AP]M$/i.exec(t)?.[0]
   const a = tail(from)
   return a && a === tail(to) ? `${from.slice(0, -a.length)}–${to}` : `${from}–${to}`
@@ -34,7 +35,9 @@ function rangeOf(from: string, to: string): string {
 const flat = (entries: VersionEntry[], expanded: ReadonlySet<number>): VersionSummary[] =>
   entries.flatMap((e) => e.kind === 'single' ? [e.version] : expanded.has(e.versions[0]!.number) ? e.versions : [])
 
-const sections = (text?: string) => (text ? ` · ${text}` : '')
+/** The edited-sections text keeps its place beside a long author label: it is its own, never-squeezed-out span. */
+const sections = (text?: string) => (text
+  ? <span data-testid="row-sections" className="max-w-[55%] shrink-0 truncate">{` · ${text}`}</span> : null)
 
 /** The version list: date headers, one clickable row per version or per sitting of saves, a ⋮ menu on each. */
 export function VersionList({
@@ -87,7 +90,7 @@ export function VersionList({
           </div>
           <p className="mt-0.5 flex items-center gap-1.5 text-xs text-foreground-subtle min-w-0">
             <span aria-hidden="true" className={cn('h-2 w-2 shrink-0 rounded-full', authorDot(v.author))} />
-            <span className="truncate">{v.author.label}{sections(sectionsText?.([v]))}</span>
+            <span className="min-w-0 truncate" data-testid="row-author">{v.author.label}</span>{sections(sectionsText?.([v]))}
           </p>
           {v.restoredFrom != null && (
             <p className="text-[11px] text-foreground-subtle">Restored from version {v.restoredFrom}</p>
@@ -129,7 +132,7 @@ export function VersionList({
                 </span>
                 <span className="mt-0.5 flex items-center gap-1.5 text-xs text-foreground-subtle">
                   <span aria-hidden="true" className={cn('h-2 w-2 shrink-0 rounded-full', authorDot(head.author))} />
-                  <span className="truncate">{head.author.label}{sections(sectionsText?.(entry.versions))}</span>
+                  <span className="min-w-0 truncate" data-testid="row-author">{head.author.label}</span>{sections(sectionsText?.(entry.versions))}
                 </span>
               </span>
             </button>

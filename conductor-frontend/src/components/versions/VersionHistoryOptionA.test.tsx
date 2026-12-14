@@ -10,7 +10,7 @@ vi.mock('next-themes', () => ({ useTheme: () => ({ resolvedTheme: 'light' }) }))
 
 const at = (hour: number, minute: number) => new Date(2026, 11, 3, hour, minute).toISOString()
 const ver = (number: number, createdAt: string, extra: Partial<VersionSummary> = {}): VersionSummary => ({
-  number, author: { userId: 'u', label: 'Bryan' }, source: 'web', createdAt, ...extra,
+  number, sizeBytes: 100, author: { userId: 'u', label: 'Bryan' }, source: 'web', createdAt, ...extra,
 })
 // v4 (current) 3:51 PM, v3 2:56 PM, v2 2:22 PM named, v1 1:00 PM.
 const LIST = [ver(4, at(15, 51)), ver(3, at(14, 56)), ver(2, at(14, 22), { name: 'Approved' }), ver(1, at(13, 0))]
@@ -360,5 +360,120 @@ describe('version rows', () => {
     const group = [ver(3, at(14, 22)), ver(2, at(14, 20)), ver(1, at(14, 18))]
     setup({ listVersions: async () => ({ versions: group }), readVersion: async (n) => ({ version: group.find((x) => x.number === n)!, content: `b${n}` }) })
     expect(await screen.findByRole('button', { name: /saves/ })).toHaveTextContent(/^2:18–2:22\sPM · 3 saves/)
+  })
+})
+
+describe('summary prefetch limits', () => {
+  const sized = (n: number, sizeBytes: number | undefined) => ({ ...ver(n, at(10, n)), sizeBytes })
+  const summarize = (prev: VersionContent | null) => (prev ? ['Intro'] : [])
+
+  it('never reads oversize or unknown-size versions in the background', async () => {
+    const list = [sized(6, 100), sized(5, 100), sized(4, 100), sized(3, 300 * 1024), sized(2, undefined), sized(1, 100)]
+    const reads: number[] = []
+    setup({ listVersions: async () => ({ versions: list }), summarizeChanges: summarize,
+      readVersion: async (n) => { reads.push(n); return { version: list.find((x) => x.number === n)!, content: `b${n}` } } })
+    await waitFor(() => expect(row(5)).toHaveTextContent('edited Intro'))
+    await new Promise((r) => setTimeout(r, 100))
+    expect(reads).not.toContain(3)
+    expect(reads).not.toContain(2)
+    expect(row(4).textContent).not.toMatch(/edited/) // its previous version is oversize
+    expect(row(3).textContent).not.toMatch(/edited/)
+  })
+
+  it('tries a failing read once across several selections', async () => {
+    const list = [sized(4, 100), sized(3, 100), sized(2, 100), sized(1, 100)]
+    const reads: number[] = []
+    setup({ listVersions: async () => ({ versions: list }), summarizeChanges: summarize,
+      readVersion: async (n) => { reads.push(n); if (n === 1) throw new Error('no'); return { version: list.find((x) => x.number === n)!, content: `b${n}` } } })
+    await waitFor(() => expect(row(3)).toHaveTextContent('edited Intro'))
+    for (const n of [3, 4, 3, 4]) { await userEvent.click(row(n)); await new Promise((r) => setTimeout(r, 30)) }
+    expect(reads.filter((n) => n === 1)).toHaveLength(1)
+  })
+})
+
+describe('separate single and compare views', () => {
+  const open = async () => userEvent.click(await screen.findByRole('button', { name: 'View' }))
+
+  it('remembers Rendered or Source for the single version', async () => {
+    const { unmount } = (setup(), { unmount: () => {} })
+    await screen.findByTestId('changes')
+    await open()
+    await userEvent.click(await screen.findByRole('menuitemradio', { name: 'Source' }))
+    expect(window.localStorage.getItem('conductor.versions.viewMode')).toBe('source')
+    unmount()
+  })
+
+  it('opens on the saved Source choice after mount', async () => {
+    window.localStorage.setItem('conductor.versions.viewMode', 'source')
+    setup()
+    expect(await screen.findByTestId('diff-editor')).toBeInTheDocument()
+  })
+
+  it('a shared source compare does not leave Back on a source diff of the single version', async () => {
+    setup({ initialSelection: { kind: 'compare', from: 1, to: 3, view: 'source' } })
+    await screen.findByTestId('diff-editor')
+    await userEvent.click(screen.getByRole('button', { name: 'Back to version' }))
+    expect(await screen.findByTestId('changes')).toBeInTheDocument()
+    expect(screen.queryByTestId('diff-editor')).not.toBeInTheDocument()
+    expect(window.localStorage.getItem('conductor.versions.viewMode')).toBeNull()
+  })
+
+  it('Compare with current does not override a saved Source choice, and Source in a compare is not saved', async () => {
+    window.localStorage.setItem('conductor.versions.viewMode', 'source')
+    setup()
+    await screen.findByTestId('diff-editor')
+    await userEvent.click(await screen.findByRole('button', { name: 'More actions for version 2' }))
+    await userEvent.click(await screen.findByRole('menuitem', { name: 'Compare with current' }))
+    expect(await screen.findByTestId('changes')).toBeInTheDocument() // the compare opens highlighted
+    await open()
+    await userEvent.click(await screen.findByRole('menuitemradio', { name: 'Source' }))
+    await userEvent.click(screen.getByRole('button', { name: 'Back to version' }))
+    expect(await screen.findByTestId('diff-editor')).toBeInTheDocument() // single view still Source
+    expect(window.localStorage.getItem('conductor.versions.viewMode')).toBe('source')
+  })
+})
+
+describe('pick mode and highlight notes', () => {
+  it('says Pick a different version when the same version is picked twice', async () => {
+    setup()
+    await screen.findByTestId('changes')
+    await userEvent.click(rail().getByRole('button', { name: 'Compare two' }))
+    await userEvent.click(row(3))
+    await userEvent.click(row(3))
+    expect(rail().getByText('Pick a different version')).toBeInTheDocument()
+    await userEvent.click(row(1))
+    expect(await screen.findByText('v1 → v3 · 2 edits')).toBeInTheDocument()
+  })
+
+  it('notes that highlights are off during a rendered compare', async () => {
+    window.localStorage.setItem('conductor.versions.showChanges', 'off')
+    setup({ initialSelection: { kind: 'compare', from: 1, to: 3, view: 'rendered' } })
+    expect(await screen.findByText('Highlights are off — showing the newer version')).toBeInTheDocument()
+    expect(await screen.findByTestId('plain')).toHaveTextContent('body 3')
+  })
+})
+
+describe('row and header layout', () => {
+  it('keeps the author and the sections in separate spans so the sections survive a long author', async () => {
+    const long = [{ ...ver(2, at(10, 30)), author: { userId: 'p', label: 'playwright@example.com via joe-the-cli-key' } }, ver(1, at(9, 0))]
+    setup({ listVersions: async () => ({ versions: long }), readVersion: async (n) => ({ version: long.find((x) => x.number === n)!, content: `b${n}` }),
+      summarizeChanges: (prev) => (prev ? ['Goals'] : []) })
+    await waitFor(() => expect(within(row(2)).getByTestId('row-sections')).toHaveTextContent('· edited Goals'))
+    expect(within(row(2)).getByTestId('row-author').className).toMatch(/\btruncate\b/)
+    expect(within(row(2)).getByTestId('row-sections').className).toMatch(/shrink-0/)
+  })
+
+  it('shows one time for a group saved within one minute, and v numbers for a same-minute compare', async () => {
+    const group = [ver(4, at(19, 42)), ver(3, at(19, 42)), ver(2, at(19, 42)), ver(1, at(19, 42))]
+    setup({ listVersions: async () => ({ versions: group }), readVersion: async (n) => ({ version: group.find((x) => x.number === n)!, content: `b${n}` }),
+      initialSelection: { kind: 'compare', from: 1, to: 4, view: 'rendered' } })
+    expect(await screen.findByRole('button', { name: /saves/ })).toHaveTextContent(/^7:42\sPM · 4 saves/)
+    expect(await screen.findByText(/^Comparing v1 → v4 · 7:42\sPM$/)).toBeInTheDocument()
+  })
+
+  it('reads the document name at 16px semibold', async () => {
+    setup()
+    await screen.findByTestId('changes')
+    expect(screen.getByRole('heading', { level: 2 }).className).toMatch(/text-base.*font-semibold/)
   })
 })

@@ -134,8 +134,9 @@ test.describe('TP-200 document history journey', () => {
     await expect(page.getByText('v1 → v4')).toBeVisible()
     await expect(page).toHaveURL(/compare=1\.\.4/)
     await expect(page).toHaveURL(/view=rendered/)
-    await expect(page.getByTestId('inline-changes')).toContainText('five minutes')
-    await expect(page.getByTestId('inline-changes')).toContainText('three minutes')
+    // A word-level diff: the old word is struck and the new one added, so no single phrase holds either sentence.
+    await expect(page.getByTestId('inline-changes').locator('del')).toContainText('five')
+    await expect(page.getByTestId('inline-changes').locator('ins')).toContainText('three')
     await page.screenshot({ path: test.info().outputPath('tp200-4-compare-rendered.png') })
     await chooseView(page, 'Source')
     await expect(page.locator('.monaco-diff-editor')).toBeVisible({ timeout: 30000 })

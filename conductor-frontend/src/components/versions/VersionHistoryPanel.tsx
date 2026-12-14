@@ -21,7 +21,7 @@ import { Select } from '@/components/ui/select'
 import { Sheet } from '@/components/ui/sheet'
 import { Skeleton } from '@/components/ui/skeleton'
 import { toastError, toastSuccess } from '@/components/ui/toast'
-import { readDiffLayout, readShowChanges, saveDiffLayout, saveShowChanges, type DiffLayout } from './compareGuard'
+import { readDiffLayout, readShowChanges, readViewMode, saveDiffLayout, saveShowChanges, saveViewMode, type DiffLayout } from './compareGuard'
 import { groupVersions } from './groupVersions'
 import type { HistorySelection } from './historyLink'
 import { stampOf, timeOf } from './historyFormat'
@@ -108,6 +108,15 @@ const MAX_VERSION_NAME_LENGTH = 100
 /** How many of the newest listed versions get their changed sections worked out in the background. */
 const PREFETCH_COUNT = 10
 
+/** Versions bigger than this (or of unknown size) get no changed-sections summary in the background. */
+const MAX_SUMMARY_BYTES = 200 * 1024
+
+/** Lets the browser paint between two heavy diffs. */
+const yieldToMain = () => new Promise<void>((resolve) => {
+  if (typeof requestIdleCallback === 'function') requestIdleCallback(() => resolve(), { timeout: 200 })
+  else setTimeout(resolve, 0)
+})
+
 /** Settled version texts a panel keeps; older ones are read again if asked for. */
 const MAX_SETTLED_READS = 24
 
@@ -188,7 +197,10 @@ export function VersionHistoryPanel({
   const [nameBusy, setNameBusy] = useState(false)
   const [nameError, setNameError] = useState<string | null>(null)
   const [showChanges, setShowChanges] = useState(true)
+  // The single version's view is a per-browser choice; a compare has its own, so neither changes the other.
   const [view, setView] = useState<'rendered' | 'source'>('rendered')
+  const [compareView, setCompareView] = useState<'rendered' | 'source'>('rendered')
+  const [pickNote, setPickNote] = useState(false)
   const [sheetOpen, setSheetOpen] = useState(false)
   // The renderer's count, tagged with the version it was reported for: a count never outlives its version.
   const [counted, setCounted] = useState<{ key: string; count: number } | null>(null)
@@ -207,7 +219,11 @@ export function VersionHistoryPanel({
   const root = useRef<HTMLElement>(null)
 
   // Read after mount so the server and first client render agree.
-  useEffect(() => { setShowChanges(readShowChanges()); setLayout(readDiffLayout()) }, [])
+  useEffect(() => { setShowChanges(readShowChanges()); setLayout(readDiffLayout()); setView(readViewMode()) }, [])
+  function chooseViewMode(next: 'rendered' | 'source') {
+    setView(next)
+    saveViewMode(next)
+  }
   function chooseShowChanges(on: boolean) {
     setShowChanges(on)
     saveShowChanges(on)
@@ -348,7 +364,7 @@ export function VersionHistoryPanel({
     setSheetOpen(false)
     setPicking(null)
     setActiveChange(undefined)
-    if (renderChanges) setView(mode) // without inline changes a compare is always the source diff; the single view keeps its own
+    setCompareView(mode)
     setComparing({ from: Math.min(a, b), to: Math.max(a, b) })
   }
 
@@ -388,9 +404,9 @@ export function VersionHistoryPanel({
 
   // Rendered compare needs the host's inline-changes renderer; without it the pair is a source diff.
   const inlineAvailable = !!renderChanges
-  const effectiveView: 'rendered' | 'source' = inlineAvailable ? view : 'source'
+  const compareMode: 'rendered' | 'source' = inlineAvailable ? compareView : 'source'
   const selection: HistorySelection | null = comparing
-    ? { kind: 'compare', from: comparing.from, to: comparing.to, view: effectiveView }
+    ? { kind: 'compare', from: comparing.from, to: comparing.to, view: compareMode }
     : viewing ? { kind: 'version', number: viewing.number } : null
   const selectionKey = selection ? JSON.stringify(selection) : ''
   const onSelection = useRef(onSelectionChange)
@@ -536,7 +552,7 @@ export function VersionHistoryPanel({
 
   // A compare of two shows in the same highlighted view; both reads come from the shared cache.
   const compareKey = comparing ? `${comparing.from}..${comparing.to}` : null
-  const compareRendered = !!comparing && effectiveView === 'rendered'
+  const compareRendered = !!comparing && compareMode === 'rendered'
   const [pairAttempt, setPairAttempt] = useState(0)
   const [pair, setPair] = useState<{ key: string; from?: VersionContent; to?: VersionContent; error?: string } | null>(null)
   useEffect(() => {
@@ -582,7 +598,12 @@ export function VersionHistoryPanel({
   const summarizer = useRef(summarizeChanges)
   useEffect(() => { summarizer.current = summarizeChanges })
   const canSummarize = !!summarizeChanges
-  const summarize = useCallback((number: number) => {
+  const sizeOf = (number: number, read: VersionContent | undefined) =>
+    versions.find((x) => x.number === number)?.sizeBytes ?? (read ? read.content.length : undefined)
+  // Numbers the background prefetch has asked for, once each: a failed read is never asked for again, and a
+  // new selection only queues numbers not yet tried.
+  const tried = useRef(new Set<number>())
+  const summarize = useCallback((number: number, strictSize: boolean) => {
     const run = summarizer.current
     if (!run || sectionMap.current.has(number)) return
     const before = versions.find((x) => x.number < number && !x.unavailableReason)
@@ -590,34 +611,55 @@ export function VersionHistoryPanel({
     const cur = reader.peek(number)
     const prev = reader.peek(before.number)
     if (!cur || !prev) return
+    // The prefetch trusts only sizes the list reported; the viewed pair may fall back to the text it holds.
+    const sizes = strictSize
+      ? [versions.find((x) => x.number === number)?.sizeBytes, before.sizeBytes]
+      : [sizeOf(number, cur), sizeOf(before.number, prev)]
+    if (sizes.some((n) => n == null || n > MAX_SUMMARY_BYTES)) return
     try {
       sectionMap.current.set(number, run(prev, cur))
       bumpSections()
     } catch { /* no summary for this one */ }
+  // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [versions, reader])
   useEffect(() => {
-    if (pairReady && viewingNumber !== undefined) summarize(viewingNumber)
+    if (!pairReady || viewingNumber === undefined) return
+    let live = true
+    void yieldToMain().then(() => { if (live) summarize(viewingNumber, false) })
+    return () => { live = false }
   }, [pairReady, viewingNumber, summarize])
 
   const prefetchable = pairReady && !loading && !error
   useEffect(() => {
     if (!canSummarize || !prefetchable) return
-    const targets = versions.filter((x) => !x.unavailableReason).slice(0, PREFETCH_COUNT)
+    const small = (n: VersionSummary | undefined) => !!n && n.sizeBytes != null && n.sizeBytes <= MAX_SUMMARY_BYTES
+    const targets = versions.filter((x) => !x.unavailableReason).slice(0, PREFETCH_COUNT).filter((t) => {
+      const before = versions.find((x) => x.number < t.number && !x.unavailableReason)
+      return !sectionMap.current.has(t.number) && small(t) && small(before)
+    })
     const queue: number[] = []
     for (const t of targets) {
-      const before = versions.find((x) => x.number < t.number && !x.unavailableReason)
-      if (!before || sectionMap.current.has(t.number)) continue
-      for (const n of [t.number, before.number]) if (!queue.includes(n)) queue.push(n)
+      const before = versions.find((x) => x.number < t.number && !x.unavailableReason)!
+      for (const n of [t.number, before.number]) if (!queue.includes(n) && !tried.current.has(n) && !reader.peek(n)) queue.push(n)
     }
     let live = true
-    async function worker() {
-      for (let n = queue.shift(); live && n !== undefined; n = queue.shift()) {
-        if (!reader.peek(n)) await reader.read(n).catch(() => undefined)
+    async function summarizeReady() {
+      for (const t of targets) {
         if (!live) return
-        targets.forEach((t) => summarize(t.number))
+        const before = versions.find((x) => x.number < t.number && !x.unavailableReason)
+        if (sectionMap.current.has(t.number) || !reader.peek(t.number) || !before || !reader.peek(before.number)) continue
+        await yieldToMain()
+        if (live) summarize(t.number, true)
       }
     }
-    void Promise.all([worker(), worker()])
+    async function worker() {
+      for (let n = queue.shift(); live && n !== undefined; n = queue.shift()) {
+        tried.current.add(n)
+        await reader.read(n).catch(() => undefined)
+        await summarizeReady()
+      }
+    }
+    void summarizeReady().then(() => Promise.all([worker(), worker()]))
     return () => { live = false }
   }, [canSummarize, prefetchable, versions, reader, summarize])
 
@@ -640,7 +682,7 @@ export function VersionHistoryPanel({
 
   const documentBody = (() => {
     if (comparing) {
-      if (effectiveView === 'source') {
+      if (compareMode === 'source') {
         return (
           <VersionCompare key={compareKey!} versions={versions} hideControls
             initialFrom={comparing.from} initialTo={comparing.to} readVersion={reader.read}
@@ -743,7 +785,7 @@ export function VersionHistoryPanel({
     <header className="flex shrink-0 items-center gap-2 border-b border-border px-3 py-2 max-md:py-1">
       {back}
       {documentKind && <Badge variant="outline" className="shrink-0">{documentKind}</Badge>}
-      <h2 className="flex min-w-0 items-center text-sm font-semibold text-foreground">{nameButton}</h2>
+      <h2 className="flex min-w-0 items-center text-base font-semibold text-foreground">{nameButton}</h2>
       <span className="hidden shrink-0 text-sm text-foreground-subtle md:inline">Version history</span>
       <span className="flex-1" />
       {isDesktop && linkFor && selection && (
@@ -773,8 +815,9 @@ export function VersionHistoryPanel({
 
   const barLine1 = comparing ? (
     <span>
-      Comparing {fromSummary ? timeOf(fromSummary.createdAt) : `v${comparing.from}`}
-      {' → '}{toSummary ? timeOf(toSummary.createdAt) : `v${comparing.to}`}
+      {fromSummary && toSummary && timeOf(fromSummary.createdAt) === timeOf(toSummary.createdAt)
+        ? `Comparing v${comparing.from} → v${comparing.to} · ${timeOf(toSummary.createdAt)}`
+        : `Comparing ${fromSummary ? timeOf(fromSummary.createdAt) : `v${comparing.from}`} → ${toSummary ? timeOf(toSummary.createdAt) : `v${comparing.to}`}`}
     </span>
   ) : barSummary ? (
     <span className="flex min-w-0 items-center gap-1.5">
@@ -816,7 +859,7 @@ export function VersionHistoryPanel({
   const canSource = comparing ? true : previousNumber !== null && previousStatus !== 'unknown'
   const viewMenu = (
     <VersionViewMenu
-      view={comparing ? effectiveView : view} onView={setView} canSource={canSource}
+      view={comparing ? compareMode : view} onView={comparing ? setCompareView : chooseViewMode} canSource={canSource}
       showLayout={isDesktop} layout={shownLayout} onLayout={chooseLayout} roomForTwo={roomForTwo}
       highlight={renderChanges ? { on: showChanges, onChange: chooseShowChanges } : undefined} />
   )
@@ -857,7 +900,7 @@ export function VersionHistoryPanel({
   const documentArea = (
     <div className="min-w-0 flex-1 overflow-y-auto">
       <div aria-busy={stale || undefined}
-        className={cn('px-4 py-6 md:px-8', (comparing && effectiveView === 'source') || wideDocument ? '' : 'mx-auto max-w-[48rem]')}>
+        className={cn('px-4 py-6 md:px-8', (comparing && compareMode === 'source') || wideDocument ? '' : 'mx-auto max-w-[48rem]')}>
         {alreadyCurrent && (
           <Alert variant="info" className="mb-3">That version is the same as the current document, so nothing changed.</Alert>
         )}
@@ -885,7 +928,8 @@ export function VersionHistoryPanel({
     setNotice(null)
     if (picking) {
       if (picking.from === null) setPicking({ from: n })
-      else if (picking.from !== n) startCompare(picking.from, n)
+      else if (picking.from === n) setPickNote(true)
+      else { setPickNote(false); startCompare(picking.from, n) }
       return
     }
     select(n)
@@ -895,11 +939,12 @@ export function VersionHistoryPanel({
   const compareTwo = picking ? (
     <div className="space-y-1.5">
       <p role="status" className="text-xs text-foreground-subtle">Pick the older version, then the newer</p>
-      <Button size="sm" variant="outline" className="max-md:min-h-11" onClick={() => setPicking(null)}>Cancel</Button>
+      {pickNote && <p className="text-xs text-foreground-subtle">Pick a different version</p>}
+      <Button size="sm" variant="outline" className="max-md:min-h-11" onClick={() => { setPicking(null); setPickNote(false) }}>Cancel</Button>
     </div>
   ) : (
     <Button size="sm" variant="outline" className="max-md:min-h-11" disabled={versions.length < 2}
-      onClick={() => setPicking({ from: null })}>Compare two</Button>
+      onClick={() => { setPickNote(false); setPicking({ from: null }) }}>Compare two</Button>
   )
 
   const listBody = (
@@ -1020,6 +1065,11 @@ export function VersionHistoryPanel({
       {dialogs}
       {topBar}
       {changeBar}
+      {comparing && compareMode === 'rendered' && !showChanges && (
+        <p className="shrink-0 border-b border-border px-4 py-1.5 text-xs text-foreground-subtle md:px-8">
+          Highlights are off — showing the newer version
+        </p>
+      )}
       <div className="flex min-h-0 flex-1">
         {documentArea}
         {isDesktop && (

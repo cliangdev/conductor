@@ -1515,7 +1515,7 @@ export function WorkItemDetailView({
         projectId={projectId}
         workItemId={issueId}
         filename={selectedDoc.filename}
-        documents={documents.filter((d) => isMarkdown(d) || isHtml(d))}
+        documents={documents.filter((d) => (isMarkdown(d) || isHtml(d)) && d.content !== '')}
         onSwitchDocument={switchHistoryDoc}
         isHtml={isHtml(selectedDoc)}
         token={accessToken!}

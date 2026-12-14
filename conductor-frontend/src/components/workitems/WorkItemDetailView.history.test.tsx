@@ -170,4 +170,17 @@ describe('WorkItemDetailView History', () => {
     await waitFor(() => expect(new URLSearchParams(window.location.search).get('doc')).toBe('test-plan.md'))
     await waitFor(() => expect(new URLSearchParams(window.location.search).get('version')).toBe('2'))
   })
+
+  it('the switcher lists only documents that have content, so it never lands on an empty one', async () => {
+    DOCS = [
+      { id: 'doc-1', filename: 'prd.md', contentType: 'text/markdown', content: 'CURRENT CONTENT' },
+      { id: 'doc-2', filename: 'empty.md', contentType: 'text/markdown', content: '' },
+      { id: 'doc-3', filename: 'critique.md', contentType: 'text/markdown', content: 'CRITIQUE' },
+    ]
+    render(<WorkItemDetailView projectId="proj-1" workItemId="wi-1" slug="ENGINEERING" />)
+    await userEvent.click(await screen.findByRole('button', { name: 'History' }))
+    await userEvent.click(await screen.findByRole('button', { name: /switch document/ }))
+    expect(await screen.findByRole('menuitem', { name: /critique\.md/ })).toBeInTheDocument()
+    expect(screen.queryByRole('menuitem', { name: /empty\.md/ })).not.toBeInTheDocument()
+  })
 })

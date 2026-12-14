@@ -199,7 +199,8 @@ describe('History links', () => {
     open('?doc=prd.md&version=99')
     page()
     await screen.findByText(/Version 99 not found/)
-    await waitFor(() => expect(window.location.search).not.toContain('99'))
+    // The notice is not repeated on refresh: no 99, no compare or view, only the current version that opened instead.
+    await waitFor(() => expect(window.location.search).toBe('?doc=prd.md&version=9'))
   })
 
   it('Copy link without a clipboard shows an error instead of throwing', async () => {
