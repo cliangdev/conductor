@@ -133,10 +133,27 @@ class PinterestPostMetricsTest {
     }
 
     @Test
-    void aRateLimitMidBatchIsRethrownSoNoPartialBatchIsRecordedAsUnavailable() {
+    void aRateLimitMidBatchStopsReadingAndReturnsWhatWasReadMarkingTheRestNotRead() {
         server.expect(requestTo(startsWith(BASE + "/pins/111/analytics?")))
                 .andRespond(withSuccess("{\"ALL\":{\"summary_metrics\":{\"IMPRESSION\":5}}}", MediaType.APPLICATION_JSON));
         server.expect(requestTo(startsWith(BASE + "/pins/222/analytics?")))
+                .andRespond(withStatus(HttpStatus.TOO_MANY_REQUESTS));
+        // No expectation for 333: a third call would fail the test (the budget is already spent).
+
+        ActionResult result = read("111", "222", "333");
+
+        assertThat(result.success()).isTrue();
+        List<Map<String, Object>> rows = rows(result);
+        assertThat(rows).extracting(r -> r.get("post_id")).containsExactly("111", "222", "333");
+        assertThat(rows.get(0)).containsEntry("views", 5L).doesNotContainKey("not_read");
+        assertThat(rows.get(1)).containsEntry("not_read", true).doesNotContainKey("unavailable");
+        assertThat(rows.get(2)).containsEntry("not_read", true).doesNotContainKey("unavailable");
+        server.verify();
+    }
+
+    @Test
+    void aRateLimitOnTheFirstPinReadsNothingSoItIsRethrownForTheInvocationToRetry() {
+        server.expect(requestTo(startsWith(BASE + "/pins/111/analytics?")))
                 .andRespond(withStatus(HttpStatus.TOO_MANY_REQUESTS));
 
         assertThatThrownBy(() -> read("111", "222"))

@@ -114,7 +114,7 @@ public class PublishPlatformRegistry {
                     new MetricsAction("get_pin_metrics", 20),
                     pinterestOptionParams(),
                     APP_MANAGED_MIN_LEAD, null,
-                    Set.of()));
+                    EnumSet.of(Gate.BOARD_REQUIRED)));
 
     /**
      * The TikTok option keys only the creator may set: who can see the post, which interactions are

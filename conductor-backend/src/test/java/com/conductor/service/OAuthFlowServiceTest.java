@@ -807,4 +807,115 @@ class OAuthFlowServiceTest {
 
         verify(connectionService).withTokenRefreshLock(eq("conn-1"), any());
     }
+
+    @Test
+    void refresh_copiesTheRotatedCredentialsOntoTheCallersOwnConnection() {
+        when(connectorRegistry.findOAuth2("acme")).thenReturn(Optional.of(new FakeOAuth2Connector()));
+        stubAcmeCredentials();
+        stubTokenResponses(Map.of("access_token", "a1", "refresh_token", "rotated-1", "expires_in", 3600));
+        Connection callersCopy = oauthConnection("acme", null);
+        callersCopy.setEncryptedRefreshToken("enc:refresh-456");
+
+        service.refreshAccessToken(callersCopy, tokenStore.refreshToken);
+
+        // The refresh persisted on the instance re-read under the lock; the caller's detached copy must now
+        // carry the same tokens, so saving it later cannot write the dead refresh token back.
+        assertThat(callersCopy.getEncryptedRefreshToken()).isEqualTo("enc:rotated-1");
+        assertThat(callersCopy.getEncryptedAccessToken()).isEqualTo("enc:a1");
+        assertThat(callersCopy.getTokenExpiresAt()).isNotNull();
+    }
+
+    @Test
+    void refresh_afterAnotherCallerRotatedTheTokenButLeftItStale_refreshesWithTheStoredRefreshToken() {
+        when(connectorRegistry.findOAuth2("acme")).thenReturn(Optional.of(new FakeOAuth2Connector()));
+        stubAcmeCredentials();
+        ArgumentCaptor<HttpEntity> requests = stubTokenResponses(
+                Map.of("access_token", "a2", "refresh_token", "rotated-3", "expires_in", 3600));
+        // Another caller rotated the refresh token, but the access token stored with it is already expired.
+        tokenStore.accessToken = "stale-access";
+        tokenStore.refreshToken = "rotated-by-other";
+        tokenStore.expiresAt = java.time.Instant.now().minusSeconds(30);
+
+        service.refreshAccessToken(oauthConnection("acme", null), "dead-presented-token");
+
+        assertThat(requests.getAllValues()).hasSize(1);
+        MultiValueMapAssertHelper.assertContains(requests.getValue(), "refresh_token", "rotated-by-other");
+        assertThat(tokenStore.accessToken).isEqualTo("a2");
+    }
+
+    @Test
+    void refresh_serialisesSameInstanceCallersBeforeTheyTakeTheDatabaseLock() throws Exception {
+        when(connectorRegistry.findOAuth2("acme")).thenReturn(Optional.of(new FakeOAuth2Connector()));
+        stubAcmeCredentials();
+        java.util.concurrent.CountDownLatch firstInProvider = new java.util.concurrent.CountDownLatch(1);
+        java.util.concurrent.CountDownLatch releaseProvider = new java.util.concurrent.CountDownLatch(1);
+        java.util.concurrent.atomic.AtomicInteger providerCalls = new java.util.concurrent.atomic.AtomicInteger();
+        java.util.concurrent.atomic.AtomicInteger lockEntries = new java.util.concurrent.atomic.AtomicInteger();
+        org.mockito.Mockito.lenient().when(restTemplate.exchange(eq("https://acme.example.com/oauth/token"),
+                eq(HttpMethod.POST), any(HttpEntity.class), eq(Map.class))).thenAnswer(inv -> {
+            providerCalls.incrementAndGet();
+            firstInProvider.countDown();
+            releaseProvider.await(10, java.util.concurrent.TimeUnit.SECONDS);
+            return ResponseEntity.ok(Map.of("access_token", "a1", "refresh_token", "rotated-1", "expires_in", 3600));
+        });
+        // Count how many callers have reached the (database) refresh lock.
+        org.mockito.Mockito.lenient().doAnswer(inv -> {
+            lockEntries.incrementAndGet();
+            Connection locked = new Connection();
+            locked.setId(inv.getArgument(0));
+            @SuppressWarnings("unchecked")
+            java.util.function.Function<Connection, Object> action = inv.getArgument(1);
+            return action.apply(locked);
+        }).when(connectionService).withTokenRefreshLock(anyString(), any());
+
+        java.util.concurrent.ExecutorService pool = java.util.concurrent.Executors.newFixedThreadPool(2);
+        try {
+            var first = pool.submit(() -> service.refreshAccessToken(oauthConnection("acme", null), "refresh-456"));
+            assertThat(firstInProvider.await(10, java.util.concurrent.TimeUnit.SECONDS)).isTrue();
+            var second = pool.submit(() -> service.refreshAccessToken(oauthConnection("acme", null), "refresh-456"));
+
+            Thread.sleep(300);
+            // The second caller is queued on the in-JVM gate: it has not entered the transactional lock, so
+            // it holds no database connection while it waits.
+            assertThat(lockEntries.get()).isEqualTo(1);
+            assertThat(second.isDone()).isFalse();
+
+            // The first refresh stores a long-lived token; the second then finds it and calls no provider.
+            releaseProvider.countDown();
+            assertThat(first.get(10, java.util.concurrent.TimeUnit.SECONDS)).isEqualTo("a1");
+            assertThat(second.get(10, java.util.concurrent.TimeUnit.SECONDS)).isEqualTo("a1");
+
+            assertThat(providerCalls.get()).as("one provider call for two callers").isEqualTo(1);
+            assertThat(service.refreshGateCount()).as("gates are cleaned up").isZero();
+        } finally {
+            releaseProvider.countDown();
+            pool.shutdownNow();
+        }
+    }
+
+    @Test
+    void aDifferentConnectorsRefreshRejectionRulesAreItsOwn_defaultIsInvalidGrantInTheBody() {
+        OAuth2Connector defaults = new FakeOAuth2Connector();
+        assertThat(defaults.isRefreshTokenRejected(400, "{\"error\":\"invalid_grant\"}")).isTrue();
+        assertThat(defaults.isRefreshTokenRejected(400, "{\"code\":2,\"message\":\"bad\"}")).isFalse();
+        assertThat(defaults.isRefreshTokenRejected(401, null)).isFalse();
+    }
+
+    @Test
+    void refreshRejectedByTheConnectorsOwnRuleIsReauthRequiredAndMarksTheConnectionUnhealthy() {
+        OAuth2Connector pinterestLike = new FakeOAuth2Connector() {
+            @Override
+            public boolean isRefreshTokenRejected(int status, String body) { return status == 400; }
+        };
+        when(connectorRegistry.findOAuth2("acme")).thenReturn(Optional.of(pinterestLike));
+        stubAcmeCredentials();
+        when(restTemplate.exchange(eq("https://acme.example.com/oauth/token"), eq(HttpMethod.POST),
+                any(HttpEntity.class), eq(Map.class)))
+                .thenThrow(HttpClientErrorException.create(HttpStatus.BAD_REQUEST, "Bad Request", new HttpHeaders(),
+                        "{\"code\":2,\"message\":\"Invalid refresh token\"}".getBytes(), null));
+
+        assertThatThrownBy(() -> service.refreshAccessToken(oauthConnection("acme", null), "refresh-456"))
+                .isInstanceOf(OAuthReauthRequiredException.class);
+        verify(connectionHealthService).markUnhealthy(eq("conn-1"), anyString());
+    }
 }

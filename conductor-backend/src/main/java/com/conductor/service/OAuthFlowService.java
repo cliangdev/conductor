@@ -613,6 +613,56 @@ public class OAuthFlowService {
         return refreshTokens(conn, refreshToken).accessToken();
     }
 
+    /**
+     * One in-JVM gate per connection being refreshed, so callers on this instance queue here, holding no
+     * database connection, instead of each pinning a pooled connection while it waits on the advisory lock
+     * the holder keeps across its provider call. Entries live only while someone holds or awaits them.
+     */
+    private final java.util.concurrent.ConcurrentHashMap<String, RefreshGate> refreshGates =
+            new java.util.concurrent.ConcurrentHashMap<>();
+
+    /** How long a caller waits behind other refreshers of the same connection on this instance. */
+    private static final long REFRESH_GATE_WAIT_SECONDS = 30;
+
+    private static final class RefreshGate {
+        final java.util.concurrent.locks.ReentrantLock lock = new java.util.concurrent.locks.ReentrantLock();
+        int users; // guarded by ConcurrentHashMap.compute on refreshGates
+    }
+
+    /** Runs {@code work} as the only refresher of {@code connectionId} on this instance. */
+    private <T> T withRefreshGate(String connectionId, java.util.function.Supplier<T> work) {
+        RefreshGate gate = refreshGates.compute(connectionId, (id, existing) -> {
+            RefreshGate g = existing != null ? existing : new RefreshGate();
+            g.users++;
+            return g;
+        });
+        boolean locked = false;
+        try {
+            try {
+                locked = gate.lock.tryLock(REFRESH_GATE_WAIT_SECONDS, java.util.concurrent.TimeUnit.SECONDS);
+            } catch (InterruptedException e) {
+                Thread.currentThread().interrupt();
+                throw new IllegalStateException("Interrupted waiting to refresh the token of connection " + connectionId, e);
+            }
+            if (!locked) {
+                // Transient by design: callers fall back to the stored token and the next call tries again.
+                throw new IllegalStateException("Timed out waiting for another refresh of connection "
+                        + connectionId + " to finish");
+            }
+            return work.get();
+        } finally {
+            if (locked) {
+                gate.lock.unlock();
+            }
+            refreshGates.compute(connectionId, (id, existing) -> existing == null || --existing.users <= 0 ? null : existing);
+        }
+    }
+
+    /** Number of connections with a refresh in flight or queued on this instance; for tests. */
+    int refreshGateCount() {
+        return refreshGates.size();
+    }
+
     private RefreshedTokens refreshTokens(Connection conn, String presentedRefreshToken) {
         OAuth2Connector connector = connectorRegistry.findOAuth2(conn.getConnectorId())
                 .orElseThrow(() -> new IllegalStateException(
@@ -621,34 +671,40 @@ public class OAuthFlowService {
         // And that app's own environment: a Sandbox token is never refreshed with the production pair.
         OAuthCredentials creds = requireOAuthConfig(conn.getProjectId(), connector, appEnvironmentOf(conn));
 
-        return connectionService.withTokenRefreshLock(conn.getId(), locked -> {
-            DecryptedCredentials stored = connectionService.decrypt(locked);
-            if (refreshedByAnotherCaller(stored, presentedRefreshToken)) {
-                log.info("Token refresh for connection={} skipped: another caller already refreshed it", conn.getId());
-                return new RefreshedTokens(stored.accessToken(), stored.refreshToken());
-            }
-            return requestRefresh(locked, connector, creds, presentedRefreshToken, stored.refreshToken());
+        // In-JVM gate first (no database connection held while queued), then the cross-instance advisory lock.
+        return withRefreshGate(conn.getId(), () -> {
+            Connection[] lockedRow = new Connection[1];
+            RefreshedTokens tokens = connectionService.withTokenRefreshLock(conn.getId(), locked -> {
+                lockedRow[0] = locked;
+                DecryptedCredentials stored = connectionService.decrypt(locked);
+                if (storedAccessTokenIsFresh(stored)) {
+                    log.info("Token refresh for connection={} skipped: another caller already refreshed it", conn.getId());
+                    return new RefreshedTokens(stored.accessToken(), stored.refreshToken());
+                }
+                // The stored refresh token is authoritative: a rotating provider has killed the one the
+                // caller presented if another refresh landed, and it may have landed with a token that
+                // is itself already stale.
+                String refreshToken = stored != null && stored.refreshToken() != null && !stored.refreshToken().isBlank()
+                        ? stored.refreshToken()
+                        : presentedRefreshToken;
+                return requestRefresh(locked, connector, creds, refreshToken);
+            });
+            // The refresh persisted on the instance re-read under the lock. Bring the caller's own copy in
+            // line, so anyone who saves it later does not write the rotated-away tokens back.
+            conn.copyCredentialsFrom(lockedRow[0]);
+            return tokens;
         });
     }
 
-    /**
-     * Whether a refresh has already landed since the caller read its tokens: the stored refresh token is
-     * no longer the one the caller holds (a rotating provider has invalidated it), or the stored access
-     * token is already good beyond the refresh buffer.
-     */
-    private static boolean refreshedByAnotherCaller(DecryptedCredentials stored, String presentedRefreshToken) {
-        if (stored == null || stored.accessToken() == null || stored.accessToken().isBlank()) {
-            return false;
-        }
-        boolean refreshTokenRotated = stored.refreshToken() != null && !stored.refreshToken().isBlank()
-                && !stored.refreshToken().equals(presentedRefreshToken);
-        boolean stillFresh = stored.expiresAt() != null && stored.expiresAt()
+    /** Whether the stored access token is good beyond the refresh buffer, so nobody needs to refresh. */
+    private static boolean storedAccessTokenIsFresh(DecryptedCredentials stored) {
+        return stored != null && stored.accessToken() != null && !stored.accessToken().isBlank()
+                && stored.expiresAt() != null && stored.expiresAt()
                 .isAfter(OffsetDateTime.now().plusMinutes(TOKEN_REFRESH_BUFFER_MINUTES).toInstant());
-        return refreshTokenRotated || stillFresh;
     }
 
     private RefreshedTokens requestRefresh(Connection conn, OAuth2Connector connector, OAuthCredentials creds,
-                                           String refreshToken, String storedRefreshToken) {
+                                           String refreshToken) {
         MultiValueMap<String, String> grant = new LinkedMultiValueMap<>();
         grant.add("grant_type", "refresh_token");
         grant.add("refresh_token", refreshToken);
@@ -660,10 +716,10 @@ public class OAuthFlowService {
             // Only a permanent auth rejection costs the connection its health. A rate limit, a 5xx,
             // or a network blip (which never reaches this catch at all) is transient: retrying the
             // same credentials can still succeed, so the connection stays as healthy as it was.
-            if (isAuthFailure(e)) {
+            if (isAuthFailure(connector, e)) {
                 connectionHealthService.markUnhealthy(conn.getId(), providerMessage(e));
             }
-            if (isInvalidGrant(e)) {
+            if (isInvalidGrant(connector, e)) {
                 throw new OAuthReauthRequiredException(
                         "Refresh token for connection " + conn.getId() + " is no longer valid ("
                                 + e.getStatusCode() + ") — the user must reconnect via OAuth", e);
@@ -692,7 +748,7 @@ public class OAuthFlowService {
         connectionHealthService.markHealthy(conn.getId());
         log.info("Access token refreshed for connection={}{}", conn.getId(),
                 rotated != null ? " (refresh token rotated)" : "");
-        return new RefreshedTokens(newAccessToken, rotated != null ? rotated : storedRefreshToken);
+        return new RefreshedTokens(newAccessToken, rotated != null ? rotated : refreshToken);
     }
 
     /**
@@ -728,9 +784,8 @@ public class OAuthFlowService {
     /** Google (and most providers) return 400 {@code invalid_grant} both for a genuinely
      * expired/revoked refresh token and, rarely, for a malformed request — either way, retrying the
      * same refresh token will never succeed. */
-    private boolean isInvalidGrant(HttpClientErrorException e) {
-        String body = e.getResponseBodyAsString();
-        return body != null && body.contains("invalid_grant");
+    private boolean isInvalidGrant(OAuth2Connector connector, HttpClientErrorException e) {
+        return connector.isRefreshTokenRejected(e.getStatusCode().value(), e.getResponseBodyAsString());
     }
 
     /**
@@ -739,8 +794,9 @@ public class OAuthFlowService {
      * usable. Anything else (429, 5xx, a network error) is transient by default — the safe direction
      * to be wrong in, since a false UNHEALTHY tells a human to reconnect a connection that is fine.
      */
-    private boolean isAuthFailure(HttpClientErrorException e) {
-        if (e.getStatusCode().value() == 401 || e.getStatusCode().value() == 403) {
+    private boolean isAuthFailure(OAuth2Connector connector, HttpClientErrorException e) {
+        if (e.getStatusCode().value() == 401 || e.getStatusCode().value() == 403
+                || isInvalidGrant(connector, e)) {
             return true;
         }
         String body = e.getResponseBodyAsString();

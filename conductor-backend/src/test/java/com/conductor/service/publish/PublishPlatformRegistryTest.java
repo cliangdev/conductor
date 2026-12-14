@@ -93,7 +93,7 @@ class PublishPlatformRegistryTest {
         // One analytics call per Pin against a 60/min budget: 20 Pins an action call, never more.
         assertThat(pinterest.metrics().actionId()).isEqualTo("get_pin_metrics");
         assertThat(pinterest.metrics().maxBatch()).isEqualTo(20);
-        assertThat(pinterest.gates()).isEmpty();
+        assertThat(pinterest.gates()).containsExactly(PublishPlatform.Gate.BOARD_REQUIRED);
         assertThat(pinterest.formats()).containsExactly(PostFormat.FEED);
         assertThat(pinterest.minLead()).isEqualTo(PublishPlatformRegistry.APP_MANAGED_MIN_LEAD);
         assertThat(pinterest.optionParams()).containsExactly(
@@ -152,11 +152,14 @@ class PublishPlatformRegistryTest {
     }
 
     @Test
-    void gatesAreTikToksAlone() {
+    void gatesAreDeclaredPerPlatform_tiktokOwnsTheCreatorGatesAndPinterestTheBoardGate() {
         PublishPlatform tiktok = registry.require("tiktok");
         assertThat(tiktok.has(PublishPlatform.Gate.PRIVACY_LEVEL)).isTrue();
         assertThat(tiktok.has(PublishPlatform.Gate.CREATOR_CONSENT)).isTrue();
         assertThat(tiktok.has(PublishPlatform.Gate.CREATOR_DURATION_CAP)).isTrue();
+        assertThat(tiktok.has(PublishPlatform.Gate.BOARD_REQUIRED)).isFalse();
+        assertThat(registry.require("pinterest").has(PublishPlatform.Gate.BOARD_REQUIRED)).isTrue();
+        assertThat(registry.require("pinterest").has(PublishPlatform.Gate.PRIVACY_LEVEL)).isFalse();
         for (String other : List.of("facebook", "instagram", "youtube")) {
             assertThat(registry.require(other).gates()).as(other).isEmpty();
         }

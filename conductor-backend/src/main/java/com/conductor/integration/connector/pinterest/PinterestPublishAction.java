@@ -236,15 +236,8 @@ class PinterestPublishAction {
     }
 
     static String permanentMessage(PinterestApiException e) {
-        if (e.status() == 401) {
-            return "Pinterest rejected the access token (expired or revoked); reconnect the account. "
-                    + e.getMessage();
-        }
-        if (e.status() == 403) {
-            return "Pinterest denied access (missing scope, a board this account cannot write to, or a trial app "
-                    + "limit); reconnect the account and grant every requested permission. " + e.getMessage();
-        }
-        return e.getMessage();
+        return PinterestErrors.permanentMessage(e,
+                "missing scope, a board this account cannot write to, or a trial app limit");
     }
 
     private static String string(Map<String, Object> input, String key) {

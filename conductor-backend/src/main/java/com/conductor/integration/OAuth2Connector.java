@@ -173,6 +173,23 @@ public interface OAuth2Connector extends Connector {
         return TokenEndpointAuth.CLIENT_SECRET_POST;
     }
 
+    /**
+     * Whether the provider's answer to a refresh-token grant means this refresh token is dead for good, so
+     * the connection must be re-authorized rather than retried. The default is RFC 6749's
+     * {@code invalid_grant} appearing in the response body, which is how Google and TikTok say it.
+     *
+     * <p>A provider that does not speak RFC 6749 errors overrides this. Pinterest's token endpoint answers
+     * with its own {@code {code, message}} body and never names {@code invalid_grant}, so it keys on the
+     * status instead. Only called for a client error (4xx) of the refresh grant: a 5xx or a network failure
+     * is transient by definition and never reaches here.
+     *
+     * @param status the HTTP status of the refresh grant's response
+     * @param body   the response body, possibly null or empty
+     */
+    default boolean isRefreshTokenRejected(int status, String body) {
+        return body != null && body.contains("invalid_grant");
+    }
+
     /** Extra query params appended to the consent URL, in iteration order. */
     default Map<String, String> extraAuthorizationParams() {
         Map<String, String> params = new LinkedHashMap<>();

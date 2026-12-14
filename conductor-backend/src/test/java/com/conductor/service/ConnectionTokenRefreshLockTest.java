@@ -146,6 +146,35 @@ class ConnectionTokenRefreshLockTest extends AbstractNoneWebIntegrationTest {
         assertThat(seen).isEqualTo("changed-underneath");
     }
 
+    @Test
+    void theWaitForTheLockIsBoundedByALocalLockTimeout() {
+        String timeout = connectionService.withTokenRefreshLock(first.getId(),
+                c -> jdbc.queryForObject("SELECT current_setting('lock_timeout')", String.class));
+        assertThat(timeout).isEqualTo("15s");
+    }
+
+    @Test
+    void aFailureThatIsNotAProviderRejectionRollsTheActionsWritesBackAndSurfacesAsItself() {
+        assertThatThrownBy(() -> connectionService.<Void>withTokenRefreshLock(first.getId(), c -> {
+            jdbc.update("UPDATE connection SET health_message = 'written-then-failed' WHERE id = ?", first.getId());
+            throw new IllegalStateException("sql blew up");
+        })).isInstanceOf(IllegalStateException.class).hasMessage("sql blew up");
+
+        assertThat(jdbc.queryForObject("SELECT health_message FROM connection WHERE id = ?", String.class,
+                first.getId())).isNull();
+    }
+
+    @Test
+    void aProviderRejectionKeepsTheHealthWritesTheActionMadeBeforeThrowing() {
+        assertThatThrownBy(() -> connectionService.<Void>withTokenRefreshLock(first.getId(), c -> {
+            jdbc.update("UPDATE connection SET health_message = 'marked-unhealthy' WHERE id = ?", first.getId());
+            throw new com.conductor.integration.OAuthReauthRequiredException("dead refresh token", null);
+        })).isInstanceOf(com.conductor.integration.OAuthReauthRequiredException.class);
+
+        assertThat(jdbc.queryForObject("SELECT health_message FROM connection WHERE id = ?", String.class,
+                first.getId())).isEqualTo("marked-unhealthy");
+    }
+
     private static void await(CountDownLatch latch) {
         try {
             latch.await(10, TimeUnit.SECONDS);

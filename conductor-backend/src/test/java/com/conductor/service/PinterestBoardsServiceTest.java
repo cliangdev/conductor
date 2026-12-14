@@ -9,7 +9,6 @@ import com.conductor.integration.ConnectionContext;
 import com.conductor.integration.ConnectorRegistry;
 import com.conductor.integration.OAuthReauthRequiredException;
 import com.conductor.repository.ConnectionRepository;
-import com.fasterxml.jackson.databind.ObjectMapper;
 import jakarta.persistence.EntityNotFoundException;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
@@ -86,8 +85,25 @@ class PinterestBoardsServiceTest {
         when(connector.invoke(eq("list_boards"), any(), any())).thenReturn(result);
     }
 
+    /**
+     * The connection as stored after the board read: reading it refreshed the token, so its stored tokens
+     * and config differ from the copy loaded when the refresh began.
+     */
+    private Connection storedAfterTheRead() {
+        Connection stored = new Connection();
+        stored.setId(CONNECTION);
+        stored.setProjectId(PROJECT);
+        stored.setConnectorId("pinterest");
+        stored.setEncryptedRefreshToken("rotated-refresh-token");
+        stored.setConfigJson(connection.getConfigJson());
+        // The first read (authorisation, before the action) sees the stale copy; the write re-reads.
+        when(connectionRepository.findById(CONNECTION)).thenReturn(Optional.of(connection), Optional.of(stored));
+        return stored;
+    }
+
     @Test
-    void replacesOnlyTheBoardsKeyAndReturnsTheRefreshedTarget() throws Exception {
+    void replacesOnlyTheBoardsKeyThroughUpdateConfigOnTheConnectionReReadAfterTheRead() {
+        Connection stored = storedAfterTheRead();
         listBoardsReturns(ActionResult.ok(Map.of("boards", List.of(
                 Map.of("id", "b1", "name", "Dinners", "privacy", "PUBLIC")))));
         PublishTargetService.TargetOption refreshed = option(CONNECTION);
@@ -97,27 +113,30 @@ class PinterestBoardsServiceTest {
         PublishTargetService.TargetOption result = service.refresh(PROJECT, CONNECTION, caller);
 
         assertThat(result).isSameAs(refreshed);
-        ArgumentCaptor<Connection> saved = ArgumentCaptor.forClass(Connection.class);
-        verify(connectionRepository).save(saved.capture());
         @SuppressWarnings("unchecked")
-        Map<String, Object> config = new ObjectMapper().readValue(saved.getValue().getConfigJson(), Map.class);
-        assertThat(config).containsEntry("accountId", "u1").containsEntry("username", "rexipe");
-        assertThat(config.get("boards")).isEqualTo(List.of(
+        ArgumentCaptor<Map<String, Object>> patch = ArgumentCaptor.forClass(Map.class);
+        // The row written is the one re-read after the action, never the stale copy loaded before it, so a
+        // token the action just rotated is not overwritten with the old one.
+        verify(connectionService).updateConfig(org.mockito.ArgumentMatchers.same(stored), patch.capture());
+        assertThat(patch.getValue()).containsOnlyKeys("boards");
+        assertThat(patch.getValue().get("boards")).isEqualTo(List.of(
                 Map.of("id", "b1", "name", "Dinners", "privacy", "PUBLIC")));
+        verify(connectionRepository, never()).save(any());
+        assertThat(stored.getEncryptedRefreshToken()).isEqualTo("rotated-refresh-token");
         verify(projectSecurityService).requireEditor(PROJECT, "user-1");
     }
 
     @Test
-    void anEmptyBoardListIsStoredAsEmptyNotAsMissing() throws Exception {
+    void anEmptyBoardListIsStoredAsEmptyNotAsMissing() {
         listBoardsReturns(ActionResult.ok(Map.of("boards", List.of())));
         when(publishTargetService.listAvailableTargets(PROJECT, caller)).thenReturn(List.of(option(CONNECTION)));
 
         service.refresh(PROJECT, CONNECTION, caller);
 
-        ArgumentCaptor<Connection> saved = ArgumentCaptor.forClass(Connection.class);
-        verify(connectionRepository).save(saved.capture());
-        assertThat(new ObjectMapper().readValue(saved.getValue().getConfigJson(), Map.class).get("boards"))
-                .isEqualTo(List.of());
+        @SuppressWarnings("unchecked")
+        ArgumentCaptor<Map<String, Object>> patch = ArgumentCaptor.forClass(Map.class);
+        verify(connectionService).updateConfig(any(Connection.class), patch.capture());
+        assertThat(patch.getValue()).containsEntry("boards", List.of());
     }
 
     @Test
@@ -126,7 +145,7 @@ class PinterestBoardsServiceTest {
 
         assertThatThrownBy(() -> service.refresh(PROJECT, CONNECTION, caller))
                 .isInstanceOf(BusinessException.class).hasMessageContaining("Pinterest denied access");
-        verify(connectionRepository, never()).save(any());
+        verify(connectionService, never()).updateConfig(any(), any());
     }
 
     @Test
@@ -138,7 +157,7 @@ class PinterestBoardsServiceTest {
         doThrow(new OAuthReauthRequiredException("dead", null)).when(oAuthFlowService).withFreshToken(connection, ctx);
         assertThatThrownBy(() -> service.refresh(PROJECT, CONNECTION, caller))
                 .isInstanceOf(BusinessException.class).hasMessageContaining("reconnected");
-        verify(connectionRepository, never()).save(any());
+        verify(connectionService, never()).updateConfig(any(), any());
     }
 
     @Test
@@ -155,6 +174,6 @@ class PinterestBoardsServiceTest {
         assertThatThrownBy(() -> service.refresh(PROJECT, CONNECTION, caller))
                 .isInstanceOf(BusinessException.class).hasMessageContaining("Pinterest");
         verify(connector, never()).invoke(any(), any(), any());
-        verify(connectionRepository, never()).save(any());
+        verify(connectionService, never()).updateConfig(any(), any());
     }
 }

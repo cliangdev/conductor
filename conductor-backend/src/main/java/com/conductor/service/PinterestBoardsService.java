@@ -9,8 +9,6 @@ import com.conductor.integration.ConnectionContext;
 import com.conductor.integration.ConnectorRegistry;
 import com.conductor.integration.OAuthReauthRequiredException;
 import com.conductor.repository.ConnectionRepository;
-import com.fasterxml.jackson.core.type.TypeReference;
-import com.fasterxml.jackson.databind.ObjectMapper;
 import jakarta.persistence.EntityNotFoundException;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
@@ -38,7 +36,6 @@ import java.util.Map;
 public class PinterestBoardsService {
 
     private static final Logger log = LoggerFactory.getLogger(PinterestBoardsService.class);
-    private static final ObjectMapper MAPPER = new ObjectMapper();
     private static final String CONNECTOR_PINTEREST = "pinterest";
     private static final String ACTION_LIST_BOARDS = "list_boards";
 
@@ -80,7 +77,7 @@ public class PinterestBoardsService {
         }
 
         List<Map<String, Object>> boards = readBoards(connection);
-        writeBoards(connection, boards);
+        writeBoards(connection.getId(), boards);
 
         return publishTargetService.listAvailableTargets(projectId, caller).stream()
                 .filter(option -> connectionId.equals(option.connectionId()))
@@ -121,18 +118,16 @@ public class PinterestBoardsService {
         return out;
     }
 
-    /** Replaces only the {@code boards} key, preserving every other config key as it is now. */
-    private void writeBoards(Connection connection, List<Map<String, Object>> boards) {
-        try {
-            Map<String, Object> config = new LinkedHashMap<>();
-            if (connection.getConfigJson() != null && !connection.getConfigJson().isBlank()) {
-                config.putAll(MAPPER.readValue(connection.getConfigJson(), new TypeReference<Map<String, Object>>() { }));
-            }
-            config.put(PublishOptionsValidator.CONFIG_BOARDS, boards);
-            connection.setConfigJson(MAPPER.writeValueAsString(config));
-            connectionRepository.save(connection);
-        } catch (java.io.IOException e) {
-            throw new IllegalStateException("Connection config is not readable JSON", e);
-        }
+    /**
+     * Replaces only the {@code boards} key, on the connection as it is stored now. The row loaded when the
+     * refresh began is stale by this point: reading boards may have refreshed the access token and rotated
+     * the refresh token on another instance of the row, and saving the old copy would write the dead tokens
+     * back over the new ones. So re-read by id and merge the one config key through
+     * {@link ConnectionService#updateConfig}.
+     */
+    private void writeBoards(String connectionId, List<Map<String, Object>> boards) {
+        Connection current = connectionRepository.findById(connectionId)
+                .orElseThrow(() -> new EntityNotFoundException("Connection not found"));
+        connectionService.updateConfig(current, Map.of(PublishOptionsValidator.CONFIG_BOARDS, boards));
     }
 }

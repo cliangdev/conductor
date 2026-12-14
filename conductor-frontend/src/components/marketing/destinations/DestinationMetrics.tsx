@@ -59,6 +59,8 @@ export const REPORTED: Record<string, ReadonlySet<keyof PublishMetricSnapshot>> 
   youtube: new Set(['views', 'likes', 'comments']),
   facebook: new Set(['views', 'likes', 'comments', 'shares']),
   instagram: new Set(['views', 'likes', 'comments', 'shares']),
+  // Pinterest has no share count (a save is its equivalent, and has no column here); views are impressions.
+  pinterest: new Set(['views', 'likes', 'comments']),
 }
 
 /** "Youtube doesn't report shares." for the platforms present. */

@@ -65,11 +65,11 @@ class PinterestChannelMetricsTest {
     }
 
     @Test
-    void declaresASocialSourceWithNinetyDaysOfHistoryAndAThreeDayTrailingWindow() {
+    void declaresASocialSourceWithNinetyDaysOfHistoryAndAFiveDayTrailingWindow() {
         assertThat(connector.channel()).isEqualTo(MetricChannel.SOCIAL);
         // Pinterest allows 90 days back; the boundary day itself is avoided.
         assertThat(connector.backfillDays()).isEqualTo(89);
-        assertThat(connector.trailingDays()).isEqualTo(3);
+        assertThat(connector.trailingDays()).isEqualTo(5);
         assertThat(connector.maxDaysPerPull()).isEqualTo(90);
         assertThat(connector.prunesMissingDimensions()).isFalse();
         // Followers is a reading; everything else is a daily flow that Pinterest finalises.

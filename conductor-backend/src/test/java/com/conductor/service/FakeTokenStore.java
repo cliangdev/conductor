@@ -53,6 +53,12 @@ final class FakeTokenStore {
             }
             OffsetDateTime exp = inv.getArgument(3);
             expiresAt = exp == null ? null : exp.toInstant();
+            // Like the real updateTokens, write the new credentials onto the entity it was handed (the
+            // instance re-read under the lock), so a test can see what reached which copy of the row.
+            Connection target = inv.getArgument(0);
+            target.setEncryptedAccessToken("enc:" + accessToken);
+            target.setEncryptedRefreshToken("enc:" + refreshToken);
+            target.setTokenExpiresAt(exp);
             return null;
         }).when(connectionService).updateTokens(any(), any(), any(), any());
     }

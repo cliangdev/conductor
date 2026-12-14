@@ -179,6 +179,18 @@ public class PinterestConnector implements OAuth2Connector, ActionConnector, Cha
         return AppOwnership.DEPLOYMENT_ONLY;
     }
 
+    /**
+     * Pinterest's token endpoint reports failures as {@code Pinterest.Lib.Error} ({@code {code, message}}),
+     * never as an RFC 6749 {@code invalid_grant} (its OpenAPI spec lists 400, 401, 403, 404 and 429 for
+     * {@code /oauth/token}). A 400 or 401 from the refresh grant means the refresh token (or the client)
+     * was refused, which retrying cannot fix. 403 and 404 are left transient: they describe the app or the
+     * endpoint, not this token, and a wrong reconnect prompt costs the user more than one more attempt.
+     */
+    @Override
+    public boolean isRefreshTokenRejected(int status, String body) {
+        return status == 400 || status == 401;
+    }
+
     /** Pinterest's token endpoint authenticates the client with HTTP Basic, not form fields. */
     @Override
     public TokenEndpointAuth tokenEndpointAuth() {
@@ -327,14 +339,7 @@ public class PinterestConnector implements OAuth2Connector, ActionConnector, Cha
         if (e.isPinnerDataAccessDenied()) {
             return BUSINESS_ACCOUNT_REQUIRED;
         }
-        if (e.status() == 401) {
-            return "Pinterest rejected the access token (expired or revoked); reconnect the account. " + e.getMessage();
-        }
-        if (e.status() == 403) {
-            return "Pinterest denied access (missing scope or account not permitted); reconnect the account "
-                    + "and grant every requested permission. " + e.getMessage();
-        }
-        return e.getMessage();
+        return PinterestErrors.permanentMessage(e, "missing scope or account not permitted");
     }
 
     // ---- ChannelMetricsSource: account stats for the Social overview ----------------------------------
@@ -349,9 +354,12 @@ public class PinterestConnector implements OAuth2Connector, ActionConnector, Cha
     @Override
     public int backfillDays() { return PinterestChannelMetrics.BACKFILL_DAYS; }
 
-    /** Data lands one to two days late, so the last three days are re-read until Pinterest marks them ready. */
+    /**
+     * Data lands one to two days late, and a day can become READY later still, so the last five days are
+     * re-read until Pinterest marks them ready.
+     */
     @Override
-    public int trailingDays() { return 3; }
+    public int trailingDays() { return 5; }
 
     /** One chunk covers the whole 90 day window the API allows. */
     @Override

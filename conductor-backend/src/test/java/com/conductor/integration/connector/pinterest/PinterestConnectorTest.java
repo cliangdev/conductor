@@ -80,6 +80,24 @@ class PinterestConnectorTest {
     }
 
     @Test
+    void aRefreshGrantRejectedWith400Or401IsADeadRefreshTokenAlthoughPinterestNeverSaysInvalidGrant() {
+        // Pinterest.Lib.Error is {code, message}; the default invalid_grant body check would miss all of these.
+        String body = "{\"code\":2,\"message\":\"Invalid refresh token\"}";
+        assertThat(connector.isRefreshTokenRejected(400, body)).isTrue();
+        assertThat(connector.isRefreshTokenRejected(401, body)).isTrue();
+        assertThat(connector.isRefreshTokenRejected(401, null)).isTrue();
+        // A rate limit, a missing endpoint or an app-level refusal does not condemn the token.
+        assertThat(connector.isRefreshTokenRejected(429, body)).isFalse();
+        assertThat(connector.isRefreshTokenRejected(403, body)).isFalse();
+        assertThat(connector.isRefreshTokenRejected(404, body)).isFalse();
+    }
+
+    @Test
+    void channelMetricsRereadTheLastFiveDays() {
+        assertThat(connector.trailingDays()).isEqualTo(5);
+    }
+
+    @Test
     void toolSpecDeclaresTheFiveActionsAndBothMetricsFeeds() {
         assertThat(connector.getActions()).extracting(a -> a.id())
                 .containsExactly("list_boards", "get_account", "publish_pin", "get_pin", "get_pin_metrics");

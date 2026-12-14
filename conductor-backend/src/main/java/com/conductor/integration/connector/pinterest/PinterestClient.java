@@ -14,6 +14,7 @@ import org.springframework.http.HttpHeaders;
 import org.springframework.http.HttpMethod;
 import org.springframework.http.HttpStatusCode;
 import org.springframework.http.MediaType;
+import org.springframework.http.client.JdkClientHttpRequestFactory;
 import org.springframework.web.client.HttpStatusCodeException;
 import org.springframework.web.client.ResourceAccessException;
 import org.springframework.web.client.RestTemplate;
@@ -22,6 +23,8 @@ import org.springframework.web.util.UriComponentsBuilder;
 import java.net.ConnectException;
 import java.net.NoRouteToHostException;
 import java.net.URI;
+import java.net.http.HttpClient;
+import java.net.http.HttpConnectTimeoutException;
 import java.net.UnknownHostException;
 import java.time.Duration;
 import java.time.LocalDate;
@@ -82,11 +85,28 @@ public class PinterestClient {
     private final String apiBase;
 
     public PinterestClient() {
-        this(ConnectorHttp.restTemplate(ConnectorHttp.DEFAULT_TIMEOUT, CREATE_READ_TIMEOUT), API_BASE);
+        this(noSilentRetryRestTemplate(), API_BASE);
     }
 
-    public PinterestClient(RestTemplate restTemplate) {
-        this(restTemplate, API_BASE);
+    /**
+     * A template over {@code java.net.http.HttpClient}, not {@code HttpURLConnection} (what
+     * {@code ConnectorHttp} builds on). {@code HttpURLConnection} re-sends a POST once, silently, when a
+     * kept-alive connection turns out to be stale ({@code sun.net.http.retryPost} defaults to true), and
+     * Pinterest has no idempotency key, so a Pin create could be duplicated without this class ever
+     * knowing. The JDK client does not retry non-idempotent methods unless
+     * {@code jdk.httpclient.enableAllMethodRetry} is set, which it is not, and it follows no redirects.
+     * Same deadlines as {@code ConnectorHttp}: its default connect timeout, {@link #CREATE_READ_TIMEOUT}
+     * for the response.
+     */
+    static RestTemplate noSilentRetryRestTemplate() {
+        return noSilentRetryRestTemplate(CREATE_READ_TIMEOUT);
+    }
+
+    static RestTemplate noSilentRetryRestTemplate(Duration readTimeout) {
+        HttpClient http = HttpClient.newBuilder().connectTimeout(ConnectorHttp.DEFAULT_TIMEOUT).build();
+        JdkClientHttpRequestFactory factory = new JdkClientHttpRequestFactory(http);
+        factory.setReadTimeout(readTimeout);
+        return new RestTemplate(factory);
     }
 
     /** Base URL overridable so tests can point the client at a mock server. */
@@ -95,27 +115,20 @@ public class PinterestClient {
         this.apiBase = apiBase;
     }
 
-    /** A Pinterest API failure, with the HTTP status, Pinterest's own error code and message. */
+    /** A Pinterest API failure, with the HTTP status and Pinterest's own message. */
     public static class PinterestApiException extends IllegalStateException {
 
         private final int status;
-        private final Integer apiCode;
         private final boolean pinnerDataAccessDenied;
 
-        public PinterestApiException(String message, int status, Integer apiCode, boolean pinnerDataAccessDenied) {
+        public PinterestApiException(String message, int status, boolean pinnerDataAccessDenied) {
             super(message);
             this.status = status;
-            this.apiCode = apiCode;
             this.pinnerDataAccessDenied = pinnerDataAccessDenied;
         }
 
         public int status() {
             return status;
-        }
-
-        /** Pinterest's numeric {@code code} from the error body (2 = expired or invalid token), or null. */
-        public Integer apiCode() {
-            return apiCode;
         }
 
         /** True when retrying the same request could succeed: rate limited, timed out, or a Pinterest 5xx. */
@@ -190,20 +203,21 @@ public class PinterestClient {
         PinterestPin pin = get(accessToken, URI.create(apiBase + PINS_PATH + "/" + pinId),
                 PinterestPin.class, "Pin read");
         if (pin == null || pin.id() == null || pin.id().isBlank()) {
-            throw new PinterestApiException("Pinterest Pin read returned no Pin", 200, null, false);
+            throw new PinterestApiException("Pinterest Pin read returned no Pin", 200, false);
         }
         return pin;
     }
 
     /**
      * Whether a transport failure proves the request never reached Pinterest: the connection could not be
-     * opened (refused, unresolvable host, no route, connect timeout). A <em>read</em> timeout or a reset
+     * opened (refused, unresolvable host, no route, connect timeout: the JDK client reports the last as an
+     * {@code HttpConnectTimeoutException}). A <em>read</em> timeout or a reset
      * mid-response does not prove it, so those are not matched.
      */
     static boolean certainlyNotSent(ResourceAccessException e) {
         for (Throwable cause = e; cause != null; cause = cause.getCause() == cause ? null : cause.getCause()) {
             if (cause instanceof ConnectException || cause instanceof UnknownHostException
-                    || cause instanceof NoRouteToHostException) {
+                    || cause instanceof NoRouteToHostException || cause instanceof HttpConnectTimeoutException) {
                 return true;
             }
             if (cause instanceof java.net.SocketTimeoutException
@@ -220,7 +234,7 @@ public class PinterestClient {
         PinterestUserAccount account = get(accessToken, URI.create(apiBase + USER_ACCOUNT_PATH),
                 PinterestUserAccount.class, "user_account read");
         if (account == null || account.id() == null || account.id().isBlank()) {
-            throw new PinterestApiException("Pinterest user_account returned no account id", 200, null, false);
+            throw new PinterestApiException("Pinterest user_account returned no account id", 200, false);
         }
         return account;
     }
@@ -265,7 +279,7 @@ public class PinterestClient {
         try {
             root = JSON.readTree(body == null || body.isBlank() ? "{}" : body);
         } catch (Exception e) {
-            throw new PinterestApiException("Pinterest " + operation + " returned unreadable JSON", 200, null, false);
+            throw new PinterestApiException("Pinterest " + operation + " returned unreadable JSON", 200, false);
         }
         JsonNode bucket = root.has(ANALYTICS_BUCKET_ALL) ? root.get(ANALYTICS_BUCKET_ALL)
                 : root.size() == 1 ? root.elements().next() : null;
@@ -340,13 +354,9 @@ public class PinterestClient {
     private static PinterestApiException classify(String operation, HttpStatusCodeException e) {
         HttpStatusCode status = e.getStatusCode();
         String body = e.getResponseBodyAsString();
-        Integer code = null;
         String message = null;
         try {
             JsonNode node = JSON.readTree(body == null || body.isBlank() ? "{}" : body);
-            if (node.path("code").isInt()) {
-                code = node.path("code").asInt();
-            }
             if (node.path("message").isTextual()) {
                 message = node.path("message").asText();
             }
@@ -356,7 +366,7 @@ public class PinterestClient {
         boolean pinnerDenied = status.value() == 403 && body != null && body.contains(PINNER_DATA_ACCESS_DENIED);
         String detail = message != null ? message : truncate(body);
         return new PinterestApiException("Pinterest " + operation + " failed with HTTP " + status.value()
-                + (detail.isEmpty() ? "" : ": " + detail), status.value(), code, pinnerDenied);
+                + (detail.isEmpty() ? "" : ": " + detail), status.value(), pinnerDenied);
     }
 
     private static String truncate(String body) {

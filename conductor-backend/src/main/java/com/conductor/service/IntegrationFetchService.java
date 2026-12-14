@@ -19,7 +19,6 @@ import org.springframework.beans.factory.annotation.Qualifier;
 import org.springframework.stereotype.Service;
 
 import java.time.OffsetDateTime;
-import java.time.ZoneOffset;
 import java.util.Map;
 import java.util.Optional;
 import java.util.concurrent.ExecutorService;
@@ -37,7 +36,6 @@ public class IntegrationFetchService {
 
     private static final Logger log = LoggerFactory.getLogger(IntegrationFetchService.class);
     private static final int FETCH_TIMEOUT_SECONDS = 10;
-    private static final int TOKEN_REFRESH_BUFFER_MINUTES = 5;
 
     private final ConnectorRegistry connectorRegistry;
     private final ConnectionService connectionService;
@@ -139,29 +137,13 @@ public class IntegrationFetchService {
                 || AuthType.APP.name().equals(authType);
     }
 
+    /**
+     * Delegates to {@link OAuthFlowService#withFreshToken}, which refreshes an expiring token, carries the
+     * refresh token the provider rotated to (the one on {@code ctx} may already be dead), and lets a
+     * permanent {@link OAuthReauthRequiredException} through so the caller can short-circuit.
+     */
     private ConnectionContext maybeRefreshToken(Connection conn, ConnectionContext ctx) {
-        boolean isOAuth = AuthType.OAUTH2.name().equals(conn.getAuthType());
-        if (!isOAuth || ctx.expiresAt() == null) {
-            return ctx;
-        }
-        OffsetDateTime expiresAt = OffsetDateTime.ofInstant(ctx.expiresAt(), ZoneOffset.UTC);
-        if (OffsetDateTime.now().plusMinutes(TOKEN_REFRESH_BUFFER_MINUTES).isAfter(expiresAt)) {
-            try {
-                String newToken = oAuthFlowService.refreshAccessToken(conn, ctx.refreshToken());
-                // The fresh token's real expiry is persisted to the connection by refreshAccessToken;
-                // pass null here rather than the now-stale ctx.expiresAt() so downstream consumers don't
-                // treat the new token as already expired.
-                return new ConnectionContext(ctx.projectId(), ctx.connectorId(), ctx.connectionId(),
-                        newToken, ctx.refreshToken(), null, ctx.config(), ctx.webhookSecret());
-            } catch (OAuthReauthRequiredException e) {
-                // Permanent failure — let the caller short-circuit instead of fetching with a token
-                // we already know is dead.
-                throw e;
-            } catch (Exception e) {
-                log.warn("Token refresh failed for connection={}: {}", conn.getId(), e.getMessage());
-            }
-        }
-        return ctx;
+        return oAuthFlowService.withFreshToken(conn, ctx);
     }
 
     private void upsertCache(String connectionId, ConnectorData data, ConnectionDataCache existing) {

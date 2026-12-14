@@ -258,6 +258,10 @@ public class ConnectorAppCredentialVerificationService {
     }
 
     private Check classifyOAuthError(String provider, Map<String, Object> body, int statusCode) {
+        // Only an RFC 6749 "error" code is evidence. A provider with its own error shape (Pinterest's
+        // {code, message}) is deliberately left "could not determine" rather than guessed from the status:
+        // its spec does not say whether a 401 means bad client credentials or a bad token. (Pinterest's app
+        // is deployment-owned, so this probe is never run against it today.)
         String error = body.get("error") instanceof String value ? value.toLowerCase(Locale.ROOT) : null;
         if (error == null) {
             return indeterminate(provider + " rejected the probe with an unrecognised response (HTTP "

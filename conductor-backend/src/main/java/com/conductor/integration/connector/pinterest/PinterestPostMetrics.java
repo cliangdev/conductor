@@ -44,7 +44,14 @@ final class PinterestPostMetrics {
 
     static final String ACTION_GET_PIN_METRICS = "get_pin_metrics";
 
-    /** One analytics call per Pin; 20 keeps one action call (and one retry) well inside the 60/min budget. */
+    /** Row flag: this Pin was not read this call (rate limited); the puller records nothing for it. */
+    static final String NOT_READ = "not_read";
+
+    /**
+     * One analytics call per Pin; 20 keeps one action call well inside the 60/min budget. A failed call is
+     * retried whole by the invocation service (up to three attempts), re-reading every Pin from the start,
+     * which is why a 429 part-way through does not fail the call: see {@link #get}.
+     */
     static final int MAX_PINS = 20;
 
     /** Pinterest rejects a start date more than 90 days back; 89 keeps clear of the boundary day. */
@@ -63,8 +70,14 @@ final class PinterestPostMetrics {
 
     /**
      * 401/403 come back as a permanent error that names the reconnect (the feed reads that as setup
-     * required); 429, timeouts and 5xx are rethrown so the invocation is retried whole, never half-recorded; a
+     * required); timeouts and 5xx are rethrown so the invocation is retried whole, never half-recorded; a
      * 404 means the Pin is gone and is reported {@code unavailable}.
+     *
+     * <p>A 429 after at least one Pin was read stops the read and returns what was read, with every unread
+     * Pin marked {@code not_read}: retrying the whole call would spend the already-exhausted analytics budget
+     * again (up to three attempts of up to {@value #MAX_PINS} calls). The feed puller records nothing for a
+     * {@code not_read} Pin, so it stays due and is read on the next pull. A 429 on the very first Pin reads
+     * nothing, so it is rethrown and retried like any transient failure.
      */
     ActionResult get(Map<String, Object> input, ConnectionContext ctx) {
         String token = ctx == null ? null : ctx.accessToken();
@@ -90,6 +103,15 @@ final class PinterestPostMetrics {
                     row.put("unavailable", true);
                     rows.add(row);
                     continue;
+                }
+                if (e.status() == 429 && !rows.isEmpty()) {
+                    for (String rest : ids.subList(rows.size(), ids.size())) {
+                        Map<String, Object> unread = new LinkedHashMap<>();
+                        unread.put("post_id", rest);
+                        unread.put(NOT_READ, true);
+                        rows.add(unread);
+                    }
+                    break;
                 }
                 if (e.isTransient()) {
                     throw e;

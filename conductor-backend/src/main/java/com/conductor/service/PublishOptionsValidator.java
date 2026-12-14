@@ -289,7 +289,7 @@ public class PublishOptionsValidator {
                 inspectTikTok(target, problems);
                 problems.forEach(p -> findings.add(PublishFinding.blocker(PUBLISH_OPTIONS, p, target.getId())));
             }
-            if ("pinterest".equals(platform.id())) {
+            if (platform.has(PublishPlatform.Gate.BOARD_REQUIRED)) {
                 inspectPinterest(target, findings);
             }
             if (platform.has(PublishPlatform.Gate.CREATOR_CONSENT)) {
