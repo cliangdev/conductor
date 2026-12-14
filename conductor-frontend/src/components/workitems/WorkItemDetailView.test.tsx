@@ -478,6 +478,28 @@ describe('WorkItemDetailView', () => {
     expect(screen.getByRole('tab', { name: /^prd\.md$/i })).toBeInTheDocument()
   })
 
+  it('counts replies in a document tab and the Activity tab, as "Comments · N" does', async () => {
+    const reply = (id: string) => ({ id, authorId: 'user-3', authorName: 'Alex', content: 'agreed', createdAt: '2026-07-11T03:00:00Z' })
+    DOCS = [
+      { id: 'doc-1', filename: 'prd.md', contentType: 'text/markdown', content: 'line one\nline two' },
+      { id: 'doc-2', filename: 'design.md', contentType: 'text/markdown', content: 'design content' },
+    ]
+    COMMENTS = [
+      { id: 'c1', documentId: 'doc-2', authorId: 'user-2', authorName: 'Rita', content: 'needs work', lineNumber: 1,
+        createdAt: '2026-07-11T00:00:00Z', replies: [reply('r1'), reply('r2')] },
+      { id: 'c2', documentId: 'doc-2', authorId: 'user-2', authorName: 'Rita', content: 'and this', lineNumber: 2,
+        createdAt: '2026-07-11T01:00:00Z', replies: [] },
+      { id: 'c3', documentId: 'doc-1', authorId: 'user-2', authorName: 'Rita', content: 'overall thoughts',
+        createdAt: '2026-07-11T02:00:00Z', replies: [reply('r3')] },
+    ]
+    await renderView()
+
+    // Two threads on design.md, one with two replies: four comments.
+    expect(await screen.findByRole('tab', { name: /design\.md, 4 unresolved comments/i })).toBeInTheDocument()
+    // One item-level thread with a reply: two comments.
+    expect(screen.getByRole('tab', { name: /activity, 2 unresolved comments/i })).toBeInTheDocument()
+  })
+
   it('counts item-level comments on the Activity tab', async () => {
     COMMENTS = [
       {

@@ -23,11 +23,20 @@ public interface CommentRepository extends JpaRepository<Comment, String> {
 
     List<Comment> findAllByDocumentId(String documentId);
 
-    @Query("SELECT c.workItem.id, COUNT(c) FROM Comment c LEFT JOIN c.document d WHERE c.workItem.id IN :workItemIds AND c.resolvedAt IS NULL"
+    /**
+     * Open comments per Work Item, replies included (as GitHub and Confluence count them): each open thread counts
+     * its first comment plus every reply. Threads on a deleted document and resolved threads are left out.
+     */
+    @Query("SELECT c.workItem.id, COUNT(DISTINCT c.id) + COUNT(r.id) FROM Comment c LEFT JOIN c.document d"
+            + " LEFT JOIN CommentReply r ON r.comment = c"
+            + " WHERE c.workItem.id IN :workItemIds AND c.resolvedAt IS NULL"
             + " AND (d IS NULL OR d.deletedAt IS NULL) GROUP BY c.workItem.id")
     List<Object[]> countUnresolvedByWorkItemIds(@Param("workItemIds") List<String> workItemIds);
 
-    @Query("SELECT COUNT(c) FROM Comment c LEFT JOIN c.document d WHERE c.workItem.id = :workItemId AND c.resolvedAt IS NULL"
+    /** {@link #countUnresolvedByWorkItemIds} for one Work Item. */
+    @Query("SELECT COUNT(DISTINCT c.id) + COUNT(r.id) FROM Comment c LEFT JOIN c.document d"
+            + " LEFT JOIN CommentReply r ON r.comment = c"
+            + " WHERE c.workItem.id = :workItemId AND c.resolvedAt IS NULL"
             + " AND (d IS NULL OR d.deletedAt IS NULL)")
     long countUnresolvedByWorkItemId(@Param("workItemId") String workItemId);
 

@@ -90,6 +90,7 @@ import {
   workItemListPath,
 } from '@/lib/workflows'
 import type { Comment, PendingCommentDraft, TextQuoteAnchor } from '@/components/comments/types'
+import { commentsIn } from '@/components/comments/commentCount'
 import type { DocumentContentType } from '@/components/workitems/documentUpload'
 import type { DetailDocument, DetailIssue, DetailReview, DetailReviewer } from '@/components/workitems/detailTypes'
 import type { Member } from '@/components/workitems/listTypes'
@@ -204,13 +205,16 @@ function nextPendingId(): string {
   return `pending-${Date.now()}-${pendingIdCounter}`
 }
 
+/** Open comments on one document, replies included: what its tab's 💬 shows, matching "Comments · N". */
 function unresolvedCountForDocument(comments: Comment[], documentId: string): number {
-  return comments.filter((c) => c.documentId === documentId && !c.resolvedAt).length
+  return comments
+    .filter((c) => c.documentId === documentId && !c.resolvedAt)
+    .reduce((n, c) => n + commentsIn(c), 0)
 }
 
 /** Comments on the item itself rather than a line of one of its documents — these live in Activity. */
 function unresolvedItemLevelCount(comments: Comment[]): number {
-  return comments.filter((c) => c.lineNumber == null && !c.resolvedAt).length
+  return comments.filter((c) => c.lineNumber == null && !c.resolvedAt).reduce((n, c) => n + commentsIn(c), 0)
 }
 
 /**
