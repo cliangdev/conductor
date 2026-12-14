@@ -18,6 +18,8 @@ import java.util.Set;
  *   <li>{@code 9x16} → TikTok (its only format), and Instagram's {@code REEL} format.</li>
  *   <li>{@code 4x5} → Instagram's {@code FEED} format.</li>
  *   <li>{@code 1x1} → Facebook's {@code FEED} format.</li>
+ *   <li>{@code 2x3} → Pinterest's {@code FEED} format (an image Pin; a carousel of {@code 2x3} slides is a
+ *       carousel Pin). Video Pins are not supported yet, so a video frame never maps here.</li>
  *   <li>{@code story} → any platform's {@code STORY} format.</li>
  * </ul>
  *
@@ -32,12 +34,14 @@ public final class CreativePlacementTargetMapper {
     private static final String PLACEMENT_4X5 = "4x5";
     private static final String PLACEMENT_1X1 = "1x1";
     private static final String PLACEMENT_STORY = "story";
+    private static final String PLACEMENT_2X3 = "2x3";
     private static final String PLACEMENT_16X9 = "16x9";
 
     private static final String TIKTOK = "tiktok";
     private static final String INSTAGRAM = "instagram";
     private static final String FACEBOOK = "facebook";
     private static final String YOUTUBE = "youtube";
+    private static final String PINTEREST = "pinterest";
 
     private CreativePlacementTargetMapper() {
     }
@@ -54,6 +58,7 @@ public final class CreativePlacementTargetMapper {
             case PLACEMENT_9X16 -> TIKTOK.equals(platform) || (INSTAGRAM.equals(platform) && format == PostFormat.REEL);
             case PLACEMENT_4X5 -> INSTAGRAM.equals(platform) && format == PostFormat.FEED;
             case PLACEMENT_1X1 -> FACEBOOK.equals(platform) && format == PostFormat.FEED;
+            case PLACEMENT_2X3 -> PINTEREST.equals(platform) && format == PostFormat.FEED;
             case PLACEMENT_STORY -> format == PostFormat.STORY;
             default -> false;
         };
@@ -139,7 +144,7 @@ public final class CreativePlacementTargetMapper {
      * Where a CAROUSEL's image set goes: the one placement (of those that actually have slides) whose list
      * this {@code target} publishes, or null when the target cannot take a multi-image post at all.
      * Instagram's feed prefers {@code 4x5} then {@code 1x1}; Facebook's feed {@code 1x1} then {@code 4x5};
-     * TikTok {@code 9x16} then {@code 4x5}. An Instagram or Facebook reel, any story and YouTube get null:
+     * TikTok {@code 9x16} then {@code 4x5}; Pinterest's feed {@code 2x3} only. An Instagram or Facebook reel, any story and YouTube get null:
      * a reel is one video, a story one item, YouTube has no image posts.
      */
     public static String carouselPlacementFor(PostPublishTarget target, Set<String> placementsWithSlides) {
@@ -155,6 +160,8 @@ public final class CreativePlacementTargetMapper {
             preference = new String[] {PLACEMENT_1X1, PLACEMENT_4X5};
         } else if (TIKTOK.equals(platform)) {
             preference = new String[] {PLACEMENT_9X16, PLACEMENT_4X5};
+        } else if (PINTEREST.equals(platform) && format == PostFormat.FEED) {
+            preference = new String[] {PLACEMENT_2X3};
         } else {
             return null;
         }

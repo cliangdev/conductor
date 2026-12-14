@@ -466,6 +466,174 @@ class MediaTargetValidatorTest {
         verify(postPublishTargetRepository, never()).save(any());
     }
 
+    // --- Pinterest: image and carousel Pins on the API lanes ---
+
+    @Test
+    void pinterestRefusesAVideoTelling_itIsNotSupportedYet() {
+        givenTargets(target("pinterest", "conn-pin", "@rexipe"));
+        givenAssets(video("clip.mp4", 5_000_000L, 1080, 1920, "20"));
+
+        assertThatThrownBy(this::approve)
+                .isInstanceOf(UnprocessableEntityException.class)
+                .hasMessageContaining("Pinterest (@rexipe)")
+                .hasMessageContaining("clip.mp4")
+                .hasMessageContaining("video Pins aren't supported yet");
+    }
+
+    @Test
+    void aManualPinterestDestinationMayCarryAVideoBecauseAPersonPostsIt() {
+        PostPublishTarget manual = target("pinterest", null, "Pinterest (manual)");
+        manual.setLane(PublishLane.MANUAL);
+        givenTargets(manual);
+        givenAssets(video("clip.mp4", 5_000_000L, 1080, 1920, "20"));
+
+        assertThatCode(this::approve).doesNotThrowAnyException();
+    }
+
+    @Test
+    void pinterestRefusesMoreThanFiveImages() {
+        givenTargets(target("pinterest", "conn-pin", "@rexipe"));
+        givenAssets(pins(6));
+
+        assertThatThrownBy(this::approve)
+                .isInstanceOf(UnprocessableEntityException.class)
+                .hasMessageContaining("6 images")
+                .hasMessageContaining("at most 5");
+    }
+
+    @Test
+    void pinterestAcceptsTwoToFiveImagesOfTheSameShapeWithoutAWarning() {
+        givenTargets(target("pinterest", "conn-pin", "@rexipe"));
+        givenAssets(pins(5));
+
+        MediaTargetValidator.Result result = approve();
+
+        assertThat(result.warnings()).noneMatch(w -> w.contains("Pinterest"));
+    }
+
+    @Test
+    void pinterestAcceptsJpegAndPngButRefusesOtherImageTypes() {
+        givenTargets(target("pinterest", "conn-pin", "@rexipe"));
+        givenAssets(image("a.png", "image/png", 1000, 1500), image("b.jpg", "image/jpeg", 1000, 1500));
+        assertThatCode(this::approve).doesNotThrowAnyException();
+
+        givenAssets(image("loop.gif", "image/gif", 1000, 1500));
+        assertThatThrownBy(this::approve)
+                .isInstanceOf(UnprocessableEntityException.class)
+                .hasMessageContaining("image/gif")
+                .hasMessageContaining("JPEG or PNG");
+    }
+
+    @Test
+    void pinterestRefusesAnImageOverTwentyMegabytes() {
+        givenTargets(target("pinterest", "conn-pin", "@rexipe"));
+        Asset big = image("huge.jpg", "image/jpeg", 1000, 1500);
+        big.setSizeBytes(21L * 1024 * 1024);
+        givenAssets(big);
+
+        assertThatThrownBy(this::approve)
+                .isInstanceOf(UnprocessableEntityException.class)
+                .hasMessageContaining("huge.jpg")
+                .hasMessageContaining("20 MB");
+    }
+
+    @Test
+    void pinterestAllowsAnImageOfExactlyTwentyMegabytes() {
+        givenTargets(target("pinterest", "conn-pin", "@rexipe"));
+        Asset edge = image("edge.jpg", "image/jpeg", 1000, 1500);
+        edge.setSizeBytes(20L * 1024 * 1024);
+        givenAssets(edge);
+
+        assertThatCode(this::approve).doesNotThrowAnyException();
+    }
+
+    @Test
+    void pinterestRefusesATitleOverOneHundredAndADescriptionOverEightHundred() {
+        givenTargets(target("pinterest", "conn-pin", "@rexipe"));
+        givenAssets(image("a.jpg", "image/jpeg", 1000, 1500));
+        post.setTitle("t".repeat(101));
+        post.setDescription("d".repeat(801));
+
+        assertThatThrownBy(this::approve)
+                .isInstanceOf(UnprocessableEntityException.class)
+                .hasMessageContaining("101-character title")
+                .hasMessageContaining("Pinterest allows 100")
+                .hasMessageContaining("801-character description");
+    }
+
+    @Test
+    void pinterestAllowsATitleOfOneHundredAndADescriptionOfEightHundred() {
+        givenTargets(target("pinterest", "conn-pin", "@rexipe"));
+        givenAssets(image("a.jpg", "image/jpeg", 1000, 1500));
+        post.setTitle("t".repeat(100));
+        post.setDescription("d".repeat(800));
+
+        assertThatCode(this::approve).doesNotThrowAnyException();
+    }
+
+    @Test
+    void pinterestUsesTheDestinationsCaptionOverrideForTheDescriptionLimit() {
+        PostPublishTarget pin = target("pinterest", "conn-pin", "@rexipe");
+        givenTargets(pin);
+        givenAssets(image("a.jpg", "image/jpeg", 1000, 1500));
+        post.setDescription("d".repeat(900));
+        pin.setCaptionOverride("short");
+
+        assertThatCode(this::approve).doesNotThrowAnyException();
+    }
+
+    @Test
+    void pinterestWarnsWhenASingleImageIsFarFromTall() {
+        givenTargets(target("pinterest", "conn-pin", "@rexipe"));
+        givenAssets(image("wide.jpg", "image/jpeg", 1600, 900));
+
+        MediaTargetValidator.Result result = approve();
+
+        assertThat(result.warnings()).singleElement(org.assertj.core.api.InstanceOfAssertFactories.STRING)
+                .contains("Pinterest").contains("1:2 and 4:5").contains("2:3");
+    }
+
+    @Test
+    void pinterestWarnsForASquareImageAndForOneTallerThanOneToTwo() {
+        givenTargets(target("pinterest", "conn-pin", "@rexipe"));
+        givenAssets(image("square.jpg", "image/jpeg", 1000, 1000));
+        assertThat(approve().warnings()).anyMatch(w -> w.contains("Pinterest favours tall"));
+
+        givenAssets(image("tall.jpg", "image/jpeg", 500, 1100));
+        assertThat(approve().warnings()).anyMatch(w -> w.contains("Pinterest favours tall"));
+    }
+
+    @Test
+    void pinterestDoesNotWarnAcrossTheWholeFavouredBandOrWhenTheSizeIsUnknown() {
+        givenTargets(target("pinterest", "conn-pin", "@rexipe"));
+        for (int[] size : new int[][] {{1000, 1500}, {1000, 2000}, {1000, 1250}, {1000, 1251}}) {
+            givenAssets(image("ok.jpg", "image/jpeg", size[0], size[1]));
+            assertThat(approve().warnings()).as(size[0] + "x" + size[1]).isEmpty();
+        }
+        givenAssets(image("unknown.jpg", "image/jpeg", null, null));
+        assertThat(approve().warnings()).isEmpty();
+    }
+
+    @Test
+    void pinterestWarnsWhenCarouselImagesDifferInShape() {
+        givenTargets(target("pinterest", "conn-pin", "@rexipe"));
+        givenAssets(image("a.jpg", "image/jpeg", 1000, 1500), image("b.jpg", "image/jpeg", 1000, 1000));
+
+        MediaTargetValidator.Result result = approve();
+
+        assertThat(result.warnings()).singleElement(org.assertj.core.api.InstanceOfAssertFactories.STRING)
+                .contains("Pinterest (@rexipe)").contains("mixed aspect ratios").contains("0.67:1")
+                .doesNotContain("Instagram");
+    }
+
+    private Asset[] pins(int count) {
+        Asset[] assets = new Asset[count];
+        for (int i = 0; i < count; i++) {
+            assets[i] = image("pin" + i + ".jpg", "image/jpeg", 1000, 1500);
+        }
+        return assets;
+    }
+
     // --- helpers ---
 
     private MediaTargetValidator.Result approve() {

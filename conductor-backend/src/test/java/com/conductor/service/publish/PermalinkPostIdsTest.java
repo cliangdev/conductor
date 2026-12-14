@@ -30,6 +30,23 @@ class PermalinkPostIdsTest {
     }
 
     @Test
+    void readsAPinterestPinIdFromAnyOfItsHostsAndSlugForms() {
+        assertThat(PermalinkPostIds.parse("pinterest", "https://www.pinterest.com/pin/1234567890123/"))
+                .contains("1234567890123");
+        assertThat(PermalinkPostIds.parse("pinterest", "https://uk.pinterest.com/pin/987654321/?utm_source=x"))
+                .contains("987654321");
+        assertThat(PermalinkPostIds.parse("pinterest", "https://www.pinterest.co.uk/pin/555")).contains("555");
+        assertThat(PermalinkPostIds.parse("Pinterest", " https://pinterest.com/pin/my-recipe--4242/ ")).contains("4242");
+    }
+
+    @Test
+    void aPinterestShortLinkOrBoardLinkYieldsNothing() {
+        // pin.it/<code> carries a code, not the Pin id, and a board or profile has no Pin id at all.
+        assertThat(PermalinkPostIds.parse("pinterest", "https://pin.it/4abcDEF")).isEmpty();
+        assertThat(PermalinkPostIds.parse("pinterest", "https://www.pinterest.com/rexipe/dinners/")).isEmpty();
+    }
+
+    @Test
     void yieldsNothingRatherThanSomethingWrong() {
         // An Instagram shortcode is not the media id Graph reads by.
         assertThat(PermalinkPostIds.parse("instagram", "https://www.instagram.com/p/C1abc23DeF/")).isEmpty();

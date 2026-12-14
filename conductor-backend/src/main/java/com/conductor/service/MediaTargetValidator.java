@@ -107,6 +107,22 @@ public class MediaTargetValidator {
 
     private static final String INSTAGRAM_FEED_IMAGE_TYPE = "image/jpeg";
 
+    /** A Pinterest carousel Pin holds 2 to 5 images. */
+    public static final int PINTEREST_MAX_IMAGES = 5;
+    /** Pinterest's image file ceiling: 20 MB. */
+    public static final long PINTEREST_MAX_IMAGE_BYTES = 20L * 1024 * 1024;
+    /** Pinterest image Pins accept JPEG and PNG. */
+    private static final Set<String> PINTEREST_IMAGE_TYPES = Set.of("image/jpeg", "image/png");
+    /** The Pin title and description ceilings (the Post's title and caption). */
+    public static final int PINTEREST_MAX_TITLE_CHARS = 100;
+    public static final int PINTEREST_MAX_DESCRIPTION_CHARS = 800;
+    /**
+     * Pinterest's feed favours tall Pins; a single image outside width/height 0.5 (1:2) to 0.8 (4:5) is
+     * shown cropped or small, so it is a warning rather than a refusal.
+     */
+    private static final double PINTEREST_MIN_ASPECT = 0.5;
+    private static final double PINTEREST_MAX_ASPECT = 0.8;
+
     /** Finding codes. A file's type, size, dimensions or aspect a platform refuses, or cannot be checked. */
     public static final String MEDIA_FORMAT = "MEDIA_FORMAT";
     /** The set as a whole: too many items, a mix a platform refuses, or the wrong count. */
@@ -611,6 +627,7 @@ public class MediaTargetValidator {
             case "facebook" -> inspectFacebook(target, asset, problems);
             case "tiktok" -> inspectTikTok(target, asset, problems);
             case "youtube" -> inspectYouTube(target, asset, warnings);
+            case "pinterest" -> inspectPinterest(target, asset, problems);
             default -> { }
         }
     }
@@ -647,6 +664,7 @@ public class MediaTargetValidator {
                 }
             }
             case "tiktok" -> inspectTikTokComposition(target, media, videos, images, where, problems);
+            case "pinterest" -> inspectPinterestComposition(media, images, where, problems, warnings);
             case "youtube" -> {
                 if (images > 0) {
                     problems.add(where + " has " + images + " image(s) — YouTube publishes video only; "
@@ -694,11 +712,69 @@ public class MediaTargetValidator {
     }
 
     /**
+     * A Pinterest image Pin or carousel Pin: one to {@value #PINTEREST_MAX_IMAGES} images. A video is
+     * refused per file ({@link #inspectPinterest}); this checks the count, and warns about shape.
+     */
+    private void inspectPinterestComposition(List<Asset> media, long images, String where, List<String> problems,
+                                             List<String> warnings) {
+        if (images > PINTEREST_MAX_IMAGES) {
+            problems.add(where + " has " + images + " images — a Pinterest carousel Pin holds at most "
+                    + PINTEREST_MAX_IMAGES + "; drop some for this destination");
+            return;
+        }
+        if (images == 1 && media.size() == 1) {
+            MediaMetadata.of(media.get(0)).aspectRatio().ifPresent(aspect -> {
+                if (aspect < PINTEREST_MIN_ASPECT - ASPECT_EPSILON || aspect > PINTEREST_MAX_ASPECT + ASPECT_EPSILON) {
+                    warnings.add(where + " is a " + formatAspect(aspect) + ":1 image — Pinterest favours tall "
+                            + "Pins between 1:2 and 4:5 (2:3 is ideal), and shows other shapes cropped or small");
+                }
+            });
+        } else if (images > 1) {
+            warnCarouselAspects(media, where, warnings, "Pinterest carousels expect every image to share one "
+                    + "aspect ratio, and the first sets it (");
+        }
+    }
+
+    /**
+     * Pinterest takes JPEG and PNG up to 20 MB. A video is refused on the API lanes: Conductor does not
+     * publish video Pins yet. A MANUAL destination is a person posting it themselves, which Pinterest
+     * allows, so only the API lanes refuse it.
+     */
+    private void inspectPinterest(PostPublishTarget target, Asset asset, List<String> problems) {
+        if (isVideo(asset)) {
+            if (target.getLane() != PublishLane.MANUAL) {
+                problems.add(describe(target, asset) + " is a video — Pinterest video Pins aren't supported yet;"
+                        + " publish images only, or post the video to Pinterest by hand");
+            }
+            return;
+        }
+        if (!isImage(asset)) {
+            return;
+        }
+        String contentType = AssetUploadPolicy.normalizeContentType(asset.getContentType());
+        if (!PINTEREST_IMAGE_TYPES.contains(contentType)) {
+            problems.add(describe(target, asset) + " is " + contentType
+                    + " — Pinterest Pins accept JPEG or PNG only; re-export it as a JPEG");
+            return;
+        }
+        Long sizeBytes = asset.getSizeBytes();
+        if (sizeBytes != null && sizeBytes > PINTEREST_MAX_IMAGE_BYTES) {
+            problems.add(describe(target, asset) + " is " + formatSize(sizeBytes)
+                    + " — Pinterest images must be at most 20 MB");
+        }
+    }
+
+    /**
      * Instagram crops every carousel item to the <b>first</b> item's aspect ratio, so a carousel of mixed
      * shapes silently loses parts of the later ones. Advisory rather than blocking: the post publishes and
      * may well be what the author wanted, but they should know before a reviewer approves it.
      */
     private void warnCarouselAspects(List<Asset> media, String where, List<String> warnings) {
+        warnCarouselAspects(media, where, warnings, null);
+    }
+
+    /** {@code leadIn} replaces Instagram's cropping sentence for a platform with its own rule; it ends mid-sentence, before the ratio. */
+    private void warnCarouselAspects(List<Asset> media, String where, List<String> warnings, String leadIn) {
         OptionalDouble first = MediaMetadata.of(media.get(0)).aspectRatio();
         if (first.isEmpty()) {
             return;
@@ -710,8 +786,9 @@ public class MediaTargetValidator {
                 .filter(OptionalDouble::isPresent)
                 .anyMatch(aspect -> Math.abs(aspect.getAsDouble() - reference) > ASPECT_EPSILON);
         if (mixed) {
-            warnings.add(where + " is a carousel of mixed aspect ratios — Instagram crops every item to the "
-                    + "first one's shape (" + formatAspect(reference) + ":1)");
+            warnings.add(where + " is a carousel of mixed aspect ratios — "
+                    + (leadIn != null ? leadIn + formatAspect(reference) + ":1)"
+                    : "Instagram crops every item to the first one's shape (" + formatAspect(reference) + ":1)"));
         }
     }
 
@@ -740,6 +817,13 @@ public class MediaTargetValidator {
                 } else {
                     refuseIfLonger(caption, TIKTOK_MAX_CAPTION_CHARS, where, "caption", problems);
                 }
+            }
+            case "pinterest" -> {
+                if (title != null && title.length() > PINTEREST_MAX_TITLE_CHARS) {
+                    problems.add(where + " has a " + title.length() + "-character title — Pinterest allows "
+                            + PINTEREST_MAX_TITLE_CHARS + "; shorten the Post's title");
+                }
+                refuseIfLonger(caption, PINTEREST_MAX_DESCRIPTION_CHARS, where, "description", problems);
             }
             case "youtube" -> {
                 if (title != null && title.length() > YOUTUBE_MAX_TITLE_CHARS) {

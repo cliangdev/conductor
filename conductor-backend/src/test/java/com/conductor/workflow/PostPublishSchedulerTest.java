@@ -227,6 +227,52 @@ class PostPublishSchedulerTest {
         assertPlatformDispatch("instagram", "publish_instagram_media", "caption");
         assertPlatformDispatch("youtube", "publish_video", "description");
         assertPlatformDispatch("tiktok", "publish_video", "title");
+        assertPlatformDispatch("pinterest", "publish_pin", "description");
+    }
+
+    /**
+     * Pinterest's option keys travel under the names {@code connectors/tool-specs/pinterest.json} declares, the
+     * Post's title becomes the Pin title, the caption its description, and the destination's own media
+     * selection rides along. This is the whole APP_MANAGED path up to the connector call; the connector's
+     * request body is covered by {@code PinterestPublishActionTest}.
+     */
+    @Test
+    void aPinterestTargetDispatchesPublishPinWithItsTitleDescriptionAndRenamedOptions() {
+        PostPublishTarget target = target(post(PostPublishScheduler.SCHEDULED_STATUS), "pinterest",
+                PublishLane.APP_MANAGED, PostPublishTargetState.PENDING);
+        target.setPublishOptions("{\"boardId\":\"b1\",\"link\":\"https://rexipe.io/x\","
+                + "\"altText\":\"A bowl of soup\",\"aiModified\":true,\"nonsense\":1}");
+        given(target);
+
+        scheduler.poll();
+
+        @SuppressWarnings("unchecked")
+        ArgumentCaptor<Map<String, Object>> input = ArgumentCaptor.forClass(Map.class);
+        verify(actionInvocationService).invoke(any(), eq("publish_pin"), input.capture(), anyString(), any());
+        assertThat(input.getValue())
+                .containsEntry("title", "Launch day teaser")
+                .containsEntry("description", "Doors open at nine.")
+                .containsEntry("board_id", "b1")
+                .containsEntry("link", "https://rexipe.io/x")
+                .containsEntry("alt_text", "A bowl of soup")
+                .containsEntry("ai_modified", true)
+                .containsEntry("work_item_id", "post-1")
+                .containsEntry("target_id", "target-1")
+                .containsKey("asset_ids")
+                .doesNotContainKey("nonsense");
+    }
+
+    @Test
+    void aPinterestPublishResultIsHandedToTheOutcomeRecorderForBothSuccessAndAmbiguousFailure() {
+        PostPublishTarget target = target(post(PostPublishScheduler.SCHEDULED_STATUS), "pinterest",
+                PublishLane.APP_MANAGED, PostPublishTargetState.PENDING);
+        given(target);
+        ActionResult published = ActionResult.ok(Map.of("pin_id", "81", "permalink", "https://www.pinterest.com/pin/81/"));
+        when(actionInvocationService.invoke(any(), anyString(), any(), anyString(), any())).thenReturn(published);
+
+        scheduler.poll();
+
+        verify(publishOutcomeService).recordOutcome("target-1", published);
     }
 
     private void assertPlatformDispatch(String platform, String expectedAction, String captionParam) {

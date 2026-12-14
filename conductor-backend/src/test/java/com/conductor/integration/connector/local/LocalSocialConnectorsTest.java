@@ -94,7 +94,8 @@ class LocalSocialConnectorsTest {
         assertThat(youtube.getActions()).extracting(a -> a.id())
                 .contains("publish_video", "unpublish_video", "get_video_status");
         assertThat(tiktok.getActions()).extracting(a -> a.id()).contains("publish_video");
-        assertThat(pinterest.getActions()).extracting(a -> a.id()).contains("list_boards", "get_account");
+        assertThat(pinterest.getActions()).extracting(a -> a.id())
+                .contains("list_boards", "get_account", "publish_pin", "get_pin");
     }
 
     // ---- Meta account selection --------------------------------------------------------------------
@@ -441,7 +442,10 @@ class LocalSocialConnectorsTest {
                 realConstant(REAL_PINTEREST, "CONFIG_ACCOUNT_ID"),
                 realConstant(REAL_PINTEREST, "CONFIG_USERNAME"),
                 realConstant(REAL_PINTEREST, "CONFIG_ACCOUNT_TYPE"),
-                realConstant(REAL_PINTEREST, "CONFIG_BUSINESS_NAME"));
+                realConstant(REAL_PINTEREST, "CONFIG_BUSINESS_NAME"),
+                realConstant(REAL_PINTEREST, "CONFIG_BOARDS"));
+        // The cached boards are what the target picker and the approval gate read: three, each id/name/privacy.
+        assertThat((List<?>) completion.config().get(realConstant(REAL_PINTEREST, "CONFIG_BOARDS"))).hasSize(3);
         assertThat(completion.label()).isEqualTo("@local-pinterest");
         assertThat(pinterest.accountIdentity(completion.config())).contains("local-pinterest-1");
         assertThat(pinterest.usesStubAuthorization()).isTrue();
@@ -458,6 +462,31 @@ class LocalSocialConnectorsTest {
         assertThat(account.output()).containsEntry("username", "local-pinterest").containsKey("followerCount");
 
         assertThat(pinterest.invoke("nope", Map.of(), pinterestContext()).success()).isFalse();
+    }
+
+    @Test
+    void localPinterestPublishesAFakePinAndReadsItBack() {
+        ActionResult published = pinterest.invoke("publish_pin",
+                Map.of("board_id", "local-board-1", "title", "Dinner"), pinterestContext());
+
+        assertThat(published.success()).isTrue();
+        String pinId = (String) published.output().get("pin_id");
+        assertThat(pinId).startsWith("local-pin-");
+        assertThat(published.output()).containsEntry("permalink", "https://www.pinterest.com/pin/" + pinId + "/");
+        // Two publishes are two Pins: the stub must not hand back one id for everything.
+        assertThat(pinterest.invoke("publish_pin", Map.of("board_id", "local-board-1"), pinterestContext())
+                .output().get("pin_id")).isNotEqualTo(pinId);
+
+        ActionResult read = pinterest.invoke("get_pin", Map.of("pin_id", pinId), pinterestContext());
+        assertThat(read.success()).isTrue();
+        assertThat(read.output()).containsEntry("pin_id", pinId)
+                .containsEntry("permalink", "https://www.pinterest.com/pin/" + pinId + "/");
+    }
+
+    @Test
+    void localPinterestRefusesAPublishWithNoBoardAndAReadWithNoPin() {
+        assertThat(pinterest.invoke("publish_pin", Map.of("title", "x"), pinterestContext()).success()).isFalse();
+        assertThat(pinterest.invoke("get_pin", Map.of(), pinterestContext()).success()).isFalse();
     }
 
     // ---- no network --------------------------------------------------------------------------------

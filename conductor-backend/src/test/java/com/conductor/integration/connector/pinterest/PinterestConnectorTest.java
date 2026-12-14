@@ -44,6 +44,14 @@ class PinterestConnectorTest {
         return new ConnectionContext("proj", "pinterest", "conn-1", TOKEN, "pinr_refresh", null, Map.of(), null);
     }
 
+    private void expectBoards() {
+        server.expect(requestTo(BASE + "/boards?page_size=250")).andExpect(method(HttpMethod.GET))
+                .andRespond(withSuccess("""
+                        {"items":[{"id":"b1","name":"Dinners","privacy":"PUBLIC","pin_count":4},
+                                  {"id":"b2","name":"Drafts","privacy":"SECRET"}],"bookmark":null}""",
+                        MediaType.APPLICATION_JSON));
+    }
+
     private static final String BUSINESS_ACCOUNT = """
             {"id":"1234567","username":"rexipeio","account_type":"BUSINESS","business_name":"Rexipe",
              "profile_image":"https://i.pinimg.com/avatar.jpg","follower_count":42,"board_count":3}""";
@@ -72,8 +80,9 @@ class PinterestConnectorTest {
     }
 
     @Test
-    void toolSpecDeclaresTheTwoActions() {
-        assertThat(connector.getActions()).extracting(a -> a.id()).containsExactly("list_boards", "get_account");
+    void toolSpecDeclaresTheFourActions() {
+        assertThat(connector.getActions()).extracting(a -> a.id())
+                .containsExactly("list_boards", "get_account", "publish_pin", "get_pin");
         assertThat(connector.getToolSpec().ingest()).isEmpty();
     }
 
@@ -84,6 +93,7 @@ class PinterestConnectorTest {
         server.expect(requestTo(BASE + "/user_account")).andExpect(method(HttpMethod.GET))
                 .andExpect(header("Authorization", "Bearer " + TOKEN))
                 .andRespond(withSuccess(BUSINESS_ACCOUNT, MediaType.APPLICATION_JSON));
+        expectBoards();
 
         OAuthCompletion completion = connector.completeAuthorization(
                 new OAuthCompletionRequest(TOKEN, "pinr_refresh", null));
@@ -95,6 +105,10 @@ class PinterestConnectorTest {
                 .containsEntry("businessName", "Rexipe")
                 .containsEntry("profileImage", "https://i.pinimg.com/avatar.jpg");
         assertThat(completion.label()).isEqualTo("@rexipeio");
+        // The boards are cached on the connection for the picker and the approval gate: id, name, privacy only.
+        assertThat(completion.config().get("boards")).isEqualTo(List.of(
+                Map.of("id", "b1", "name", "Dinners", "privacy", "PUBLIC"),
+                Map.of("id", "b2", "name", "Drafts", "privacy", "SECRET")));
         // Null means "keep the exchanged tokens": a connector must not swap a rotating token out.
         assertThat(completion.accessToken()).isNull();
         assertThat(completion.refreshToken()).isNull();
@@ -106,12 +120,27 @@ class PinterestConnectorTest {
     void completeAuthorization_stillConnectsAPinnerAccountAndRecordsItsType() {
         server.expect(requestTo(BASE + "/user_account"))
                 .andRespond(withSuccess(PINNER_ACCOUNT, MediaType.APPLICATION_JSON));
+        expectBoards();
 
         OAuthCompletion completion = connector.completeAuthorization(
                 new OAuthCompletionRequest(TOKEN, "pinr_refresh", null));
 
         assertThat(completion.config()).containsEntry("accountType", "PINNER").containsEntry("accountId", "7654321")
                 .doesNotContainKey("businessName");
+    }
+
+    @Test
+    void completeAuthorization_stillConnectsWhenTheBoardListCannotBeRead() {
+        server.expect(requestTo(BASE + "/user_account"))
+                .andRespond(withSuccess(BUSINESS_ACCOUNT, MediaType.APPLICATION_JSON));
+        server.expect(requestTo(BASE + "/boards?page_size=250"))
+                .andRespond(withStatus(org.springframework.http.HttpStatus.FORBIDDEN)
+                        .contentType(MediaType.APPLICATION_JSON).body("{\"code\":403,\"message\":\"Not authorized\"}"));
+
+        OAuthCompletion completion = connector.completeAuthorization(new OAuthCompletionRequest(TOKEN, null, null));
+
+        // No cache is not an empty cache: the gate must not read "no boards" as "every board is wrong".
+        assertThat(completion.config()).containsEntry("accountId", "1234567").doesNotContainKey("boards");
     }
 
     @Test
@@ -225,7 +254,7 @@ class PinterestConnectorTest {
 
     @Test
     void unknownActionAndMissingTokenArePermanentErrors() {
-        assertThat(connector.invoke("publish_pin", Map.of(), ctx()).success()).isFalse();
+        assertThat(connector.invoke("revoke_pin", Map.of(), ctx()).success()).isFalse();
         ConnectionContext tokenless = new ConnectionContext("p", "pinterest", "c", null, null, null, Map.of(), null);
         assertThat(connector.invoke("list_boards", Map.of(), tokenless).success()).isFalse();
     }

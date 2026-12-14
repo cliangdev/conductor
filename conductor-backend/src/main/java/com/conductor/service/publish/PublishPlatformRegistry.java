@@ -102,7 +102,19 @@ public class PublishPlatformRegistry {
                     new MetricsAction("query_video_metrics", 20),
                     tiktokOptionParams(),
                     APP_MANAGED_MIN_LEAD, null,
-                    EnumSet.of(Gate.PRIVACY_LEVEL, Gate.CREATOR_CONSENT, Gate.CREATOR_DURATION_CAP)));
+                    EnumSet.of(Gate.PRIVACY_LEVEL, Gate.CREATOR_CONSENT, Gate.CREATOR_DURATION_CAP)),
+            // Pinterest has no scheduling and no idempotency key, so Conductor holds the Pin and creates it at
+            // fire time (APP_MANAGED); there is nothing to revoke or confirm. Metrics arrive in a later phase.
+            // `title` is the Post's title in its own right, and the caption is the Pin description.
+            new PublishPlatform("pinterest", "Pinterest", "pinterest", "pinterest_pin", "Pinterest (manual)",
+                    PublishLane.APP_MANAGED,
+                    new PublishAction("publish_pin", "description", Map.of("title", CopySource.TITLE), Map.of(),
+                            "pin_id", null),
+                    null, null,
+                    null,
+                    pinterestOptionParams(),
+                    APP_MANAGED_MIN_LEAD, null,
+                    Set.of()));
 
     /**
      * The TikTok option keys only the creator may set: who can see the post, which interactions are
@@ -160,6 +172,20 @@ public class PublishPlatformRegistry {
         params.put("altText", "alt_text");
         params.put("coverAssetId", "cover_asset_id");
         params.put("audioName", "audio_name");
+        return params;
+    }
+
+    /**
+     * Pinterest's option keys: {@code boardId} is required for an API-connected target (one of the connection's
+     * cached boards), {@code link} is the destination URL, {@code altText} describes a single-image Pin and
+     * {@code aiModified} declares an AI-edited image.
+     */
+    private static Map<String, String> pinterestOptionParams() {
+        Map<String, String> params = new LinkedHashMap<>();
+        params.put("boardId", "board_id");
+        params.put("link", "link");
+        params.put("altText", "alt_text");
+        params.put("aiModified", "ai_modified");
         return params;
     }
 
@@ -247,7 +273,7 @@ public class PublishPlatformRegistry {
     /**
      * Whether this Workflow treats publishing as a concept, read off its own declared {@code asset_types}.
      * MARKETING declares {@code facebook_post}/{@code instagram_post}/{@code youtube_video}/{@code
-     * tiktok_post} and opts in; ENGINEERING declares only {@code github_pr} and never sees the pipeline.
+     * tiktok_post}/{@code pinterest_pin} and opts in; ENGINEERING declares only {@code github_pr} and never sees the pipeline.
      */
     public boolean declaresPublishing(Statechart statechart) {
         return statechart != null && statechart.assetTypes().stream().anyMatch(this::namesPlatform);

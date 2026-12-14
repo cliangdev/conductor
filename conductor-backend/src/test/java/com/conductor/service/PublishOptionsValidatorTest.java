@@ -679,6 +679,174 @@ class PublishOptionsValidatorTest {
         assertThatCode(this::approve).doesNotThrowAnyException();
     }
 
+    // --- Pinterest: board, link and alt text on an API-connected target ---
+
+    private static final String PIN_CONNECTION = "conn-pin";
+    private static final String PIN_BOARDS = "[{\"id\":\"b1\",\"name\":\"Dinners\",\"privacy\":\"PUBLIC\"},"
+            + "{\"id\":\"b2\",\"name\":\"Prep\",\"privacy\":\"SECRET\"}]";
+
+    private PostPublishTarget pinterestTarget(String publishOptions) {
+        return target("pinterest", PIN_CONNECTION, "@rexipe", publishOptions);
+    }
+
+    private void givenPinterestConnection(String extraConfig) {
+        givenConnection(PIN_CONNECTION, "{\"username\":\"rexipe\",\"accountType\":\"BUSINESS\"" + extraConfig + "}");
+    }
+
+    private List<com.conductor.service.publish.PublishFinding> findings() {
+        return validator.inspect(workItem("MARKETING", "IN_REVIEW"));
+    }
+
+    @Test
+    void blocksAPinterestTargetWithNoBoardNamingTheAccountsBoards() {
+        givenPinterestConnection(",\"boards\":" + PIN_BOARDS);
+        givenTargets(pinterestTarget("{\"link\":\"https://rexipe.io/x\"}"));
+
+        assertThatThrownBy(this::approve)
+                .isInstanceOf(UnprocessableEntityException.class)
+                .hasMessageContaining("Pinterest (@rexipe)")
+                .hasMessageContaining("no board chosen")
+                .hasMessageContaining("options: Dinners, Prep");
+    }
+
+    @Test
+    void blocksAPinterestTargetWithNoOptionsAtAllAndEvenWithNoCachedBoards() {
+        givenPinterestConnection("");
+        givenTargets(pinterestTarget(null));
+
+        assertThatThrownBy(this::approve)
+                .isInstanceOf(UnprocessableEntityException.class)
+                .hasMessageContaining("no board chosen");
+    }
+
+    @Test
+    void blocksABoardThatIsNotOneOfTheConnectionsCachedBoards() {
+        givenPinterestConnection(",\"boards\":" + PIN_BOARDS);
+        givenTargets(pinterestTarget("{\"boardId\":\"b9\",\"link\":\"https://rexipe.io/x\"}"));
+
+        assertThatThrownBy(this::approve)
+                .isInstanceOf(UnprocessableEntityException.class)
+                .hasMessageContaining("board 'b9'")
+                .hasMessageContaining("not one of this account's boards")
+                .hasMessageContaining("Dinners, Prep");
+    }
+
+    @Test
+    void doesNotRefuseOnBoardMembershipWhenTheBoardCacheIsAbsentOrEmpty() {
+        givenPinterestConnection("");
+        givenTargets(pinterestTarget("{\"boardId\":\"anything\",\"link\":\"https://rexipe.io/x\"}"));
+        assertThatCode(this::approve).doesNotThrowAnyException();
+
+        givenPinterestConnection(",\"boards\":[]");
+        assertThatCode(this::approve).doesNotThrowAnyException();
+    }
+
+    @Test
+    void approvesAPinterestTargetWithACachedBoardAndAValidLink() {
+        givenPinterestConnection(",\"boards\":" + PIN_BOARDS);
+        givenTargets(pinterestTarget("{\"boardId\":\"b2\",\"link\":\"https://rexipe.io/x\","
+                + "\"altText\":\"A bowl of soup\",\"aiModified\":true}"));
+
+        assertThatCode(this::approve).doesNotThrowAnyException();
+        assertThat(findings()).isEmpty();
+    }
+
+    @Test
+    void blocksALinkThatIsNotAnAbsoluteHttpUrl() {
+        givenPinterestConnection("");
+        for (String bad : new String[] {"rexipe.io/x", "ftp://rexipe.io/x", "/relative", "javascript:alert(1)", "https://"}) {
+            givenTargets(pinterestTarget("{\"boardId\":\"b1\",\"link\":\"" + bad + "\"}"));
+            assertThatThrownBy(this::approve).as(bad)
+                    .isInstanceOf(UnprocessableEntityException.class)
+                    .hasMessageContaining("not an absolute http(s) URL");
+        }
+        givenTargets(pinterestTarget("{\"boardId\":\"b1\",\"link\":42}"));
+        assertThatThrownBy(this::approve).isInstanceOf(UnprocessableEntityException.class)
+                .hasMessageContaining("not an absolute http(s) URL");
+    }
+
+    @Test
+    void blocksALinkLongerThanTwoThousandAndFortyEightCharacters() {
+        givenPinterestConnection("");
+        String ok = "https://rexipe.io/" + "a".repeat(2048 - "https://rexipe.io/".length());
+        givenTargets(pinterestTarget("{\"boardId\":\"b1\",\"link\":\"" + ok + "\"}"));
+        assertThatCode(this::approve).doesNotThrowAnyException();
+
+        givenTargets(pinterestTarget("{\"boardId\":\"b1\",\"link\":\"" + ok + "a\"}"));
+        assertThatThrownBy(this::approve).isInstanceOf(UnprocessableEntityException.class)
+                .hasMessageContaining("2049-character link")
+                .hasMessageContaining("allows 2048");
+    }
+
+    @Test
+    void blocksAltTextLongerThanFiveHundredCharactersButAllowsExactlyFiveHundred() {
+        givenPinterestConnection("");
+        givenTargets(pinterestTarget("{\"boardId\":\"b1\",\"link\":\"https://rexipe.io\",\"altText\":\""
+                + "a".repeat(500) + "\"}"));
+        assertThatCode(this::approve).doesNotThrowAnyException();
+
+        givenTargets(pinterestTarget("{\"boardId\":\"b1\",\"link\":\"https://rexipe.io\",\"altText\":\""
+                + "a".repeat(501) + "\"}"));
+        assertThatThrownBy(this::approve).isInstanceOf(UnprocessableEntityException.class)
+                .hasMessageContaining("501-character 'altText'")
+                .hasMessageContaining("allows 500");
+    }
+
+    @Test
+    void blocksANonBooleanAiModified() {
+        givenPinterestConnection("");
+        givenTargets(pinterestTarget("{\"boardId\":\"b1\",\"link\":\"https://rexipe.io\",\"aiModified\":\"maybe\"}"));
+
+        assertThatThrownBy(this::approve).isInstanceOf(UnprocessableEntityException.class)
+                .hasMessageContaining("'aiModified'")
+                .hasMessageContaining("boolean");
+    }
+
+    @Test
+    void warnsButDoesNotBlockWhenAPinHasNoLink() {
+        givenPinterestConnection("");
+        givenTargets(pinterestTarget("{\"boardId\":\"b1\"}"));
+
+        assertThatCode(this::approve).doesNotThrowAnyException();
+        assertThat(findings()).singleElement().satisfies(f -> {
+            assertThat(f.blocks()).isFalse();
+            assertThat(f.code()).isEqualTo("OPTION_ADVISORY");
+            assertThat(f.message()).contains("Pins without a link can't drive clicks");
+        });
+    }
+
+    @Test
+    void warnsButDoesNotBlockForAPersonalPinnerAccount() {
+        givenConnection(PIN_CONNECTION, "{\"username\":\"someone\",\"accountType\":\"PINNER\"}");
+        givenTargets(pinterestTarget("{\"boardId\":\"b1\",\"link\":\"https://rexipe.io\"}"));
+
+        assertThatCode(this::approve).doesNotThrowAnyException();
+        assertThat(findings()).singleElement().satisfies(f -> {
+            assertThat(f.blocks()).isFalse();
+            assertThat(f.message()).contains("personal Pinterest account").contains("business account");
+        });
+    }
+
+    @Test
+    void aManualPinterestTargetIsExemptFromTheBoardAndLinkRules() {
+        PostPublishTarget manual = target("pinterest", null, "Pinterest (manual)", null);
+        manual.setLane(PublishLane.MANUAL);
+        givenTargets(manual);
+
+        assertThatCode(this::approve).doesNotThrowAnyException();
+        assertThat(findings()).isEmpty();
+    }
+
+    @Test
+    void pinterestDoesNotRequireTikTokConsent() {
+        givenPinterestConnection("");
+        givenTargets(pinterestTarget("{\"boardId\":\"b1\",\"link\":\"https://rexipe.io\"}"));
+        givenConsent(PublishConsentService.Verdict.NEVER_GIVEN);
+
+        assertThatCode(this::approve).doesNotThrowAnyException();
+        verifyNoInteractions(publishConsentService);
+    }
+
     // --- A key the platform does not declare is a warning, not a blocker (OPTION_UNKNOWN) ---
 
     @Test

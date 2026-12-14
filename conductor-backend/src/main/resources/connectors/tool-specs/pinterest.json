@@ -21,6 +21,40 @@
         "profileImage",
         "followerCount"
       ]
+    },
+    {
+      "id": "publish_pin",
+      "description": "Publish an organic image Pin, or a carousel Pin of 2 to 5 images, to a board of the connected Pinterest account (POST /v5/pins; needs boards:read, boards:write, pins:read and pins:write). One image goes out as an image_url source, 2 to 5 as multiple_image_urls; a video or more than 5 images is refused (video Pins are not supported yet). Pinterest downloads the images itself from signed URLs minted at call time. Pinterest has no scheduling and NO idempotency key, and duplicate Pins are penalised as spam, so this action is never retried automatically once Pinterest may have received the request: a 5xx, a timeout or a dropped connection fails permanently with 'check the Pinterest profile before retrying', and only a 429 or a failure to connect at all (request certainly not sent) is retried. Look at the profile before re-running a failed publish.",
+      "params": {
+        "work_item_id": "Id of the Post whose uploaded images should be published (required)",
+        "target_id": "Id of the publish target this call belongs to (optional)",
+        "asset_ids": "Ordered ids of the Post's image assets this destination publishes, 1 to 5 (optional; defaults to every uploaded file on the Post)",
+        "board_id": "Id of the board to create the Pin on (required; one of the connection's boards, see list_boards)",
+        "title": "Pin title, at most 100 characters (optional)",
+        "description": "Pin description, at most 800 characters (optional)",
+        "link": "Absolute http(s) URL the Pin points to, at most 2048 characters (optional, but a Pin without a link cannot drive clicks)",
+        "alt_text": "Alt text for a single-image Pin, at most 500 characters (optional; ignored for a carousel)",
+        "ai_modified": "Declare the image as AI-modified via ai_disclosures (optional, default false)"
+      },
+      "outputKeys": [
+        "pin_id",
+        "permalink"
+      ]
+    },
+    {
+      "id": "get_pin",
+      "description": "Read one Pin by id (pins:read): id, board id, title, link, creation time and permalink. Use it to verify a publish, or to check the profile after a publish failed with an unknown outcome",
+      "params": {
+        "pin_id": "Id of the Pin to read (required)"
+      },
+      "outputKeys": [
+        "pin_id",
+        "board_id",
+        "title",
+        "link",
+        "created_at",
+        "permalink"
+      ]
     }
   ]
 }

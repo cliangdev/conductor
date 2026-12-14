@@ -3,6 +3,8 @@ package com.conductor.integration.connector.pinterest;
 import com.conductor.integration.ConnectorHttp;
 import com.conductor.integration.connector.pinterest.model.PinterestBoard;
 import com.conductor.integration.connector.pinterest.model.PinterestBoardPage;
+import com.conductor.integration.connector.pinterest.model.PinterestPin;
+import com.conductor.integration.connector.pinterest.model.PinterestPinRequest;
 import com.conductor.integration.connector.pinterest.model.PinterestUserAccount;
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
@@ -10,13 +12,20 @@ import org.springframework.http.HttpEntity;
 import org.springframework.http.HttpHeaders;
 import org.springframework.http.HttpMethod;
 import org.springframework.http.HttpStatusCode;
+import org.springframework.http.MediaType;
 import org.springframework.web.client.HttpStatusCodeException;
+import org.springframework.web.client.ResourceAccessException;
 import org.springframework.web.client.RestTemplate;
 import org.springframework.web.util.UriComponentsBuilder;
 
+import java.net.ConnectException;
+import java.net.NoRouteToHostException;
 import java.net.URI;
+import java.net.UnknownHostException;
+import java.time.Duration;
 import java.util.ArrayList;
 import java.util.List;
+import java.util.Locale;
 
 /**
  * Every Pinterest API v5 call the Pinterest connector makes, behind one seam. Anti-corruption layer:
@@ -28,6 +37,13 @@ import java.util.List;
  * validation) is permanent. A network failure never reaches this class's classification: the
  * {@code ResourceAccessException} propagates as-is, and the connector treats it as transient.
  *
+ * <p><b>Creating a Pin is the exception to "transient means retry".</b> Pinterest has no idempotency key
+ * and penalises duplicate Pins, so {@link #createPin} only lets a failure propagate as retryable when the
+ * request certainly never reached Pinterest (a connect failure) or Pinterest said "not now" (429). Any
+ * failure that may have been processed (a read timeout, a 5xx) is reported to the caller to be treated as
+ * permanent: see {@link PinterestApiException#mayHaveBeenProcessed()} and
+ * {@link PinterestRequestOutcomeUnknownException}.
+ *
  * <p>Rate limits (Standard tier, per user per app per minute): reads 1000, writes 100, analytics 60.
  *
  * <p>API reference: https://developers.pinterest.com/docs/api/v5/
@@ -37,6 +53,10 @@ public class PinterestClient {
     static final String API_BASE = "https://api.pinterest.com/v5";
     static final String USER_ACCOUNT_PATH = "/user_account";
     static final String BOARDS_PATH = "/boards";
+    static final String PINS_PATH = "/pins";
+
+    /** Read deadline for a Pin create: Pinterest fetches the image(s) before it answers. */
+    static final Duration CREATE_READ_TIMEOUT = Duration.ofSeconds(30);
 
     /** Pinterest's documented maximum for {@code page_size}. */
     static final int BOARDS_PAGE_SIZE = 250;
@@ -52,7 +72,7 @@ public class PinterestClient {
     private final String apiBase;
 
     public PinterestClient() {
-        this(ConnectorHttp.restTemplate(), API_BASE);
+        this(ConnectorHttp.restTemplate(ConnectorHttp.DEFAULT_TIMEOUT, CREATE_READ_TIMEOUT), API_BASE);
     }
 
     public PinterestClient(RestTemplate restTemplate) {
@@ -93,10 +113,96 @@ public class PinterestClient {
             return status == 429 || status == 408 || status >= 500;
         }
 
+        /**
+         * True when Pinterest may have acted on the request even though the caller saw a failure: any 5xx or
+         * a 408. A create must never be blindly retried after one of these, because the Pin may exist.
+         */
+        public boolean mayHaveBeenProcessed() {
+            return status == 408 || status >= 500;
+        }
+
         /** The account is not a business account and this app may not read personal ones. */
         public boolean isPinnerDataAccessDenied() {
             return pinnerDataAccessDenied;
         }
+    }
+
+    /**
+     * The request was sent but its outcome is unknown (a read timeout, a dropped connection mid-response):
+     * Pinterest may or may not have created the Pin. Distinct from a plain {@code ResourceAccessException},
+     * which for a create means "never reached Pinterest" and is safe to retry.
+     */
+    public static class PinterestRequestOutcomeUnknownException extends IllegalStateException {
+
+        public PinterestRequestOutcomeUnknownException(String message, Throwable cause) {
+            super(message, cause);
+        }
+    }
+
+    /**
+     * Creates a Pin. <b>Not safe to retry blindly</b>: Pinterest has no idempotency key. Throws
+     * {@link PinterestApiException} for an HTTP failure (retryable only when {@code status() == 429}),
+     * {@link PinterestRequestOutcomeUnknownException} when the request may have been processed without an
+     * answer, and lets a {@code ResourceAccessException} propagate only when the request certainly was not
+     * sent.
+     */
+    public PinterestPin createPin(String accessToken, PinterestPinRequest request) {
+        HttpHeaders headers = new HttpHeaders();
+        headers.setBearerAuth(accessToken);
+        headers.setContentType(MediaType.APPLICATION_JSON);
+        String body;
+        try {
+            body = JSON.writeValueAsString(request);
+        } catch (Exception e) {
+            throw new IllegalStateException("Could not serialise the Pinterest Pin request", e);
+        }
+        try {
+            PinterestPin pin = restTemplate.exchange(URI.create(apiBase + PINS_PATH), HttpMethod.POST,
+                    new HttpEntity<>(body, headers), PinterestPin.class).getBody();
+            if (pin == null || pin.id() == null || pin.id().isBlank()) {
+                throw new PinterestRequestOutcomeUnknownException(
+                        "Pinterest accepted the request but returned no Pin id", null);
+            }
+            return pin;
+        } catch (HttpStatusCodeException e) {
+            throw classify("Pin create", e);
+        } catch (ResourceAccessException e) {
+            if (certainlyNotSent(e)) {
+                throw e;
+            }
+            throw new PinterestRequestOutcomeUnknownException(
+                    "Pinterest Pin create got no answer (" + e.getMessage() + ")", e);
+        }
+    }
+
+    /** One Pin by id (scope {@code pins:read}). */
+    public PinterestPin getPin(String accessToken, String pinId) {
+        PinterestPin pin = get(accessToken, URI.create(apiBase + PINS_PATH + "/" + pinId),
+                PinterestPin.class, "Pin read");
+        if (pin == null || pin.id() == null || pin.id().isBlank()) {
+            throw new PinterestApiException("Pinterest Pin read returned no Pin", 200, null, false);
+        }
+        return pin;
+    }
+
+    /**
+     * Whether a transport failure proves the request never reached Pinterest: the connection could not be
+     * opened (refused, unresolvable host, no route, connect timeout). A <em>read</em> timeout or a reset
+     * mid-response does not prove it, so those are not matched.
+     */
+    static boolean certainlyNotSent(ResourceAccessException e) {
+        for (Throwable cause = e; cause != null; cause = cause.getCause() == cause ? null : cause.getCause()) {
+            if (cause instanceof ConnectException || cause instanceof UnknownHostException
+                    || cause instanceof NoRouteToHostException) {
+                return true;
+            }
+            if (cause instanceof java.net.SocketTimeoutException
+                    && cause.getMessage() != null
+                    && cause.getMessage().toLowerCase(Locale.ROOT).contains("connect timed out")) {
+                return true;
+            }
+        }
+        return false;
     }
 
     /** The authenticated user's account. */

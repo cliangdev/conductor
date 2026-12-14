@@ -57,7 +57,41 @@ class CreativePlacementTargetMapperTest {
 
     @Test
     void anUnknownPlacementKeyNeverMatches() {
+        assertThat(CreativePlacementTargetMapper.matches("7x3", target("facebook", "FEED"))).isFalse();
+    }
+
+    @Test
+    void twoByThreeMatchesOnlyAPinterestFeedTarget() {
+        assertThat(CreativePlacementTargetMapper.matches("2x3", target("pinterest", "FEED"))).isTrue();
+        assertThat(CreativePlacementTargetMapper.matches("2x3", target("pinterest", "REEL"))).isFalse();
         assertThat(CreativePlacementTargetMapper.matches("2x3", target("facebook", "FEED"))).isFalse();
+        assertThat(CreativePlacementTargetMapper.matches("2x3", target("instagram", "FEED"))).isFalse();
+        assertThat(CreativePlacementTargetMapper.matches("2x3", target("tiktok", "FEED"))).isFalse();
+    }
+
+    @Test
+    void noOtherPlacementMatchesAPinterestFeedTarget() {
+        PostPublishTarget pinterest = target("pinterest", "FEED");
+        for (String placement : new String[] {"9x16", "4x5", "1x1", "story", "16x9"}) {
+            assertThat(CreativePlacementTargetMapper.matches(placement, pinterest)).as(placement).isFalse();
+            assertThat(CreativePlacementTargetMapper.matchesVideo(placement, pinterest, Set.of(placement)))
+                    .as("video " + placement).isFalse();
+        }
+        // Video Pins are not supported yet, so even a 2x3 video frame maps nowhere.
+        assertThat(CreativePlacementTargetMapper.matchesVideo("2x3", pinterest, Set.of("2x3"))).isFalse();
+    }
+
+    @Test
+    void aCarouselOfTwoByThreeSlidesGoesToAPinterestFeedTargetOnly() {
+        assertThat(CreativePlacementTargetMapper.carouselPlacementFor(target("pinterest", "FEED"), Set.of("2x3", "4x5")))
+                .isEqualTo("2x3");
+        assertThat(CreativePlacementTargetMapper.carouselPlacementFor(target("pinterest", "FEED"), Set.of("4x5", "1x1")))
+                .isNull();
+        assertThat(CreativePlacementTargetMapper.carouselPlacementFor(target("instagram", "FEED"), Set.of("2x3")))
+                .isNull();
+        // A carousel's slideshow video has no Pinterest home yet, so the carousel always goes out as photos.
+        assertThat(CreativePlacementTargetMapper.carouselVideoFor(target("pinterest", "FEED"))).isNull();
+        assertThat(CreativePlacementTargetMapper.defaultCarouselAs(target("pinterest", "FEED"))).isEqualTo("photos");
     }
 
     @Test

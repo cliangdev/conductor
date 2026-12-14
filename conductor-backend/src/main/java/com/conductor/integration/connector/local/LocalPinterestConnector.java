@@ -17,6 +17,7 @@ import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Optional;
+import java.util.UUID;
 
 /**
  * The {@code local} profile's stand-in for {@code PinterestConnector}: same connector id, same non-secret
@@ -37,6 +38,7 @@ public class LocalPinterestConnector implements OAuth2Connector, ActionConnector
     static final String CONFIG_ACCOUNT_TYPE = "accountType";
     static final String CONFIG_BUSINESS_NAME = "businessName";
     static final String CONFIG_PROFILE_IMAGE = "profileImage";
+    static final String CONFIG_BOARDS = "boards";
 
     static final String LOCAL_ACCOUNT_ID = "local-pinterest-1";
     static final String LOCAL_USERNAME = "local-pinterest";
@@ -45,6 +47,8 @@ public class LocalPinterestConnector implements OAuth2Connector, ActionConnector
 
     private static final String ACTION_LIST_BOARDS = "list_boards";
     private static final String ACTION_GET_ACCOUNT = "get_account";
+    private static final String ACTION_PUBLISH_PIN = "publish_pin";
+    private static final String ACTION_GET_PIN = "get_pin";
 
     /** Three boards, one per privacy level Pinterest reports. */
     static final List<Map<String, Object>> BOARDS = List.of(
@@ -114,6 +118,7 @@ public class LocalPinterestConnector implements OAuth2Connector, ActionConnector
         config.put(CONFIG_USERNAME, LOCAL_USERNAME);
         config.put(CONFIG_ACCOUNT_TYPE, "BUSINESS");
         config.put(CONFIG_BUSINESS_NAME, LOCAL_BUSINESS_NAME);
+        config.put(CONFIG_BOARDS, BOARDS);
         return new OAuthCompletion(request != null ? request.accessToken() : null,
                 request != null ? request.refreshToken() : null, "@" + LOCAL_USERNAME, config);
     }
@@ -140,7 +145,40 @@ public class LocalPinterestConnector implements OAuth2Connector, ActionConnector
             out.put("followerCount", LOCAL_FOLLOWER_COUNT);
             return ActionResult.ok(out);
         }
+        if (ACTION_PUBLISH_PIN.equals(actionId)) {
+            return publishPin(input);
+        }
+        if (ACTION_GET_PIN.equals(actionId)) {
+            return getPin(input);
+        }
         return ActionResult.error("Unknown Pinterest action: " + actionId);
+    }
+
+    /** A fake Pin: a fresh id and the permalink shape the real connector reports. Nothing is posted anywhere. */
+    private static ActionResult publishPin(Map<String, Object> input) {
+        Object boardId = input == null ? null : input.get("board_id");
+        if (boardId == null || boardId.toString().isBlank()) {
+            return ActionResult.error("publish_pin requires a board_id: choose the board this Pin goes on");
+        }
+        String pinId = "local-pin-" + UUID.randomUUID().toString().substring(0, 12);
+        Map<String, Object> out = new LinkedHashMap<>();
+        out.put("pin_id", pinId);
+        out.put("permalink", "https://www.pinterest.com/pin/" + pinId + "/");
+        return ActionResult.ok(out);
+    }
+
+    private static ActionResult getPin(Map<String, Object> input) {
+        Object pinId = input == null ? null : input.get("pin_id");
+        if (pinId == null || pinId.toString().isBlank()) {
+            return ActionResult.error("get_pin requires a pin_id");
+        }
+        Map<String, Object> out = new LinkedHashMap<>();
+        out.put("pin_id", pinId.toString());
+        out.put("board_id", "local-board-1");
+        out.put("title", "Local Pin");
+        out.put("created_at", "2026-01-01T00:00:00");
+        out.put("permalink", "https://www.pinterest.com/pin/" + pinId + "/");
+        return ActionResult.ok(out);
     }
 
     private static Map<String, Object> board(String id, String name, String privacy) {

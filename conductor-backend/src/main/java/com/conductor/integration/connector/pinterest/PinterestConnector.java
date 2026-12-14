@@ -9,14 +9,20 @@ import com.conductor.integration.ConnectorMetadata;
 import com.conductor.integration.ConnectorSpec;
 import com.conductor.integration.FieldType;
 import com.conductor.integration.OAuth2Connector;
+import com.conductor.integration.media.AssetPublishMediaResolver;
+import com.conductor.integration.media.PublishMediaResolver;
 import com.conductor.integration.connector.pinterest.PinterestClient.PinterestApiException;
 import com.conductor.integration.connector.pinterest.model.PinterestBoard;
 import com.conductor.integration.connector.pinterest.model.PinterestUserAccount;
+import com.conductor.repository.AssetRepository;
+import com.conductor.service.StorageService;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
+import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.context.annotation.Profile;
 import org.springframework.stereotype.Component;
 
+import java.time.Duration;
 import java.util.ArrayList;
 import java.util.LinkedHashMap;
 import java.util.List;
@@ -24,8 +30,16 @@ import java.util.Map;
 import java.util.Optional;
 
 /**
- * Pinterest connector: one connected Pinterest account per connection, via API v5. This is the OAuth +
- * account + boards skeleton; publishing and metrics build on it.
+ * Pinterest connector: one connected Pinterest account per connection, via API v5. OAuth, account and
+ * boards, plus organic image and carousel Pin publishing ({@link PinterestPublishAction}); metrics build
+ * on it later.
+ *
+ * <p><b>Boards are cached on the connection.</b> {@link #completeAuthorization} stores the account's
+ * boards ({@code id}, {@code name}, {@code privacy}) under {@link #CONFIG_BOARDS}, so the target picker can
+ * offer a board dropdown and the approval gate can check a chosen board without a network call. Pinterest
+ * boards change independently of Conductor, so {@code PinterestBoardsService} refreshes the cache on demand.
+ * A board-listing failure at connect time never fails the connect: the cache stays empty and the gate then
+ * does not refuse on membership.
  *
  * <p>A non-Google {@link OAuth2Connector} that overrides the endpoint methods rather than inheriting
  * Google's defaults. The app is Conductor's own ({@link #appOwnership()} is
@@ -51,6 +65,8 @@ public class PinterestConnector implements OAuth2Connector, ActionConnector {
     static final String CONFIG_ACCOUNT_TYPE = "accountType";
     static final String CONFIG_BUSINESS_NAME = "businessName";
     static final String CONFIG_PROFILE_IMAGE = "profileImage";
+    /** The account's boards as {@code [{id, name, privacy}]}; mirrored by the validators' own constant. */
+    static final String CONFIG_BOARDS = "boards";
 
     static final String ACTION_LIST_BOARDS = "list_boards";
     static final String ACTION_GET_ACCOUNT = "get_account";
@@ -67,16 +83,33 @@ public class PinterestConnector implements OAuth2Connector, ActionConnector {
             "This Pinterest account is a personal account, and Pinterest only lets this app use business "
                     + "accounts. Convert it to a free Pinterest business account, then connect again.";
 
+    /**
+     * A Pin create waits on Pinterest fetching the image(s), then on the answer; the client's own read
+     * deadline is 30 seconds, so this is the margin above it. Overrunning it is terminal-ambiguous and
+     * dead-lettered with no retry, which is exactly right for a call that has no idempotency key.
+     */
+    static final Duration PUBLISH_TIMEOUT = Duration.ofSeconds(60);
+
     private static final Logger log = LoggerFactory.getLogger(PinterestConnector.class);
 
     private final PinterestClient client;
+    private final PinterestPublishAction publishAction;
 
-    public PinterestConnector() {
-        this(new PinterestClient());
+    // @Autowired is load-bearing with several constructors: without it Spring looks for a no-arg
+    // constructor and the context fails at deploy only, since @Profile("!local") beans never
+    // instantiate in tests.
+    @Autowired
+    public PinterestConnector(AssetRepository assetRepository, StorageService storageService) {
+        this(new PinterestClient(), new AssetPublishMediaResolver(assetRepository, storageService));
     }
 
     PinterestConnector(PinterestClient client) {
+        this(client, workItemId -> List.of());
+    }
+
+    PinterestConnector(PinterestClient client, PublishMediaResolver mediaResolver) {
         this.client = client;
+        this.publishAction = new PinterestPublishAction(client, mediaResolver);
     }
 
     @Override
@@ -177,12 +210,45 @@ public class PinterestConnector implements OAuth2Connector, ActionConnector {
         putIfPresent(config, CONFIG_BUSINESS_NAME, account.businessName());
         putIfPresent(config, CONFIG_PROFILE_IMAGE, account.profileImage());
 
+        cacheBoards(accessToken, config);
+
         if (!account.isBusiness()) {
             log.warn("Pinterest account {} connected as a non-business account (type={}); Pinterest may deny "
                     + "this app access to personal accounts", account.username(), account.accountType());
         }
         String label = account.username() == null || account.username().isBlank() ? null : "@" + account.username();
         return new OAuthCompletion(null, null, label, config);
+    }
+
+    /** Best-effort: the picker and gate degrade gracefully without the cache, so a failure here never blocks connecting. */
+    private void cacheBoards(String accessToken, Map<String, Object> config) {
+        try {
+            config.put(CONFIG_BOARDS, boardRows(client.listBoards(accessToken)));
+        } catch (RuntimeException e) {
+            log.warn("Could not cache Pinterest boards at connect time: {}", e.getMessage());
+        }
+    }
+
+    /** The cached shape of a board list: non-secret, and only what a picker and the gate need. */
+    static List<Map<String, Object>> boardRows(List<PinterestBoard> boards) {
+        List<Map<String, Object>> rows = new ArrayList<>();
+        for (PinterestBoard board : boards) {
+            if (board.id() == null || board.id().isBlank()) {
+                continue;
+            }
+            Map<String, Object> row = new LinkedHashMap<>();
+            row.put("id", board.id());
+            row.put("name", board.name());
+            row.put("privacy", board.privacy());
+            rows.add(row);
+        }
+        return rows;
+    }
+
+    /** {@inheritDoc} See {@link #PUBLISH_TIMEOUT}. */
+    @Override
+    public Optional<Duration> getInvocationTimeout() {
+        return Optional.of(PUBLISH_TIMEOUT);
     }
 
     /**
@@ -199,6 +265,12 @@ public class PinterestConnector implements OAuth2Connector, ActionConnector {
 
     @Override
     public ActionResult invoke(String actionId, Map<String, Object> input, ConnectionContext ctx) {
+        if (PinterestPublishAction.ACTION_PUBLISH.equals(actionId)) {
+            return publishAction.publish(input, ctx);
+        }
+        if (PinterestPublishAction.ACTION_GET_PIN.equals(actionId)) {
+            return publishAction.getPin(input, ctx);
+        }
         if (!ACTION_LIST_BOARDS.equals(actionId) && !ACTION_GET_ACCOUNT.equals(actionId)) {
             // A returned error is PERMANENT per the ActionConnector contract.
             return ActionResult.error("Unknown Pinterest action: " + actionId);
@@ -219,15 +291,7 @@ public class PinterestConnector implements OAuth2Connector, ActionConnector {
     }
 
     private ActionResult listBoards(String accessToken) {
-        List<Map<String, Object>> boards = new ArrayList<>();
-        for (PinterestBoard board : client.listBoards(accessToken)) {
-            Map<String, Object> row = new LinkedHashMap<>();
-            row.put("id", board.id());
-            row.put("name", board.name());
-            row.put("privacy", board.privacy());
-            boards.add(row);
-        }
-        return ActionResult.ok(Map.of("boards", boards));
+        return ActionResult.ok(Map.of("boards", boardRows(client.listBoards(accessToken))));
     }
 
     private ActionResult getAccount(String accessToken) {
