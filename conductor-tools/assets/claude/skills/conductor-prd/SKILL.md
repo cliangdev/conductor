@@ -105,7 +105,8 @@ Ask as many questions as the PRD needs. There is no fixed count: keep going unti
 6. **Decisions that are always on the map** (skip any the user already settled):
    - **Appetite.** "How much time is this worth?" (header "Appetite"), with options 1 week / 2 weeks / 1 month. This is a time box that scope is cut to fit, not an estimate. Save it with `update_work_item({issueId, appetite})` and shape the P0 scope to fit.
    - **Split.** If the scope looks like more than 3 epics: "One overarching PRD with an epic breakdown, or start with the most important piece?"
-   - **Test seams** (skip in the small-change lane). Propose where tests should hook in for each layer the feature touches (backend, UI, end to end) and confirm it (see Testing decisions).
+   - **Mockup** (when the feature adds or changes UI). "Add an HTML mockup of the new screens and states?" with options **Add a mockup (Recommended)** / **No mockup: the design system is the reference**. Record the answer in Decisions. The test plan judges Visual and Design review cases against the mockup, or against the design-system doc when there is none, so the reference must be named either way (see `references/mockups.md`).
+   - **Test seams** (skip in the small-change lane). Propose where tests should hook in for each layer the feature touches (backend, UI, end to end) and confirm it (see Testing decisions). For UI, include how it is checked on a real browser or device: screenshots, layout, accessibility.
 7. **Sharpen terms as you go.** Challenge vague words against the code. If the user says "cancel an order" but the code only cancels whole orders, ask which one they mean. Update the Glossary inline as each term settles.
 
 ## Phase 4: Fill in the PRD

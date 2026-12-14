@@ -63,7 +63,7 @@ Before changing a function's signature, grep every caller and update them all in
 
 ## Step 3: Tests first
 
-Your test cases are the plan for this step. Write the tests for every case you own, at the layer the case names: a backend case gets a backend test, a UI case a UI or component test, a journey an end-to-end spec when its How names one. Testing only the API for something a user sees on screen leaves the case undone.
+Your test cases are the plan for this step. Write the tests for every case you own, at the layer the case names: a backend case gets a backend test, a UI case a UI or component test, a journey an end-to-end spec when its How names one. A Visual, Layout or Accessibility case runs on a real browser or device (for example a Playwright spec with `toHaveScreenshot` or an axe scan), never in jsdom, which has no CSS or layout. Make or update baselines only the way the repo documents (for browsers, its pinned Playwright container), and only for a new screen or an *Intended change* row. Testing only the API for something a user sees on screen leaves the case undone.
 
 1. **Regression cases first.**
    - A case naming an existing test: run it now, before changing anything, and note the result.
