@@ -551,6 +551,10 @@ export function CommentableDocument({
     top: e.top,
     count: e.kind === 'draft' ? 1 : 1 + e.comment.replies.length,
   }))
+  // The narrow column of count bubbles beside the page (w-8 + gap-4 = 3rem; same condition as its aside below): the
+  // toolbar keeps the same right inset, so its last button lines up with the page's edge. Not on a phone, where the
+  // toolbar needs the room more than the alignment.
+  const bubbleMargin = mode !== 'phone' && !docked && (!paned || bubbleItems.length > 0)
 
   // The markdown is re-created only when its own inputs change, never for a rail or selection update.
   const markdown = useMemo(
@@ -686,7 +690,7 @@ export function CommentableDocument({
       decideSuggestion={api.decideSuggestion}
     >
     <div ref={wrapperRef} className="relative space-y-2">
-      <div className="flex min-h-8 items-center justify-between gap-3">
+      <div className={cn('flex min-h-8 items-center justify-between gap-3', bubbleMargin && 'pr-12')} data-testid="document-toolbar">
         <p className="text-xs text-muted-foreground">Select text in the document to comment on it.</p>
         <div className="flex items-center gap-1">
           {!docked && (

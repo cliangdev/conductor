@@ -639,6 +639,10 @@ function HtmlDocumentFrame({
           ? { kind: 'list' }
           : null
 
+  // The narrow column of count bubbles beside the page (w-8 + gap-4 = 3rem): the toolbar keeps the same right inset.
+  // Not on a phone, where the toolbar needs the room more than the alignment.
+  const bubbleMargin = mode === 'tablet' && bubbleItems.length > 0
+
   function closeSheet() {
     setComposing(null)
     setSheetView(null)
@@ -653,7 +657,10 @@ function HtmlDocumentFrame({
       decideSuggestion={api.decideSuggestion}
     >
     <div ref={wrapperRef} className="space-y-2">
-      <div className="flex min-h-8 items-center justify-between gap-3">
+      {/* With a bubble margin beside the page, the toolbar stops where the page stops, so its last button lines
+          up with the page's edge. */}
+      <div className={cn('flex min-h-8 items-center justify-between gap-3', bubbleMargin && 'pr-12')}
+        data-testid="document-toolbar">
         <p className="text-xs text-muted-foreground">Select text in the document to comment on it.</p>
         <div className="flex items-center gap-1">
           {!docked && (
