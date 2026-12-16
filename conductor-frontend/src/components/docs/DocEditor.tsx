@@ -68,6 +68,13 @@ export interface DocEditorProps {
   onCancel: () => void
   /** Offer the app-wide fullscreen toggle (button and shortcuts). Embedded editors turn it off. Default true. */
   allowFullscreen?: boolean
+  /**
+   * Creates the document afresh with `value` (no base version). When given, a 409 that names no newer version
+   * means the document was deleted: the editor offers "Save as a new document" (this) or Discard.
+   */
+  createNew?: (value: string) => Promise<DocVersion>
+  /** Told whenever the editor starts or stops holding unsaved changes (and false when it goes away). */
+  onDirtyChange?: (dirty: boolean) => void
 }
 
 // ─── Text manipulation helpers ─────────────────────────────────────────────────
@@ -164,6 +171,8 @@ export function DocEditor({
   onSaved,
   onCancel,
   allowFullscreen = true,
+  createNew,
+  onDirtyChange,
 }: DocEditorProps) {
   const isDesktop = useIsDesktop()
   const [value, setValue] = useState(initialContent)
@@ -171,6 +180,10 @@ export function DocEditor({
   // names as its base, so a newer version saved meanwhile is refused instead of overwritten).
   const [loaded, setLoaded] = useState({ content: initialContent, hash: initialHash })
   const [conflictOpen, setConflictOpen] = useState(false)
+  // The newer version's hash the refused save reported, when it did: "Replace with mine" saves over exactly it.
+  const [conflictHash, setConflictHash] = useState<string | null>(null)
+  const [deletedOpen, setDeletedOpen] = useState(false)
+  const saveButtonRef = useRef<HTMLButtonElement>(null)
   const [saving, setSaving] = useState(false)
   const [uploading, setUploading] = useState(false)
   const [discardConfirmOpen, setDiscardConfirmOpen] = useState(false)
@@ -349,9 +362,13 @@ export function DocEditor({
     if (!canEdit) onCancel()
   }, [canEdit, onCancel])
 
-  if (!canEdit) return null
-
   const isDirty = value !== loaded.content
+  useEffect(() => {
+    onDirtyChange?.(isDirty)
+  }, [isDirty, onDirtyChange])
+  useEffect(() => () => onDirtyChange?.(false), [onDirtyChange])
+
+  if (!canEdit) return null
 
   function handleCancel() {
     if (isDirty) {
@@ -372,7 +389,11 @@ export function DocEditor({
       const updated = await save(value, loaded.hash)
       onSaved(updated)
     } catch (err) {
-      if ((err as Partial<ApiError>).status === 409) {
+      const { status, currentContentHash } = err as Partial<ApiError> & { currentContentHash?: string }
+      if (status === 409 && !currentContentHash && createNew) {
+        setDeletedOpen(true)
+      } else if (status === 409) {
+        setConflictHash(currentContentHash || null)
         setConflictOpen(true)
       } else {
         showToast(apiErrorMessage(err, 'Failed to save document'), 'error')
@@ -395,6 +416,7 @@ export function DocEditor({
       setCanUndo(false)
       setCanRedo(false)
       setConflictOpen(false)
+      setConflictHash(null)
     } catch (err) {
       showToast(apiErrorMessage(err, 'Failed to reload document'), 'error')
     } finally {
@@ -406,16 +428,46 @@ export function DocEditor({
   async function handleConflictReplace() {
     setSaving(true)
     try {
-      const latest = await loadLatest()
-      const updated = await save(value, latest.hash)
+      const base = conflictHash ?? (await loadLatest()).hash
+      const updated = await save(value, base)
       setConflictOpen(false)
       onSaved(updated)
     } catch (err) {
-      if ((err as Partial<ApiError>).status !== 409) {
+      const { status, currentContentHash } = err as Partial<ApiError> & { currentContentHash?: string }
+      if (status !== 409) {
         setConflictOpen(false)
         showToast(apiErrorMessage(err, 'Failed to save document'), 'error')
+      } else if (!currentContentHash && createNew) {
+        // Deleted since the prompt opened.
+        setConflictOpen(false)
+        setDeletedOpen(true)
+      } else {
+        // Another save won the race again: the prompt stays open for a fresh choice, over that newer version.
+        setConflictHash(currentContentHash || null)
       }
-      // Another save won the race again: the prompt stays open for a fresh choice.
+    } finally {
+      setSaving(false)
+    }
+  }
+
+  /** Escape on a refusal prompt: back to the editor with my text. The Save button was disabled while it saved, so it is focused by hand. */
+  function dismissRefusal() {
+    setConflictOpen(false)
+    setDeletedOpen(false)
+    setTimeout(() => saveButtonRef.current?.focus(), 0)
+  }
+
+  /** The document was deleted underneath: create it again with my text. A refusal keeps the text for another try. */
+  async function handleSaveAsNew() {
+    if (!createNew) return
+    setSaving(true)
+    try {
+      const created = await createNew(value)
+      setDeletedOpen(false)
+      onSaved(created)
+    } catch (err) {
+      setDeletedOpen(false)
+      showToast(apiErrorMessage(err, 'Failed to save document'), 'error')
     } finally {
       setSaving(false)
     }
@@ -565,7 +617,7 @@ export function DocEditor({
           </span>
           <div className="flex items-center gap-2 shrink-0">
             <Button variant="outline" size="sm" onClick={handleCancel} disabled={saving}>Cancel</Button>
-            <Button size="sm" onClick={handleSave} disabled={saving}>{saving ? 'Saving…' : 'Save'}</Button>
+            <Button ref={saveButtonRef} size="sm" onClick={handleSave} disabled={saving}>{saving ? 'Saving…' : 'Save'}</Button>
           </div>
         </div>
       </div>
@@ -644,10 +696,27 @@ export function DocEditor({
         busy={saving}
         onConfirm={handleConflictReplace}
         onCancel={handleConflictReload}
+        onDismiss={dismissRefusal}
       >
         <p className="text-sm text-muted-foreground">
           Reload to see their changes, or replace them with yours. Replacing saves yours as a new version; the
           newer version stays in history.
+        </p>
+      </ConfirmModal>
+
+      <ConfirmModal
+        open={deletedOpen}
+        title="This document was deleted"
+        description="Someone deleted it while you were editing."
+        cancelLabel="Save as a new document"
+        confirmLabel="Discard"
+        busy={saving}
+        onConfirm={() => { setDeletedOpen(false); onCancel() }}
+        onCancel={handleSaveAsNew}
+        onDismiss={dismissRefusal}
+      >
+        <p className="text-sm text-muted-foreground">
+          Save your text as a new document with the same name, or discard it.
         </p>
       </ConfirmModal>
 

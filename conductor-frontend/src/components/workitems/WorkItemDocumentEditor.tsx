@@ -49,6 +49,19 @@ export function makeWorkItemSave({ projectId, workItemId, filename, token }: Tar
   }
 }
 
+/** Creates `filename` with `value` and no base hash: what "Save as a new document" does after a deletion. */
+export function makeWorkItemCreate({ projectId, workItemId, filename, token }: Target) {
+  return async function create(value: string): Promise<DocVersion> {
+    const saved = await apiPut<{ contentHash?: string | null }>(
+      `/api/v2/projects/${projectId}/work-items/${workItemId}/documents/${encodeURIComponent(filename)}`,
+      { content: value, contentType: 'text/markdown' },
+      token,
+      { 'X-Conductor-Client': 'web' }
+    )
+    return { content: value, hash: saved?.contentHash ?? '' }
+  }
+}
+
 export interface WorkItemDocumentEditorProps extends Target {
   /** The document being edited: the id is what later tasks follow through renames and deletions. */
   documentId: string
@@ -56,6 +69,7 @@ export interface WorkItemDocumentEditorProps extends Target {
   initialHash: string
   onSaved: (saved: DocVersion) => void
   onCancel: () => void
+  onDirtyChange?: (dirty: boolean) => void
 }
 
 export function WorkItemDocumentEditor({
@@ -68,6 +82,7 @@ export function WorkItemDocumentEditor({
   initialHash,
   onSaved,
   onCancel,
+  onDirtyChange,
 }: WorkItemDocumentEditorProps) {
   async function loadLatest(): Promise<DocVersion> {
     const d = await apiGet<{ content?: string; contentHash?: string | null }>(
@@ -89,6 +104,8 @@ export function WorkItemDocumentEditor({
         canEdit
         save={makeWorkItemSave({ projectId, workItemId, filename, token })}
         loadLatest={loadLatest}
+        createNew={makeWorkItemCreate({ projectId, workItemId, filename, token })}
+        onDirtyChange={onDirtyChange}
         onSaved={onSaved}
         onCancel={onCancel}
       />

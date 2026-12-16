@@ -24,6 +24,8 @@ export interface ConfirmModalProps {
   confirmDisabled?: boolean
   onConfirm: () => void
   onCancel: () => void
+  /** Escape or a click outside. Defaults to onCancel; give it when the cancel button does more than close. */
+  onDismiss?: () => void
 }
 
 /** Shared confirm/cancel modal — the standard two-button footer (Cancel + Confirm) used by every
@@ -42,12 +44,13 @@ export function ConfirmModal({
   confirmDisabled = false,
   onConfirm,
   onCancel,
+  onDismiss = onCancel,
 }: ConfirmModalProps) {
   return (
     <Modal
       open={open}
       onOpenChange={(next) => {
-        if (!next) onCancel()
+        if (!next) onDismiss()
       }}
       title={title}
       description={description}

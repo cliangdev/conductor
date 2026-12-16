@@ -515,6 +515,7 @@ export function useWorkItemDocuments({
     editingDocId,
     startEdit: (docId: string) => setEditingDocId(docId),
     closeEditor,
+    abandonEditor: () => setEditingDocId(null),
     finishEdit,
   }
 }

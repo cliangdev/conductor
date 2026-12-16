@@ -1,0 +1,152 @@
+import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest'
+import { render, screen, waitFor, fireEvent, within } from '@testing-library/react'
+import userEvent from '@testing-library/user-event'
+
+vi.mock('next/navigation', () => ({ useRouter: () => ({ push: vi.fn() }) }))
+vi.mock('@/contexts/AuthContext', () => ({
+  useAuth: () => ({ accessToken: 'token', user: { id: 'user-1' } }),
+}))
+vi.mock('@/lib/useBreakpoint', () => ({ useIsDesktop: () => true }))
+vi.mock('@/contexts/EditorChromeContext', () => ({
+  useEditorChrome: () => ({ fullscreen: false, setFullscreen: vi.fn() }),
+}))
+vi.mock('@/components/markdown/MarkdownRenderer', () => ({
+  MarkdownRenderer: ({ content }: { content: string }) => <div data-testid="markdown">{content}</div>,
+}))
+vi.mock('@/components/layout/CommandPalette', () => ({ registerPaletteActions: () => () => {} }))
+vi.mock('@/lib/workflows', async (importOriginal) => {
+  const actual = await importOriginal<typeof import('@/lib/workflows')>()
+  const view = { slug: 'ENGINEERING', noun: 'PRD', area: 'ENGINEERING', defaultView: 'list', version: 1, types: ['PRD'], statuses: [], transitions: [] }
+  return { ...actual, useWorkflowView: () => view, useWorkflowViewSettled: () => ({ view, settled: true }) }
+})
+
+const ISSUE = { id: 'wi-1', title: 'My PRD', type: 'PRD', status: 'DRAFT', displayId: 'COND-42', createdBy: 'user-1',
+  createdAt: '2026-07-01T00:00:00Z', updatedAt: '2026-07-10T00:00:00Z', workflow: 'ENGINEERING' }
+type Doc = { id: string; filename: string; contentType: string; content: string; contentHash: string }
+let DOCS: Doc[]
+const apiPut = vi.fn()
+
+vi.mock('@/lib/api', () => ({
+  apiGet: (url: string) => {
+    if (/\/work-items\/[^/]+$/.test(url)) return Promise.resolve(ISSUE)
+    const one = /\/documents\/(doc-\d)$/.exec(url)
+    if (one) return Promise.resolve(DOCS.find((d) => d.id === one[1]))
+    if (url.endsWith('/documents')) return Promise.resolve(DOCS.map((d) => ({ ...d, content: undefined })))
+    if (url.includes('/members')) return Promise.resolve([{ userId: 'user-1', role: 'ADMIN', name: 'Ada', email: 'a@x.com' }])
+    return Promise.resolve([])
+  },
+  apiPost: vi.fn(), apiPatch: vi.fn(), apiDelete: vi.fn(),
+  apiPut: (...args: unknown[]) => apiPut(...args),
+  apiErrorMessage: (_e: unknown, fallback: string) => fallback,
+}))
+
+import { WorkItemDetailView } from './WorkItemDetailView'
+import { ToastProvider } from '@/components/ui/toast'
+
+vi.stubGlobal('ResizeObserver', class { observe() {} unobserve() {} disconnect() {} })
+
+
+function open() {
+  render(<ToastProvider><WorkItemDetailView projectId="proj-1" workItemId="wi-1" slug="ENGINEERING" /></ToastProvider>)
+}
+
+async function startTyping() {
+  open()
+  await userEvent.click(await screen.findByRole('button', { name: 'Edit' }))
+  fireEvent.change(within(screen.getByRole('region', { name: 'Editing prd.md' })).getByRole('textbox'), { target: { value: 'changed' } })
+}
+
+describe('Work Item document editor: unsaved changes guard', () => {
+  beforeEach(() => {
+    DOCS = [
+      { id: 'doc-1', filename: 'prd.md', contentType: 'text/markdown', content: 'line one', contentHash: 'hash-1' },
+      { id: 'doc-2', filename: 'notes.md', contentType: 'text/markdown', content: 'other doc', contentHash: 'hash-2' },
+    ]
+  })
+  afterEach(() => { window.history.replaceState(null, '', '/'); document.getElementById('outside-link')?.remove() })
+
+  it('switching document tab with unsaved changes asks first; Keep editing stays', async () => {
+    await startTyping()
+    await userEvent.click(screen.getByRole('tab', { name: /notes\.md/ }))
+
+    expect(await screen.findByText('Discard unsaved changes?')).toBeInTheDocument()
+    await userEvent.click(screen.getByRole('button', { name: 'Keep editing' }))
+    expect(within(screen.getByRole('region', { name: 'Editing prd.md' })).getByRole('textbox')).toHaveValue('changed')
+  })
+
+  it('Discard on the tab-switch prompt moves to the other document and drops the editor', async () => {
+    await startTyping()
+    await userEvent.click(screen.getByRole('tab', { name: /notes\.md/ }))
+    await userEvent.click(await screen.findByRole('button', { name: 'Discard' }))
+
+    expect(await screen.findByText('other doc')).toBeInTheDocument()
+    expect(screen.queryByRole('region', { name: 'Editing prd.md' })).not.toBeInTheDocument()
+  })
+
+  it('switching tab with no changes does not ask', async () => {
+    open()
+    await userEvent.click(await screen.findByRole('button', { name: 'Edit' }))
+    await userEvent.click(screen.getByRole('tab', { name: /notes\.md/ }))
+    expect(screen.queryByText('Discard unsaved changes?')).not.toBeInTheDocument()
+    expect(await screen.findByText('other doc')).toBeInTheDocument()
+  })
+
+  it('Cancel with unsaved changes asks first', async () => {
+    await startTyping()
+    await userEvent.click(screen.getByRole('button', { name: 'Cancel' }))
+    expect(await screen.findByText('Discard unsaved changes?')).toBeInTheDocument()
+  })
+
+  it('closing or reloading the page asks while changes are unsaved, and not otherwise', async () => {
+    open()
+    await userEvent.click(await screen.findByRole('button', { name: 'Edit' }))
+    const clean = new Event('beforeunload', { cancelable: true })
+    window.dispatchEvent(clean)
+    expect(clean.defaultPrevented).toBe(false)
+
+    fireEvent.change(within(screen.getByRole('region', { name: 'Editing prd.md' })).getByRole('textbox'), { target: { value: 'changed' } })
+    const dirty = new Event('beforeunload', { cancelable: true })
+    window.dispatchEvent(dirty)
+    expect(dirty.defaultPrevented).toBe(true)
+  })
+
+  it('clicking a link to another page asks first; Keep editing cancels the navigation', async () => {
+    await startTyping()
+    const link = document.createElement('a')
+    link.id = 'outside-link'
+    link.href = '/app/projects/proj-1/engineering/issues'
+    const onClick = vi.fn((e: Event) => e.preventDefault())
+    link.addEventListener('click', onClick)
+    document.body.appendChild(link)
+
+    await userEvent.click(link)
+    expect(await screen.findByText('Discard unsaved changes?')).toBeInTheDocument()
+    expect(onClick).not.toHaveBeenCalled()
+    await userEvent.click(screen.getByRole('button', { name: 'Keep editing' }))
+    expect(onClick).not.toHaveBeenCalled()
+  })
+
+  it('Discard on the link prompt lets the navigation through', async () => {
+    await startTyping()
+    const link = document.createElement('a')
+    link.id = 'outside-link'
+    link.href = '/app/projects/proj-1/engineering/issues'
+    const onClick = vi.fn((e: Event) => e.preventDefault())
+    link.addEventListener('click', onClick)
+    document.body.appendChild(link)
+
+    await userEvent.click(link)
+    await userEvent.click(await screen.findByRole('button', { name: 'Discard' }))
+    expect(onClick).toHaveBeenCalledTimes(1)
+  })
+
+  it('a link to a hash on this page is not asked about', async () => {
+    await startTyping()
+    const link = document.createElement('a')
+    link.id = 'outside-link'
+    link.href = '#section'
+    document.body.appendChild(link)
+    await userEvent.click(link)
+    expect(screen.queryByText('Discard unsaved changes?')).not.toBeInTheDocument()
+  })
+})

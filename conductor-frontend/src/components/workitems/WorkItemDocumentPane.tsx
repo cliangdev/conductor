@@ -6,7 +6,7 @@
 // are not documents (Activity/Plan content, the notices above the panel, the Post/description cards
 // below it, the properties aside) as slots, so the DOM and the layout are exactly what they were.
 
-import { useRef } from 'react'
+import { useRef, useState } from 'react'
 import { useIsDesktop } from '@/lib/useBreakpoint'
 import { SCROLL_FADE_CLASS, useScrollFade } from '@/lib/useScrollFade'
 import { Alert } from '@/components/ui/alert'
@@ -23,6 +23,7 @@ import {
   WorkItemDocumentEditor,
   tooLargeToEdit,
 } from '@/components/workitems/WorkItemDocumentEditor'
+import { useUnsavedGuard } from '@/components/workitems/useUnsavedGuard'
 import { DocumentUploadButton } from '@/components/workitems/DocumentUploadButton'
 import { FullViewToggle } from '@/components/workitems/FullViewToggle'
 import {
@@ -160,6 +161,15 @@ export function WorkItemDocumentPane({
   const showEdit = editable && isDesktop
   const editTooLarge = showEdit && tooLargeToEdit(selectedDoc?.content)
   const editing = editable && !!selectedDoc && doc.editingDocId === selectedDoc.id
+  // Unsaved editor text is asked about before a tab switch, History, a link to another page or leaving the page.
+  const [editorDirty, setEditorDirty] = useState(false)
+  const unsaved = useUnsavedGuard(editorDirty)
+  const leaveEditor = (proceed: () => void) => unsaved.guard(() => {
+    if (editing) doc.abandonEditor()
+    proceed()
+  })
+  const goToTab = (tab: string) => leaveEditor(() => setActiveTab(tab))
+  const activateTab = (tab: string) => leaveEditor(() => doc.activateTab(tab))
   const fullViewToggle = (
     <div className="flex items-center gap-1.5">
       {showEdit && (
@@ -195,7 +205,7 @@ export function WorkItemDocumentPane({
             doc.closeHistory()
             return
           }
-          doc.openHistory()
+          leaveEditor(doc.openHistory)
         }}
       >
         <Clock className="h-4 w-4" />
@@ -328,6 +338,7 @@ export function WorkItemDocumentPane({
         initialHash={selectedDoc.contentHash ?? ''}
         onSaved={(saved) => void doc.finishEdit(selectedDoc.id, saved)}
         onCancel={doc.closeEditor}
+        onDirtyChange={setEditorDirty}
       />
     )
   }
@@ -389,7 +400,7 @@ export function WorkItemDocumentPane({
         onScroll={tabStripFade.onScroll}
         role="tablist"
         aria-label="Work item content"
-        onKeyDown={(e) => handleTabListKeyDown(e, doc.activateTab)}
+        onKeyDown={(e) => handleTabListKeyDown(e, activateTab)}
         className={cn(
           'flex flex-1 min-w-0 items-center gap-1 border-b border-border max-md:overflow-x-auto max-md:overflow-y-hidden max-md:[scrollbar-width:none] max-md:[&::-webkit-scrollbar]:hidden',
           tabStripFade.moreRight && SCROLL_FADE_CLASS,
@@ -403,7 +414,7 @@ export function WorkItemDocumentPane({
             aria-selected={activeTab !== 'activity' && !onPlan}
             aria-controls="wi-tabpanel-main"
             tabIndex={activeTab !== 'activity' && !onPlan ? 0 : -1}
-            onClick={() => setActiveTab(CONTENT_TAB)}
+            onClick={() => goToTab(CONTENT_TAB)}
             className={cn(TAB_CLASSES, tabStateClasses(activeTab !== 'activity' && !onPlan))}
           >
             {noun ?? 'Content'}
@@ -414,7 +425,7 @@ export function WorkItemDocumentPane({
           documents={documentTabs}
           activeId={activeDocumentId}
           keepVisibleId={selectedDocId}
-          onSelect={doc.activateTab}
+          onSelect={activateTab}
           tabId={tabButtonId}
           panelId="wi-tabpanel-main"
         />
@@ -427,7 +438,7 @@ export function WorkItemDocumentPane({
             aria-selected={onPlan}
             aria-controls="wi-tabpanel-main"
             tabIndex={onPlan ? 0 : -1}
-            onClick={() => setActiveTab('plan')}
+            onClick={() => goToTab('plan')}
             className={cn(TAB_CLASSES, 'shrink-0', tabStateClasses(onPlan))}
           >
             Plan
@@ -440,7 +451,7 @@ export function WorkItemDocumentPane({
           aria-selected={activeTab === 'activity'}
           aria-controls="wi-tabpanel-main"
           tabIndex={activeTab === 'activity' ? 0 : -1}
-          onClick={() => setActiveTab('activity')}
+          onClick={() => goToTab('activity')}
           className={cn(TAB_CLASSES, 'shrink-0', tabStateClasses(activeTab === 'activity'))}
           title={itemLevelCommentCount > 0 ? `Activity${commentSuffix(itemLevelCommentCount)}` : undefined}
           aria-label={itemLevelCommentCount > 0 ? `Activity${commentSuffix(itemLevelCommentCount)}` : undefined}
@@ -455,7 +466,7 @@ export function WorkItemDocumentPane({
           aria-selected={activeTab === 'details'}
           aria-controls="wi-tabpanel-details"
           tabIndex={activeTab === 'details' ? 0 : -1}
-          onClick={() => setActiveTab('details')}
+          onClick={() => goToTab('details')}
           className={cn(TAB_CLASSES, 'shrink-0 lg:hidden', tabStateClasses(activeTab === 'details'))}
         >
           Details
@@ -514,13 +525,13 @@ export function WorkItemDocumentPane({
             <div
               role="tablist"
               aria-label="Documents"
-              onKeyDown={(e) => handleTabListKeyDown(e, doc.activateTab)}
+              onKeyDown={(e) => handleTabListKeyDown(e, activateTab)}
               className="flex flex-1 min-w-0 items-center"
             >
               <DocumentTabs
                 documents={documentTabs}
                 activeId={selectedDoc!.id}
-                onSelect={doc.activateTab}
+                onSelect={activateTab}
                 tabId={fullViewTabId}
                 panelId="wi-fullview-panel"
               />
@@ -552,6 +563,20 @@ export function WorkItemDocumentPane({
           </div>
         </div>
       )}
+
+      <ConfirmModal
+        open={unsaved.prompting}
+        title="Discard unsaved changes?"
+        description="This can't be undone."
+        cancelLabel="Keep editing"
+        confirmLabel="Discard"
+        onConfirm={unsaved.leave}
+        onCancel={unsaved.stay}
+      >
+        <p className="text-sm text-muted-foreground">
+          Your changes to &ldquo;{selectedDoc?.filename}&rdquo; will be lost.
+        </p>
+      </ConfirmModal>
 
       <ConfirmModal
         open={doc.uploadConflict !== null}
