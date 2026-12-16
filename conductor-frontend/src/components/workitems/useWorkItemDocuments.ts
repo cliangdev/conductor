@@ -93,6 +93,8 @@ export function useWorkItemDocuments({
   const [fullView, setFullView] = useState(false)
   // Set once full view has been closed, so the page's Full view button takes back the focus it had.
   const [fullViewClosed, setFullViewClosed] = useState(false)
+  // The document the editor was opened on (by id, so a later rename or delete can be followed).
+  const [editingDocId, setEditingDocId] = useState<string | null>(null)
 
   const fetchDocuments = useCallback(async (): Promise<DetailDocument[]> => {
     if (!accessToken) return []
@@ -377,6 +379,29 @@ export function useWorkItemDocuments({
     }
   }
 
+  const focusEditButton = () => setTimeout(() => document.getElementById('wi-edit-button')?.focus(), 0)
+
+  function closeEditor() {
+    setEditingDocId(null)
+    focusEditButton()
+  }
+
+  /** The editor saved: show the saved text and hash, then refresh the list and the comments' `outdated` marks. */
+  async function finishEdit(docId: string, saved: { content: string; hash: string }) {
+    setEditingDocId(null)
+    requestedContentRef.current.add(docId)
+    setDocuments((prev) =>
+      prev.map((d) => (d.id === docId ? { ...d, content: saved.content, contentHash: saved.hash || d.contentHash } : d))
+    )
+    focusEditButton()
+    try {
+      await fetchDocuments()
+      void fetchComments()
+    } catch (err) {
+      toastError(apiErrorMessage(err, 'Could not reload the documents'))
+    }
+  }
+
   async function replaceCurrentVersion() {
     const conflict = uploadConflict
     if (!conflict) return
@@ -473,6 +498,10 @@ export function useWorkItemDocuments({
     focusCommentId,
     clearDeepLink,
     reloadSelectedDocument,
+    editingDocId,
+    startEdit: (docId: string) => setEditingDocId(docId),
+    closeEditor,
+    finishEdit,
   }
 }
 

@@ -1,3 +1,5 @@
+import type { Page } from '@playwright/test'
+
 /**
  * Every page under src/app/app, as an App Router route pattern. The mobile overflow check visits each
  * one; routes.manifest.test.ts fails (naming the route) when a page.tsx has no entry here.
@@ -96,8 +98,15 @@ export const ROUTE_MANIFEST: RouteEntry[] = [
  * The same pages opened in another state, so the overflow check also sees them there. A variant's `route` must be in
  * ROUTE_MANIFEST (that is what the completeness test keys on); `search` is appended after the route resolves.
  */
-export const ROUTE_VARIANTS: { route: string; search: string; name: string }[] = [
+/** Opens the Markdown editor on the document the Work Item page shows (kept free of the Playwright runtime: vitest loads this file). */
+async function openEditor(page: Page) {
+  await page.getByRole('button', { name: 'Edit', exact: true }).click()
+  await page.getByRole('region', { name: 'Editing prd.md' }).waitFor()
+}
+
+export const ROUTE_VARIANTS: { route: string; search: string; name: string; open?: (page: Page) => Promise<void> }[] = [
   { route: `${P}/[area]/[noun]/[displayId]`, search: '?doc=prd.md&version=6', name: 'Work Item document in history mode' },
+  { route: `${P}/[area]/[noun]/[displayId]`, search: '', name: 'Work Item document editor open', open: openEditor },
 ]
 
 export function resolveRoute(route: string): string {

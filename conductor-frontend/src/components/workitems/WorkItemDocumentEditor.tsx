@@ -1,0 +1,96 @@
+'use client'
+
+// COND-177: the Markdown editor for a Work Item document. DocEditor (the Project Docs editor) does the
+// editing; this supplies the Work Item calls: a save is a PUT naming the hash the editor opened, and
+// "latest" is a read of the same document by id.
+
+import { DocEditor, type DocVersion } from '@/components/docs/DocEditor'
+import { apiGet, apiPut, type ApiError } from '@/lib/api'
+
+/** Largest document the web editor opens, in UTF-8 bytes. */
+export const MAX_EDITABLE_BYTES = 5_242_880
+
+export const TOO_LARGE_TO_EDIT = 'Too large to edit here; upload a new file instead.'
+
+/** Whether `content` is too large to edit here (by its size as stored: UTF-8 bytes). */
+export function tooLargeToEdit(content: string | undefined | null): boolean {
+  if (!content) return false
+  // Every UTF-8 byte count is at least the character count, so a short string needs no encoding.
+  if (content.length > MAX_EDITABLE_BYTES) return true
+  return new TextEncoder().encode(content).length > MAX_EDITABLE_BYTES
+}
+
+/** A refused save, keeping the status and the server's `currentContentHash` (absent when the document is gone). */
+export type SaveError = ApiError & { currentContentHash?: string }
+
+interface Target {
+  projectId: string
+  workItemId: string
+  filename: string
+  token: string
+}
+
+export function makeWorkItemSave({ projectId, workItemId, filename, token }: Target) {
+  return async function save(value: string, baseHash: string): Promise<DocVersion> {
+    try {
+      const saved = await apiPut<{ contentHash?: string | null }>(
+        `/api/v2/projects/${projectId}/work-items/${workItemId}/documents/${encodeURIComponent(filename)}`,
+        { content: value, contentType: 'text/markdown', ...(baseHash ? { baseContentHash: baseHash } : {}) },
+        token,
+        { 'X-Conductor-Client': 'web' }
+      )
+      return { content: value, hash: saved?.contentHash ?? '' }
+    } catch (err) {
+      const current = (err as Partial<ApiError>).extensions?.currentContentHash
+      if (typeof current === 'string' && current) (err as SaveError).currentContentHash = current
+      throw err
+    }
+  }
+}
+
+export interface WorkItemDocumentEditorProps extends Target {
+  /** The document being edited: the id is what later tasks follow through renames and deletions. */
+  documentId: string
+  initialContent: string
+  initialHash: string
+  onSaved: (saved: DocVersion) => void
+  onCancel: () => void
+}
+
+export function WorkItemDocumentEditor({
+  projectId,
+  workItemId,
+  documentId,
+  filename,
+  token,
+  initialContent,
+  initialHash,
+  onSaved,
+  onCancel,
+}: WorkItemDocumentEditorProps) {
+  async function loadLatest(): Promise<DocVersion> {
+    const d = await apiGet<{ content?: string; contentHash?: string | null }>(
+      `/api/v2/projects/${projectId}/work-items/${workItemId}/documents/${documentId}`,
+      token
+    )
+    return { content: d.content ?? '', hash: d.contentHash ?? '' }
+  }
+
+  return (
+    <section
+      aria-label={`Editing ${filename}`}
+      className="flex h-[75dvh] min-h-[30rem] flex-col overflow-hidden rounded-md border border-border"
+    >
+      <DocEditor
+        initialContent={initialContent}
+        initialHash={initialHash}
+        title={filename}
+        canEdit
+        save={makeWorkItemSave({ projectId, workItemId, filename, token })}
+        loadLatest={loadLatest}
+        onSaved={onSaved}
+        onCancel={onCancel}
+      />
+    </section>
+  )
+}

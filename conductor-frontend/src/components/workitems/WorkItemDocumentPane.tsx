@@ -13,10 +13,15 @@ import { Button } from '@/components/ui/button'
 import { Skeleton } from '@/components/ui/skeleton'
 import { EmptyState } from '@/components/ui/empty-state'
 import { ConfirmModal } from '@/components/ui/confirm-modal'
-import { Clock, FileX2, Minimize2 } from 'lucide-react'
+import { Clock, FileX2, Minimize2, Pencil } from 'lucide-react'
 import { WorkItemDocumentHistory } from '@/components/versions/WorkItemDocumentHistory'
 import { CommentableDocument } from '@/components/comments/CommentableDocument'
 import { CommentableHtmlDocument } from '@/components/markdown/CommentableHtmlDocument'
+import {
+  TOO_LARGE_TO_EDIT,
+  WorkItemDocumentEditor,
+  tooLargeToEdit,
+} from '@/components/workitems/WorkItemDocumentEditor'
 import { DocumentUploadButton } from '@/components/workitems/DocumentUploadButton'
 import { FullViewToggle } from '@/components/workitems/FullViewToggle'
 import {
@@ -146,8 +151,30 @@ export function WorkItemDocumentPane({
   const tabStripFade = useScrollFade(tabStripRef, [documents.length, activeTab])
 
   // Lives in the document's top-right corner: Full view on the page, Exit full view inside it.
+  // Edit shows where upload does; Markdown only here (HTML editing follows in its own task).
+  const editable = canEdit && !publishing && !!selectedDoc && isMarkdown(selectedDoc) && !!selectedDoc.content
+  const editTooLarge = editable && tooLargeToEdit(selectedDoc?.content)
+  const editing = editable && !!selectedDoc && doc.editingDocId === selectedDoc.id
   const fullViewToggle = (
     <div className="flex items-center gap-1.5">
+      {editable && (
+        <>
+          <Button
+            variant="outline"
+            size="sm"
+            className="h-8 gap-1.5 bg-background text-muted-foreground hover:text-foreground"
+            id="wi-edit-button"
+            disabled={editTooLarge}
+            aria-describedby={editTooLarge ? 'wi-edit-reason' : undefined}
+            title={editTooLarge ? TOO_LARGE_TO_EDIT : undefined}
+            onClick={() => doc.startEdit(selectedDoc!.id)}
+          >
+            <Pencil className="h-4 w-4" />
+            Edit
+          </Button>
+          {editTooLarge && <span id="wi-edit-reason" className="sr-only">{TOO_LARGE_TO_EDIT}</span>}
+        </>
+      )}
       <Button
         variant="outline"
         size="sm"
@@ -277,6 +304,23 @@ export function WorkItemDocumentPane({
     mainContent = <p className="text-sm text-muted-foreground">Document content is empty.</p>
   } else {
     mainContent = <p className="text-sm text-muted-foreground">Select a document to view its contents.</p>
+  }
+
+  if (editing && selectedDoc && documentShown && !historyOpen) {
+    mainContent = (
+      <WorkItemDocumentEditor
+        key={selectedDoc.id}
+        projectId={projectId}
+        workItemId={workItemId}
+        documentId={selectedDoc.id}
+        filename={selectedDoc.filename}
+        token={token}
+        initialContent={selectedDoc.content ?? ''}
+        initialHash={selectedDoc.contentHash ?? ''}
+        onSaved={(saved) => void doc.finishEdit(selectedDoc.id, saved)}
+        onCancel={doc.closeEditor}
+      />
+    )
   }
 
   // History mode takes over the document area, in full view too: leaving it returns to where it was opened.
