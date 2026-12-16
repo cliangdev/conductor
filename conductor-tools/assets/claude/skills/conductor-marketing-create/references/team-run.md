@@ -20,9 +20,12 @@ Each exists because of a known failure mode (sources are in `references/rubric.m
   `preview_creative_draft`, `commit_creative_draft`, ...). Their tools are Read, Write and, for the
   trend ideator, WebSearch.
 - **Diverge first.** Three ideators with different angles run in parallel and cannot see each other.
-- **Judge bias.** The judge is a different model tier, sees anonymized ideas at the same length,
-  writes reasoning before scores, compares finalists pairwise in both orders, and argues against its
-  own leader.
+- **Judge bias.** The judge runs one model tier above the ideators, sees anonymized ideas at the same
+  length, writes reasoning before scores, compares finalists pairwise in both orders, and argues
+  against its own leader.
+- **Nobody grades their own draft.** You render the draft and fix what the checks refuse, but you do
+  not score it. The creative director reviews the finished draft and its copy cold (`draft-review`,
+  S6 step 3) before the person sees it, and whoever wrote a failing line rewrites it.
 - **One gate.** The person is asked only at the final draft preview. Do not stop to ask which idea.
   Exceptions: the video cost question at S5 (only in a run that asked for motion); S5b's disclosure question, asked only when disclosure cannot be inferred; and the
   pre-S0 question, at most one before S0, covering whatever choice exists: several kits and none
@@ -61,10 +64,12 @@ Each exists because of a known failure mode (sources are in `references/rubric.m
   so send the full existing list plus the new rule, then verify with `get_brand_kit`. S0 reads these
   rules into `context/banned.md` on every later run.
 
-Cost: a run is about 8 subagent calls (strategist 1, ideators 3, director 2, scriptwriter 1, art
-director 1). The strategist, the director and the scriptwriter use the top model tier; the
-ideators stay on the lower tier so the judge never scores its own tier's ideas. `--quick` runs two
-ideators and skips the finalist renders (about 7 calls).
+Cost: a run is about 9 subagent calls (strategist 1, ideators 3, director 3, scriptwriter 1, art
+director 1); a draft that needs fixes adds up to 3 more (a rewrite, a new spec, a second review).
+Each agent file pins its model: the director and the scriptwriter run on Fable, the top tier; the
+strategist, the ideators and the art director run on Opus, so the judge never scores its own tier's
+ideas. Never pass `model` on an `Agent` call here: it would override the pin. `--quick` runs two
+ideators and skips the finalist renders (about 8 calls).
 
 ## Run folder and state
 
@@ -79,7 +84,7 @@ slideshow-spec.json  (S5, instead of creative-spec.json, when the winner is a sl
 image-prompts.json   (S5, only when generation is enabled)
 context/   brand-kit.json  knowledge.md  performance.md  learning.md  learning-director.md  banned.md  media.json
 ideas/     angle-1.md  angle-2.md  angle-3.md  pool.md  winner.md
-judging/   scores.md
+judging/   scores.md  draft-review.md  draft-review-<n>.md  (S6r; `-2` after fixes, counting up after each Request changes)
 drafts/    finalist-<id>/   (contact sheets from the finalist renders)
 publish-pack.md  publish-pack.json   (S5b; see references/publish-pack-template.md)
 shoot/     shoot-script.md  (FILM winner only)
@@ -92,7 +97,7 @@ shoot/     shoot-script.md  (FILM winner only)
   "runId": "20261003-1415-spring-sale", "request": "...", "quick": false, "platform": "...",
   "stages": {"S0": "done", "S1": "done", "S2": "pending", "merge": "pending", "S3a": "pending",
              "S3b": "pending", "S3c": "pending", "S4": "pending", "S5": "pending", "S5b": "pending",
-             "S6": "pending"},
+             "S6r": "pending", "S6": "pending"},
   "idMap": {"I1": {"angle": "story/emotion", "file": "ideas/angle-1.md", "n": 3}},
   "brandKitId": null,
   "slideshowStyle": {"styleKitId": null, "style": null},
@@ -390,23 +395,40 @@ any placement is fixed now, not shown.
    `audio.source: "track"` previews as its slideshow MP4 too (`slideshowVideoPath`), so give the
    person that path to watch along with the sheet, and put the track's licence in the pack's music
    line (`references/compliance-checklist.md` section 3).
-2. Eye-check the image. Read `references/direct.md` (same skill) and
-   apply its review guidance (step 7 and the silent-failures list), scoring the draft with
-   `references/design-critique.md` (the slideshow criteria for a slideshow, the STILL criteria
-   otherwise; any criterion below 3 is fixed before anyone sees it). For a STILL: does the headline read at a
-   glance, does the accent phrase fall on the words that carry the meaning, is copy on a face, are
-   the safe zones clear. For a slideshow: does slide 1 stop the scroll, is the text inside y 16 to 75 (and that holds for burned-in captions in CLIP videos too),
-   is the screenshot real, and is there no logo, badge or offer. Look at the UI overlay sheet the preview returns (`uiOverlay`), not just the clean frames. Also read the result's `checks`/`passed`: while any blocking check fails,
+2. Checks and facts first (you). Read the result's `checks`/`passed`: while any blocking check fails,
    fix it (`layoutOverrides` for photo height, `typeOverrides` for text size, a shorter body) and
-   re-preview **before** showing anything, and never offer Approve & upload while one still fails.
-   Revise at most twice beyond that; if it is still wrong, show it honestly and say what is off.
-3. Show the person: the draft image, the finalist sheets of the runners-up (view them from
+   re-preview **before** anything else, and never offer Approve & upload while one still fails. Then
+   look at the draft and the UI overlay sheet the preview returns (`uiOverlay`), not just the clean
+   frames, for the facts only you can confirm (`SKILL.md`, "Failures that are silent"): the screenshot is real, no photo
+   carries burned-in text, a logo or a claim, a slideshow has no logo, badge or offer, and the text
+   sits inside y 16 to 75 (that holds for burned-in captions in CLIP videos too). Fix what fails.
+3. Draft review (S6r). You do not score your own draft.
+   `Agent(subagent_type: "conductor-marketing-creative-director")`, mode `draft-review`. Inputs: the
+   image paths the preview returned (the contact sheet, the `uiOverlay` sheet, the `slidePaths` for
+   a slideshow, the key-moment frames for a video), `script.md`, `publish-pack.md`,
+   `context/banned.md`, `references/design-critique.md`, `references/voice.md`,
+   `references/hooks.md` and `references/realism-check.md`. Name the kind (still, ad, motion piece,
+   slideshow or video), which photos are generated, and the lines to keep: every approved line used
+   verbatim (from `context/knowledge.md`) and any wording the person asked for. Output:
+   `judging/draft-review.md`. Do not say who made the draft or which idea won. Read the file, then:
+   - `SHOW`: set `S6r` to `done` and go on.
+   - `FIX`: work the numbered fixes. A `look` fix you apply yourself when an override does it
+     (`layoutOverrides`, `typeOverrides`, `focalOverride`, another photo, a failed generated photo
+     made again); when it needs a new spec, send the review file to the art director (S5). All
+     `copy` fixes go to the scriptwriter in one rerun (S4) with `script.md`, the review file and
+     `references/voice.md`; then S5 if the on-screen text changed, and S5b. Re-preview, repeat step
+     2, and run the review once more (`judging/draft-review-2.md`, with the first review file
+     added to its inputs so it can confirm each fix).
+   - Never a third review. If the second still says `FIX`, set `S6r` to `done` and show the draft
+     with every open fix in plain words. Never hide one, and never rewrite the reviewer's verdict.
+4. Show the person: the draft image, the review line (the verdict, the craft scores in one compact
+   line and any open fix), the finalist sheets of the runners-up (view them from
    `drafts/finalist-<id>/sheet.jpg`; say when a runner-up could not be rendered; with `--quick` no
    sheets exist, so show runners-up by title and tag only), and a short decision
    summary (the winner and why, the runners-up, what was cut and why), and a short pack summary: the
    disclosure setting (which toggle, or none), the AI-label setting, the sound and its licence, the
    pinned comment and the Stories link-sticker repost, and the alternate hooks with their types. For each generated photo, add its one-line realism verdict.
-4. Ask with `AskUserQuestion`, header "Draft", with exactly these four options. `AskUserQuestion`
+5. Ask with `AskUserQuestion`, header "Draft", with exactly these four options. `AskUserQuestion`
    allows at most four, so never add one per runner-up, and **Stop** must always be among them:
    - **Approve & upload**: the question says approving also confirms the photo carries no burned-in
      text, logo or claim (for a slideshow: every number and claim on the slides is real and the
@@ -428,7 +450,9 @@ any placement is fixed now, not shown.
      `references/voice.md` again (S5, S5b and S6, or the FILM path if it is tagged `FILM`).
    - **Request changes**: take the free text. If it is about the copy, send it with the current
      script and `references/voice.md` to the scriptwriter (S4), then the art director (S5); if only about the look, send it to
-     the art director. Redo S5b, then re-preview. Do not commit the old draft.
+     the art director. Redo S5b, then re-preview and run the draft review once (steps 2 and 3,
+     to the next numbered file, `judging/draft-review-<n>.md`; never overwrite an earlier one, and
+     list what the person asked for as lines to keep) before showing it again. Do not commit the old draft.
    - **Stop**: upload nothing. Tell the person where the drafts are
      (`drafts.final` and the finalist folders) and that the run can be resumed.
 
@@ -476,11 +500,13 @@ Keep it short:
 - MCP tool errors: surface the message as it is; do not work around a validator refusal by changing
   the rule's field or dropping the check.
 - If every finalist is unrenderable, run S3c in text-only mode as in `--quick`.
+- If the draft review fails twice, score the draft yourself with `references/design-critique.md`
+  and `references/voice.md`, and tell the person at the gate that no independent review ran.
 - Never commit a draft the person has not seen and approved. Never call `create_post`,
   `attach_creative_to_post` or any publishing tool.
 
 ## Related
 
-- `references/direct.md`: the single-Creative flow whose checklist S6 uses.
+- `references/direct.md`: the single-Creative flow; it ends in the same draft review as S6.
 - `references/slideshow-formats.md`: the slideshow spec, archetypes and text rules.
 - `conductor-marketing-publish`: takes the committed Creative onto a Post, pre-filled from `publish-pack.json`.

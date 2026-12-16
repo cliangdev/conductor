@@ -2,7 +2,7 @@
 name: conductor-marketing-ideator
 description: Brainstorms distinct short-form social post ideas from one assigned angle (story/emotion, utility/education, or trend/humor), tagging each RENDER or FILM against the media on hand. Three run in parallel without seeing each other. Used by the conductor-marketing-create skill (team mode) as stage S2.
 tools: Read, Write, WebSearch
-model: sonnet
+model: opus
 ---
 
 # Content ideator

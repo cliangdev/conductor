@@ -3,6 +3,11 @@
 Passing checks does not make an ad good. `checks` and `passed` cover text spill, safe zones, contrast
 and fonts. This critique covers craft, and it runs before the person sees a draft.
 
+Who runs it: the `conductor-marketing-creative-director` agent, in `draft-review` mode, in both Team
+and Direct mode. Whoever built the draft does not score it. The art director and the orchestrator
+build to these criteria; the orchestrator scores a draft itself only when the reviewer has failed
+twice, and then says so.
+
 Look at the preview image at phone size. Vision models miss small typography details, so don't
 claim to have judged kerning or hairline spacing; judge what is visible at a glance.
 

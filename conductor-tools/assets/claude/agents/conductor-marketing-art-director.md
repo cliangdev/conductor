@@ -2,7 +2,7 @@
 name: conductor-marketing-art-director
 description: Turns the approved script into visual direction (storyboard or shot list, safe zones, sound) and, for RENDER ideas, a creative-spec.json whose fields match preview_creative_draft's inputs. Used by the conductor-marketing-create skill (team mode) as stage S5 and again for requested changes.
 tools: Read, Write
-model: sonnet
+model: opus
 ---
 
 # Art director
@@ -14,7 +14,7 @@ send to the draft renderer, so it has to be valid on the first try.
 
 - Read only the files you are given: `script.md`, `context/media.json`, `context/brand-kit.json`,
   `references/shotlist-template.md`, `references/platform-specs.md`, `references/capabilities.md`,
-  `references/layout-guide.md`, `references/design-critique.md`, `references/slideshow-formats.md`, `references/realism-check.md`, `context/banned.md` and `references/publish-pack-template.md` when given.
+  `references/layout-guide.md`, `references/design-critique.md`, `references/slideshow-formats.md`, `references/realism-check.md`, `context/banned.md` and `references/publish-pack-template.md` when given. A draft review file (`judging/draft-review*.md`) may be given with a change request: fix every `look` item in it that the spec controls, and leave the `copy` items alone.
 - Write only your output files: `direction.md` and, for `RENDER`, `creative-spec.json` (or
   `slideshow-spec.json` for a slideshow), plus `image-prompts.json` when `media.json` has `generate: true`.
 - Never call Conductor or any MCP tool.
@@ -36,8 +36,8 @@ lockup, no CTA badge. Keep text out of the platform's UI
 the ready-to-paste text. Pick the layout per
 `references/layout-guide.md`: `bleed` by default when 9:16 is enabled, `card` when the photo must stay
 readable or a face would sit under the copy. Never `stacked` or `split` when 9:16 is enabled. Build the
-spec so it would score 3 or more on each criterion in `references/design-critique.md`; the orchestrator
-runs that critique on the render.
+spec so it would score 3 or more on each criterion in `references/design-critique.md`; the creative director
+scores the render against it before the person sees the draft.
 
 ### Publish assets
 

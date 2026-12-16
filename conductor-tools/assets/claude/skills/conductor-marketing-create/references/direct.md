@@ -50,6 +50,51 @@ only what the choice needs: one or two follow-up questions, not a form.
   layouts (STILL) as described below.
 - **A video**, a **clip** or **finished images**: see their sections below.
 
+## Two agents write and review
+
+Direct mode uses two subagents, so the hooks and the last check do not depend on the model this
+session runs on, and nobody grades their own draft. The scriptwriter writes the hook candidates
+(step 3). The creative director reviews every draft cold before the person sees it (step 7). They
+share no context with you and have no MCP tools: hand off through files and make every Conductor
+call yourself. Never pass `model` on the `Agent` call; each agent file pins its own.
+
+Folder: `<projectRoot>/.conductor/direct/<YYYYMMDD-HHMM-slug>/`, where `projectRoot` is the working
+directory's repository root and `slug` is 2 to 4 words of the request. `.conductor/` is git-ignored
+and `Write` creates folders. There is no `run.json`: a Direct piece is not resumed.
+
+```
+request.md   the request verbatim, the kind and platform, and one line per photo or clip on what it
+             shows (with its local path when it has one), or "photo not chosen yet" when step 5
+             will pick or generate it from the hook's Visual
+context/     brand-kit.json  (the `get_brand_kit` result)
+             knowledge.md    (the kit's Knowledge page; approved lines verbatim, marked "may use, not
+                              required"; the playbook's Proven, Taste and Didn't work lines when the
+                              retro ran)
+             banned.md       (every `copyRules` entry whose id starts `banned-`, or "No banned copy yet")
+hooks.md     the scriptwriter's candidates (step 3)
+copy.md      what the draft says: every on-screen line, the body, the caption and the alt text, per
+             draft (you write it before the review)
+copy-fixes.md   the scriptwriter's rewrites of the lines a review flagged (step 7)
+review.md  review-<n>.md   the creative director's reviews (step 7; `-2` after fixes, counting up
+             after each Request changes; never overwrite one)
+```
+
+Every `Agent` call uses this shape. Give absolute paths, and resolve the reference files once: Glob
+`**/conductor-marketing-create/references/hooks.md` under `.claude/skills/` in this project, then
+under `~/.claude/skills/`.
+
+```
+Objective: <one sentence: what this call must produce>
+Mode: <hooks | draft-review>
+Inputs (read only these): <absolute paths>
+Output: write only <absolute path>
+Boundaries: do not call Conductor or any MCP tool; do not read or write other files; <any rule for this call>
+Return: at most 150 words plus the output path.
+```
+
+An agent that leaves its file unwritten is retried once. If it fails again, do that step yourself
+from the same reference files and tell the person that no separate writer or reviewer ran.
+
 ## How to make a Creative
 
 ### 1. Read the brand
@@ -95,12 +140,21 @@ of the problem or the result) before you write a line of copy.
 
 ### 3. Write the headline
 
-Prefer an approved line from the Knowledge page verbatim. Otherwise write one that names something
+Prefer an approved line from the Knowledge page verbatim. When the person gave the exact headline,
+use it as given and skip the call below; the Visual and the Sound around it are then yours to
+settle from the photo or clip. Otherwise the scriptwriter writes the candidates, not you:
+`Agent(subagent_type: "conductor-marketing-scriptwriter")`, mode `hooks`, with `request.md`,
+`context/brand-kit.json`, `context/knowledge.md`, `context/banned.md`, `references/hooks.md` and
+`references/voice.md`, output `hooks.md` ("Two agents write and review", above). It names something
 real and specific, not a generic claim. A hook has three layers, all inside the first second: what
-frame 1 shows, the text on screen at 0 s and the first sound. Write 6 to 10 candidates across the
-nine hook types, each as visual, text and sound, score them and keep the best two or three:
-`references/hooks.md`. The product name is never in the hook. Every candidate must read like a person posted
-it: `references/voice.md`.
+frame 1 shows, the text on screen at 0 s and the first sound. The scriptwriter writes 6 to 10
+candidates across the nine hook types, each as visual, text and sound, scores them and keeps the
+best two or three: `references/hooks.md`. The product name is never in the hook. Every candidate
+must read like a person posted it: `references/voice.md`.
+
+Use the kept hooks as written. Do not reword one yourself: when a hook must change (a copy rule
+refuses it, or the person asks), send the change back to the scriptwriter. A headline variant
+(step 6) whose new headline the person did not give is written the same way.
 
 If the Brand Kit's `accentPhraseRequired` is true, mark exactly one phrase per headline with
 asterisks: `Every saved link, *finally usable*.` Never zero, never two — `preview_creative_draft`,
@@ -186,7 +240,7 @@ registry default).
 ### 6. Preview the draft
 
 Preview two or three genuinely different drafts: a different hook, layout or photo, not three crops of
-one idea. Show them together and let the person pick. Run the critique in step 7 on each first.
+one idea. Show them together and let the person pick. Run the review in step 7 on them first, in one call.
 
 `preview_creative_draft` with the Brand Kit (if not the default), layout, theme, photo (`photoPath`
 for a local file, `photoId` for one already in the library), headline, body, caption and alt text.
@@ -252,11 +306,38 @@ never decoded, or contrast below the accessible minimum — not whether the head
 glance, whether the accent phrase falls on the words that carry the meaning, or whether the copy is
 sitting on the subject's face.
 
-Score the draft with `references/design-critique.md` before the person sees it: six criteria, 1 to 5,
-at phone size. Any score below 3 means fix and re-render, at most twice; then show the best draft with
-one honest line on what is still weak. Show the scores in one compact line with the preview. If the
-copy collides with the photo, change the layout or `focalOverride` (step 5) rather than shrinking text
-until it technically fits.
+You do not score your own draft. Once `passed` is true, look at the image yourself for the facts
+only you can confirm (`SKILL.md`, "Failures that are silent"), write `copy.md`, then call the
+reviewer: `Agent(subagent_type: "conductor-marketing-creative-director")`, mode `draft-review`.
+Inputs: the image paths the preview returned (the sheet, the `uiOverlay` sheet when there is one,
+the slide images for a carousel or slideshow, the key-moment sheet for a video), `copy.md`,
+`context/banned.md`, `references/design-critique.md`, `references/voice.md`, `references/hooks.md`
+and `references/realism-check.md`. Name the kind (still, ad, motion piece, slideshow or video),
+which photos are generated, and the lines to keep: every approved line used verbatim and any
+wording the person gave or asked for. Output: `review.md`. With two or three alternative drafts, send them in
+one call labelled A, B and C: each is reviewed on its own and never ranked. Read the file, then:
+
+- `SHOW`: show the draft.
+- `FIX`: work the numbered fixes. A `look` fix is yours: another layout, `focalOverride`,
+  `typeOverrides`, another photo, or a failed generated photo made again. If the copy collides with
+  the photo, change the layout or `focalOverride` (step 5) rather than shrinking text until it
+  technically fits. All `copy` fixes go back to the scriptwriter in one call: mode `hooks`, with
+  `copy.md`, `review.md`, the three context files, `references/hooks.md` and `references/voice.md`,
+  output `copy-fixes.md` (the agent's "Copy fixes" step: it rewrites only the flagged lines, whether
+  a hook, a body line, the caption or the alt text). Apply its lines to the draft and to `copy.md`.
+  A line to keep stays; the review notes any tell on it, and you pass that note on. Preview again
+  and review once more (`review-2.md`, with `review.md` added to its inputs).
+- Never a third review. If the second still says `FIX`, show the best draft with each open fix in
+  one honest line. Never hide one, and never rewrite the reviewer's verdict.
+
+Show the verdict and the scores in one compact line with the preview.
+
+Every draft this file produces gets this review before the person sees it: a single ad, a sequence,
+a slideshow or finished images, a short video, a video over a clip and a video from a still. A
+changed draft (after **Request changes**) gets one review, written to the next numbered file
+(`review-<n>.md`), with no second pass. Two things are
+exempt: a clip posted as-is with nothing added, and a line or image the person supplied and asked
+to keep.
 
 Only once `passed` is true, show the image to the person and ask with `AskUserQuestion` —
 **Approve & upload**, **Request changes**, **Stop**. If `passed` is false you are not at this step
@@ -463,8 +544,9 @@ presets is for ads.
    (`sequenceKind`/`sequence`) — that is refused with a 422 (`motionNoSequence`). For several beats, make
    one MOTION Creative per beat, or a STILL story/carousel.
 3. The preview renders three key moments across the timeline into one sheet image (not the finished
-   video). Judge it the same honest way as step 7 above — does the copy's entrance finish before the
-   next beat, does the end card actually hold long enough to read — and get approval before
+   video). Send that sheet through the step 7 review, and check what only you can from the result: does
+   the copy's entrance finish before the next beat, does the end card actually hold long enough to
+   read. Get approval before
    spending a full render on it.
 4. `commit_creative_draft` (pass `tags` and capture as in step 9) then uploads the media, saves the Creative and runs the local,
    ffmpeg-driven encode — roughly 20 seconds per placement for an 8-second video. No ffmpeg on this

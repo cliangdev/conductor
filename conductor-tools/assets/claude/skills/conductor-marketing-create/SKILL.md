@@ -49,12 +49,18 @@ Infer the mode from the request. A concrete headline, photo, clip or existing Cr
 headline variant or brand setup) is Direct. A goal or topic ("a post about X for TikTok") is Team.
 `--quick` applies to Team only. If it is unclear, ask once with `AskUserQuestion` (single select),
 "What are we making?", with two options: "I have the headline/photo/clip" (Direct) and "Come up with
-an idea" (Team). Team mode finishes through the Direct flow's
-preview, check and commit steps (S6 reads `references/direct.md`).
+an idea" (Team).
+
+Both modes use subagents, and each agent file pins its own model, so quality does not depend on the
+model this session runs on. Team runs the strategist, three ideators, the creative director (judge),
+the scriptwriter and the art director. Direct runs two: the scriptwriter writes the hook candidates
+and the creative director reviews the draft. In both modes the creative director reviews the
+finished draft and its copy cold before the person sees it; whoever built a draft never scores it.
+Never pass `model` on an `Agent` call for these agents.
 
 ## References
 
-- `references/direct.md`: the Direct flow (read the brand, angle, headline, photo, preview, critique, commit), sequences, video, finished images, short videos, video from a generated still (only when motion is asked for), music, cleanup.
+- `references/direct.md`: the Direct flow (run folder and its two agents, read the brand, angle, headline, photo, preview, review, commit), sequences, video, finished images, short videos, video from a generated still (only when motion is asked for), music, cleanup.
 - `references/team-run.md`: the Team flow (run folder, stages S0 to S6, FILM ideas, final message, failure handling).
 - `references/brand-kit-setup.md`: check the Brand Kit and set it up from a website, a brand doc or direct answers; "Make a kit style from slides" (Direct mode) turns slides the person likes into a slideshow style on a new or existing kit.
 - `references/learning-loop.md`: the thresholds, the playbook, tag vocabulary, retro, pre-registered tests and what gets captured (both modes).
@@ -62,7 +68,7 @@ preview, check and commit steps (S6 reads `references/direct.md`).
 - `references/voice.md`: making every line read like a person posted it, with the self-check every
   hook, card and caption passes (both modes).
 - `references/layout-guide.md`: choosing a layout, resolution and safe zones.
-- `references/design-critique.md`: the six-criterion score applied to every draft before it is shown.
+- `references/design-critique.md`: the craft score the creative director gives every draft before it is shown.
 - `references/realism-check.md`: the check every generated or library photo passes, and the video and audio tells for generated clips.
 - `references/slideshow-formats.md`: native slideshow spec, style (native default, kit style, one-off style), archetypes and text rules for organic posts.
 - `references/video-timeline.md`: `compose_video`, a hook-first video from trimmed clips, stills and timed text (the spec, the recipe, the checks, preview and commit).
@@ -91,7 +97,7 @@ Automated checks are real but incomplete. These are the ones worth looking for b
   and it did NOT look: check by eye. `checks: []` means it looked and found nothing.
 - **A structurally valid render is not necessarily a good one.** The layout checks cover spill, the
   top and bottom safe zones, fonts and contrast, never whether the headline reads at a glance or the copy sits on a face. The
-  design critique exists for this gap.
+  design critique exists for this gap, and the creative director runs it on every draft (`draft-review`).
 - **A Brand Kit with no copy rules, or no accent-phrase requirement, never fails a save on that
   account.** That is permissive by design, which makes the model the only check on brand voice until
   someone configures rules.
