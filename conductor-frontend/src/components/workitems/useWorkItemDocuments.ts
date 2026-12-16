@@ -379,7 +379,17 @@ export function useWorkItemDocuments({
     }
   }
 
-  const focusEditButton = () => setTimeout(() => document.getElementById('wi-edit-button')?.focus(), 0)
+  // Focus goes back to Edit once the document is on screen again: the button is a new element after the
+  // editor closes, and may not exist until the saved text has rendered, so an effect waits for it.
+  const focusEditPending = useRef(false)
+  const focusEditButton = () => { focusEditPending.current = true }
+  useEffect(() => {
+    if (!focusEditPending.current || editingDocId !== null) return
+    const button = document.getElementById('wi-edit-button')
+    if (!button) return
+    button.focus()
+    focusEditPending.current = false
+  })
 
   function closeEditor() {
     setEditingDocId(null)
@@ -389,9 +399,13 @@ export function useWorkItemDocuments({
   /** The editor saved: show the saved text and hash, then refresh the list and the comments' `outdated` marks. */
   async function finishEdit(docId: string, saved: { content: string; hash: string }) {
     setEditingDocId(null)
-    requestedContentRef.current.add(docId)
+    // A response without the new hash would leave the old one for the next edit's base: read it back by id.
+    if (saved.hash) requestedContentRef.current.add(docId)
+    else requestedContentRef.current.delete(docId)
     setDocuments((prev) =>
-      prev.map((d) => (d.id === docId ? { ...d, content: saved.content, contentHash: saved.hash || d.contentHash } : d))
+      prev.map((d) => (d.id === docId
+        ? (saved.hash ? { ...d, content: saved.content, contentHash: saved.hash } : { ...d, content: undefined, contentHash: undefined })
+        : d))
     )
     focusEditButton()
     try {

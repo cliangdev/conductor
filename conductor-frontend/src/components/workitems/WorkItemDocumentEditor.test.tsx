@@ -92,6 +92,13 @@ describe('WorkItemDocumentEditor', () => {
     await expect(save('x', 'h')).rejects.toMatchObject({ status: 409, currentContentHash: 'hash-9' })
   })
 
+  it('names the base hash even when the document has none, so the server decides', async () => {
+    apiPut.mockResolvedValue({})
+    const { makeWorkItemSave } = await import('./WorkItemDocumentEditor')
+    await makeWorkItemSave({ projectId: 'p', workItemId: 'w', filename: 'a.md', token: 't' })('x', '')
+    expect(apiPut.mock.calls[0][1]).toHaveProperty('baseContentHash', '')
+  })
+
   it('a document of exactly 5,242,880 bytes can be edited', async () => {
     DOC.content = 'a'.repeat(5_242_880)
     openEditor()
@@ -104,7 +111,10 @@ describe('WorkItemDocumentEditor', () => {
     openEditor()
     const edit = await screen.findByRole('button', { name: 'Edit' })
     expect(edit).toBeDisabled()
-    expect(screen.getByText(TOO_LARGE)).toBeInTheDocument()
+    const reason = screen.getByText(TOO_LARGE)
+    expect(reason).toBeInTheDocument()
+    expect(reason.closest('.sr-only')).toBeNull()
+    expect(edit).toHaveAccessibleDescription(TOO_LARGE)
   })
 
   it('counts UTF-8 bytes, not characters', async () => {

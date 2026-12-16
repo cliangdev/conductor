@@ -35,7 +35,8 @@ export function makeWorkItemSave({ projectId, workItemId, filename, token }: Tar
     try {
       const saved = await apiPut<{ contentHash?: string | null }>(
         `/api/v2/projects/${projectId}/work-items/${workItemId}/documents/${encodeURIComponent(filename)}`,
-        { content: value, contentType: 'text/markdown', ...(baseHash ? { baseContentHash: baseHash } : {}) },
+        // Always named, even when empty: the server holds a web save to the base hash and refuses one without it.
+        { content: value, contentType: 'text/markdown', baseContentHash: baseHash },
         token,
         { 'X-Conductor-Client': 'web' }
       )

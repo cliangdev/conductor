@@ -172,7 +172,11 @@ export function WorkItemDocumentPane({
             <Pencil className="h-4 w-4" />
             Edit
           </Button>
-          {editTooLarge && <span id="wi-edit-reason" className="sr-only">{TOO_LARGE_TO_EDIT}</span>}
+          {editTooLarge && (
+            <span id="wi-edit-reason" className="max-w-[14rem] text-xs leading-tight text-muted-foreground">
+              {TOO_LARGE_TO_EDIT}
+            </span>
+          )}
         </>
       )}
       <Button
