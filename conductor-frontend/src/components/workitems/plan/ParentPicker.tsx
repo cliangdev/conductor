@@ -12,6 +12,7 @@ import { Input } from '@/components/ui/input'
 import type { WorkItemDeliveryFields } from '@/types/workItem'
 
 export const MAX_RESULTS = 20
+export const SEARCH_DEBOUNCE_MS = 200
 export const LOOP_MESSAGE = 'A Work Item cannot be placed under its own child'
 
 interface Candidate {
@@ -48,13 +49,20 @@ export function ParentPicker({
   const [active, setActive] = useState(0)
   const [saving, setSaving] = useState(false)
   const [error, setError] = useState<string | null>(null)
+  const [settled, setSettled] = useState('')
   const latest = useRef(0)
+
+  // One request per settled query, not one per keystroke.
+  useEffect(() => {
+    const timer = setTimeout(() => setSettled(query), SEARCH_DEBOUNCE_MS)
+    return () => clearTimeout(timer)
+  }, [query])
 
   useEffect(() => {
     if (!open || !token) return
     const seq = ++latest.current
     const params = new URLSearchParams({ parentId: 'any', sort: 'updated', limit: String(MAX_RESULTS + 1) })
-    if (query.trim()) params.set('q', query.trim())
+    if (settled.trim()) params.set('q', settled.trim())
     apiGet<Candidate[]>(`/api/v2/projects/${projectId}/work-items?${params}`, token)
       .then((rows) => {
         if (seq !== latest.current) return
@@ -65,7 +73,7 @@ export function ParentPicker({
       .catch(() => {
         if (seq === latest.current) setSearchFailed(true)
       })
-  }, [open, query, projectId, issueId, parentWorkItemId, token])
+  }, [open, settled, projectId, issueId, parentWorkItemId, token])
 
   async function save(next: string | null) {
     setSaving(true)

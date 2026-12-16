@@ -126,7 +126,8 @@ describe('ParentPicker', () => {
     await user.type(screen.getByRole('combobox', { name: 'Set parent' }), 'Item 999')
     await waitFor(() => expect(lastSearch().get('q')).toBe('Item 999'))
     await waitFor(() => expect(screen.getAllByRole('option')).toHaveLength(1))
-    expect(apiGet.mock.calls.length).toBeGreaterThan(2)
+    // One request when it opened, one for the settled query: no request per keystroke.
+    expect(apiGet).toHaveBeenCalledTimes(2)
   })
 
   it('says when nothing matches', async () => {

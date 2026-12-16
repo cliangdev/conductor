@@ -167,14 +167,19 @@ public class WorkItemController implements WorkItemsApi {
                                                                 Boolean stale, String q, Integer limit) {
         // Reads take a member or a project-scoped machine credential (a workflow run's MCP token, a project API key).
         projectSecurityService.requireProjectAccess(projectId);
+        // The Creative/Media narrowing below runs in Java, so the cap has to come after it.
+        boolean narrowsAfter = creativeId != null && !creativeId.isBlank() || mediaId != null && !mediaId.isBlank();
         List<WorkItem> items = workItemService.listWorkItemEntities(projectId,
                 new WorkItemService.ListFilter(type, status, workflow, tag, dueBefore, parentId, rootId,
                         milestoneId, priority == null ? null : PriorityScale.parse(priority.getValue()),
-                        assigneeId, sort, q, limit));
+                        assigneeId, sort, q, narrowsAfter ? null : limit));
         // "Posts using this Creative / Media": narrow the already project-scoped, access-checked list.
         Set<String> using = listEnricher.idsUsing(projectId, creativeId, mediaId);
         if (using != null) {
             items = items.stream().filter(i -> using.contains(i.getId())).toList();
+        }
+        if (narrowsAfter && limit != null) {
+            items = items.stream().limit(Math.max(1, Math.min(limit, WorkItemService.MAX_LIST_LIMIT))).toList();
         }
         // Derived signals for the whole page in a few batched reads; ready / blocked / stale narrow the list
         // here, in Java, because they are judged in each item's own Workflow (like dueBefore).

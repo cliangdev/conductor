@@ -1,6 +1,7 @@
 package com.conductor.repository;
 
 import com.conductor.entity.WorkItem;
+import org.springframework.data.domain.Pageable;
 import org.springframework.data.jpa.repository.JpaRepository;
 import org.springframework.data.jpa.repository.Query;
 import org.springframework.data.repository.query.Param;
@@ -50,6 +51,45 @@ public interface WorkItemRepository extends JpaRepository<WorkItem, String> {
                                       @Param("milestoneId") String milestoneId,
                                       @Param("priority") Integer priority,
                                       @Param("assigneeId") String assigneeId);
+
+    /**
+     * {@link #findByProjectFiltered} plus a text search and a page, for the parent picker. {@code pattern} is
+     * a lower-cased SQL LIKE pattern (see {@code WorkItemService#likePattern}) matched against the title and
+     * the display id ({@code KEY-123}); null skips the search. Newest-updated first, so a page is the most
+     * recently touched matches.
+     */
+    @Query("""
+            SELECT i FROM WorkItem i
+            JOIN FETCH i.project
+            LEFT JOIN FETCH i.assignee
+            LEFT JOIN FETCH i.milestone
+            WHERE i.project.id = :projectId
+              AND (:type IS NULL OR i.type = :type)
+              AND (:status IS NULL OR i.currentStatus = :status)
+              AND (:workflow IS NULL OR i.workflow = :workflow)
+              AND (:tag IS NULL OR :tag MEMBER OF i.tags)
+              AND (:parentId IS NULL OR i.parentWorkItemId = :parentId)
+              AND (:topLevelOnly = false OR i.parentWorkItemId IS NULL)
+              AND (:milestoneId IS NULL OR i.milestone.id = :milestoneId)
+              AND (:priority IS NULL OR i.priority = :priority)
+              AND (:assigneeId IS NULL OR i.assignee.id = :assigneeId)
+              AND (:pattern IS NULL
+                   OR LOWER(i.title) LIKE :pattern ESCAPE '\\'
+                   OR LOWER(CONCAT(i.project.key, '-', CAST(i.sequenceNumber AS string))) LIKE :pattern ESCAPE '\\')
+            ORDER BY i.updatedAt DESC, i.id
+            """)
+    List<WorkItem> searchByProjectFiltered(@Param("projectId") String projectId,
+                                           @Param("type") String type,
+                                           @Param("status") String status,
+                                           @Param("workflow") String workflow,
+                                           @Param("tag") String tag,
+                                           @Param("parentId") String parentId,
+                                           @Param("topLevelOnly") boolean topLevelOnly,
+                                           @Param("milestoneId") String milestoneId,
+                                           @Param("priority") Integer priority,
+                                           @Param("assigneeId") String assigneeId,
+                                           @Param("pattern") String pattern,
+                                           Pageable page);
 
     /**
      * The items delivery tracking can care about: anything inside a tree (has a parent), any item with

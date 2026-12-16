@@ -298,10 +298,13 @@ paths:
         - name: limit
           in: query
           required: false
-          description: Return at most this many Work Items, applied after filtering and ordering.
+          description: >-
+            Return at most this many Work Items (1 to 100; larger values are clamped). The page is taken in
+            the database, newest-updated first, and `sort` then orders within it.
           schema:
             type: integer
-            minimum: 0
+            minimum: 1
+            maximum: 100
       responses:
         "200":
           description: List of Work Items

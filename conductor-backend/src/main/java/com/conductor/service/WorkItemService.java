@@ -39,6 +39,8 @@ import java.time.LocalDate;
 import java.time.format.DateTimeParseException;
 import java.time.OffsetDateTime;
 import java.time.ZoneId;
+import org.springframework.data.domain.PageRequest;
+import org.springframework.data.domain.Pageable;
 import java.util.Collection;
 import java.util.Comparator;
 import java.util.LinkedHashSet;
@@ -705,10 +707,23 @@ public class WorkItemService {
 
         // The tag is normalised the same way it is on write, or filtering by a tag someone typed with a
         // capital would silently match nothing.
-        List<WorkItem> items = workItemRepository.findByProjectFiltered(projectId, blankToNull(filter.type()),
-                blankToNull(filter.status()), blankToNull(filter.workflow()), normalizeTag(filter.tag()),
-                parentFilter, topLevelOnly, blankToNull(filter.milestoneId()), filter.priority(),
-                blankToNull(filter.assigneeId()));
+        String q = blankToNull(filter.q() == null ? null : filter.q().trim());
+        Integer limit = filter.limit() == null ? null : Math.max(1, Math.min(filter.limit(), MAX_LIST_LIMIT));
+        List<WorkItem> items;
+        if (q == null && limit == null) {
+            items = workItemRepository.findByProjectFiltered(projectId, blankToNull(filter.type()),
+                    blankToNull(filter.status()), blankToNull(filter.workflow()), normalizeTag(filter.tag()),
+                    parentFilter, topLevelOnly, blankToNull(filter.milestoneId()), filter.priority(),
+                    blankToNull(filter.assigneeId()));
+        } else {
+            // Search and page in SQL. The page is only safe when nothing narrows the rows afterwards in Java.
+            boolean pageInSql = limit != null && subtree == null && filter.dueBefore() == null;
+            items = workItemRepository.searchByProjectFiltered(projectId, blankToNull(filter.type()),
+                    blankToNull(filter.status()), blankToNull(filter.workflow()), normalizeTag(filter.tag()),
+                    parentFilter, topLevelOnly, blankToNull(filter.milestoneId()), filter.priority(),
+                    blankToNull(filter.assigneeId()), q == null ? null : likePattern(q),
+                    pageInSql ? PageRequest.of(0, limit) : Pageable.unpaged());
+        }
 
         if (subtree != null) {
             Set<String> inSubtree = subtree;
@@ -722,20 +737,17 @@ public class WorkItemService {
                     .sorted(Comparator.comparing(WorkItem::getDueOn))
                     .toList();
         }
-        String q = blankToNull(filter.q());
-        if (q != null) {
-            String needle = q.trim().toLowerCase(Locale.ROOT);
-            items = items.stream().filter(i -> matchesSearch(i, needle)).toList();
-        }
         items = sorted(items, filter.sort());
-        return filter.limit() != null && filter.limit() >= 0 && items.size() > filter.limit()
-                ? items.subList(0, filter.limit()) : items;
+        return limit != null && items.size() > limit ? items.subList(0, limit) : items;
     }
 
-    private static boolean matchesSearch(WorkItem item, String needle) {
-        String displayId = item.getProject().getKey() + "-" + item.getSequenceNumber();
-        return displayId.toLowerCase(Locale.ROOT).contains(needle)
-                || item.getTitle() != null && item.getTitle().toLowerCase(Locale.ROOT).contains(needle);
+    /** Largest page {@code limit} can ask for. */
+    public static final int MAX_LIST_LIMIT = 100;
+
+    /** A lower-cased contains-pattern for LIKE ... ESCAPE '\', with the user's {@code % _ \} taken literally. */
+    public static String likePattern(String text) {
+        String escaped = text.toLowerCase(Locale.ROOT).replace("\\", "\\\\").replace("%", "\\%").replace("_", "\\_");
+        return "%" + escaped + "%";
     }
 
     /** Orders by {@code sort}; null or unknown leaves the order as it came. Items missing the key sort last. */

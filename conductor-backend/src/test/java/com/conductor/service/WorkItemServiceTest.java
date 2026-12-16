@@ -40,6 +40,7 @@ import java.util.Optional;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.ArgumentMatchers.anyBoolean;
 import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.Mockito.doThrow;
 import static org.mockito.Mockito.lenient;
@@ -505,36 +506,36 @@ class WorkItemServiceTest {
     }
 
     @Test
-    void listSearchesDisplayIdAndTitleAndCapsTheResult() {
+    void listSearchesInSqlWithAnEscapedPatternAndAClampedPage() {
         when(projectRepository.existsById("proj-1")).thenReturn(true);
         when(projectSecurityService.isProjectMember("proj-1", "user-1")).thenReturn(true);
-        WorkItem other = new WorkItem();
-        other.setId("issue-2");
-        other.setProject(testIssue.getProject());
-        other.setTitle("Checkout redesign");
-        other.setSequenceNumber(2);
-        WorkItem third = new WorkItem();
-        third.setId("issue-3");
-        third.setProject(testIssue.getProject());
-        third.setTitle("Another checkout");
-        third.setSequenceNumber(3);
+        when(workItemRepository.searchByProjectFiltered(any(), any(), any(), any(), any(), any(), anyBoolean(),
+                any(), any(), any(), any(), any())).thenReturn(List.of(testIssue));
+
+        List<WorkItem> found = workItemService.listWorkItemEntities("proj-1",
+                new WorkItemService.ListFilter(null, null, null, null, null, "any", null, null, null, null, null,
+                        "50%_Off\\", 5000), caller);
+
+        assertThat(found).containsExactly(testIssue);
+        org.mockito.ArgumentCaptor<org.springframework.data.domain.Pageable> page =
+                org.mockito.ArgumentCaptor.forClass(org.springframework.data.domain.Pageable.class);
+        verify(workItemRepository).searchByProjectFiltered(eq("proj-1"), any(), any(), any(), any(), any(),
+                eq(false), any(), any(), any(), eq("%50\\%\\_off\\\\%"), page.capture());
+        assertThat(page.getValue().getPageSize()).isEqualTo(100);
+        verify(workItemRepository, never()).findByProjectFiltered(any(), any(), any(), any(), any(), any(),
+                anyBoolean(), any(), any(), any());
+    }
+
+    @Test
+    void listWithoutSearchOrLimitKeepsUsingTheUnpagedQuery() {
+        when(projectRepository.existsById("proj-1")).thenReturn(true);
+        when(projectSecurityService.isProjectMember("proj-1", "user-1")).thenReturn(true);
         when(workItemRepository.findByProjectFiltered("proj-1", null, null, null, null, null, false, null, null, null))
-                .thenReturn(List.of(testIssue, other, third));
+                .thenReturn(List.of(testIssue));
 
-        List<WorkItem> byTitle = workItemService.listWorkItemEntities("proj-1",
-                new WorkItemService.ListFilter(null, null, null, null, null, "any", null, null, null, null, null,
-                        "CHECKOUT", null), caller);
-        List<WorkItem> capped = workItemService.listWorkItemEntities("proj-1",
-                new WorkItemService.ListFilter(null, null, null, null, null, "any", null, null, null, null, null,
-                        "checkout", 1), caller);
-        String key = testIssue.getProject().getKey();
-        List<WorkItem> byDisplayId = workItemService.listWorkItemEntities("proj-1",
-                new WorkItemService.ListFilter(null, null, null, null, null, "any", null, null, null, null, null,
-                        key.toLowerCase() + "-2", null), caller);
-
-        assertThat(byTitle).extracting(WorkItem::getId).containsExactly("issue-2", "issue-3");
-        assertThat(capped).hasSize(1);
-        assertThat(byDisplayId).extracting(WorkItem::getId).containsExactly("issue-2");
+        assertThat(workItemService.listWorkItemEntities("proj-1", null, null, null, caller)).hasSize(1);
+        verify(workItemRepository, never()).searchByProjectFiltered(any(), any(), any(), any(), any(), any(),
+                anyBoolean(), any(), any(), any(), any(), any());
     }
 
     @Test

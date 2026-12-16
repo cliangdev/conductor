@@ -328,4 +328,31 @@ class WorkItemHierarchyRepositoryTest extends AbstractNoneWebIntegrationTest {
         assertThat(loaded.getStartedAt()).isNotNull();
         assertThat(loaded.getCompletedAt()).isNotNull();
     }
+
+    private List<String> search(String text, int size) {
+        return workItemRepository.searchByProjectFiltered(project.getId(), null, null, null, null, null, false,
+                null, null, null, text == null ? null : com.conductor.service.WorkItemService.likePattern(text),
+                org.springframework.data.domain.PageRequest.of(0, size)).stream().map(WorkItem::getTitle).toList();
+    }
+
+    private WorkItem titled(String title) {
+        WorkItem w = item(null);
+        w.setTitle(title);
+        return workItemRepository.saveAndFlush(w);
+    }
+
+    @Test
+    void searchMatchesTitleAndDisplayIdAndTakesPercentAndUnderscoreLiterally() {
+        titled("100% done");
+        titled("snake_case name");
+        titled("plain title");
+        WorkItem seven = titled("seventh");
+
+        assertThat(search("%", 10)).containsExactly("100% done");
+        assertThat(search("_", 10)).containsExactly("snake_case name");
+        assertThat(search("PLAIN", 10)).containsExactly("plain title");
+        assertThat(search(project.getKey() + "-" + seven.getSequenceNumber(), 10)).containsExactly("seventh");
+        assertThat(search(null, 2)).hasSize(2);
+        assertThat(search("title", 10)).containsExactly("plain title");
+    }
 }
