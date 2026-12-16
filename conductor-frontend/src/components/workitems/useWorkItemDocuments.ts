@@ -1,0 +1,479 @@
+'use client'
+
+// COND-173: the document area's state and effects, lifted out of WorkItemDetailView. The Work Item's
+// document list, the selected document and its lazily fetched content, `?doc=` / history links, full
+// view, upload (and its conflict), and the comment deep link all live here. WorkItemDocumentPane renders
+// from what this returns. The caller keeps the active tab: it is shared with Activity, Plan and Details.
+
+import { useCallback, useEffect, useRef, useState } from 'react'
+import { applySelection, parseSelection, type HistorySelection } from '@/components/versions/historyLink'
+import { apiGet, apiPut, apiErrorMessage } from '@/lib/api'
+import { toastError, toastSuccess } from '@/components/ui/toast'
+import { useCommentDeepLink } from '@/components/comments/useCommentDeepLink'
+import { readTabLink, resolveLinkedDoc, writeTabLink, type TabLink } from '@/components/workitems/tabLink'
+import { isFullViewShortcut } from '@/components/workitems/FullViewToggle'
+import { isHtmlDocument, isMarkdownDocument, isPrdDocument, withPrdFirst } from '@/lib/documentKind'
+import type { Comment } from '@/components/comments/types'
+import type { DocumentContentType } from '@/components/workitems/documentUpload'
+import type { DetailDocument, DetailIssue } from '@/components/workitems/detailTypes'
+
+const isMarkdown = isMarkdownDocument
+const isHtml = isHtmlDocument
+
+/** Mirrors the history panel into the address bar; no selection (or no document) removes the history parameters. */
+export function writeHistoryParams(filename: string | null, selection: HistorySelection | null) {
+  const url = new URL(window.location.href)
+  const before = url.search
+  url.searchParams.delete('doc')
+  applySelection(url.searchParams, null)
+  if (filename && selection) {
+    url.searchParams.set('doc', filename)
+    applySelection(url.searchParams, selection)
+  }
+  if (url.search !== before) window.history.replaceState(window.history.state, '', url.pathname + url.search + url.hash)
+}
+
+export interface PendingUpload {
+  /** The Work Item the upload was started for: a retry only ever goes to this one. */
+  projectId: string
+  workItemId: string
+  filename: string
+  content: string
+  contentType: DocumentContentType
+}
+
+export interface UploadConflict {
+  upload: PendingUpload
+  currentHash: string | null
+}
+
+interface Options {
+  projectId: string
+  issueId: string
+  accessToken: string | null | undefined
+  issue: DetailIssue | null
+  comments: Comment[]
+  commentsLoading: boolean
+  fetchComments: () => Promise<void>
+  activeTab: string
+  setActiveTab: (tab: string) => void
+}
+
+export function useWorkItemDocuments({
+  projectId,
+  issueId,
+  accessToken,
+  issue,
+  comments,
+  commentsLoading,
+  fetchComments,
+  activeTab,
+  setActiveTab,
+}: Options) {
+  const [documents, setDocuments] = useState<DetailDocument[]>([])
+  const [documentsLoading, setDocumentsLoading] = useState(true)
+  const [documentsError, setDocumentsError] = useState(false)
+  const [selectedDocId, setSelectedDocId] = useState<string | null>(null)
+  // An upload refused because its target changed since this page loaded; waits for the user's choice.
+  const [uploadConflict, setUploadConflict] = useState<UploadConflict | null>(null)
+  const [uploadConflictBusy, setUploadConflictBusy] = useState(false)
+  if (
+    uploadConflict &&
+    (uploadConflict.upload.projectId !== projectId || uploadConflict.upload.workItemId !== issueId)
+  ) {
+    // Another Work Item is on screen: the pending upload was for the previous one, so drop it.
+    setUploadConflict(null)
+  }
+  // The tab the address bar asked for on arrival (`?doc=` / `?tab=`), so a shared link opens that tab.
+  const initialLinkRef = useRef<TabLink | null>(null)
+  if (initialLinkRef.current === null && typeof window !== 'undefined') {
+    initialLinkRef.current = readTabLink(window.location.search)
+  }
+  // The selected document shown on its own, over the whole window.
+  const [fullView, setFullView] = useState(false)
+  // Set once full view has been closed, so the page's Full view button takes back the focus it had.
+  const [fullViewClosed, setFullViewClosed] = useState(false)
+
+  const fetchDocuments = useCallback(async (): Promise<DetailDocument[]> => {
+    if (!accessToken) return []
+    const docs = await apiGet<DetailDocument[]>(
+      `/api/v2/projects/${projectId}/work-items/${issueId}/documents`,
+      accessToken
+    )
+    const visible = withPrdFirst(docs.filter((d) => d.filename !== 'tasks.json'))
+    // The list carries summaries only (no content); keep any body already fetched for a document.
+    setDocuments((prev) => {
+      const known = new Map(prev.map((d) => [d.id, d]))
+      // The hash travels with the content it describes: a kept body keeps its own hash, so a comment
+      // is stamped with the version the reader was actually looking at.
+      return visible.map((d) => (known.get(d.id)?.content !== undefined && d.content === undefined
+        ? { ...d, content: known.get(d.id)!.content, contentHash: known.get(d.id)!.contentHash }
+        : d))
+    })
+    setSelectedDocId((prev) => {
+      if (prev) return prev
+      const linked = resolveLinkedDoc(visible, initialLinkRef.current?.doc ?? null)
+      if (linked) return linked.id
+      const preferred = visible.find(isPrdDocument) ?? docs.find(isMarkdown)
+      return preferred?.id ?? docs[0]?.id ?? null
+    })
+    return visible
+  }, [accessToken, projectId, issueId])
+
+  const loadDocuments = useCallback(() => {
+    setDocumentsLoading(true)
+    fetchDocuments()
+      .then(() => setDocumentsError(false))
+      .catch(() => setDocumentsError(true))
+      .finally(() => setDocumentsLoading(false))
+  }, [fetchDocuments])
+
+  // Starts with the page's other sections, in parallel with the primary load.
+  useEffect(() => {
+    if (!accessToken) return
+    loadDocuments()
+  }, [accessToken, loadDocuments])
+
+  // Default the active tab to the initially-selected document, once — doesn't fight the user's own
+  // later tab clicks (activeTab is only empty before the first load). A `?tab=activity|plan` link opens
+  // that tab instead; Plan only on an item that has one, so it waits for the item to know.
+  useEffect(() => {
+    if (activeTab) return
+    const linkedTab = initialLinkRef.current?.tab
+    if (linkedTab === 'activity') {
+      setActiveTab('activity')
+      return
+    }
+    if (linkedTab === 'plan') {
+      if (!issue) return
+      if ((issue.childCount ?? 0) > 0 || issue.type === 'PRD') {
+        setActiveTab('plan')
+        return
+      }
+    }
+    if (selectedDocId) setActiveTab(selectedDocId)
+  }, [activeTab, selectedDocId, issue, setActiveTab])
+
+  // The open tab goes in the address bar (replaced, not pushed: Back still leaves the Work Item), so the
+  // URL can be shared. Not while documents load, so an unresolved `?doc=` is not overwritten. The Content
+  // tab has no link of its own, so it clears the parameters; the mobile Details tab names the document
+  // still selected under it, which is what the page shows again on a wider screen.
+  useEffect(() => {
+    if (documentsLoading || !activeTab) return
+    if (activeTab === 'activity' || activeTab === 'plan') {
+      writeTabLink({ tab: activeTab })
+      return
+    }
+    const docId = activeTab === 'details' ? selectedDocId : activeTab
+    const doc = documents.find((d) => d.id === docId)
+    writeTabLink(doc ? { doc: doc.filename } : null)
+  }, [activeTab, selectedDocId, documents, documentsLoading])
+
+  const selectedDoc = documents.find((d) => d.id === selectedDocId) ?? null
+  // History is open for one document; choosing another tab closes it.
+  const [historyDocId, setHistoryDocId] = useState<string | null>(null)
+  const historyOpen = !!selectedDoc && historyDocId === selectedDoc.id
+  const fullViewOpen = fullView && !!selectedDoc && activeTab === selectedDoc.id
+  // A markdown or HTML document is on screen, so it can go full view (F, or its corner button).
+  const documentReadable = !!selectedDoc && activeTab === selectedDoc.id && !!selectedDoc.content
+    && (isMarkdown(selectedDoc) || isHtml(selectedDoc))
+
+  useEffect(() => {
+    if (!documentReadable || fullViewOpen) return
+    function onKeyDown(e: KeyboardEvent) {
+      if (!isFullViewShortcut(e)) return
+      e.preventDefault()
+      setFullView(true)
+    }
+    window.addEventListener('keydown', onKeyDown)
+    return () => window.removeEventListener('keydown', onKeyDown)
+  }, [documentReadable, fullViewOpen])
+
+  // Full view: Escape closes it, and the page behind does not scroll.
+  useEffect(() => {
+    if (!fullViewOpen) return
+    const previousOverflow = document.body.style.overflow
+    document.body.style.overflow = 'hidden'
+    function onKeyDown(e: KeyboardEvent) {
+      // History mode inside full view takes the first Escape (it leaves history, back to full view).
+      if (e.key !== 'Escape' || e.defaultPrevented || historyOpen) return
+      const target = e.target as HTMLElement | null
+      if (target?.closest('textarea,input,[contenteditable="true"]')) return
+      setFullView(false)
+      setFullViewClosed(true)
+    }
+    window.addEventListener('keydown', onKeyDown)
+    return () => {
+      document.body.style.overflow = previousOverflow
+      window.removeEventListener('keydown', onKeyDown)
+    }
+  }, [fullViewOpen, historyOpen])
+
+  // ── History links: `?doc=<filename>&version=7` or `?doc=<filename>&compare=3..9&view=source` ──────
+  // Read once on arrival, applied when the documents have loaded (access is the page's own: a member who cannot
+  // load the item or its documents never reaches this). Afterwards the panel's selection is mirrored into the
+  // address with history.replaceState, as the comment deep link does, so clicking around adds no history entries.
+  const [historyLink, setHistoryLink] = useState<{ doc: string; selection: HistorySelection | null } | null>(null)
+  useEffect(() => {
+    const p = new URLSearchParams(window.location.search)
+    const doc = p.get('doc')
+    const selection = parseSelection(p)
+    // A notification's comment link wins: it needs the current document on screen, not an old version.
+    if (doc && selection && !p.get('comment')) setHistoryLink({ doc, selection })
+  }, [])
+  const historyLinkApplied = useRef(false)
+  const clearHistoryLink = useCallback(() => setHistoryLink(null), [])
+  // History left open on a document the reader moved off: its parameters no longer describe the page.
+  useEffect(() => {
+    if (historyDocId !== null && !historyOpen) writeHistoryParams(null, null)
+  }, [historyDocId, historyOpen])
+  useEffect(() => {
+    if (!historyLink || historyLinkApplied.current || documentsLoading) return
+    historyLinkApplied.current = true
+    // The documentId an existing link carries is accepted too; a filename is what Copy link writes.
+    const doc = documents.find((d) => d.id === historyLink.doc || d.filename === historyLink.doc)
+    if (doc && (isMarkdown(doc) || isHtml(doc))) {
+      setSelectedDocId(doc.id)
+      setActiveTab(doc.id)
+      setHistoryDocId(doc.id)
+    } else {
+      writeHistoryParams(null, null)
+      setHistoryLink(null)
+    }
+  }, [historyLink, documents, documentsLoading, setActiveTab])
+
+  const historyLinkFor = useCallback((filename: string) => (selection: HistorySelection) => {
+    const url = new URL(window.location.href)
+    url.search = ''
+    url.hash = ''
+    url.searchParams.set('doc', filename)
+    applySelection(url.searchParams, selection)
+    return url.toString()
+  }, [])
+
+  const closeHistory = useCallback(() => {
+    setHistoryDocId(null)
+    writeHistoryParams(null, null)
+    // The button the panel was opened from is a new element once the document is back; focus it there.
+    setTimeout(() => document.getElementById('wi-history-button')?.focus(), 0)
+  }, [])
+
+  // The switcher in history mode's top bar: another document, with history still open on it. (Choosing a tab
+  // outside history closes it, as before.)
+  const switchHistoryDoc = useCallback((id: string) => {
+    setSelectedDocId(id)
+    setActiveTab(id)
+    setHistoryDocId(id)
+    setHistoryLink(null)
+  }, [setActiveTab])
+
+  function closeFullView() {
+    setFullView(false)
+    setFullViewClosed(true)
+  }
+
+  // Content is fetched on demand for the selected document (the list endpoint omits it).
+  const requestedContentRef = useRef(new Set<string>())
+  useEffect(() => {
+    if (!accessToken || !selectedDoc) return
+    if (!(isMarkdown(selectedDoc) || isHtml(selectedDoc))) return
+    if (selectedDoc.content !== undefined && selectedDoc.content !== null) return
+    if (requestedContentRef.current.has(selectedDoc.id)) return
+    requestedContentRef.current.add(selectedDoc.id)
+    const docId = selectedDoc.id
+    apiGet<DetailDocument>(
+      `/api/v2/projects/${projectId}/work-items/${issueId}/documents/${docId}`,
+      accessToken
+    )
+      .then((full) => {
+        setDocuments((prev) =>
+          prev.map((d) =>
+            d.id === docId ? { ...d, content: full.content ?? '', contentHash: full.contentHash ?? d.contentHash } : d
+          )
+        )
+      })
+      .catch(() => {
+        requestedContentRef.current.delete(docId)
+      })
+  }, [accessToken, projectId, issueId, selectedDoc])
+
+  /**
+   * Saves an uploaded file as a document, then shows it. A same-named document is replaced only if it is
+   * still the version this page loaded: the hash the page holds goes with the file, and a document that
+   * changed (or appeared) since is left alone and the user is asked first.
+   */
+  async function uploadDocument(filename: string, content: string, contentType: DocumentContentType) {
+    if (!accessToken) return
+    const held = documents.find((d) => d.filename === filename)?.contentHash ?? undefined
+    await putDocument({ projectId, workItemId: issueId, filename, content, contentType }, held)
+  }
+
+  async function putDocument(upload: PendingUpload, baseContentHash: string | undefined, hadHash = baseContentHash !== undefined) {
+    const { filename, content, contentType } = upload
+    try {
+      await apiPut(
+        `/api/v2/projects/${upload.projectId}/work-items/${upload.workItemId}/documents/${encodeURIComponent(filename)}`,
+        { content, contentType, ...(baseContentHash ? { baseContentHash } : {}) },
+        accessToken!,
+        // Tells the server this client sends the base hash on every overwrite (it is held to it).
+        { 'X-Conductor-Client': 'web' }
+      )
+    } catch (err) {
+      const status = (err as { status?: number }).status
+      if (status === 409 || status === 428) {
+        const current = (err as { extensions?: { currentContentHash?: unknown } }).extensions?.currentContentHash
+        if (typeof current === 'string' && current) {
+          setUploadConflict({ upload, currentHash: current })
+          return
+        }
+        if (status === 409 && hadHash) {
+          // The document was deleted since the page loaded: there is nothing left to overwrite, so
+          // the upload simply creates it, which is what the user asked for.
+          await putDocument(upload, undefined, false)
+          return
+        }
+        // Created by someone else since the page loaded: a 428 carries no hash, so ask for it fresh.
+        setUploadConflict({ upload, currentHash: null })
+        return
+      }
+      toastError(apiErrorMessage(err, `Could not upload ${filename}`))
+      throw err
+    }
+    try {
+      const docs = await fetchDocuments()
+      const saved = docs.find((d) => d.filename === filename)
+      if (saved) {
+        // A replaced document's body is stale; drop it so the selected-document effect reads the new one.
+        requestedContentRef.current.delete(saved.id)
+        setDocuments((prev) =>
+          prev.map((d) => (d.id === saved.id ? { ...d, content: undefined, contentHash: saved.contentHash } : d))
+        )
+        setSelectedDocId(saved.id)
+        setActiveTab(saved.id)
+      }
+      // Comments report `outdated` against the document as it now is.
+      void fetchComments()
+      toastSuccess(`Uploaded ${filename}`)
+    } catch (err) {
+      toastError(apiErrorMessage(err, `Could not upload ${filename}`))
+      throw err
+    }
+  }
+
+  /** A restore changed the document (or a conflict showed it had changed): read it and its comments again. */
+  async function refreshAfterRestore(docId: string) {
+    try {
+      const docs = await fetchDocuments()
+      const saved = docs.find((d) => d.id === docId)
+      if (saved) {
+        requestedContentRef.current.delete(saved.id)
+        setDocuments((prev) =>
+          prev.map((d) => (d.id === saved.id ? { ...d, content: undefined, contentHash: saved.contentHash } : d))
+        )
+      }
+      void fetchComments()
+    } catch (err) {
+      toastError(apiErrorMessage(err, 'Could not reload the document'))
+    }
+  }
+
+  async function replaceCurrentVersion() {
+    const conflict = uploadConflict
+    if (!conflict) return
+    setUploadConflict(null)
+    if (conflict.upload.projectId !== projectId || conflict.upload.workItemId !== issueId) return
+    setUploadConflictBusy(true)
+    try {
+      let hash = conflict.currentHash
+      if (!hash) {
+        const fresh = await fetchDocuments()
+        hash = fresh.find((d) => d.filename === conflict.upload.filename)?.contentHash ?? null
+      }
+      await putDocument(conflict.upload, hash ?? undefined, hash !== null)
+    } catch {
+      // putDocument has already told the user why.
+    } finally {
+      setUploadConflictBusy(false)
+    }
+  }
+
+  function selectDocument(doc: DetailDocument) {
+    if (isMarkdown(doc) || isHtml(doc)) {
+      setSelectedDocId(doc.id)
+      setActiveTab(doc.id)
+    } else if (doc.storageUrl) {
+      window.open(doc.storageUrl, '_blank', 'noopener,noreferrer')
+    }
+  }
+
+  // ── Tabs: Arrow keys are handled on each tablist (handleTabListKeyDown), which activates by id ─────
+  function activateTab(tabId: string) {
+    const doc = documents.find((d) => d.id === tabId)
+    if (doc) selectDocument(doc)
+    else setActiveTab(tabId)
+  }
+
+  // ── Deep link: `?comment=<id>` (and `?doc=<documentId>`) from a notification ───────────────────
+  const { focusCommentId, clear: clearDeepLink } = useCommentDeepLink({
+    docs: documents,
+    docsLoading: documentsLoading,
+    comments,
+    commentsLoading,
+    selectedDocId,
+    activeTab,
+    selectDocument,
+  })
+
+  // The selected document changed under the reader (an `@agent` finished, a suggestion was accepted):
+  // fetch its text and hash again.
+  const reloadSelectedDocument = useCallback(async () => {
+    if (!accessToken || !selectedDocId) return
+    const docId = selectedDocId
+    try {
+      const full = await apiGet<DetailDocument>(
+        `/api/v2/projects/${projectId}/work-items/${issueId}/documents/${docId}`,
+        accessToken
+      )
+      setDocuments((prev) =>
+        prev.map((d) =>
+          d.id === docId ? { ...d, content: full.content ?? '', contentHash: full.contentHash ?? d.contentHash } : d
+        )
+      )
+    } catch {
+      // Non-fatal: the next visit loads it afresh.
+    }
+  }, [accessToken, projectId, issueId, selectedDocId])
+
+  return {
+    documents,
+    documentsLoading,
+    documentsError,
+    loadDocuments,
+    selectedDocId,
+    selectedDoc,
+    activateTab,
+    selectDocument,
+    uploadDocument,
+    uploadConflict,
+    uploadConflictBusy,
+    dismissUploadConflict: () => setUploadConflict(null),
+    replaceCurrentVersion,
+    historyOpen,
+    openHistory: () => setHistoryDocId(selectedDoc?.id ?? null),
+    closeHistory,
+    switchHistoryDoc,
+    historyLink,
+    clearHistoryLink,
+    historyLinkFor,
+    refreshAfterRestore,
+    fullViewOpen,
+    fullViewClosed,
+    openFullView: () => setFullView(true),
+    closeFullView,
+    focusCommentId,
+    clearDeepLink,
+    reloadSelectedDocument,
+  }
+}
+
+export type WorkItemDocuments = ReturnType<typeof useWorkItemDocuments>
