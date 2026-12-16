@@ -405,6 +405,9 @@ public class WorkItemService {
         verifyMembership(projectId, caller.getId());
         projectSecurityService.requireEditor(projectId, caller.getId());
         WorkItem workItem = findWorkItemInProject(projectId, workItemId);
+        if (title != null && title.isBlank()) {
+            throw new BusinessException("A title is required");
+        }
 
         String validatedTimezone = validateTimezone(scheduleTimezone);
 
@@ -492,7 +495,7 @@ public class WorkItemService {
         }
 
         if (title != null) {
-            workItem.setTitle(title);
+            workItem.setTitle(title.trim());
         }
         if (description != null) {
             workItem.setDescription(description);

@@ -52,6 +52,7 @@ import { useWorkItemDocuments } from '@/components/workitems/useWorkItemDocument
 import { ReviewBar, ReviewSubmitError } from '@/components/reviews/ReviewBar'
 import { StatusBadge } from '@/components/ui/status-badge'
 import { PageContainer } from '@/components/layout/PageContainer'
+import { WorkItemTitle } from '@/components/workitems/WorkItemTitle'
 import { PageHeader, type Crumb } from '@/components/layout/PageHeader'
 import { Modal } from '@/components/ui/modal'
 import { Textarea } from '@/components/ui/textarea'
@@ -1085,7 +1086,16 @@ export function WorkItemDetailView({
       <PageContainer>
         <PageHeader
           breadcrumbs={crumbs}
-          title={issue.title}
+          title={
+            <WorkItemTitle
+              projectId={projectId}
+              workItemId={issueId}
+              token={accessToken!}
+              title={issue.title}
+              canEdit={canEdit}
+              onSaved={(title) => setIssue((prev) => (prev ? { ...prev, title } : prev))}
+            />
+          }
           status={<StatusBadge status={issue.status} {...statusMeta(workflowView, issue.status)} />}
           description={byline}
           actions={headerActions}

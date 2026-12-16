@@ -11568,6 +11568,7 @@ components:
         title:
           type: string
           maxLength: 255
+          description: New title; trimmed. A blank or whitespace-only title is refused with 400.
         description:
           type: string
         status:
