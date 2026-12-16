@@ -7,6 +7,7 @@
 // below it, the properties aside) as slots, so the DOM and the layout are exactly what they were.
 
 import { useRef } from 'react'
+import { useIsDesktop } from '@/lib/useBreakpoint'
 import { SCROLL_FADE_CLASS, useScrollFade } from '@/lib/useScrollFade'
 import { Alert } from '@/components/ui/alert'
 import { Button } from '@/components/ui/button'
@@ -152,12 +153,16 @@ export function WorkItemDocumentPane({
 
   // Lives in the document's top-right corner: Full view on the page, Exit full view inside it.
   // Edit shows where upload does; Markdown only here (HTML editing follows in its own task).
+  // The control is desktop-only; a window shrunk below 768px while the editor is open leaves the editor open
+  // (typed text is never dropped) and only hides the Edit control and its caption.
+  const isDesktop = useIsDesktop()
   const editable = canEdit && !publishing && !!selectedDoc && isMarkdown(selectedDoc) && !!selectedDoc.content
-  const editTooLarge = editable && tooLargeToEdit(selectedDoc?.content)
+  const showEdit = editable && isDesktop
+  const editTooLarge = showEdit && tooLargeToEdit(selectedDoc?.content)
   const editing = editable && !!selectedDoc && doc.editingDocId === selectedDoc.id
   const fullViewToggle = (
     <div className="flex items-center gap-1.5">
-      {editable && (
+      {showEdit && (
         <>
           <Button
             variant="outline"
