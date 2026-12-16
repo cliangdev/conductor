@@ -690,11 +690,15 @@ describe('CommentableHtmlDocument', () => {
           expect(document.getElementById('html-comment-rail')).toBeNull()
           // No gutter until there is a thread to show in it.
           expect(document.getElementById('html-comment-bubbles')).toBeNull()
+          // Without the margin the toolbar spans the page's full width.
+          expect(screen.getByTestId('document-toolbar').className).not.toContain('pr-12')
           const win = frameWindow(utils.container)
           fromFrame(win, bridge({ type: 'ready' }))
           fromFrame(win, bridge({ type: 'anchored', results: [{ id: 'c1', found: true, top: 100 }] }))
           fromFrame(win, bridge({ type: 'layout', scrollY: 0, viewportH: 800, tops: [{ id: 'c1', top: 100 }] }))
           expect(document.getElementById('html-comment-bubbles')).not.toBeNull()
+          // With it, the toolbar stops where the page stops (w-8 bubbles + gap-4 = pr-12), so the expand button lines up.
+          expect(screen.getByTestId('document-toolbar').className).toContain('pr-12')
         })
 
         it('reserves no bubbles column when there are no threads', async () => {

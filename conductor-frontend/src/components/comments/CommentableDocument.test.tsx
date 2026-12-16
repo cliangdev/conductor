@@ -262,6 +262,12 @@ describe('CommentableDocument', () => {
     expect(screen.getByTestId('rail-position')).toHaveTextContent('– of 3 threads')
   })
 
+  it('keeps the toolbar full width beside the docked rail', async () => {
+    await renderDoc([comment({ id: 'c1', anchor: { exact: 'Ship the thing' } })])
+    expect(document.getElementById('document-comment-rail')!.className).toContain('w-80')
+    expect(screen.getByTestId('document-toolbar').className).not.toContain('pr-12')
+  })
+
   it('lists every thread in one scrolling list, Whole document first', async () => {
     await renderDoc([
       comment({ id: 'c1', anchor: { exact: 'Ship the thing' } }),
@@ -462,6 +468,8 @@ describe('CommentableDocument on narrower screens', () => {
       expect(screen.getByRole('button', { name: '2 comments on this text' })).toBeInTheDocument()
       const aside = document.getElementById('document-comment-rail')!
       expect(aside.className).toContain('w-8')
+      // The toolbar keeps the bubbles' margin (w-8 + gap-4 = pr-12), so its last button lines up with the page.
+      expect(screen.getByTestId('document-toolbar').className).toContain('pr-12')
     })
 
     it('opens the thread in a right-hand sheet from its bubble, and "All comments" shows the filtered list', async () => {
@@ -493,6 +501,8 @@ describe('CommentableDocument on narrower screens', () => {
     it('shows highlights only until something is tapped', async () => {
       media(PHONE)
       await renderDoc(two())
+      // The toolbar keeps the full width on a phone, where its buttons need the room.
+      expect(screen.getByTestId('document-toolbar').className).not.toContain('pr-12')
       expect(document.getElementById('document-comment-rail')).toBeNull()
       expect(document.querySelector('[data-bubble-id]')).toBeNull()
       expect(screen.queryByRole('dialog')).not.toBeInTheDocument()
