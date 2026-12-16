@@ -449,7 +449,8 @@ function monacoFromDisk(url: URL) {
   const match = url.pathname.match(MONACO_CDN_PATH)
   if (!match) return null
   const file = path.join(process.cwd(), 'node_modules', 'monaco-editor', 'min', match[1])
-  if (!file.startsWith(path.join(process.cwd(), 'node_modules', 'monaco-editor')) || !existsSync(file)) return null
+  const root = path.join(process.cwd(), 'node_modules', 'monaco-editor') + path.sep
+  if (!file.startsWith(root) || !existsSync(file)) return null
   const type = MONACO_TYPES[file.split('.').pop() ?? ''] ?? 'application/octet-stream'
   return { status: 200, contentType: type, headers: { 'access-control-allow-origin': '*' }, body: readFileSync(file) }
 }

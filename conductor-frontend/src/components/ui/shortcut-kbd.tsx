@@ -6,7 +6,7 @@
 import { useEffect, useState } from 'react'
 import { cn } from '@/lib/utils'
 
-function detectMac(): boolean {
+export function detectMac(): boolean {
   if (typeof navigator === 'undefined') return false
   return /Mac|iPhone|iPad|iPod/.test(navigator.platform || navigator.userAgent)
 }

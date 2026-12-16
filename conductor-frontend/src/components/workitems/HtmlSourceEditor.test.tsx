@@ -35,7 +35,7 @@ vi.mock('@/lib/api', () => ({
   apiErrorMessage: (_e: unknown, fallback: string) => fallback,
 }))
 
-import { HtmlSourceEditor, applyLineEnding, detectLineEnding, monacoTheme } from './HtmlSourceEditor'
+import { HtmlSourceEditor, applyLineEnding, detectLineEnding, monacoTheme, tabFocusShortcut } from './HtmlSourceEditor'
 import { WorkItemDocumentEditor } from './WorkItemDocumentEditor'
 import { ToastProvider } from '@/components/ui/toast'
 
@@ -104,7 +104,16 @@ describe('HtmlSourceEditor', () => {
   it('names the editor for assistive technology and says how Tab leaves it', async () => {
     render(<HtmlSourceEditor value="" onChange={vi.fn()} label="HTML source of prd.html" />)
     expect(await screen.findByLabelText('HTML source of prd.html')).toBeInTheDocument()
-    expect(screen.getByText(/Ctrl\+M/)).toBeInTheDocument()
+    expect(screen.getByText(/Press Ctrl\+M to/)).toBeInTheDocument()
+  })
+
+  it('names Ctrl+Shift+M as the Tab shortcut on a Mac, Ctrl+M elsewhere', async () => {
+    expect(tabFocusShortcut(false)).toBe('Ctrl+M')
+    expect(tabFocusShortcut(true)).toBe('Ctrl+Shift+M')
+    const platform = vi.spyOn(navigator, 'platform', 'get').mockReturnValue('MacIntel')
+    render(<HtmlSourceEditor value="" onChange={vi.fn()} label="HTML source of prd.html" />)
+    expect(await screen.findByText(/Press Ctrl\+Shift\+M to/)).toBeInTheDocument()
+    platform.mockRestore()
   })
 })
 

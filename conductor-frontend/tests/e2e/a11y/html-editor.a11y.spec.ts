@@ -4,7 +4,7 @@ import { installMockApp, openRoute } from '../mobile/mock-api'
 import { openHtmlEditor } from '../editor'
 
 // The HTML source editor open on a Work Item document: axe scan (WCAG 2.2 AA), accessible name, and no keyboard
-// trap. Monaco keeps Tab for indenting; Ctrl+M switches that off so Tab moves focus on (the editor says so above it).
+// trap. Monaco keeps Tab for indenting; Ctrl+M (Ctrl+Shift+M on a Mac) switches that off so Tab moves focus on (the editor says so above it).
 // COND-184 extends this with the live preview.
 
 test.use({ viewport: { width: 1280, height: 800 } })

@@ -5,8 +5,9 @@
 // endings, so the document's own line ending is detected once and put back on every change.
 
 import dynamic from 'next/dynamic'
-import { useState } from 'react'
+import { useEffect, useState } from 'react'
 import { useTheme } from 'next-themes'
+import { detectMac } from '@/components/ui/shortcut-kbd'
 
 const Editor = dynamic(() => import('@monaco-editor/react').then((m) => m.default), {
   ssr: false,
@@ -27,6 +28,11 @@ export function applyLineEnding(text: string, ending: LineEnding): string {
   return text.replace(/\r\n|\n/g, ending)
 }
 
+/** Monaco's "Tab moves focus" shortcut: Ctrl+M, but Ctrl+Shift+M on a Mac. */
+export function tabFocusShortcut(isMac: boolean): string {
+  return isMac ? 'Ctrl+Shift+M' : 'Ctrl+M'
+}
+
 export function monacoTheme(resolvedTheme: string | undefined): 'vs' | 'vs-dark' {
   // resolvedTheme is undefined before mount; default to dark rather than flashing light.
   return resolvedTheme === 'light' ? 'vs' : 'vs-dark'
@@ -41,12 +47,15 @@ interface HtmlSourceEditorProps {
 export function HtmlSourceEditor({ value, onChange, label }: HtmlSourceEditorProps) {
   const { resolvedTheme } = useTheme()
   // The line ending of the text the editor was opened with: kept for the whole session.
+  // Known only after mount: `navigator` does not exist while rendering on the server.
+  const [isMac, setIsMac] = useState(false)
+  useEffect(() => setIsMac(detectMac()), [])
   const [ending] = useState(() => detectLineEnding(value))
 
   return (
     <>
       <div className="shrink-0 border-b border-border bg-muted/30 px-3 py-1 text-xs text-muted-foreground">
-        HTML source. Press Ctrl+M to let Tab move focus out of the editor.
+        HTML source. Press {tabFocusShortcut(isMac)} to let Tab move focus out of the editor.
       </div>
       <div className="min-h-0 flex-1">
         <Editor
