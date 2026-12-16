@@ -78,6 +78,8 @@ export function WorkItemDescriptionCard({
   const [editing, setEditing] = useState(false)
   const [draft, setDraft] = useState('')
   const [saving, setSaving] = useState(false)
+  // The editor chosen when Edit was clicked, so resizing across md mid-edit does not swap editors.
+  const [markdownPinned, setMarkdownPinned] = useState(false)
   const isDesktop = useIsDesktop()
 
   const label = isCaption ? 'Caption' : 'Description'
@@ -129,6 +131,7 @@ export function WorkItemDescriptionCard({
         initialHash=""
         title={label}
         canEdit
+        allowFullscreen={false}
         save={async (value) => {
           try {
             await apiPatch(
@@ -179,7 +182,8 @@ export function WorkItemDescriptionCard({
               size="sm"
               onClick={() => {
                 setDraft(description ?? '')
-                setEditing(true)
+                setMarkdownPinned(markdownEdit)
+              setEditing(true)
               }}
             >
               <Pencil className="mr-1.5 h-3.5 w-3.5" aria-hidden="true" />
@@ -187,7 +191,7 @@ export function WorkItemDescriptionCard({
             </Button>
           )}
         </div>
-        {editing && markdownEdit ? (
+        {editing && markdownPinned ? (
           <div className="px-4 pb-3">{markdownEditor}</div>
         ) : editing ? (
           <div className="space-y-3 px-4 pb-3">
@@ -243,6 +247,7 @@ export function WorkItemDescriptionCard({
             size="sm"
             onClick={() => {
               setDraft(description ?? '')
+              setMarkdownPinned(markdownEdit)
               setEditing(true)
             }}
           >
@@ -261,7 +266,7 @@ export function WorkItemDescriptionCard({
         </div>
       )}
 
-      {editing && markdownEdit ? (
+      {editing && markdownPinned ? (
         <div className="px-4 py-3">{markdownEditor}</div>
       ) : editing ? (
         <div className="space-y-3 px-4 py-3">

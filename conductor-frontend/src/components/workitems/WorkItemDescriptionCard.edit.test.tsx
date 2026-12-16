@@ -4,14 +4,16 @@ import userEvent from '@testing-library/user-event'
 import type { WorkflowView } from '@/types/workItem'
 import { WorkItemDescriptionCard } from './WorkItemDescriptionCard'
 
-const { isDesktop, showToast } = vi.hoisted(() => ({ isDesktop: vi.fn(() => true), showToast: vi.fn() }))
+const { isDesktop, showToast, setFullscreen } = vi.hoisted(() => ({
+  isDesktop: vi.fn(() => true), showToast: vi.fn(), setFullscreen: vi.fn(),
+}))
 vi.mock('@/lib/useBreakpoint', () => ({ useIsDesktop: () => isDesktop() }))
 vi.mock('@/components/ui/toast', async () => {
   const actual = await vi.importActual<typeof import('@/components/ui/toast')>('@/components/ui/toast')
   return { ...actual, useToast: () => ({ showToast }), toastError: vi.fn() }
 })
 vi.mock('@/contexts/EditorChromeContext', () => ({
-  useEditorChrome: () => ({ fullscreen: false, setFullscreen: vi.fn() }),
+  useEditorChrome: () => ({ fullscreen: false, setFullscreen }),
 }))
 vi.stubGlobal('ResizeObserver', class { observe() {} unobserve() {} disconnect() {} })
 
@@ -43,6 +45,7 @@ beforeEach(() => {
   patchBodies = []
   rejection = null
   showToast.mockClear()
+  setFullscreen.mockClear()
   fetchMock.mockClear()
   isDesktop.mockReturnValue(true)
   vi.stubEnv('NEXT_PUBLIC_API_URL', 'https://api.test')
@@ -51,14 +54,15 @@ beforeEach(() => {
 
 function renderCard(props: Partial<React.ComponentProps<typeof WorkItemDescriptionCard>> = {}) {
   const onSaved = vi.fn()
-  render(
+  const cardElement = () => (
     <WorkItemDescriptionCard
       projectId="p" workItemId="w" token="t"
       description="Old **text**" status="OPEN" workflowView={ENGINEERING}
       isCaption={false} canEdit onSaved={onSaved} {...props}
     />
   )
-  return { onSaved }
+  const view = render(cardElement())
+  return { onSaved, rerender: view.rerender, cardElement }
 }
 
 describe('WorkItemDescriptionCard markdown editing (AC-P0-9.4)', () => {
@@ -131,5 +135,29 @@ describe('WorkItemDescriptionCard markdown editing (AC-P0-9.4)', () => {
     await userEvent.click(screen.getByRole('button', { name: /Edit/i }))
     expect(screen.getByLabelText('Caption').tagName).toBe('TEXTAREA')
     expect(screen.queryByRole('region', { name: /Editing/ })).not.toBeInTheDocument()
+  })
+
+  it('offers no fullscreen control and ignores the fullscreen shortcuts', async () => {
+    renderCard()
+    await userEvent.click(screen.getByRole('button', { name: /Edit/i }))
+    expect(screen.queryByTitle(/Fullscreen/)).not.toBeInTheDocument()
+    fireEvent.keyDown(window, { key: 'F11' })
+    fireEvent.keyDown(window, { key: 'F', ctrlKey: true, shiftKey: true })
+    expect(setFullscreen).not.toHaveBeenCalled()
+  })
+
+  it('keeps the editor chosen at Edit when the screen is resized mid-edit', async () => {
+    const { rerender, cardElement } = renderCard()
+    await userEvent.click(screen.getByRole('button', { name: /Edit/i }))
+    fireEvent.change(screen.getByRole('textbox'), { target: { value: 'typed' } })
+    isDesktop.mockReturnValue(false)
+    rerender(cardElement())
+    // Not swapped for the textarea: the markdown editor stays mounted (it shows its own phone notice)...
+    expect(screen.getByRole('region', { name: 'Editing description' })).toBeInTheDocument()
+    expect(screen.queryByLabelText('Description')).not.toBeInTheDocument()
+    // ...and the typed text is still there when the screen is wide again.
+    isDesktop.mockReturnValue(true)
+    rerender(cardElement())
+    expect(screen.getByRole('textbox')).toHaveValue('typed')
   })
 })

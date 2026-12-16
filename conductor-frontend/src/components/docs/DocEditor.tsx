@@ -66,6 +66,8 @@ export interface DocEditorProps {
   uploadImage?: (file: File) => Promise<{ markdownSnippet: string }>
   onSaved: (saved: DocVersion) => void
   onCancel: () => void
+  /** Offer the app-wide fullscreen toggle (button and shortcuts). Embedded editors turn it off. Default true. */
+  allowFullscreen?: boolean
 }
 
 // ─── Text manipulation helpers ─────────────────────────────────────────────────
@@ -161,6 +163,7 @@ export function DocEditor({
   uploadImage: uploadImageRequest,
   onSaved,
   onCancel,
+  allowFullscreen = true,
 }: DocEditorProps) {
   const isDesktop = useIsDesktop()
   const [value, setValue] = useState(initialContent)
@@ -305,12 +308,13 @@ export function DocEditor({
         return
       }
 
+      if (!allowFullscreen) return
       if (e.key === 'Escape' && fullscreen) { setFullscreen(false); return }
       if (e.key === 'F11') { e.preventDefault(); setFullscreen(!fullscreen); return }
       if (mod && e.shiftKey && (e.key === 'f' || e.key === 'F')) { e.preventDefault(); setFullscreen(!fullscreen) }
     },
     // eslint-disable-next-line react-hooks/exhaustive-deps
-    [fullscreen, setFullscreen, canUndo, canRedo],
+    [fullscreen, setFullscreen, allowFullscreen, canUndo, canRedo],
   )
 
   useEffect(() => {
@@ -572,11 +576,13 @@ export function DocEditor({
 
         {/* Chrome controls pinned right */}
         <div className="ml-auto flex items-center gap-0 shrink-0 pl-2 border-l border-border ml-2">
-          <TbBtn
-            icon={fullscreen ? Minimize2 : Maximize2}
-            title={fullscreen ? 'Exit fullscreen (Esc)' : 'Fullscreen (F11)'}
-            onClick={() => setFullscreen(!fullscreen)}
-          />
+          {allowFullscreen && (
+            <TbBtn
+              icon={fullscreen ? Minimize2 : Maximize2}
+              title={fullscreen ? 'Exit fullscreen (Esc)' : 'Fullscreen (F11)'}
+              onClick={() => setFullscreen(!fullscreen)}
+            />
+          )}
           <TbBtn
             icon={MoreHorizontal}
             title={toolbarCollapsed ? 'Expand toolbar' : 'Collapse toolbar'}
