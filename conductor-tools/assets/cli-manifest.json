@@ -239,11 +239,11 @@
       },
       {
         "name": "conductor-marketing-creative-director",
-        "description": "Judges ideas with a fixed rubric: scores anonymized ideas, compares finalists pairwise from rendered drafts, argues against its own leader. Stage of conductor-marketing-create (team mode)."
+        "description": "Judges ideas with a fixed rubric (scores anonymized ideas, compares finalists pairwise from rendered drafts, argues against its own leader) and reviews every finished draft and its copy before it is shown. Used by conductor-marketing-create in team and direct mode."
       },
       {
         "name": "conductor-marketing-scriptwriter",
-        "description": "Writes the winning idea's script: hook, timed beats, payoff, CTA and captions per platform. Stage of conductor-marketing-create (team mode)."
+        "description": "Writes the winning idea's script (hook, timed beats, payoff, CTA and captions per platform) in team mode, and the hook candidates for a piece made in direct mode. Used by conductor-marketing-create."
       },
       {
         "name": "conductor-marketing-art-director",

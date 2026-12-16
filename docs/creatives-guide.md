@@ -109,6 +109,13 @@ answers with a `configured` flag — when it's false, Claude sets up the kit its
 an empty kit. `list_creative_media` lists what's already in your photo/video/audio library, so
 Claude can reuse an existing upload instead of asking you for a new one.
 
+**Two agents help.** When you have not given the exact headline, a scriptwriter agent writes 6 to 10
+hook candidates and keeps the best two or three. Before you see any draft, a creative director agent
+reviews it cold: it scores the craft, checks every line for wording that reads like AI, and checks
+generated photos for realism. Fixes are made before the draft is shown, and you see the verdict and
+scores in one line beside it. Their working files are in `.conductor/direct/<run>/`. See "Which
+models do the work" below.
+
 **Where drafts live.** Each preview writes its image and a `draft.json` into
 `.conductor/drafts/<timestamp>-<name>/` in your project (git ignores the folder). Open the image
 there any time. Drafts you've committed, and any older than 14 days, are deleted automatically the
@@ -225,8 +232,8 @@ conversation:
    your copy rules and approved lines), the assets on hand and what has worked.
 3. **Ideas.** Three ideators with different angles (story and emotion, utility and education, trend
    and humor) each write four ideas without seeing each other's.
-4. **Judging.** The ideas are shuffled, stripped of their source and given neutral IDs. A judge on a
-   different model tier scores each against a eight-criterion rubric (visual hook, text and spoken hook, audience
+4. **Judging.** The ideas are shuffled, stripped of their source and given neutral IDs. A judge one
+   model tier above the ideators scores each against a eight-criterion rubric (visual hook, text and spoken hook, audience
    relevance, reads like a person, brand fit, feasibility with assets on hand, novelty, shareability), writing its reasoning
    before each score, and picks three finalists. Each finalist that can be rendered gets a quick local
    draft, and the judge then looks at the actual images, compares the finalists pairwise in both orders
@@ -238,6 +245,30 @@ conversation:
    direction and the exact spec for the draft renderer.
 6. **Publish pack and checks.** Before you see the draft, the team runs a pre-publish checklist and
    writes a publish pack (below).
+7. **Draft review.** The final draft is rendered and the creative director reviews it cold, without
+   being told who made it: craft scores, a check of every line for wording that reads like AI, and a
+   realism verdict for each generated photo. It returns *show* or *fix* with a numbered fix list. Copy
+   fixes go back to the scriptwriter and look fixes to the renderer or the art director, then it
+   reviews once more. A fix still open after the second review is shown to you, never hidden.
+
+**Which models do the work.** Each agent file names its model, so the result does not depend on the
+model your session runs on.
+
+| Job | Agent | Model |
+|---|---|---|
+| Brief | strategist | Opus |
+| Ideas | ideators | Opus |
+| Judging and the draft review | creative director | Fable |
+| Script, captions and direct-mode hooks | scriptwriter | Fable |
+| Visual direction, spec and image prompts | art director | Opus |
+
+A team run is about 9 agent calls, and up to 3 more when the draft needs fixes. Fable costs more than
+Opus, and on a plan that does not include it, its use can bill to usage credits. To run a tier on
+another model, set `ANTHROPIC_DEFAULT_FABLE_MODEL` (or `ANTHROPIC_DEFAULT_OPUS_MODEL`) to a model
+id, or set `CLAUDE_CODE_SUBAGENT_MODEL` together with `CLAUDE_CODE_SUBAGENT_MODEL_FORCE=1` to put
+every agent on one model. If your organization blocks a model, Claude Code falls back to the newest
+allowed model in that family, then to your session's model. Keep the judge a tier above the
+ideators when you change these: a judge favours ideas written in its own style.
 
 **One approval point.** The team picks the idea itself and does not stop to ask you. You are asked
 once, at the final draft preview: you see the draft, the runners-up's sheets and a summary of why the
@@ -298,9 +329,10 @@ script, shot list, capture settings, B-roll, safe zones, and on-screen text and 
 paste, plus the publish pack (captions, hashtags, disclosure, music) to apply when the clip is posted. You are asked whether to save it as a project doc under `Content/Shoots/`. Once you have
 filmed it, upload the clip and run `/conductor:marketing create` with the clip (direct mode).
 
-**Cost.** A run is about 8 subagent calls, and the strategist, the judge and the scriptwriter use the top model
-tier (the ideators stay a tier below the judge). `--quick` uses two ideators with three ideas each and skips the finalist renders (the judge
-then decides from the text alone), for about 7 calls.
+**Cost.** A run is about 9 subagent calls, and up to 3 more when the draft needs fixes. The judge and
+the scriptwriter run on the top model tier and the ideators a tier below the judge (see "Which models
+do the work" above). `--quick` uses two ideators with three ideas each and skips the finalist renders (the judge
+then decides from the text alone), for about 8 calls.
 
 **Where the files live.** Each run keeps everything in
 `.conductor/content-runs/<date-time-slug>/` in your project (git ignores the folder): `brief.md`,

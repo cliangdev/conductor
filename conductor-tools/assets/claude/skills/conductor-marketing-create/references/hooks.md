@@ -44,6 +44,10 @@ Motion and a concrete subject matter more than a face.
 
 ## Write 6 to 10 candidates
 
+Who writes them: in Direct mode the `conductor-marketing-scriptwriter` agent, in `hooks` mode
+(`direct.md`, step 3), unless the person gave the exact headline. In Team mode each ideator writes
+the hook of its own ideas and the scriptwriter writes the alternates.
+
 Mix the `hookType`s from the library below. Do not write ten versions of one. Each candidate is
 `Visual / Text / Sound` plus its `hookType`.
 
