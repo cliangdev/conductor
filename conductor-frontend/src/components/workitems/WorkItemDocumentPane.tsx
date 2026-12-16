@@ -488,7 +488,7 @@ export function WorkItemDocumentPane({
         </button>
       </div>
       {canEdit && !publishing && !documentsLoading && (
-        <div className="flex shrink-0 items-center gap-1 border-b border-border">
+        <div className={cn('flex shrink-0 items-center gap-1', !emptyStateShown && 'border-b border-border')}>
           {!emptyStateShown && <span aria-hidden="true" className="mx-1 h-5 w-px bg-border" />}
           {!emptyStateShown && (
             <DocumentUploadButton

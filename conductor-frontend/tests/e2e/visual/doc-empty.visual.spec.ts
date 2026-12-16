@@ -18,13 +18,20 @@ for (const dark of [false, true]) {
           status: 200,
           contentType: 'application/json',
           headers: { 'access-control-allow-origin': '*', 'access-control-allow-headers': '*' },
-          body: JSON.stringify([{ userId: 'user-1', name: 'Pat Example', email: 'pat@example.com', avatarUrl: null, joinedAt: '2026-12-01T00:00:00.000Z', roles: ['REVIEWER'] }]),
+          body: JSON.stringify([
+            { userId: 'user-1', name: 'Pat Example', email: 'pat@example.com', avatarUrl: null, joinedAt: '2026-12-01T00:00:00.000Z', roles: ['REVIEWER'] },
+            { userId: 'user-2', name: 'Sam Reviewer', email: 'sam@example.com', avatarUrl: null, joinedAt: '2026-12-01T00:00:00.000Z', roles: ['REVIEWER'] },
+          ]),
         }))
       }
       await openRoute(page, URL, { dark })
       await expect(page.getByRole('heading', { name: 'No documents yet' })).toBeVisible()
       if (who === 'editor') await expect(page.getByRole('button', { name: 'New document' }).first()).toBeVisible()
       else await expect(page.getByRole('button', { name: 'New document' })).toHaveCount(0)
+      // Settled: the creator line has resolved and the properties panel has no loading skeleton left.
+      await expect(page.getByText(/Created by Sam Reviewer/)).toBeVisible()
+      await expect(page.getByText('Blocked by')).toBeVisible()
+      await expect(page.locator('[data-slot="skeleton"], .animate-pulse')).toHaveCount(0)
       await expect(page).toHaveScreenshot(`doc-empty-${who}-${mode}.png`, SHOT)
     })
   }

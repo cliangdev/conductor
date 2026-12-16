@@ -372,6 +372,7 @@ const SEEDED: Rule[] = [
   [/\/work-items\/by-display\/COND-10$/, EMPTY_DOCS_ITEM],
   [/\/work-items\/wi-10$/, EMPTY_DOCS_ITEM],
   [/\/work-items\/wi-10\/documents$/, []],
+  [/\/work-items\/wi-10\/dependencies$/, { blockedBy: [], blocks: [], relatesTo: [] }],
   [/\/work-items\/by-display\/COND-8$/, PARENT_PICKER_ITEM],
   [/\/work-items\/wi-8$/, PARENT_PICKER_ITEM],
   [/\/work-items\/by-display\/COND-7$/, STALE_ITEM],
