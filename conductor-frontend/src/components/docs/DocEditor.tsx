@@ -39,19 +39,32 @@ import { DesktopOnlyNotice } from '@/components/ui/desktop-only-notice'
 import { useIsDesktop } from '@/lib/useBreakpoint'
 import { useEditorChrome } from '@/contexts/EditorChromeContext'
 import { ResizableSplit } from '@/components/ui/ResizableSplit'
-import { getDoc, updateDoc } from '@/lib/docs-api'
-import type { ProjectDoc } from '@/lib/docs-api'
 import { apiErrorMessage } from '@/lib/api'
 import type { ApiError } from '@/lib/api'
 
 const ALLOWED_IMAGE_TYPES = ['image/png', 'image/jpeg', 'image/gif', 'image/webp']
 
+/** A version of the text and the hash a save names as its base. */
+export interface DocVersion {
+  content: string
+  hash: string
+}
+
 export interface DocEditorProps {
-  doc: ProjectDoc
-  projectId: string
-  token: string
+  initialContent: string
+  initialHash: string
+  title: string
   canEdit: boolean
-  onSaved: (updatedDoc: ProjectDoc) => void
+  /**
+   * Saves `value` over the version named by `baseHash`. Rejects with an error whose `status` is 409 when that
+   * version is no longer the latest (any other rejection is shown as a failed save).
+   */
+  save: (value: string, baseHash: string) => Promise<DocVersion>
+  /** Loads the latest saved version, for "Reload" and "Replace with mine" after a conflict. */
+  loadLatest: () => Promise<DocVersion>
+  /** Uploads an image and returns its markdown snippet. Image upload is offered only when this is given. */
+  uploadImage?: (file: File) => Promise<{ markdownSnippet: string }>
+  onSaved: (saved: DocVersion) => void
   onCancel: () => void
 }
 
@@ -139,18 +152,21 @@ function TbBtn({ icon: Icon, title, onClick, disabled, active }: TbBtnProps) {
 // ─── Component ─────────────────────────────────────────────────────────────────
 
 export function DocEditor({
-  doc,
-  projectId,
-  token,
+  initialContent,
+  initialHash,
+  title,
   canEdit,
+  save,
+  loadLatest,
+  uploadImage: uploadImageRequest,
   onSaved,
   onCancel,
 }: DocEditorProps) {
   const isDesktop = useIsDesktop()
-  const [value, setValue] = useState(doc.content ?? '')
+  const [value, setValue] = useState(initialContent)
   // The version this editing session started from: its text (for "unsaved changes") and its hash (what a save
   // names as its base, so a newer version saved meanwhile is refused instead of overwritten).
-  const [loaded, setLoaded] = useState({ content: doc.content ?? '', hash: doc.contentHash ?? '' })
+  const [loaded, setLoaded] = useState({ content: initialContent, hash: initialHash })
   const [conflictOpen, setConflictOpen] = useState(false)
   const [saving, setSaving] = useState(false)
   const [uploading, setUploading] = useState(false)
@@ -164,7 +180,7 @@ export function DocEditor({
   )
 
   // Undo/redo history
-  const historyRef = useRef<string[]>([doc.content ?? ''])
+  const historyRef = useRef<string[]>([initialContent])
   const historyIdxRef = useRef(0)
   const debounceRef = useRef<ReturnType<typeof setTimeout> | null>(null)
   const [canUndo, setCanUndo] = useState(false)
@@ -305,21 +321,14 @@ export function DocEditor({
   // ── Image upload ─────────────────────────────────────────────────────────────
 
   async function uploadImage(file: File) {
+    if (!uploadImageRequest) return
     if (!ALLOWED_IMAGE_TYPES.includes(file.type)) {
       showToast('Invalid file type. Allowed: PNG, JPEG, GIF, WebP', 'error')
       return
     }
     setUploading(true)
     try {
-      const formData = new FormData()
-      formData.append('image', file)
-      const apiUrl = process.env.NEXT_PUBLIC_API_URL ?? ''
-      const res = await fetch(
-        `${apiUrl}/api/v1/projects/${projectId}/docs/${doc.id}/images`,
-        { method: 'POST', headers: { Authorization: `Bearer ${token}` }, body: formData },
-      )
-      if (!res.ok) throw new Error((await res.text()) || `Upload failed (${res.status})`)
-      const data = (await res.json()) as { markdownSnippet: string }
+      const data = await uploadImageRequest(file)
       // Inject a default width: ![alt](url) → ![alt|400](url)
       const snippet = data.markdownSnippet.replace(/^!\[([^\]]*)\]/, '![$1|400]')
       if (textareaRef.current) {
@@ -356,7 +365,7 @@ export function DocEditor({
   async function handleSave() {
     setSaving(true)
     try {
-      const updated = await updateDoc(projectId, doc.id, value, token, loaded.hash)
+      const updated = await save(value, loaded.hash)
       onSaved(updated)
     } catch (err) {
       if ((err as Partial<ApiError>).status === 409) {
@@ -373,9 +382,9 @@ export function DocEditor({
   async function handleConflictReload() {
     setSaving(true)
     try {
-      const latest = await getDoc(projectId, doc.id, token)
-      const content = latest.content ?? ''
-      setLoaded({ content, hash: latest.contentHash ?? '' })
+      const latest = await loadLatest()
+      const content = latest.content
+      setLoaded({ content, hash: latest.hash })
       setValue(content)
       historyRef.current = [content]
       historyIdxRef.current = 0
@@ -393,8 +402,8 @@ export function DocEditor({
   async function handleConflictReplace() {
     setSaving(true)
     try {
-      const latest = await getDoc(projectId, doc.id, token)
-      const updated = await updateDoc(projectId, doc.id, value, token, latest.contentHash ?? '')
+      const latest = await loadLatest()
+      const updated = await save(value, latest.hash)
       setConflictOpen(false)
       onSaved(updated)
     } catch (err) {
@@ -457,26 +466,30 @@ export function DocEditor({
 
       {/* Insert */}
       <TbBtn icon={Link} title="Link (⌘K)" onClick={applyLink} />
-      <button
-        type="button"
-        title="Upload image"
-        disabled={uploading}
-        onClick={() => fileInputRef.current?.click()}
-        className="h-8 w-8 flex items-center justify-center rounded text-foreground hover:bg-accent hover:text-accent-foreground transition-colors shrink-0 disabled:opacity-40 disabled:cursor-not-allowed"
-      >
-        <ImageIcon className="h-4 w-4" />
-      </button>
-      <input
-        ref={fileInputRef}
-        type="file"
-        accept="image/png,image/jpeg,image/gif,image/webp"
-        className="hidden"
-        onChange={(e) => {
-          const file = e.target.files?.[0]
-          if (file) uploadImage(file)
-          e.target.value = ''
-        }}
-      />
+      {uploadImageRequest && (
+        <>
+          <button
+            type="button"
+            title="Upload image"
+            disabled={uploading}
+            onClick={() => fileInputRef.current?.click()}
+            className="h-8 w-8 flex items-center justify-center rounded text-foreground hover:bg-accent hover:text-accent-foreground transition-colors shrink-0 disabled:opacity-40 disabled:cursor-not-allowed"
+          >
+            <ImageIcon className="h-4 w-4" />
+          </button>
+          <input
+            ref={fileInputRef}
+            type="file"
+            accept="image/png,image/jpeg,image/gif,image/webp"
+            className="hidden"
+            onChange={(e) => {
+              const file = e.target.files?.[0]
+              if (file) uploadImage(file)
+              e.target.value = ''
+            }}
+          />
+        </>
+      )}
     </>
   )
 
@@ -512,9 +525,11 @@ export function DocEditor({
         <DropdownMenuSeparator />
         <DropdownMenuItem className="cursor-pointer" onClick={applyLink}>Link (⌘K)</DropdownMenuItem>
         <DropdownMenuItem className="cursor-pointer" onClick={applyTable}>Table</DropdownMenuItem>
-        <DropdownMenuItem className="cursor-pointer" onClick={() => fileInputRef.current?.click()}>
-          {uploading ? 'Uploading…' : 'Image…'}
-        </DropdownMenuItem>
+        {uploadImageRequest && (
+          <DropdownMenuItem className="cursor-pointer" onClick={() => fileInputRef.current?.click()}>
+            {uploading ? 'Uploading…' : 'Image…'}
+          </DropdownMenuItem>
+        )}
       </DropdownMenuContent>
     </DropdownMenu>
   )
@@ -525,7 +540,7 @@ export function DocEditor({
     return (
       <div className="flex flex-col h-full">
         <div className="border-b border-border bg-background px-4 py-3 shrink-0 space-y-3">
-          <span className="block text-sm font-medium text-foreground truncate">{doc.title}</span>
+          <span className="block text-sm font-medium text-foreground truncate">{title}</span>
           <DesktopOnlyNotice />
         </div>
         <div data-testid="doc-readonly" className="flex-1 overflow-y-auto p-4">
@@ -542,7 +557,7 @@ export function DocEditor({
         <div className="flex items-center gap-3">
           <span className="inline-flex items-center gap-1.5 text-sm font-medium text-foreground flex-1 min-w-0 truncate">
             <Pencil className="h-3.5 w-3.5 shrink-0" />
-            Editing: {doc.title}
+            Editing: {title}
           </span>
           <div className="flex items-center gap-2 shrink-0">
             <Button variant="outline" size="sm" onClick={handleCancel} disabled={saving}>Cancel</Button>
@@ -640,7 +655,7 @@ export function DocEditor({
         onCancel={() => setDiscardConfirmOpen(false)}
       >
         <p className="text-sm text-muted-foreground">
-          Your changes to &ldquo;{doc.title}&rdquo; will be lost.
+          Your changes to &ldquo;{title}&rdquo; will be lost.
         </p>
       </ConfirmModal>
     </div>

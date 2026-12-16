@@ -10,15 +10,21 @@ vi.mock('@/components/ui/toast', () => ({ useToast: () => ({ showToast: vi.fn() 
 vi.mock('@/contexts/EditorChromeContext', () => ({
   useEditorChrome: () => ({ fullscreen: false, setFullscreen: vi.fn() }),
 }))
-vi.mock('@/lib/docs-api', () => ({ updateDoc: vi.fn() }))
 
 import { DocEditor } from './DocEditor'
-import type { ProjectDoc } from '@/lib/docs-api'
 
 vi.stubGlobal('ResizeObserver', class { observe() {} unobserve() {} disconnect() {} })
 
-const doc = { id: 'd1', title: 'Runbook', content: '# Hello' } as unknown as ProjectDoc
-const props = { doc, projectId: 'p1', token: 't', canEdit: true, onSaved: vi.fn(), onCancel: vi.fn() }
+const props = {
+  initialContent: '# Hello',
+  initialHash: 'h1',
+  title: 'Runbook',
+  canEdit: true,
+  save: vi.fn(),
+  loadLatest: vi.fn(),
+  onSaved: vi.fn(),
+  onCancel: vi.fn(),
+}
 
 describe('DocEditor below md (AC-P0-5.3)', () => {
   beforeEach(() => {
@@ -39,5 +45,17 @@ describe('DocEditor below md (AC-P0-5.3)', () => {
     render(<DocEditor {...props} />)
     expect(screen.getByRole('textbox')).toBeInTheDocument()
     expect(screen.getByRole('button', { name: 'Save' })).toBeInTheDocument()
+  })
+})
+
+describe('DocEditor image upload is opt-in', () => {
+  beforeEach(() => isDesktop.mockReturnValue(true))
+
+  it('hides the image control without an upload callback and shows it with one', () => {
+    const { unmount } = render(<DocEditor {...props} />)
+    expect(screen.queryByTitle('Upload image')).not.toBeInTheDocument()
+    unmount()
+    render(<DocEditor {...props} uploadImage={vi.fn()} />)
+    expect(screen.getByTitle('Upload image')).toBeInTheDocument()
   })
 })

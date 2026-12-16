@@ -1,5 +1,5 @@
 import { describe, it, expect, vi, beforeEach } from 'vitest'
-import { render, screen, waitFor } from '@testing-library/react'
+import { render, screen, waitFor, fireEvent } from '@testing-library/react'
 
 const push = vi.fn()
 const auth = { accessToken: null as string | null, loading: true, user: null as { id: string } | null }
@@ -33,6 +33,7 @@ vi.mock('@/lib/workflows', () => ({
 import DocEditPage from './page'
 import { AppPermissionsProvider } from '@/components/layout/AppPermissionsProvider'
 import { fetchMembersFresh } from '@/lib/workflows'
+import { updateDoc } from '@/lib/docs-api'
 
 vi.stubGlobal('ResizeObserver', class { observe() {} unobserve() {} disconnect() {} })
 
@@ -82,5 +83,28 @@ describe('Project Doc /edit opened directly (TP-143)', () => {
 
     await waitFor(() => expect(push).toHaveBeenCalledTimes(1))
     expect(push).toHaveBeenCalledWith('/app/projects/p1/docs/d1')
+  })
+})
+
+describe('Project Doc edit page save (TP-71)', () => {
+  beforeEach(() => {
+    push.mockReset()
+    auth.accessToken = null
+    auth.loading = true
+    auth.user = null
+    vi.mocked(fetchMembersFresh).mockReset()
+    vi.mocked(updateDoc).mockReset()
+  })
+
+  it('saves through updateDoc with the held hash and returns to the doc', async () => {
+    vi.mocked(fetchMembersFresh).mockResolvedValue(members('CREATOR') as never)
+    vi.mocked(updateDoc).mockResolvedValue({ id: 'd1', title: 'Runbook', content: 'new', contentHash: 'h2' } as never)
+    mount()
+
+    fireEvent.change(await screen.findByRole('textbox'), { target: { value: 'new' } })
+    fireEvent.click(screen.getByRole('button', { name: 'Save' }))
+
+    await waitFor(() => expect(push).toHaveBeenCalledWith('/app/projects/p1/docs/d1'))
+    expect(updateDoc).toHaveBeenCalledWith('p1', 'd1', 'new', 't', 'h1')
   })
 })
