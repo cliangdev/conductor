@@ -14,7 +14,7 @@ import { Button } from '@/components/ui/button'
 import { Skeleton } from '@/components/ui/skeleton'
 import { EmptyState } from '@/components/ui/empty-state'
 import { ConfirmModal } from '@/components/ui/confirm-modal'
-import { Clock, FileX2, Minimize2, Pencil } from 'lucide-react'
+import { Clock, FilePlus, FileX2, Minimize2, Pencil } from 'lucide-react'
 import { WorkItemDocumentHistory } from '@/components/versions/WorkItemDocumentHistory'
 import { CommentableDocument } from '@/components/comments/CommentableDocument'
 import { CommentableHtmlDocument } from '@/components/markdown/CommentableHtmlDocument'
@@ -24,6 +24,9 @@ import {
   tooLargeToEdit,
 } from '@/components/workitems/WorkItemDocumentEditor'
 import { useUnsavedGuard } from '@/components/workitems/useUnsavedGuard'
+import { NewDocumentDialog } from '@/components/workitems/NewDocumentDialog'
+import { initialDocumentContent } from '@/components/workitems/documentNames'
+import { contentTypeForFilename } from '@/components/workitems/documentUpload'
 import { DocumentUploadButton } from '@/components/workitems/DocumentUploadButton'
 import { FullViewToggle } from '@/components/workitems/FullViewToggle'
 import {
@@ -157,7 +160,7 @@ export function WorkItemDocumentPane({
   // The control is desktop-only; a window shrunk below 768px while the editor is open leaves the editor open
   // (typed text is never dropped) and only hides the Edit control and its caption.
   const isDesktop = useIsDesktop()
-  const editable = canEdit && !publishing && !!selectedDoc && isMarkdown(selectedDoc) && !!selectedDoc.content
+  const editable = canEdit && !publishing && !!selectedDoc && isMarkdown(selectedDoc) && selectedDoc.content != null
   const showEdit = editable && isDesktop
   const editTooLarge = showEdit && tooLargeToEdit(selectedDoc?.content)
   const editing = editable && !!selectedDoc && doc.editingDocId === selectedDoc.id
@@ -168,6 +171,12 @@ export function WorkItemDocumentPane({
     if (editing) doc.abandonEditor()
     proceed()
   })
+  const [newDocOpen, setNewDocOpen] = useState(false)
+  async function createBlankDocument(filename: string) {
+    const id = await doc.createDocument(filename, initialDocumentContent(filename), contentTypeForFilename(filename)!)
+    // Opens in the editor when the pane can edit that kind of document (Markdown today); startEdit is inert otherwise.
+    doc.startEdit(id)
+  }
   const goToTab = (tab: string) => leaveEditor(() => setActiveTab(tab))
   const activateTab = (tab: string) => leaveEditor(() => doc.activateTab(tab))
   const fullViewToggle = (
@@ -290,6 +299,8 @@ export function WorkItemDocumentPane({
     && selectedDoc.content == null) {
     mainContent = <p className="text-sm text-muted-foreground">Loading document…</p>
   } else if (selectedDoc && isMarkdown(selectedDoc) && !selectedDoc.content) {
+    // An empty document being edited (a new one) shows the editor, not the notice.
+    if (editing) documentShown = true
     mainContent = <p className="text-sm text-muted-foreground">Document content is empty.</p>
   } else if (selectedDoc && isHtml(selectedDoc) && selectedDoc.content) {
     documentShown = true
@@ -479,6 +490,25 @@ export function WorkItemDocumentPane({
             existingFilenames={documents.map((d) => d.filename)}
             onUpload={doc.uploadDocument}
           />
+          {isDesktop && (
+            <>
+              <Button
+                variant="outline"
+                size="sm"
+                className="h-8"
+                onClick={() => leaveEditor(() => setNewDocOpen(true))}
+              >
+                <FilePlus className="h-3.5 w-3.5 mr-1.5" />
+                New document
+              </Button>
+              <NewDocumentDialog
+                open={newDocOpen}
+                existingFilenames={documents.map((d) => d.filename)}
+                onCreate={createBlankDocument}
+                onClose={() => setNewDocOpen(false)}
+              />
+            </>
+          )}
         </div>
       )}
       </div>

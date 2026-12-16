@@ -310,6 +310,41 @@ export function useWorkItemDocuments({
     await putDocument({ projectId, workItemId: issueId, filename, content, contentType }, held)
   }
 
+  /**
+   * Creates a blank document (a PUT with no base hash) and selects it. A name already in use comes back as 409 or
+   * 428 and is rejected as `{ nameTaken: true }`. Resolves with the new document's id.
+   */
+  async function createDocument(filename: string, content: string, contentType: DocumentContentType): Promise<string> {
+    if (!accessToken) throw new Error('Not signed in')
+    try {
+      await apiPut(
+        `/api/v2/projects/${projectId}/work-items/${issueId}/documents/${encodeURIComponent(filename)}`,
+        { content, contentType },
+        accessToken,
+        { 'X-Conductor-Client': 'web' }
+      )
+    } catch (err) {
+      const status = (err as { status?: number }).status
+      if (status === 409 || status === 428) throw Object.assign(new Error('That name is taken'), { nameTaken: true })
+      toastError(apiErrorMessage(err, `Could not create ${filename}`))
+      throw err
+    }
+    try {
+      const docs = await fetchDocuments()
+      const created = docs.find((d) => d.filename === filename)
+      if (!created) throw new Error('The new document is not in the list')
+      // We know its text, so the editor can open without a read.
+      requestedContentRef.current.add(created.id)
+      setDocuments((prev) => prev.map((d) => (d.id === created.id ? { ...d, content } : d)))
+      setSelectedDocId(created.id)
+      setActiveTab(created.id)
+      return created.id
+    } catch (err) {
+      toastError(apiErrorMessage(err, `Could not open ${filename}`))
+      throw err
+    }
+  }
+
   async function putDocument(upload: PendingUpload, baseContentHash: string | undefined, hadHash = baseContentHash !== undefined) {
     const { filename, content, contentType } = upload
     try {
@@ -493,6 +528,7 @@ export function useWorkItemDocuments({
     activateTab,
     selectDocument,
     uploadDocument,
+    createDocument,
     uploadConflict,
     uploadConflictBusy,
     dismissUploadConflict: () => setUploadConflict(null),
