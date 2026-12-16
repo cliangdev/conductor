@@ -126,7 +126,10 @@ export function CreateWorkItemModal({
   return (
     <Modal
       open={open}
-      onOpenChange={onOpenChange}
+      onOpenChange={(next) => {
+        // Closing mid-create would still land on the new item a moment later.
+        if (!saving) onOpenChange(next)
+      }}
       title={`New ${noun}`}
       description={`Creates a ${noun.toLowerCase()} in ${humanizeId(workflowSlug)}, at its first status.`}
       footer={
@@ -215,7 +218,7 @@ export function CreateWorkItemModal({
               </p>
             ) : (
               <p id="new-wi-first-doc-hint" className="text-xs text-muted-foreground">
-                A blank .md or .html document, opened for editing.
+                A blank .md or .html document.
               </p>
             )}
           </div>

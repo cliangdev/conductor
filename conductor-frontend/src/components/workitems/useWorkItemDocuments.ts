@@ -88,11 +88,16 @@ export function useWorkItemDocuments({
     // Another Work Item is on screen: the pending upload was for the previous one, so drop it.
     setUploadConflict(null)
   }
-  // The tab the address bar asked for on arrival (`?doc=` / `?tab=`), so a shared link opens that tab.
+  // The tab (and `?edit=1`) the address bar asked for on arrival, so a shared link opens that tab. Read in an
+  // effect, not during render: after a client-side navigation (router.push) the address bar still shows the
+  // previous page during the first render and only changes once the route commits. Effects run after that, and
+  // this one is declared before every other that reads the refs.
   const initialLinkRef = useRef<TabLink | null>(null)
-  if (initialLinkRef.current === null && typeof window !== 'undefined') {
+  const editFlagRef = useRef<boolean | null>(null)
+  useEffect(() => {
     initialLinkRef.current = readTabLink(window.location.search)
-  }
+    editFlagRef.current = new URLSearchParams(window.location.search).get('edit') === '1'
+  }, [])
   // The selected document shown on its own, over the whole window.
   const [fullView, setFullView] = useState(false)
   // Set once full view has been closed, so the page's Full view button takes back the focus it had.
@@ -519,10 +524,6 @@ export function useWorkItemDocuments({
 
   // `?edit=1` (set by the New Work Item dialog) opens the editor on the document `?doc=` names, once, and only
   // where the Edit control would show. The flag is then dropped so a reload does not reopen the editor.
-  const editFlagRef = useRef<boolean | null>(null)
-  if (editFlagRef.current === null && typeof window !== 'undefined') {
-    editFlagRef.current = new URLSearchParams(window.location.search).get('edit') === '1'
-  }
   useEffect(() => {
     if (!editFlagRef.current || documentsLoading) return
     const linked = resolveLinkedDoc(documents, initialLinkRef.current?.doc ?? null)
