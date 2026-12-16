@@ -5,6 +5,7 @@ import com.conductor.entity.User;
 import com.conductor.generated.v2.api.WorkItemReviewsApi;
 import com.conductor.exception.ForbiddenException;
 import com.conductor.generated.v2.model.ReviewAutoTransition;
+import com.conductor.generated.v2.model.ReviewChangedDocument;
 import com.conductor.generated.v2.model.ReviewResponse;
 import com.conductor.generated.v2.model.ReviewWithUserResponse;
 import com.conductor.generated.v2.model.SubmitReviewRequest;
@@ -73,7 +74,14 @@ public class WorkItemReviewsController implements WorkItemReviewsApi {
                 .body(review.body())
                 // Whether the gate still counts it — without this a client can only see that someone
                 // approved, never whether the approval still applies to the item as it stands.
-                .current(review.current());
+                .current(review.current())
+                .stale(review.stale())
+                .changedDocuments(review.changedDocuments().stream()
+                        .map(d -> new ReviewChangedDocument(d.documentId(), d.filename(),
+                                ReviewChangedDocument.ChangeEnum.fromValue(d.change()))
+                                .fromVersion(d.fromVersion())
+                                .toVersion(d.toVersion()))
+                        .toList());
     }
 
     private User currentUser() {

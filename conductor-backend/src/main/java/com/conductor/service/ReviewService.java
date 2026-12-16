@@ -58,6 +58,7 @@ public class ReviewService {
     private final WorkItemService workItemService;
     private final PublishBundleHasher publishBundleHasher;
     private final PublishingWorkflow publishingWorkflow;
+    private final ReviewDocumentSnapshots documentSnapshots;
 
     public ReviewService(
             ReviewRepository reviewRepository,
@@ -70,7 +71,8 @@ public class ReviewService {
             WorkItemService workItemService,
             PublishBundleHasher publishBundleHasher,
             LifecycleTriggerDispatcher lifecycleTriggerDispatcher,
-            PublishingWorkflow publishingWorkflow) {
+            PublishingWorkflow publishingWorkflow,
+            ReviewDocumentSnapshots documentSnapshots) {
         this.lifecycleTriggerDispatcher = lifecycleTriggerDispatcher;
         this.reviewRepository = reviewRepository;
         this.workItemReviewerRepository = workItemReviewerRepository;
@@ -82,6 +84,7 @@ public class ReviewService {
         this.workItemService = workItemService;
         this.publishBundleHasher = publishBundleHasher;
         this.publishingWorkflow = publishingWorkflow;
+        this.documentSnapshots = documentSnapshots;
     }
 
     /**
@@ -144,6 +147,8 @@ public class ReviewService {
         bindToBundle(review, workItem, verdict);
 
         reviewRepository.save(review);
+        // The documents as this verdict saw them, so a later edit can be reported (COND-174). Same transaction.
+        documentSnapshots.record(review, workItemId);
 
         String workItemTitle = workItem != null ? workItem.getTitle() : workItemId;
         // A verdict on a Post belongs where its approval request went — see ReviewerService.assignReviewer.
@@ -268,13 +273,16 @@ public class ReviewService {
         String currentBundleHash = publishBundleHasher.appliesTo(workItem)
                 ? publishBundleHasher.hash(workItem)
                 : null;
+        Map<String, List<ReviewWithUser.ChangedDocument>> changedByReview =
+                documentSnapshots.changedSince(reviews, workItemId);
         // One user query for every reviewer, not one per review.
         Map<String, User> usersById = new java.util.HashMap<>();
         userRepository.findAllById(reviews.stream().map(Review::getReviewerId).distinct().toList())
                 .forEach(u -> usersById.put(u.getId(), u));
         return reviews.stream()
                 .map(review -> toReviewWithUser(review, workItem.getCurrentReviewRound(), currentBundleHash,
-                        usersById.get(review.getReviewerId())))
+                        usersById.get(review.getReviewerId()),
+                        changedByReview.getOrDefault(review.getId(), List.of())))
                 .toList();
     }
 
@@ -301,7 +309,8 @@ public class ReviewService {
         return review.getReviewRound() == null || currentBundleHash == null;
     }
 
-    private ReviewWithUser toReviewWithUser(Review review, int currentRound, String currentBundleHash, User user) {
+    private ReviewWithUser toReviewWithUser(Review review, int currentRound, String currentBundleHash, User user,
+                                          List<ReviewWithUser.ChangedDocument> changedDocuments) {
         return new ReviewWithUser(
                 review.getReviewerId(),
                 review.getVerdict(),
@@ -309,6 +318,8 @@ public class ReviewService {
                 review.getBody(),
                 user != null ? user.getName() : null,
                 user != null ? user.getAvatarUrl() : null,
-                stillStands(review, currentRound, currentBundleHash));
+                stillStands(review, currentRound, currentBundleHash),
+                !changedDocuments.isEmpty(),
+                changedDocuments);
     }
 }

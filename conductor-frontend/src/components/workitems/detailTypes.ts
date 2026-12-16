@@ -48,6 +48,15 @@ export interface DetailReviewer {
   reviewVerdict?: Verdict
 }
 
+/** A document that differs from what a verdict was cast against (COND-174). Versions are absent where they do not apply. */
+export interface ChangedDocument {
+  documentId: string
+  filename: string
+  change: 'changed' | 'added' | 'removed'
+  fromVersion?: number | null
+  toVersion?: number | null
+}
+
 export interface DetailReview {
   reviewerId: string
   name: string
@@ -63,4 +72,7 @@ export interface DetailReview {
    * than reading zero.
    */
   current?: boolean
+  /** True when a document changed since this verdict; absent from an older server (treated as not stale). */
+  stale?: boolean
+  changedDocuments?: ChangedDocument[]
 }

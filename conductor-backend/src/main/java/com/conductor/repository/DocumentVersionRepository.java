@@ -64,4 +64,9 @@ public interface DocumentVersionRepository extends JpaRepository<DocumentVersion
                          @Param("path") String path);
 
     Optional<DocumentVersion> findByDocumentIdAndVersionNumber(String documentId, int versionNumber);
+
+    /** Latest version number per document, for many documents in one statement: rows of {documentId, number}. */
+    @Query("select v.documentId, max(v.versionNumber) from DocumentVersion v where v.documentId in :documentIds "
+            + "group by v.documentId")
+    List<Object[]> findLatestNumbers(@Param("documentIds") java.util.Collection<String> documentIds);
 }

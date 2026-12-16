@@ -12685,6 +12685,44 @@ components:
 
             Computed exactly the way the server's own gate computes it, so a client can never show
             "approved" for a review the gate is ignoring.
+        stale:
+          type: boolean
+          description: >-
+            True when a document of the Work Item changed, was added or was removed since this verdict was
+            cast ("Changed since you reviewed"). Compared by content hash, so every save source counts. Never
+            true for a verdict given before document snapshots were recorded. Informational only: it changes
+            no status and voids no approval.
+        changedDocuments:
+          type: array
+          description: The documents that differ from the verdict's snapshot; empty unless `stale`.
+          items:
+            $ref: "#/components/schemas/ReviewChangedDocument"
+
+    ReviewChangedDocument:
+      type: object
+      required:
+        - documentId
+        - filename
+        - change
+      properties:
+        documentId:
+          type: string
+        filename:
+          type: string
+        change:
+          type: string
+          enum:
+            - changed
+            - added
+            - removed
+        fromVersion:
+          type: integer
+          nullable: true
+          description: The document's version number when the verdict was cast; null for an added document.
+        toVersion:
+          type: integer
+          nullable: true
+          description: The document's current version number; null for a removed document.
 
     AssetResponse:
       type: object

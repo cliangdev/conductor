@@ -93,6 +93,17 @@ export const REVIEW_ITEM = {
   type: 'ISSUE', status: 'IN_REVIEW', unresolvedCommentCount: 0, assignee: null, createdBy: 'user-2',
   description: 'Copy for the phone checkout.', reviewers: [{ userId: 'user-1', name: 'Pat Example' }],
 }
+/** In review, with Sam's earlier approval stale: prd.html changed from version 4 to 5 after he approved it. */
+export const STALE_ITEM = {
+  ...ISSUES[0], id: 'wi-7', displayId: 'COND-7', sequenceNumber: 7, title: 'Checkout redesign PRD',
+  type: 'ISSUE', status: 'IN_REVIEW', unresolvedCommentCount: 0, assignee: null, createdBy: 'user-1',
+  description: 'Redesign of the checkout flow.', reviewers: [{ userId: 'user-2', name: 'Sam Reviewer' }],
+}
+export const STALE_REVIEW = {
+  reviewerId: 'user-2', name: 'Sam Reviewer', verdict: 'APPROVED', body: 'Looks good.', submittedAt: NOW,
+  current: true, stale: true,
+  changedDocuments: [{ documentId: 'doc-stale', filename: 'prd.html', change: 'changed', fromVersion: 4, toVersion: 5 }],
+}
 export const REVIEW_DOC_ID = 'doc-review'
 export const REVIEW_DOC_TEXT = 'Checkout must finish in three taps on a phone.'
 
@@ -345,6 +356,12 @@ const SEEDED: Rule[] = [
   [/\/work-items\/wi-5\/documents$/, [{ id: REVIEW_DOC_ID, filename: 'spec.md', contentType: 'text/markdown' }]],
   [/\/work-items\/wi-5\/documents\/doc-review$/, { id: REVIEW_DOC_ID, filename: 'spec.md', contentType: 'text/markdown', content: `# Checkout\n\n${REVIEW_DOC_TEXT}\n`, contentHash: 'h5' }],
   [/\/work-items\/wi-5\/reviewers$/, [{ userId: 'user-1', name: 'Pat Example', email: 'pat@example.com' }]],
+  [/\/work-items\/by-display\/COND-7$/, STALE_ITEM],
+  [/\/work-items\/wi-7$/, STALE_ITEM],
+  [/\/work-items\/wi-7\/documents$/, [{ id: 'doc-stale', filename: 'prd.html', contentType: 'text/html' }]],
+  [/\/work-items\/wi-7\/documents\/doc-stale$/, { id: 'doc-stale', filename: 'prd.html', contentType: 'text/html', content: '<h1>Checkout</h1><p>Three taps.</p>', contentHash: 'h7' }],
+  [/\/work-items\/wi-7\/reviewers$/, [{ userId: 'user-2', name: 'Sam Reviewer', email: 'sam@example.com' }]],
+  [/\/work-items\/wi-7\/reviews$/, [STALE_REVIEW]],
   [/\/work-items\/by-display\/POST-9$/, POST_ITEM],
   [/\/work-items\/post-9$/, POST_ITEM],
   [/\/work-items\/post-9\/reviewers$/, [{ userId: 'user-1', name: 'Pat Example', email: 'pat@example.com' }]],
