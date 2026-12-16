@@ -42,3 +42,8 @@ export function withPrdFirst<T extends DocumentLike>(docs: T[]): T[] {
   }
   return [...docs].sort((a, b) => rank(a) - rank(b))
 }
+
+/** A document the web editor can open: Markdown or HTML, with its text loaded. */
+export function canOpenEditor(doc: DocumentLike & { content?: string | null }): boolean {
+  return (isMarkdownDocument(doc) || isHtmlDocument(doc)) && doc.content != null
+}

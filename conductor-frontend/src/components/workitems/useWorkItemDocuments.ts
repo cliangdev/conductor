@@ -13,7 +13,7 @@ import { useCommentDeepLink } from '@/components/comments/useCommentDeepLink'
 import { readTabLink, resolveLinkedDoc, writeTabLink, type TabLink } from '@/components/workitems/tabLink'
 import { createBlankDocument } from '@/components/workitems/createBlankDocument'
 import { isFullViewShortcut } from '@/components/workitems/FullViewToggle'
-import { isHtmlDocument, isMarkdownDocument, isPrdDocument, withPrdFirst } from '@/lib/documentKind'
+import { canOpenEditor, isHtmlDocument, isMarkdownDocument, isPrdDocument, withPrdFirst } from '@/lib/documentKind'
 import type { Comment } from '@/components/comments/types'
 import type { DocumentContentType } from '@/components/workitems/documentUpload'
 import type { DetailDocument, DetailIssue } from '@/components/workitems/detailTypes'
@@ -533,8 +533,8 @@ export function useWorkItemDocuments({
       url.searchParams.delete('edit')
       window.history.replaceState(window.history.state, '', url.pathname + url.search + url.hash)
     }
-    if (!linked || !isMarkdown(linked)) return done()
-    if (!editFlagAllowed || selectedDocId !== linked.id || linked.content == null) return
+    if (!linked || !(isMarkdown(linked) || isHtml(linked))) return done()
+    if (!editFlagAllowed || selectedDocId !== linked.id || !canOpenEditor(linked)) return
     setEditingDocId(linked.id)
     done()
   }, [documents, documentsLoading, selectedDocId, editFlagAllowed])

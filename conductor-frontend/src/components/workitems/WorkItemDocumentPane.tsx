@@ -39,7 +39,7 @@ import {
   type DocumentTab,
 } from '@/components/workitems/DocumentTabs'
 import { writeHistoryParams, type WorkItemDocuments } from '@/components/workitems/useWorkItemDocuments'
-import { isHtmlDocument, isMarkdownDocument } from '@/lib/documentKind'
+import { canOpenEditor, isHtmlDocument, isMarkdownDocument } from '@/lib/documentKind'
 import { cn } from '@/lib/utils'
 import { commentsIn } from '@/components/comments/commentCount'
 import type { Comment, PendingCommentDraft, TextQuoteAnchor } from '@/components/comments/types'
@@ -160,7 +160,7 @@ export function WorkItemDocumentPane({
   // The control is desktop-only; a window shrunk below 768px while the editor is open leaves the editor open
   // (typed text is never dropped) and only hides the Edit control and its caption.
   const isDesktop = useIsDesktop()
-  const editable = canEdit && !publishing && !!selectedDoc && (isMarkdown(selectedDoc) || isHtml(selectedDoc)) && selectedDoc.content != null
+  const editable = canEdit && !publishing && !!selectedDoc && canOpenEditor(selectedDoc)
   const showEdit = editable && isDesktop
   const editTooLarge = showEdit && tooLargeToEdit(selectedDoc?.content)
   const editing = editable && !!selectedDoc && doc.editingDocId === selectedDoc.id

@@ -60,6 +60,14 @@ describe('open in the editor from ?edit=1', () => {
     await waitFor(() => expect(window.location.search).toBe('?doc=prd.md'))
   })
 
+  it('opens an HTML document in the HTML editor too', async () => {
+    DOC = { id: 'doc-1', filename: 'page.html', contentType: 'text/html', content: '<p>Hi</p>', contentHash: 'h' }
+    window.history.replaceState(null, '', '/x?doc=page.html&edit=1')
+    open()
+    expect(await screen.findByRole('region', { name: 'Editing page.html' })).toBeInTheDocument()
+    await waitFor(() => expect(window.location.search).toBe('?doc=page.html'))
+  })
+
   it('does not open the editor without the flag', async () => {
     DOC.content = 'some text'
     window.history.replaceState(null, '', '/x?doc=prd.md')
