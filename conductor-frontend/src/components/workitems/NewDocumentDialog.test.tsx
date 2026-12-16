@@ -50,7 +50,9 @@ vi.mock('@/components/workitems/WorkItemDocumentEditor', async (importOriginal) 
   const actual = await importOriginal<typeof import('@/components/workitems/WorkItemDocumentEditor')>()
   return {
     ...actual,
-    WorkItemDocumentEditor: ({ filename }: { filename: string }) => <div data-testid="editor">editing {filename}</div>,
+    WorkItemDocumentEditor: ({ filename, contentType, initialContent }: { filename: string; contentType: string; initialContent: string }) => (
+      <div data-testid="editor" data-content-type={contentType} data-initial-content={initialContent}>editing {filename}</div>
+    ),
   }
 })
 
@@ -104,6 +106,18 @@ describe('NewDocumentDialog', () => {
     expect(body.content).toMatch(/<meta name="viewport"/)
     expect(body.content).toContain('<title>page</title>')
     expect(body.content).toMatch(/<body>\s*<\/body>/)
+  })
+
+  it('COND-182 creating page.html opens the HTML source editor with the shell content', async () => {
+    const { user, input } = await openDialog()
+    await user.type(input, 'page.html')
+    await user.click(screen.getByRole('button', { name: 'Create' }))
+    const editor = await screen.findByTestId('editor')
+    expect(editor).toHaveTextContent('editing page.html')
+    expect(editor).toHaveAttribute('data-content-type', 'text/html')
+    const shell = editor.getAttribute('data-initial-content')!
+    expect(shell).toContain('<!DOCTYPE html>')
+    expect(shell).toContain('<title>page</title>')
   })
 
   it('TP-22 a name already on the Work Item shows "That name is taken" and sends nothing', async () => {
