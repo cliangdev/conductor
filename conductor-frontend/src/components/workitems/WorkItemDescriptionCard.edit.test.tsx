@@ -94,11 +94,35 @@ describe('WorkItemDescriptionCard markdown editing (AC-P0-9.4)', () => {
     if (status !== 409) expect(screen.queryByText(/changed since you opened it/i)).not.toBeInTheDocument()
   })
 
-  it('hides Edit on a phone: editing is desktop only', () => {
+  it('on a phone, a description edit uses the plain textarea and saves via PATCH', async () => {
     isDesktop.mockReturnValue(false)
-    renderCard()
+    const { onSaved } = renderCard()
+    await userEvent.click(screen.getByRole('button', { name: /Edit/i }))
+    expect(screen.queryByRole('region', { name: /Editing/ })).not.toBeInTheDocument()
+    const box = screen.getByLabelText('Description')
+    expect(box.tagName).toBe('TEXTAREA')
+    fireEvent.change(box, { target: { value: 'From a phone' } })
+    await userEvent.click(screen.getByRole('button', { name: 'Save' }))
+    await waitFor(() => expect(onSaved).toHaveBeenCalledWith('From a phone'))
+    expect(patchBodies).toEqual([{ description: 'From a phone' }])
+  })
+
+  it('on a phone, a frozen description still offers no edit', () => {
+    isDesktop.mockReturnValue(false)
+    renderCard({ status: 'IN_REVIEW' })
     expect(screen.queryByRole('button', { name: /Edit/i })).not.toBeInTheDocument()
-    expect(screen.getByText('text')).toBeInTheDocument()
+  })
+
+  it('a network failure with no body shows "Could not update the description", not the document wording', async () => {
+    fetchMock.mockRejectedValueOnce(new TypeError('Failed to fetch'))
+    const { onSaved } = renderCard()
+    await userEvent.click(screen.getByRole('button', { name: /Edit/i }))
+    fireEvent.change(screen.getByRole('textbox'), { target: { value: 'mine' } })
+    await userEvent.click(screen.getByRole('button', { name: 'Save' }))
+    await waitFor(() => expect(showToast).toHaveBeenCalled())
+    expect(showToast.mock.calls[0]).toEqual(['Could not update the description', 'error'])
+    expect(onSaved).not.toHaveBeenCalled()
+    expect(screen.getByRole('textbox')).toHaveValue('mine')
   })
 
   it('keeps the plain textarea for a Post caption, also on a phone', async () => {

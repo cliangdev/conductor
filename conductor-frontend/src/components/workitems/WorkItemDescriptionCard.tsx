@@ -112,11 +112,11 @@ export function WorkItemDescriptionCard({
     }
   }
 
-  // A non-publishing description is markdown, edited in the markdown editor. Like document editing, that is
-  // desktop only (PRD 2026-12-12: "Edit documents on phones? No; desktop only"), so Edit is hidden below md.
+  // A non-publishing description is edited in the markdown editor on desktop. The PRD's "desktop only" rule
+  // is about documents, not descriptions, so below md Edit stays and opens the plain textarea, as before.
   // A caption keeps its plain textarea on every screen.
-  const markdownEdit = !isCaption
-  const mayStartEdit = canEdit && !frozen && !editing && (isCaption || isDesktop)
+  const markdownEdit = !isCaption && isDesktop
+  const mayStartEdit = canEdit && !frozen && !editing
 
   const markdownEditor = (
     <section
