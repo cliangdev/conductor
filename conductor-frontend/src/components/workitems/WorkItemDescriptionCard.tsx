@@ -18,6 +18,7 @@ import { Card, CardHeader } from '@/components/ui/card'
 import { Lock, TriangleAlert } from 'lucide-react'
 import { toastError } from '@/components/ui/toast'
 import { apiErrorMessage, apiPatch } from '@/lib/api'
+import { MarkdownRenderer } from '@/components/markdown/MarkdownRenderer'
 import { isApprovedOrLater, isUnderReviewOrLater } from '@/components/workitems/MediaUploadPanel'
 import type { WorkflowView } from '@/types/workItem'
 
@@ -39,6 +40,24 @@ export interface WorkItemDescriptionCardProps {
   variant?: 'card' | 'section'
   /** The heading, when it should not simply be "Caption" / "Description". */
   title?: string
+}
+
+// A caption is the text that goes out to a platform, so it stays plain text with its line breaks as
+// written. Every other description is markdown, through the renderer documents use: it escapes raw
+// HTML and drops unsafe link schemes such as javascript:.
+function DescriptionBody({
+  description,
+  isCaption,
+  className = '',
+}: {
+  description: string
+  isCaption: boolean
+  className?: string
+}) {
+  if (isCaption) {
+    return <p className={`whitespace-pre-wrap text-sm text-foreground ${className}`}>{description}</p>
+  }
+  return <MarkdownRenderer content={description} className={`text-foreground ${className}`} />
 }
 
 export function WorkItemDescriptionCard({
@@ -155,7 +174,7 @@ export function WorkItemDescriptionCard({
         ) : (
           <div className="px-4 pb-3">
             {description ? (
-              <p className="whitespace-pre-wrap text-sm leading-relaxed text-foreground">{description}</p>
+              <DescriptionBody description={description} isCaption={isCaption} className="leading-relaxed" />
             ) : (
               <p className="text-sm text-muted-foreground">
                 {isCaption ? `No caption yet — this is the text that goes out with the ${noun}.` : 'No description yet.'}
@@ -229,8 +248,7 @@ export function WorkItemDescriptionCard({
       ) : (
         <div className="px-4 py-3">
           {description ? (
-            // Whitespace preserved: a caption's line breaks are part of it, and go out as written.
-            <p className="whitespace-pre-wrap text-sm text-foreground">{description}</p>
+            <DescriptionBody description={description} isCaption={isCaption} />
           ) : (
             <p className="text-sm text-muted-foreground">
               {isCaption

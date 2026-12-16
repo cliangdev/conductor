@@ -315,6 +315,12 @@ const CLI_MANIFEST = {
     { name: 'list_workflows', description: 'List the workspace workflows.', category: 'workflows' },
   ],
 }
+/** An Issue whose description is markdown, for the description-card visual spec. */
+export const MARKDOWN_DESCRIPTION_ITEM = {
+  ...ISSUES[1], id: 'wi-6', displayId: 'COND-6', sequenceNumber: 6, title: 'Markdown description sample',
+  description: '## Why\n\nThe export must be **fast** and safe.\n\n- Stream the rows\n- Skip empty columns\n\nSee the [design notes](https://example.com/notes).',
+}
+
 export const CLI_MANIFEST_URL = 'https://unpkg.com/@cliangdev/conductor@latest/assets/cli-manifest.json'
 
 const SEEDED: Rule[] = [
@@ -332,6 +338,8 @@ const SEEDED: Rule[] = [
   [/\/workflows\/wf-1\/runs$/, RUNS],
   [/\/workflows\/wf-1\/runs\/run-1$/, RUN_DETAIL],
   [/\/work-items$/, ISSUES],
+  [/\/work-items\/by-display\/COND-6$/, MARKDOWN_DESCRIPTION_ITEM],
+  [/\/work-items\/wi-6$/, MARKDOWN_DESCRIPTION_ITEM],
   [/\/work-items\/by-display\/COND-5$/, REVIEW_ITEM],
   [/\/work-items\/wi-5$/, REVIEW_ITEM],
   [/\/work-items\/wi-5\/documents$/, [{ id: REVIEW_DOC_ID, filename: 'spec.md', contentType: 'text/markdown' }]],
