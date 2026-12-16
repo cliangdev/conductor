@@ -18,6 +18,8 @@ import { Card, CardHeader } from '@/components/ui/card'
 import { Lock, TriangleAlert } from 'lucide-react'
 import { toastError } from '@/components/ui/toast'
 import { apiErrorMessage, apiPatch } from '@/lib/api'
+import { useIsDesktop } from '@/lib/useBreakpoint'
+import { DocEditor } from '@/components/docs/DocEditor'
 import { MarkdownRenderer } from '@/components/markdown/MarkdownRenderer'
 import { isApprovedOrLater, isUnderReviewOrLater } from '@/components/workitems/MediaUploadPanel'
 import type { WorkflowView } from '@/types/workItem'
@@ -76,6 +78,7 @@ export function WorkItemDescriptionCard({
   const [editing, setEditing] = useState(false)
   const [draft, setDraft] = useState('')
   const [saving, setSaving] = useState(false)
+  const isDesktop = useIsDesktop()
 
   const label = isCaption ? 'Caption' : 'Description'
   const noun = workflowView?.noun?.toLowerCase() ?? 'item'
@@ -109,6 +112,48 @@ export function WorkItemDescriptionCard({
     }
   }
 
+  // A non-publishing description is markdown, edited in the markdown editor. Like document editing, that is
+  // desktop only (PRD 2026-12-12: "Edit documents on phones? No; desktop only"), so Edit is hidden below md.
+  // A caption keeps its plain textarea on every screen.
+  const markdownEdit = !isCaption
+  const mayStartEdit = canEdit && !frozen && !editing && (isCaption || isDesktop)
+
+  const markdownEditor = (
+    <section
+      aria-label={`Editing ${label.toLowerCase()}`}
+      className="flex h-[24rem] flex-col overflow-hidden rounded-md border border-border"
+    >
+      <DocEditor
+        initialContent={description ?? ''}
+        // The description has no content hash and a save is last-write-wins, so nothing here can conflict.
+        initialHash=""
+        title={label}
+        canEdit
+        save={async (value) => {
+          try {
+            await apiPatch(
+              `/api/v2/projects/${projectId}/work-items/${workItemId}`,
+              { description: value },
+              token
+            )
+          } catch (err) {
+            // The editor reads a 409 as "someone saved a newer version". A description save names no base,
+            // so any refusal (a 409 included) is a plain failure: pass on the server's words, not its status.
+            const message = apiErrorMessage(err, `Could not update the ${label.toLowerCase()}`)
+            throw Object.assign(new Error(message), { detail: message })
+          }
+          return { content: value, hash: '' }
+        }}
+        loadLatest={async () => ({ content: description ?? '', hash: '' })}
+        onSaved={(saved) => {
+          onSaved(saved.content)
+          setEditing(false)
+        }}
+        onCancel={() => setEditing(false)}
+      />
+    </section>
+  )
+
   if (variant === 'section') {
     return (
       <div data-testid="description-section">
@@ -128,7 +173,7 @@ export function WorkItemDescriptionCard({
               </p>
             )}
           </div>
-          {canEdit && !frozen && !editing && (
+          {mayStartEdit && (
             <Button
               variant="ghost"
               size="sm"
@@ -142,7 +187,9 @@ export function WorkItemDescriptionCard({
             </Button>
           )}
         </div>
-        {editing ? (
+        {editing && markdownEdit ? (
+          <div className="px-4 pb-3">{markdownEditor}</div>
+        ) : editing ? (
           <div className="space-y-3 px-4 pb-3">
             {revertsOnEdit && (
               <Alert variant="warning">
@@ -190,7 +237,7 @@ export function WorkItemDescriptionCard({
     <Card>
       <CardHeader>
         <h2 className="text-sm font-medium text-foreground">{label}</h2>
-        {canEdit && !frozen && !editing && (
+        {mayStartEdit && (
           <Button
             variant="ghost"
             size="sm"
@@ -214,7 +261,9 @@ export function WorkItemDescriptionCard({
         </div>
       )}
 
-      {editing ? (
+      {editing && markdownEdit ? (
+        <div className="px-4 py-3">{markdownEditor}</div>
+      ) : editing ? (
         <div className="space-y-3 px-4 py-3">
           {revertsOnEdit && (
             <Alert variant="warning">

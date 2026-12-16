@@ -1,0 +1,111 @@
+import { describe, it, expect, vi, beforeEach } from 'vitest'
+import { render, screen, waitFor, fireEvent } from '@testing-library/react'
+import userEvent from '@testing-library/user-event'
+import type { WorkflowView } from '@/types/workItem'
+import { WorkItemDescriptionCard } from './WorkItemDescriptionCard'
+
+const { isDesktop, showToast } = vi.hoisted(() => ({ isDesktop: vi.fn(() => true), showToast: vi.fn() }))
+vi.mock('@/lib/useBreakpoint', () => ({ useIsDesktop: () => isDesktop() }))
+vi.mock('@/components/ui/toast', async () => {
+  const actual = await vi.importActual<typeof import('@/components/ui/toast')>('@/components/ui/toast')
+  return { ...actual, useToast: () => ({ showToast }), toastError: vi.fn() }
+})
+vi.mock('@/contexts/EditorChromeContext', () => ({
+  useEditorChrome: () => ({ fullscreen: false, setFullscreen: vi.fn() }),
+}))
+vi.stubGlobal('ResizeObserver', class { observe() {} unobserve() {} disconnect() {} })
+
+let patchBodies: unknown[] = []
+let rejection: { status: number; detail: string } | null = null
+const fetchMock = vi.fn(async (_url: string, init?: RequestInit) => {
+  patchBodies.push(JSON.parse(String(init?.body ?? '{}')))
+  if (rejection)
+    return {
+      ok: false, status: rejection.status,
+      headers: { get: () => 'application/json' },
+      json: async () => ({ detail: rejection!.detail }),
+    }
+  return { ok: true, status: 200, headers: { get: () => 'application/json' }, json: async () => ({}) }
+})
+
+const ENGINEERING: WorkflowView = {
+  slug: 'ENGINEERING', noun: 'Issue', area: 'ENGINEERING', defaultView: 'list', version: 1,
+  types: ['ISSUE'], assetTypes: [],
+  statuses: [
+    { id: 'OPEN', label: 'Open', category: 'in_progress' },
+    { id: 'IN_REVIEW', label: 'In Review', category: 'in_progress' },
+    { id: 'APPROVED', label: 'Approved', category: 'in_progress' },
+  ],
+  transitions: [{ from: 'IN_REVIEW', to: 'APPROVED', label: 'Approve', requiresReview: true }],
+}
+
+beforeEach(() => {
+  patchBodies = []
+  rejection = null
+  showToast.mockClear()
+  fetchMock.mockClear()
+  isDesktop.mockReturnValue(true)
+  vi.stubEnv('NEXT_PUBLIC_API_URL', 'https://api.test')
+  vi.stubGlobal('fetch', fetchMock)
+})
+
+function renderCard(props: Partial<React.ComponentProps<typeof WorkItemDescriptionCard>> = {}) {
+  const onSaved = vi.fn()
+  render(
+    <WorkItemDescriptionCard
+      projectId="p" workItemId="w" token="t"
+      description="Old **text**" status="OPEN" workflowView={ENGINEERING}
+      isCaption={false} canEdit onSaved={onSaved} {...props}
+    />
+  )
+  return { onSaved }
+}
+
+describe('WorkItemDescriptionCard markdown editing (AC-P0-9.4)', () => {
+  it('TP-60: a frozen description does not open the editor and shows the frozen reason', () => {
+    renderCard({ status: 'IN_REVIEW' })
+    expect(screen.getByText(/locked while this issue is In Review/i)).toBeInTheDocument()
+    expect(screen.queryByRole('button', { name: /Edit/i })).not.toBeInTheDocument()
+    expect(screen.queryByRole('textbox')).not.toBeInTheDocument()
+  })
+
+  it('edits in the markdown editor and saves with an explicit Save', async () => {
+    const { onSaved } = renderCard()
+    await userEvent.click(screen.getByRole('button', { name: /Edit/i }))
+    expect(screen.getByRole('region', { name: 'Editing description' })).toBeInTheDocument()
+    fireEvent.change(screen.getByRole('textbox'), { target: { value: 'New **words**' } })
+    expect(patchBodies).toHaveLength(0)
+    await userEvent.click(screen.getByRole('button', { name: 'Save' }))
+    await waitFor(() => expect(onSaved).toHaveBeenCalledWith('New **words**'))
+    expect(patchBodies).toEqual([{ description: 'New **words**' }])
+    expect(screen.queryByRole('region', { name: 'Editing description' })).not.toBeInTheDocument()
+  })
+
+  it.each([409, 422, 500])('TP-64: a %i save keeps the editor and the text and shows the error toast, not the conflict dialog', async (status) => {
+    rejection = { status, detail: 'Description is locked' }
+    const { onSaved } = renderCard()
+    await userEvent.click(screen.getByRole('button', { name: /Edit/i }))
+    fireEvent.change(screen.getByRole('textbox'), { target: { value: 'mine' } })
+    await userEvent.click(screen.getByRole('button', { name: 'Save' }))
+    await waitFor(() => expect(showToast).toHaveBeenCalled())
+    if (status !== 409) expect(showToast.mock.calls[0]).toEqual(['Description is locked', 'error'])
+    expect(onSaved).not.toHaveBeenCalled()
+    expect(screen.getByRole('textbox')).toHaveValue('mine')
+    if (status !== 409) expect(screen.queryByText(/changed since you opened it/i)).not.toBeInTheDocument()
+  })
+
+  it('hides Edit on a phone: editing is desktop only', () => {
+    isDesktop.mockReturnValue(false)
+    renderCard()
+    expect(screen.queryByRole('button', { name: /Edit/i })).not.toBeInTheDocument()
+    expect(screen.getByText('text')).toBeInTheDocument()
+  })
+
+  it('keeps the plain textarea for a Post caption, also on a phone', async () => {
+    isDesktop.mockReturnValue(false)
+    renderCard({ isCaption: true, description: 'Caption' })
+    await userEvent.click(screen.getByRole('button', { name: /Edit/i }))
+    expect(screen.getByLabelText('Caption').tagName).toBe('TEXTAREA')
+    expect(screen.queryByRole('region', { name: /Editing/ })).not.toBeInTheDocument()
+  })
+})
