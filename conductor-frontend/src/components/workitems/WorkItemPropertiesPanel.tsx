@@ -281,6 +281,7 @@ export function WorkItemPropertiesPanel({
       {reviewActive && (
         <PanelSection
           label="Reviewers"
+          testId="reviewers-section"
           action={
             canManage ? (
               <DropdownMenu>

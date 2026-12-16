@@ -17,6 +17,6 @@ for (const dark of [false, true]) {
     const flag = page.getByTestId('reviewer-stale-flag')
     await expect(flag.getByText('Changed since you reviewed')).toBeVisible()
     await expect(flag.getByRole('link', { name: /Compare prd\.html/ })).toHaveAttribute('href', '?doc=prd.html&compare=4..5')
-    await expect(page.getByTestId('properties-panel')).toHaveScreenshot(`stale-verdict-reviewers-${mode}.png`, SHOT)
+    await expect(page.getByTestId('reviewers-section')).toHaveScreenshot(`stale-verdict-reviewers-${mode}.png`, SHOT)
   })
 }
