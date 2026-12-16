@@ -89,6 +89,11 @@ const ISSUES = [
   createdBy: 'user-2', reviewers: i === 0 ? [{ userId: 'user-2', name: 'Sam Reviewer' }] : [], tags: [],
 }))
 
+/** An Issue with no documents attached: the empty document state. */
+export const EMPTY_DOCS_ITEM = {
+  ...ISSUES[0], id: 'wi-10', displayId: 'COND-10', sequenceNumber: 10, title: 'Spec the export flow', unresolvedCommentCount: 0,
+}
+
 /** A Work Item awaiting review where the signed-in user is the assigned reviewer. */
 export const REVIEW_ITEM = {
   ...ISSUES[0], id: 'wi-5', displayId: 'COND-5', sequenceNumber: 5, title: 'Review me: phone checkout copy',
@@ -364,6 +369,9 @@ const SEEDED: Rule[] = [
   [/\/work-items\/wi-5\/documents$/, [{ id: REVIEW_DOC_ID, filename: 'spec.md', contentType: 'text/markdown' }]],
   [/\/work-items\/wi-5\/documents\/doc-review$/, { id: REVIEW_DOC_ID, filename: 'spec.md', contentType: 'text/markdown', content: `# Checkout\n\n${REVIEW_DOC_TEXT}\n`, contentHash: 'h5' }],
   [/\/work-items\/wi-5\/reviewers$/, [{ userId: 'user-1', name: 'Pat Example', email: 'pat@example.com' }]],
+  [/\/work-items\/by-display\/COND-10$/, EMPTY_DOCS_ITEM],
+  [/\/work-items\/wi-10$/, EMPTY_DOCS_ITEM],
+  [/\/work-items\/wi-10\/documents$/, []],
   [/\/work-items\/by-display\/COND-8$/, PARENT_PICKER_ITEM],
   [/\/work-items\/wi-8$/, PARENT_PICKER_ITEM],
   [/\/work-items\/by-display\/COND-7$/, STALE_ITEM],

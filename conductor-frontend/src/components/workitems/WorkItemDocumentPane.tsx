@@ -12,9 +12,8 @@ import { SCROLL_FADE_CLASS, useScrollFade } from '@/lib/useScrollFade'
 import { Alert } from '@/components/ui/alert'
 import { Button } from '@/components/ui/button'
 import { Skeleton } from '@/components/ui/skeleton'
-import { EmptyState } from '@/components/ui/empty-state'
 import { ConfirmModal } from '@/components/ui/confirm-modal'
-import { Clock, FilePlus, FileX2, Minimize2, Pencil } from 'lucide-react'
+import { Clock, FilePlus, Minimize2, Pencil } from 'lucide-react'
 import { WorkItemDocumentHistory } from '@/components/versions/WorkItemDocumentHistory'
 import { CommentableDocument } from '@/components/comments/CommentableDocument'
 import { CommentableHtmlDocument } from '@/components/markdown/CommentableHtmlDocument'
@@ -27,6 +26,7 @@ import { useUnsavedGuard } from '@/components/workitems/useUnsavedGuard'
 import { NewDocumentDialog } from '@/components/workitems/NewDocumentDialog'
 import { initialDocumentContent } from '@/components/workitems/documentNames'
 import { contentTypeForFilename } from '@/components/workitems/documentUpload'
+import { DocumentEmptyState } from '@/components/workitems/DocumentEmptyState'
 import { DocumentUploadButton } from '@/components/workitems/DocumentUploadButton'
 import { FullViewToggle } from '@/components/workitems/FullViewToggle'
 import {
@@ -229,6 +229,8 @@ export function WorkItemDocumentPane({
   )
 
   let mainContent: React.ReactNode
+  // The empty state carries Upload and New document itself, so the tab bar does not repeat them while it shows.
+  let emptyStateShown = false
   // A document gets the full width of the main column rather than the 45rem reading cap: documents are
   // the thing being reviewed, and an HTML document brings its own layout and a comment rail.
   let documentShown = false
@@ -255,13 +257,14 @@ export function WorkItemDocumentPane({
       </Alert>
     )
   } else if (documents.length === 0) {
-    // On a publishing Workflow the caption card below is the content; a document placeholder above it
-    // would be announcing the absence of something a Post never has.
-    mainContent = publishing ? null : (
-      <EmptyState
-        icon={FileX2}
-        title="No documents attached yet"
-        description="Work Items are authored by agents — documents will show up here once created."
+    emptyStateShown = !publishing
+    mainContent = (
+      <DocumentEmptyState
+        canEdit={canEdit}
+        publishing={publishing}
+        isDesktop={isDesktop}
+        onNewDocument={() => setNewDocOpen(true)}
+        onUpload={doc.uploadDocument}
       />
     )
   } else if (selectedDoc && isMarkdown(selectedDoc) && selectedDoc.content) {
@@ -486,22 +489,26 @@ export function WorkItemDocumentPane({
       </div>
       {canEdit && !publishing && !documentsLoading && (
         <div className="flex shrink-0 items-center gap-1 border-b border-border">
-          <span aria-hidden="true" className="mx-1 h-5 w-px bg-border" />
-          <DocumentUploadButton
-            existingFilenames={documents.map((d) => d.filename)}
-            onUpload={doc.uploadDocument}
-          />
+          {!emptyStateShown && <span aria-hidden="true" className="mx-1 h-5 w-px bg-border" />}
+          {!emptyStateShown && (
+            <DocumentUploadButton
+              existingFilenames={documents.map((d) => d.filename)}
+              onUpload={doc.uploadDocument}
+            />
+          )}
           {isDesktop && (
             <>
-              <Button
-                variant="outline"
-                size="sm"
-                className="h-8"
-                onClick={() => leaveEditor(() => setNewDocOpen(true))}
-              >
-                <FilePlus className="h-3.5 w-3.5 mr-1.5" />
-                New document
-              </Button>
+              {!emptyStateShown && (
+                <Button
+                  variant="outline"
+                  size="sm"
+                  className="h-8"
+                  onClick={() => leaveEditor(() => setNewDocOpen(true))}
+                >
+                  <FilePlus className="h-3.5 w-3.5 mr-1.5" />
+                  New document
+                </Button>
+              )}
               <NewDocumentDialog
                 open={newDocOpen}
                 existingFilenames={documents.map((d) => d.filename)}

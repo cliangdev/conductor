@@ -334,7 +334,7 @@ describe('WorkItemDetailView', () => {
     expect(await screen.findByText('My PRD')).toBeInTheDocument()
     // The documents section shows its own placeholder rather than blocking the page.
     expect(screen.getByLabelText('Loading documents')).toBeInTheDocument()
-    expect(screen.queryByText('No documents attached yet')).not.toBeInTheDocument()
+    expect(screen.queryByText('No documents yet')).not.toBeInTheDocument()
   })
 
   it('does not fetch the item a second time when the route hands it over', async () => {
@@ -521,7 +521,7 @@ describe('WorkItemDetailView', () => {
     DOCS = []
     await renderView()
 
-    const matches = await screen.findAllByText(/no documents attached yet/i)
+    const matches = await screen.findAllByText(/no documents yet/i)
     expect(matches).toHaveLength(1)
   })
 
