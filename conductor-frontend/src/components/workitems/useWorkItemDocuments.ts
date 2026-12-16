@@ -11,6 +11,7 @@ import { apiGet, apiPut, apiErrorMessage } from '@/lib/api'
 import { toastError, toastSuccess } from '@/components/ui/toast'
 import { useCommentDeepLink } from '@/components/comments/useCommentDeepLink'
 import { readTabLink, resolveLinkedDoc, writeTabLink, type TabLink } from '@/components/workitems/tabLink'
+import { createBlankDocument } from '@/components/workitems/createBlankDocument'
 import { isFullViewShortcut } from '@/components/workitems/FullViewToggle'
 import { isHtmlDocument, isMarkdownDocument, isPrdDocument, withPrdFirst } from '@/lib/documentKind'
 import type { Comment } from '@/components/comments/types'
@@ -57,6 +58,8 @@ interface Options {
   fetchComments: () => Promise<void>
   activeTab: string
   setActiveTab: (tab: string) => void
+  /** Whether the editor may open from an `?edit=1` link: can edit, desktop, not a publishing Workflow. */
+  editFlagAllowed?: boolean
 }
 
 export function useWorkItemDocuments({
@@ -69,6 +72,7 @@ export function useWorkItemDocuments({
   fetchComments,
   activeTab,
   setActiveTab,
+  editFlagAllowed = false,
 }: Options) {
   const [documents, setDocuments] = useState<DetailDocument[]>([])
   const [documentsLoading, setDocumentsLoading] = useState(true)
@@ -317,12 +321,7 @@ export function useWorkItemDocuments({
   async function createDocument(filename: string, content: string, contentType: DocumentContentType): Promise<string> {
     if (!accessToken) throw new Error('Not signed in')
     try {
-      await apiPut(
-        `/api/v2/projects/${projectId}/work-items/${issueId}/documents/${encodeURIComponent(filename)}`,
-        { content, contentType },
-        accessToken,
-        { 'X-Conductor-Client': 'web' }
-      )
+      await createBlankDocument(projectId, issueId, filename, accessToken, content, contentType)
     } catch (err) {
       const status = (err as { status?: number }).status
       if (status === 409 || status === 428) throw Object.assign(new Error('That name is taken'), { nameTaken: true })
@@ -517,6 +516,27 @@ export function useWorkItemDocuments({
       // Non-fatal: the next visit loads it afresh.
     }
   }, [accessToken, projectId, issueId, selectedDocId])
+
+  // `?edit=1` (set by the New Work Item dialog) opens the editor on the document `?doc=` names, once, and only
+  // where the Edit control would show. The flag is then dropped so a reload does not reopen the editor.
+  const editFlagRef = useRef<boolean | null>(null)
+  if (editFlagRef.current === null && typeof window !== 'undefined') {
+    editFlagRef.current = new URLSearchParams(window.location.search).get('edit') === '1'
+  }
+  useEffect(() => {
+    if (!editFlagRef.current || documentsLoading) return
+    const linked = resolveLinkedDoc(documents, initialLinkRef.current?.doc ?? null)
+    const done = () => {
+      editFlagRef.current = false
+      const url = new URL(window.location.href)
+      url.searchParams.delete('edit')
+      window.history.replaceState(window.history.state, '', url.pathname + url.search + url.hash)
+    }
+    if (!linked || !isMarkdown(linked)) return done()
+    if (!editFlagAllowed || selectedDocId !== linked.id || linked.content == null) return
+    setEditingDocId(linked.id)
+    done()
+  }, [documents, documentsLoading, selectedDocId, editFlagAllowed])
 
   return {
     documents,

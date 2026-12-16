@@ -550,6 +550,7 @@ export function WorkItemDetailView({
     fetchComments,
     activeTab,
     setActiveTab,
+    editFlagAllowed: can(roles, 'issue.edit') && isDesktop && workflowViewSettled && !workflowDeclaresPublishTargets(workflowView),
   })
   const { documents, documentsLoading } = documentArea
 
