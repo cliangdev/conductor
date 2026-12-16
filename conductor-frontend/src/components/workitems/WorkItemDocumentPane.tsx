@@ -346,6 +346,7 @@ export function WorkItemDocumentPane({
         projectId={projectId}
         workItemId={workItemId}
         documentId={selectedDoc.id}
+        userId={userId}
         filename={selectedDoc.filename}
         contentType={selectedDoc.contentType}
         token={token}

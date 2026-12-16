@@ -1,6 +1,7 @@
 'use client'
 
 import { useCallback, useEffect, useRef, useState } from 'react'
+import { readPersistedString, writePersisted } from '@/lib/persisted'
 import {
   Bold,
   Code,
@@ -75,6 +76,13 @@ export interface DocEditorProps {
   createNew?: (value: string) => Promise<DocVersion>
   /** Told whenever the editor starts or stops holding unsaved changes (and false when it goes away). */
   onDirtyChange?: (dirty: boolean) => void
+  /** Told the text and the base hash a save would name, whenever either changes (for keeping a browser draft). */
+  onTextChange?: (value: string, baseHash: string, dirty: boolean) => void
+  /**
+   * Put this text in the editor and save it over `baseHash` (a restored draft). The object's identity is the
+   * request: pass a new one to restore again. The unsaved-changes comparison stays with the version opened.
+   */
+  restore?: { content: string; baseHash: string } | null
   /**
    * Edit the text in this source editor instead of the Markdown textarea and preview (HTML documents). The
    * editor shows the text it is given and reports each change; Save, conflicts, deletion and the unsaved-changes
@@ -130,8 +138,8 @@ function insertBlock(ta: HTMLTextAreaElement, block: string): string {
 
 function readBoolPref(key: string, fallback: boolean): boolean {
   if (typeof window === 'undefined') return fallback
-  const v = localStorage.getItem(key)
-  return v === null ? fallback : v === 'true'
+  const v = readPersistedString(key, '')
+  return v === '' ? fallback : v === 'true'
 }
 
 // ─── Toolbar primitives ────────────────────────────────────────────────────────
@@ -179,6 +187,8 @@ export function DocEditor({
   allowFullscreen = true,
   createNew,
   onDirtyChange,
+  onTextChange,
+  restore,
   renderSource,
 }: DocEditorProps) {
   const isDesktop = useIsDesktop()
@@ -208,6 +218,19 @@ export function DocEditor({
   const debounceRef = useRef<ReturnType<typeof setTimeout> | null>(null)
   const [canUndo, setCanUndo] = useState(false)
   const [canRedo, setCanRedo] = useState(false)
+
+  // A restored draft replaces the text; it keeps the version opened for the unsaved-changes check but saves over the draft's base.
+  useEffect(() => {
+    if (!restore) return
+    /* eslint-disable react-hooks/set-state-in-effect -- applying a request from the parent */
+    setValue(restore.content)
+    setLoaded((l) => ({ content: l.content, hash: restore.baseHash }))
+    setCanUndo(false)
+    setCanRedo(false)
+    /* eslint-enable react-hooks/set-state-in-effect */
+    historyRef.current = [restore.content]
+    historyIdxRef.current = 0
+  }, [restore])
 
   function pushHistory(v: string) {
     const idx = historyIdxRef.current
@@ -257,11 +280,11 @@ export function DocEditor({
 
   function setPreviewCollapsed(v: boolean) {
     setPreviewCollapsedState(v)
-    localStorage.setItem('doc_editor_preview_collapsed', String(v))
+    writePersisted('doc_editor_preview_collapsed', String(v))
   }
   function setToolbarCollapsed(v: boolean) {
     setToolbarCollapsedState(v)
-    localStorage.setItem('doc_editor_toolbar_collapsed', String(v))
+    writePersisted('doc_editor_toolbar_collapsed', String(v))
   }
 
   // ── Toolbar actions ──────────────────────────────────────────────────────────
@@ -374,6 +397,9 @@ export function DocEditor({
     onDirtyChange?.(isDirty)
   }, [isDirty, onDirtyChange])
   useEffect(() => () => onDirtyChange?.(false), [onDirtyChange])
+  useEffect(() => {
+    onTextChange?.(value, loaded.hash, isDirty)
+  }, [value, loaded.hash, isDirty, onTextChange])
 
   if (!canEdit) return null
 

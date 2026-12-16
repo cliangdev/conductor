@@ -1,0 +1,112 @@
+'use client'
+
+// COND-185: the Work Item document editor keeps its unsaved text in this browser (never on the server), so a closed
+// tab, a sleeping laptop or a dropped connection does not lose it. A draft names the base hash it started from; a
+// restored draft saves against that hash, so a document that changed meanwhile still goes through the conflict dialog.
+
+import { useCallback, useEffect, useRef, useState } from 'react'
+import { clearPersisted, readPersistedJSON, writePersistedJSON } from '@/lib/persisted'
+
+export const DRAFT_MAX_AGE_MS = 7 * 24 * 60 * 60 * 1000
+const WRITE_DELAY_MS = 750
+
+export interface DocumentDraft {
+  version: 1
+  text: string
+  /** The document hash the text was typed over. */
+  baseHash: string
+  /** Epoch milliseconds of the last change. */
+  savedAt: number
+}
+
+/** Keyed by user and document: one account's draft is never offered to another, and a rename keeps the key. */
+export function documentDraftKey(userId: string, documentId: string): string {
+  return `doc_draft_${userId}_${documentId}`
+}
+
+function isDraft(v: unknown): v is DocumentDraft {
+  if (!v || typeof v !== 'object') return false
+  const d = v as Record<string, unknown>
+  return d.version === 1 && typeof d.text === 'string' && typeof d.baseHash === 'string' && typeof d.savedAt === 'number'
+}
+
+function readFreshDraft(key: string): DocumentDraft | null {
+  const draft = readPersistedJSON<DocumentDraft | null>(key, null, isDraft)
+  if (!draft) return null
+  if (Date.now() - draft.savedAt > DRAFT_MAX_AGE_MS) {
+    clearPersisted(key)
+    return null
+  }
+  return draft
+}
+
+export interface UseDocumentDraft {
+  /** The stored draft found when the editor opened and not yet restored or discarded. */
+  offer: DocumentDraft | null
+  /** Reports the editor's text: kept (debounced) while it differs from what was loaded, forgotten when it matches again. */
+  track: (text: string, baseHash: string, dirty: boolean) => void
+  /** Removes the stored draft (after a save, or when the person discards it). */
+  clear: () => void
+  /** Closes the offer without touching storage (Restore: the text is now tracked as the editor's own). */
+  closeOffer: () => void
+}
+
+export function useDocumentDraft(userId: string | null | undefined, documentId: string): UseDocumentDraft {
+  const key = userId ? documentDraftKey(userId, documentId) : null
+  const [offer, setOffer] = useState<DocumentDraft | null>(() => (key ? readFreshDraft(key) : null))
+  const pending = useRef<DocumentDraft | null>(null)
+  const timer = useRef<ReturnType<typeof setTimeout> | null>(null)
+  const wrote = useRef(false)
+
+  const cancelTimer = useCallback(() => {
+    if (timer.current) clearTimeout(timer.current)
+    timer.current = null
+  }, [])
+
+  const flush = useCallback(() => {
+    cancelTimer()
+    if (key && pending.current) {
+      writePersistedJSON(key, pending.current)
+      wrote.current = true
+    }
+    pending.current = null
+  }, [key, cancelTimer])
+
+  const clear = useCallback(() => {
+    cancelTimer()
+    pending.current = null
+    wrote.current = false
+    if (key) clearPersisted(key)
+    setOffer(null)
+  }, [key, cancelTimer])
+
+  const track = useCallback((text: string, baseHash: string, dirty: boolean) => {
+    if (!key) return
+    if (!dirty) {
+      // Typed back to the original: drop what this session wrote, but never an untouched offered draft.
+      if (pending.current || wrote.current) {
+        cancelTimer()
+        pending.current = null
+        wrote.current = false
+        clearPersisted(key)
+      }
+      return
+    }
+    pending.current = { version: 1, text, baseHash, savedAt: Date.now() }
+    cancelTimer()
+    timer.current = setTimeout(flush, WRITE_DELAY_MS)
+  }, [key, flush, cancelTimer])
+
+  const closeOffer = useCallback(() => setOffer(null), [])
+
+  // Closing the tab or leaving the editor must not lose the last words typed inside the debounce window.
+  useEffect(() => {
+    window.addEventListener('pagehide', flush)
+    return () => {
+      window.removeEventListener('pagehide', flush)
+      flush()
+    }
+  }, [flush])
+
+  return { offer, track, clear, closeOffer }
+}

@@ -4,14 +4,16 @@
 // editing; this supplies the Work Item calls: a save is a PUT naming the hash the editor opened, and
 // "latest" is a read of the same document by id.
 
-import { useEffect, useRef } from 'react'
+import { useEffect, useMemo, useRef, useState } from 'react'
 import { DocEditor, type DocVersion } from '@/components/docs/DocEditor'
+import { Button } from '@/components/ui/button'
 import { ResizableSplit } from '@/components/ui/ResizableSplit'
 import { HtmlPreview } from './HtmlPreview'
 import { HtmlSourceEditor } from '@/components/workitems/HtmlSourceEditor'
 import { useEditorChrome } from '@/contexts/EditorChromeContext'
 import { apiGet, apiPut, type ApiError } from '@/lib/api'
 import { isHtmlDocument } from '@/lib/documentKind'
+import { useDocumentDraft } from './useDocumentDraft'
 
 /** Largest document the web editor opens, in UTF-8 bytes. */
 export const MAX_EDITABLE_BYTES = 5_242_880
@@ -78,6 +80,8 @@ export function makeWorkItemCreate({ projectId, workItemId, filename, contentTyp
 export interface WorkItemDocumentEditorProps extends Target {
   /** The document being edited: the id is what later tasks follow through renames and deletions. */
   documentId: string
+  /** Whose browser draft this is; with no user, no draft is kept or offered. */
+  userId?: string | null
   initialContent: string
   initialHash: string
   onSaved: (saved: DocVersion) => void
@@ -89,6 +93,7 @@ export function WorkItemDocumentEditor({
   projectId,
   workItemId,
   documentId,
+  userId,
   filename,
   contentType,
   token,
@@ -106,6 +111,14 @@ export function WorkItemDocumentEditor({
     if (fullscreenRef.current) setFullscreen(false)
   }, [setFullscreen])
 
+  const draft = useDocumentDraft(userId, documentId)
+  const [restore, setRestore] = useState<{ content: string; baseHash: string } | null>(null)
+  const draftIsStale = !!draft.offer && draft.offer.baseHash !== initialHash
+  const offerTime = useMemo(
+    () => (draft.offer ? new Date(draft.offer.savedAt).toLocaleString([], { dateStyle: 'medium', timeStyle: 'short' }) : ''),
+    [draft.offer]
+  )
+
   async function loadLatest(): Promise<DocVersion> {
     const d = await apiGet<{ content?: string; contentHash?: string | null }>(
       `/api/v2/projects/${projectId}/work-items/${workItemId}/documents/${documentId}`,
@@ -119,6 +132,28 @@ export function WorkItemDocumentEditor({
       aria-label={`Editing ${filename}`}
       className="flex h-[75dvh] min-h-[30rem] flex-col overflow-hidden rounded-md border border-border"
     >
+      {draft.offer && (
+        <div role="status" className="flex flex-wrap items-center gap-x-3 gap-y-1 border-b border-border bg-muted px-3 py-2 text-sm">
+          <span className="min-w-0 flex-1">
+            <span className="font-medium text-foreground">Restore unsaved changes from {offerTime}?</span>
+            {draftIsStale && (
+              <span className="block text-muted-foreground">The document changed since this draft; saving will ask you to choose.</span>
+            )}
+          </span>
+          <Button
+            size="sm"
+            variant="outline"
+            onClick={() => {
+              if (!draft.offer) return
+              setRestore({ content: draft.offer.text, baseHash: draft.offer.baseHash })
+              draft.closeOffer()
+            }}
+          >
+            Restore
+          </Button>
+          <Button size="sm" variant="outline" onClick={draft.clear}>Discard</Button>
+        </div>
+      )}
       <DocEditor
         initialContent={initialContent}
         initialHash={initialHash}
@@ -128,6 +163,8 @@ export function WorkItemDocumentEditor({
         loadLatest={loadLatest}
         createNew={makeWorkItemCreate({ projectId, workItemId, filename, contentType, token })}
         onDirtyChange={onDirtyChange}
+        onTextChange={draft.track}
+        restore={restore}
         renderSource={isHtmlDocument({ filename, contentType })
           ? ({ value, onChange }) => (
             <ResizableSplit
@@ -140,8 +177,8 @@ export function WorkItemDocumentEditor({
             />
           )
           : undefined}
-        onSaved={onSaved}
-        onCancel={onCancel}
+        onSaved={(saved) => { draft.clear(); onSaved(saved) }}
+        onCancel={() => { draft.clear(); onCancel() }}
       />
     </section>
   )

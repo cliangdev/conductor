@@ -2,6 +2,7 @@
 
 import { useEffect, useRef, useState, ReactNode } from 'react'
 import { useIsDesktop } from '@/lib/useBreakpoint'
+import { readPersistedString, writePersisted } from '@/lib/persisted'
 import { cn } from '@/lib/utils'
 
 interface ResizableSplitProps {
@@ -91,7 +92,7 @@ export function ResizableSplit({
     const container = containerRef.current
     if (!container) return
 
-    const stored = localStorage.getItem(storageKey)
+    const stored = readPersistedString(storageKey, '')
     const fraction = stored ? parseFloat(stored) : defaultFraction
     const width = Math.max(min, Math.min(container.clientWidth - min, container.clientWidth * fraction))
     setLeftPx(width)
@@ -101,7 +102,7 @@ export function ResizableSplit({
       const w = entries[0].contentRect.width
       setLeftPx((prev) => {
         if (prev === null) return Math.max(min, Math.min(w - min, w * fraction))
-        const f = parseFloat(localStorage.getItem(storageKey) ?? String(defaultFraction))
+        const f = parseFloat(readPersistedString(storageKey, String(defaultFraction)))
         return Math.max(min, Math.min(w - min, w * f))
       })
     })
@@ -132,7 +133,7 @@ export function ResizableSplit({
       const containerWidth = container!.clientWidth
       const next = Math.max(min, Math.min(containerWidth - min, startWidth + ev.clientX - startX))
       const fraction = next / containerWidth
-      localStorage.setItem(storageKey, String(fraction))
+      writePersisted(storageKey, String(fraction))
     }
 
     window.addEventListener('mousemove', onMouseMove)
