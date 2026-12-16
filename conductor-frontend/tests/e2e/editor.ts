@@ -27,3 +27,13 @@ export async function holdSaves(page: Page) {
   })
   return { release, puts: () => puts }
 }
+
+/** Opens the HTML source editor on the Work Item page that is already showing prd.html, and waits for Monaco to draw it. */
+export async function openHtmlEditor(page: Page) {
+  await page.getByRole('button', { name: 'Edit', exact: true }).click()
+  const editor = page.getByRole('region', { name: 'Editing prd.html' })
+  await expect(editor).toBeVisible()
+  await expect(editor.locator('.monaco-editor .view-line').first()).toBeVisible({ timeout: 30000 })
+  await expect(editor.getByText('Three taps.', { exact: false })).toBeVisible()
+  return editor
+}

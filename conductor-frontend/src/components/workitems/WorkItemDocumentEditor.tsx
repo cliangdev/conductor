@@ -4,8 +4,12 @@
 // editing; this supplies the Work Item calls: a save is a PUT naming the hash the editor opened, and
 // "latest" is a read of the same document by id.
 
+import { useEffect, useRef } from 'react'
 import { DocEditor, type DocVersion } from '@/components/docs/DocEditor'
+import { HtmlSourceEditor } from '@/components/workitems/HtmlSourceEditor'
+import { useEditorChrome } from '@/contexts/EditorChromeContext'
 import { apiGet, apiPut, type ApiError } from '@/lib/api'
+import { isHtmlDocument } from '@/lib/documentKind'
 
 /** Largest document the web editor opens, in UTF-8 bytes. */
 export const MAX_EDITABLE_BYTES = 5_242_880
@@ -28,15 +32,22 @@ interface Target {
   workItemId: string
   filename: string
   token: string
+  /** The document's stored content type: HTML is decided by it as well as by the filename. */
+  contentType?: string | null
 }
 
-export function makeWorkItemSave({ projectId, workItemId, filename, token }: Target) {
+/** The content type a save of the document sends: HTML documents are `text/html`, the rest Markdown. */
+export function editContentType({ filename, contentType }: Pick<Target, 'filename' | 'contentType'>): 'text/html' | 'text/markdown' {
+  return isHtmlDocument({ filename, contentType }) ? 'text/html' : 'text/markdown'
+}
+
+export function makeWorkItemSave({ projectId, workItemId, filename, contentType, token }: Target) {
   return async function save(value: string, baseHash: string): Promise<DocVersion> {
     try {
       const saved = await apiPut<{ contentHash?: string | null }>(
         `/api/v2/projects/${projectId}/work-items/${workItemId}/documents/${encodeURIComponent(filename)}`,
         // Always named, even when empty: the server holds a web save to the base hash and refuses one without it.
-        { content: value, contentType: 'text/markdown', baseContentHash: baseHash },
+        { content: value, contentType: editContentType({ filename, contentType }), baseContentHash: baseHash },
         token,
         { 'X-Conductor-Client': 'web' }
       )
@@ -50,11 +61,11 @@ export function makeWorkItemSave({ projectId, workItemId, filename, token }: Tar
 }
 
 /** Creates `filename` with `value` and no base hash: what "Save as a new document" does after a deletion. */
-export function makeWorkItemCreate({ projectId, workItemId, filename, token }: Target) {
+export function makeWorkItemCreate({ projectId, workItemId, filename, contentType, token }: Target) {
   return async function create(value: string): Promise<DocVersion> {
     const saved = await apiPut<{ contentHash?: string | null }>(
       `/api/v2/projects/${projectId}/work-items/${workItemId}/documents/${encodeURIComponent(filename)}`,
-      { content: value, contentType: 'text/markdown' },
+      { content: value, contentType: editContentType({ filename, contentType }) },
       token,
       { 'X-Conductor-Client': 'web' }
     )
@@ -77,6 +88,7 @@ export function WorkItemDocumentEditor({
   workItemId,
   documentId,
   filename,
+  contentType,
   token,
   initialContent,
   initialHash,
@@ -84,6 +96,14 @@ export function WorkItemDocumentEditor({
   onCancel,
   onDirtyChange,
 }: WorkItemDocumentEditorProps) {
+  // Leaving the editor must not leave the app's fullscreen on (it hides the sidebar, and the page never navigates).
+  const { fullscreen, setFullscreen } = useEditorChrome()
+  const fullscreenRef = useRef(fullscreen)
+  useEffect(() => { fullscreenRef.current = fullscreen }, [fullscreen])
+  useEffect(() => () => {
+    if (fullscreenRef.current) setFullscreen(false)
+  }, [setFullscreen])
+
   async function loadLatest(): Promise<DocVersion> {
     const d = await apiGet<{ content?: string; contentHash?: string | null }>(
       `/api/v2/projects/${projectId}/work-items/${workItemId}/documents/${documentId}`,
@@ -102,10 +122,13 @@ export function WorkItemDocumentEditor({
         initialHash={initialHash}
         title={filename}
         canEdit
-        save={makeWorkItemSave({ projectId, workItemId, filename, token })}
+        save={makeWorkItemSave({ projectId, workItemId, filename, contentType, token })}
         loadLatest={loadLatest}
-        createNew={makeWorkItemCreate({ projectId, workItemId, filename, token })}
+        createNew={makeWorkItemCreate({ projectId, workItemId, filename, contentType, token })}
         onDirtyChange={onDirtyChange}
+        renderSource={isHtmlDocument({ filename, contentType })
+          ? ({ value, onChange }) => <HtmlSourceEditor value={value} onChange={onChange} label={`HTML source of ${filename}`} />
+          : undefined}
         onSaved={onSaved}
         onCancel={onCancel}
       />

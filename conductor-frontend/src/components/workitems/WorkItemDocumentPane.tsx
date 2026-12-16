@@ -156,11 +156,11 @@ export function WorkItemDocumentPane({
   const tabStripFade = useScrollFade(tabStripRef, [documents.length, activeTab])
 
   // Lives in the document's top-right corner: Full view on the page, Exit full view inside it.
-  // Edit shows where upload does; Markdown only here (HTML editing follows in its own task).
+  // Edit shows where upload does, for Markdown and HTML documents.
   // The control is desktop-only; a window shrunk below 768px while the editor is open leaves the editor open
   // (typed text is never dropped) and only hides the Edit control and its caption.
   const isDesktop = useIsDesktop()
-  const editable = canEdit && !publishing && !!selectedDoc && isMarkdown(selectedDoc) && selectedDoc.content != null
+  const editable = canEdit && !publishing && !!selectedDoc && (isMarkdown(selectedDoc) || isHtml(selectedDoc)) && selectedDoc.content != null
   const showEdit = editable && isDesktop
   const editTooLarge = showEdit && tooLargeToEdit(selectedDoc?.content)
   const editing = editable && !!selectedDoc && doc.editingDocId === selectedDoc.id
@@ -344,6 +344,7 @@ export function WorkItemDocumentPane({
         workItemId={workItemId}
         documentId={selectedDoc.id}
         filename={selectedDoc.filename}
+        contentType={selectedDoc.contentType}
         token={token}
         initialContent={selectedDoc.content ?? ''}
         initialHash={selectedDoc.contentHash ?? ''}

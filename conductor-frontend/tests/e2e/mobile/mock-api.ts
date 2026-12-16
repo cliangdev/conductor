@@ -1,3 +1,5 @@
+import { existsSync, readFileSync } from 'node:fs'
+import path from 'node:path'
 import type { BrowserContext, Page, Route } from '@playwright/test'
 import { FIXTURE_IDS } from '../routes.manifest'
 
@@ -437,6 +439,21 @@ async function fulfillJson(route: Route, body: unknown) {
   })
 }
 
+// @monaco-editor/react loads Monaco from the jsdelivr CDN, and the mocked browser has no network: serve the
+// installed copy (the same files) instead, whatever version the loader asks for.
+const MONACO_CDN_PATH = /^\/npm\/monaco-editor@[^/]+\/min\/(vs\/.+)$/
+const MONACO_TYPES: Record<string, string> = { js: 'text/javascript', css: 'text/css', ttf: 'font/ttf', json: 'application/json' }
+
+function monacoFromDisk(url: URL) {
+  if (url.hostname !== 'cdn.jsdelivr.net') return null
+  const match = url.pathname.match(MONACO_CDN_PATH)
+  if (!match) return null
+  const file = path.join(process.cwd(), 'node_modules', 'monaco-editor', 'min', match[1])
+  if (!file.startsWith(path.join(process.cwd(), 'node_modules', 'monaco-editor')) || !existsSync(file)) return null
+  const type = MONACO_TYPES[file.split('.').pop() ?? ''] ?? 'application/octet-stream'
+  return { status: 200, contentType: type, headers: { 'access-control-allow-origin': '*' }, body: readFileSync(file) }
+}
+
 /** Signs the browser in (localStorage + cookie, which is all AuthContext and the middleware read) and answers the API. */
 export async function installMockApp(context: BrowserContext, baseURL: string, opts: { log?: string[]; requests?: RecordedRequest[] } = {}) {
   const host = new URL(baseURL).hostname
@@ -464,6 +481,8 @@ export async function installMockApp(context: BrowserContext, baseURL: string, o
       return fulfillJson(route, respondFor(route.request().method(), url.pathname, url.search))
     }
     if (url.href === CLI_MANIFEST_URL) return fulfillJson(route, CLI_MANIFEST)
+    const monaco = monacoFromDisk(url)
+    if (monaco) return route.fulfill(monaco)
     if (url.hostname === host || url.protocol === 'data:' || url.protocol === 'blob:') return route.continue()
     return route.abort()
   })

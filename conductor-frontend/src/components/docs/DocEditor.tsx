@@ -75,6 +75,12 @@ export interface DocEditorProps {
   createNew?: (value: string) => Promise<DocVersion>
   /** Told whenever the editor starts or stops holding unsaved changes (and false when it goes away). */
   onDirtyChange?: (dirty: boolean) => void
+  /**
+   * Edit the text in this source editor instead of the Markdown textarea and preview (HTML documents). The
+   * editor shows the text it is given and reports each change; Save, conflicts, deletion and the unsaved-changes
+   * report work as they do for Markdown.
+   */
+  renderSource?: (props: { value: string; onChange: (value: string) => void }) => React.ReactNode
 }
 
 // ─── Text manipulation helpers ─────────────────────────────────────────────────
@@ -173,6 +179,7 @@ export function DocEditor({
   allowFullscreen = true,
   createNew,
   onDirtyChange,
+  renderSource,
 }: DocEditorProps) {
   const isDesktop = useIsDesktop()
   const [value, setValue] = useState(initialContent)
@@ -606,7 +613,7 @@ export function DocEditor({
           <DesktopOnlyNotice />
         </div>
         <div data-testid="doc-readonly" className="flex-1 overflow-y-auto p-4">
-          <MarkdownRenderer content={value} />
+          {renderSource ? <pre className="whitespace-pre-wrap break-words font-mono text-sm">{value}</pre> : <MarkdownRenderer content={value} />}
         </div>
       </div>
     )
@@ -630,7 +637,7 @@ export function DocEditor({
 
       {/* Toolbar */}
       <div className="border-b border-border bg-background px-3 py-1 shrink-0 flex items-center gap-0 overflow-x-auto">
-        {toolbarCollapsed ? collapsedToolbarItems : toolbarItems}
+        {renderSource ? null : toolbarCollapsed ? collapsedToolbarItems : toolbarItems}
 
         {/* Chrome controls pinned right */}
         <div className="ml-auto flex items-center gap-0 shrink-0 pl-2 border-l border-border ml-2">
@@ -641,20 +648,27 @@ export function DocEditor({
               onClick={() => setFullscreen(!fullscreen)}
             />
           )}
-          <TbBtn
-            icon={MoreHorizontal}
-            title={toolbarCollapsed ? 'Expand toolbar' : 'Collapse toolbar'}
-            onClick={() => setToolbarCollapsed(!toolbarCollapsed)}
-          />
-          <TbBtn
-            icon={previewCollapsed ? PanelRightOpen : PanelRightClose}
-            title={previewCollapsed ? 'Show preview' : 'Hide preview'}
-            onClick={() => setPreviewCollapsed(!previewCollapsed)}
-          />
+          {!renderSource && (
+            <>
+              <TbBtn
+                icon={MoreHorizontal}
+                title={toolbarCollapsed ? 'Expand toolbar' : 'Collapse toolbar'}
+                onClick={() => setToolbarCollapsed(!toolbarCollapsed)}
+              />
+              <TbBtn
+                icon={previewCollapsed ? PanelRightOpen : PanelRightClose}
+                title={previewCollapsed ? 'Show preview' : 'Hide preview'}
+                onClick={() => setPreviewCollapsed(!previewCollapsed)}
+              />
+            </>
+          )}
         </div>
       </div>
 
       {/* Editor panes */}
+      {renderSource ? (
+        <div className="flex min-h-0 flex-1 flex-col">{renderSource({ value, onChange: setValue })}</div>
+      ) : (
       <ResizableSplit
         storageKey="doc_editor_pane_split"
         defaultFraction={0.5}
@@ -692,6 +706,7 @@ export function DocEditor({
           </>
         }
       />
+      )}
 
       <ConfirmModal
         open={conflictOpen}
