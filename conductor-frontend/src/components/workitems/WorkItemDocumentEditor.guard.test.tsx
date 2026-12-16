@@ -1,5 +1,5 @@
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest'
-import { render, screen, waitFor, fireEvent, within } from '@testing-library/react'
+import { act, cleanup, render, screen, fireEvent, waitFor, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 
 vi.mock('next/navigation', () => ({ useRouter: () => ({ push: vi.fn() }) }))
@@ -63,7 +63,13 @@ describe('Work Item document editor: unsaved changes guard', () => {
       { id: 'doc-2', filename: 'notes.md', contentType: 'text/markdown', content: 'other doc', contentHash: 'hash-2' },
     ]
   })
-  afterEach(() => { window.history.replaceState(null, '', '/'); document.getElementById('outside-link')?.remove() })
+  afterEach(async () => {
+    // Unmounting takes the guard's history entry off with history.back(), which jsdom delivers a moment later.
+    cleanup()
+    await new Promise((resolve) => setTimeout(resolve, 30))
+    window.history.replaceState(null, '', '/')
+    document.getElementById('outside-link')?.remove()
+  })
 
   it('switching document tab with unsaved changes asks first; Keep editing stays', async () => {
     await startTyping()
@@ -137,7 +143,7 @@ describe('Work Item document editor: unsaved changes guard', () => {
 
     await userEvent.click(link)
     await userEvent.click(await screen.findByRole('button', { name: 'Discard' }))
-    expect(onClick).toHaveBeenCalledTimes(1)
+    await waitFor(() => expect(onClick).toHaveBeenCalledTimes(1))
   })
 
   it('a link to a hash on this page is not asked about', async () => {
@@ -148,5 +154,29 @@ describe('Work Item document editor: unsaved changes guard', () => {
     document.body.appendChild(link)
     await userEvent.click(link)
     expect(screen.queryByText('Discard unsaved changes?')).not.toBeInTheDocument()
+  })
+})
+
+describe('Work Item document editor: Back and Forward', () => {
+  beforeEach(() => {
+    DOCS = [{ id: 'doc-1', filename: 'prd.md', contentType: 'text/markdown', content: 'line one', contentHash: 'hash-1' }]
+  })
+
+  it('a popstate while dirty opens the prompt, keeps the text, and puts the guard entry back', async () => {
+    await startTyping()
+    const pushes = vi.spyOn(window.history, 'pushState')
+    const reached = vi.fn()
+    window.addEventListener('popstate', reached)
+
+    act(() => { window.dispatchEvent(new PopStateEvent('popstate', { state: null })) })
+
+    expect(await screen.findByText('Discard unsaved changes?')).toBeInTheDocument()
+    expect(pushes).toHaveBeenCalled()
+    // Stopped before any listener registered later (Next's router listens in the bubble phase).
+    expect(reached).not.toHaveBeenCalled()
+    await userEvent.click(screen.getByRole('button', { name: 'Keep editing' }))
+    expect(within(screen.getByRole('region', { name: 'Editing prd.md' })).getByRole('textbox')).toHaveValue('changed')
+    window.removeEventListener('popstate', reached)
+    pushes.mockRestore()
   })
 })

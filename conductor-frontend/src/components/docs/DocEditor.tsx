@@ -467,7 +467,13 @@ export function DocEditor({
       onSaved(created)
     } catch (err) {
       setDeletedOpen(false)
-      showToast(apiErrorMessage(err, 'Failed to save document'), 'error')
+      const status = (err as Partial<ApiError>).status
+      showToast(
+        status === 409 || status === 428
+          ? `A document named ${title} now exists. Copy your text, then reload.`
+          : apiErrorMessage(err, 'Failed to save document'),
+        'error',
+      )
     } finally {
       setSaving(false)
     }

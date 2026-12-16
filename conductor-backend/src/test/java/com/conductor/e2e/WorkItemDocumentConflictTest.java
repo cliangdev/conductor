@@ -83,6 +83,36 @@ class WorkItemDocumentConflictTest extends AbstractE2ETest {
         assertThat(refused.getBody()).containsEntry("currentContentHash", DocumentContent.sha256Hex("first"));
     }
 
+    /** AC-P0-1.2: after a stale save is refused, "Replace with mine" saves over the latest and keeps it in History. */
+    @Test
+    @SuppressWarnings({"rawtypes", "unchecked"})
+    void replaceWithMineSavesOverTheLatestAndKeepsTheOtherVersionInHistory() {
+        String h1 = (String) put("prd.md", Map.of("content", "v1", "contentType", "text/markdown"))
+                .getBody().get("contentHash");
+        // The agent saves v2 on top of v1.
+        var agent = put("prd.md", Map.of("content", "agent v2", "contentType", "text/markdown",
+                "baseContentHash", h1));
+        assertThat(agent.getStatusCode()).isEqualTo(HttpStatus.OK);
+        String h2 = DocumentContent.sha256Hex("agent v2");
+
+        // The editor opened on v1 and saves: refused, naming v2.
+        var refused = put("prd.md", Map.of("content", "mine", "contentType", "text/markdown",
+                "baseContentHash", h1));
+        assertThat(refused.getStatusCode()).isEqualTo(HttpStatus.CONFLICT);
+        assertThat(refused.getBody()).containsEntry("currentContentHash", h2);
+
+        // Replace with mine: the same text again, now naming the hash the 409 reported.
+        var replaced = put("prd.md", Map.of("content", "mine", "contentType", "text/markdown",
+                "baseContentHash", h2));
+        assertThat(replaced.getStatusCode()).isEqualTo(HttpStatus.OK);
+
+        var versions = rest.exchange(url("/api/v2/projects/" + projectId + "/work-items/" + workItemId
+                + "/documents/prd.md/versions"), HttpMethod.GET, new HttpEntity<>(web), Map.class);
+        java.util.List<Map> list = (java.util.List<Map>) versions.getBody().get("versions");
+        assertThat(list).extracting(v -> v.get("contentHash")).containsExactly(
+                DocumentContent.sha256Hex("mine"), h2, h1);
+    }
+
     @SuppressWarnings("rawtypes")
     private ResponseEntity<Map> put(String filename, Map<String, Object> body) {
         return rest.exchange(url("/api/v2/projects/" + projectId + "/work-items/" + workItemId + "/documents/"
