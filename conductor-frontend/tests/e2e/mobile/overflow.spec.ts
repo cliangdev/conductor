@@ -27,12 +27,13 @@ for (const mode of ['light', 'dark'] as const) {
     })
 
     const entries = [
-      ...ROUTE_MANIFEST.map((e) => ({ ...e, search: '', open: undefined as ((page: import('@playwright/test').Page) => Promise<void>) | undefined, title: e.route })),
-      ...ROUTE_VARIANTS.map((v) => ({ route: v.route, search: v.search, open: v.open, title: `${v.route}${v.search} (${v.name})`, skip: undefined, knownPageError: undefined })),
+      ...ROUTE_MANIFEST.map((e) => ({ ...e, search: '', open: undefined as ((page: import('@playwright/test').Page) => Promise<void>) | undefined, title: e.route, minWidth: undefined as number | undefined })),
+      ...ROUTE_VARIANTS.map((v) => ({ route: v.route, search: v.search, open: v.open, title: `${v.route}${v.search} (${v.name})`, minWidth: v.minWidth, skip: undefined, knownPageError: undefined })),
     ]
-    for (const { route, search, title, skip, knownPageError, open } of entries) {
+    for (const { route, search, title, skip, knownPageError, open, minWidth } of entries) {
       test(title, async ({ page }, testInfo) => {
         test.skip(!!skip, skip)
+        test.skip(minWidth !== undefined && (page.viewportSize()?.width ?? 0) < minWidth, 'Editing is desktop-only (≥768px)')
         const pageErrors = trackPageErrors(page)
         await openRoute(page, resolveRoute(route) + search, { dark: mode === 'dark' })
         await open?.(page)

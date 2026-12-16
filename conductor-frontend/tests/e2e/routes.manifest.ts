@@ -104,9 +104,9 @@ async function openEditor(page: Page) {
   await page.getByRole('region', { name: 'Editing prd.md' }).waitFor()
 }
 
-export const ROUTE_VARIANTS: { route: string; search: string; name: string; open?: (page: Page) => Promise<void> }[] = [
+export const ROUTE_VARIANTS: { route: string; search: string; name: string; open?: (page: Page) => Promise<void>; minWidth?: number }[] = [
   { route: `${P}/[area]/[noun]/[displayId]`, search: '?doc=prd.md&version=6', name: 'Work Item document in history mode' },
-  { route: `${P}/[area]/[noun]/[displayId]`, search: '', name: 'Work Item document editor open', open: openEditor },
+  { route: `${P}/[area]/[noun]/[displayId]`, search: '', name: 'Work Item document editor open', open: openEditor, minWidth: 768 },
 ]
 
 export function resolveRoute(route: string): string {
