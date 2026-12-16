@@ -37,8 +37,9 @@ export async function measureOverflow(page: Page): Promise<Overflow> {
         // table wrapper). `overflow-y-auto` layout panes compute overflow-x to auto as well, and a child
         // poking out of one of those is the very bug being looked for.
         // A pan/zoom canvas (react-flow, or anything marked data-pan-canvas) clips and pans its content
-        // by design; the canvas box itself is still checked as its own element.
-        if (n !== el && (n.classList.contains('react-flow') || n.hasAttribute('data-pan-canvas'))) return true
+        // by design; the canvas box itself is still checked as its own element. The same goes for a Monaco
+        // editor: its inner scroll layers (lines-content is ~16.7M px wide) are clipped by the editor box.
+        if (n !== el && (n.classList.contains('react-flow') || n.hasAttribute('data-pan-canvas') || n.classList.contains('monaco-editor'))) return true
         if (n !== el && (s.overflowX === 'auto' || s.overflowX === 'scroll') && /(^|\s)([\w-]+:)*overflow-x-(auto|scroll)(\s|$)/.test(String(n.className))) return true
       }
       return false
