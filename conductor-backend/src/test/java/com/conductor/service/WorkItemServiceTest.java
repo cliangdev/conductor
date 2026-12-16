@@ -505,6 +505,39 @@ class WorkItemServiceTest {
     }
 
     @Test
+    void listSearchesDisplayIdAndTitleAndCapsTheResult() {
+        when(projectRepository.existsById("proj-1")).thenReturn(true);
+        when(projectSecurityService.isProjectMember("proj-1", "user-1")).thenReturn(true);
+        WorkItem other = new WorkItem();
+        other.setId("issue-2");
+        other.setProject(testIssue.getProject());
+        other.setTitle("Checkout redesign");
+        other.setSequenceNumber(2);
+        WorkItem third = new WorkItem();
+        third.setId("issue-3");
+        third.setProject(testIssue.getProject());
+        third.setTitle("Another checkout");
+        third.setSequenceNumber(3);
+        when(workItemRepository.findByProjectFiltered("proj-1", null, null, null, null, null, false, null, null, null))
+                .thenReturn(List.of(testIssue, other, third));
+
+        List<WorkItem> byTitle = workItemService.listWorkItemEntities("proj-1",
+                new WorkItemService.ListFilter(null, null, null, null, null, "any", null, null, null, null, null,
+                        "CHECKOUT", null), caller);
+        List<WorkItem> capped = workItemService.listWorkItemEntities("proj-1",
+                new WorkItemService.ListFilter(null, null, null, null, null, "any", null, null, null, null, null,
+                        "checkout", 1), caller);
+        String key = testIssue.getProject().getKey();
+        List<WorkItem> byDisplayId = workItemService.listWorkItemEntities("proj-1",
+                new WorkItemService.ListFilter(null, null, null, null, null, "any", null, null, null, null, null,
+                        key.toLowerCase() + "-2", null), caller);
+
+        assertThat(byTitle).extracting(WorkItem::getId).containsExactly("issue-2", "issue-3");
+        assertThat(capped).hasSize(1);
+        assertThat(byDisplayId).extracting(WorkItem::getId).containsExactly("issue-2");
+    }
+
+    @Test
     void listIssuesFiltersByStatus() {
         when(projectRepository.existsById("proj-1")).thenReturn(true);
         when(projectSecurityService.isProjectMember("proj-1", "user-1")).thenReturn(true);

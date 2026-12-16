@@ -99,6 +99,12 @@ export const STALE_ITEM = {
   type: 'ISSUE', status: 'IN_REVIEW', unresolvedCommentCount: 0, assignee: null, createdBy: 'user-1',
   description: 'Redesign of the checkout flow.', reviewers: [{ userId: 'user-2', name: 'Sam Reviewer' }],
 }
+/** A task with no parent and no reviewers, for the parent picker specs (COND-175). */
+export const PARENT_PICKER_ITEM = {
+  ...ISSUES[1], id: 'wi-8', displayId: 'COND-8', sequenceNumber: 8, title: 'Wire the checkout button',
+  type: 'ISSUE', status: 'IN_PROGRESS', unresolvedCommentCount: 0, assignee: null, createdBy: 'user-1',
+  description: 'Hook the button up.', reviewers: [],
+}
 export const STALE_REVIEW = {
   reviewerId: 'user-2', name: 'Sam Reviewer', verdict: 'APPROVED', body: 'Looks good.', submittedAt: NOW,
   current: true, stale: true,
@@ -356,6 +362,8 @@ const SEEDED: Rule[] = [
   [/\/work-items\/wi-5\/documents$/, [{ id: REVIEW_DOC_ID, filename: 'spec.md', contentType: 'text/markdown' }]],
   [/\/work-items\/wi-5\/documents\/doc-review$/, { id: REVIEW_DOC_ID, filename: 'spec.md', contentType: 'text/markdown', content: `# Checkout\n\n${REVIEW_DOC_TEXT}\n`, contentHash: 'h5' }],
   [/\/work-items\/wi-5\/reviewers$/, [{ userId: 'user-1', name: 'Pat Example', email: 'pat@example.com' }]],
+  [/\/work-items\/by-display\/COND-8$/, PARENT_PICKER_ITEM],
+  [/\/work-items\/wi-8$/, PARENT_PICKER_ITEM],
   [/\/work-items\/by-display\/COND-7$/, STALE_ITEM],
   [/\/work-items\/wi-7$/, STALE_ITEM],
   [/\/work-items\/wi-7\/documents$/, [{ id: 'doc-stale', filename: 'prd.html', contentType: 'text/html' }]],
@@ -412,6 +420,7 @@ export interface RecordedRequest {
 
 export function respondFor(method: string, pathname: string, search = ''): unknown {
   if (/\/work-items$/.test(pathname) && search.includes('workflow=MARKETING')) return []
+  if (/\/work-items$/.test(pathname) && search.includes('q=zzz')) return []
   for (const [re, body] of RULES) {
     const m = pathname.match(re)
     if (m) return typeof body === 'function' ? body(m) : body

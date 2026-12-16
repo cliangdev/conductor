@@ -164,13 +164,13 @@ public class WorkItemController implements WorkItemsApi {
                                                                 String milestoneId, WorkItemPriority priority,
                                                                 String assigneeId, Boolean withProgress,
                                                                 String sort, Boolean ready, Boolean blocked,
-                                                                Boolean stale) {
+                                                                Boolean stale, String q, Integer limit) {
         // Reads take a member or a project-scoped machine credential (a workflow run's MCP token, a project API key).
         projectSecurityService.requireProjectAccess(projectId);
         List<WorkItem> items = workItemService.listWorkItemEntities(projectId,
                 new WorkItemService.ListFilter(type, status, workflow, tag, dueBefore, parentId, rootId,
                         milestoneId, priority == null ? null : PriorityScale.parse(priority.getValue()),
-                        assigneeId, sort));
+                        assigneeId, sort, q, limit));
         // "Posts using this Creative / Media": narrow the already project-scoped, access-checked list.
         Set<String> using = listEnricher.idsUsing(projectId, creativeId, mediaId);
         if (using != null) {

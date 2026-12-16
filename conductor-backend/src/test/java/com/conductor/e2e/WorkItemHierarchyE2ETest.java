@@ -270,6 +270,7 @@ class WorkItemHierarchyE2ETest extends AbstractE2ETest {
         // Making the PRD a child of its own grandchild would be a cycle.
         call(HttpMethod.PATCH, items() + "/" + prd, Map.of("parentWorkItemId", grandchild), HttpStatus.CONFLICT);
         call(HttpMethod.PATCH, items() + "/" + prd, Map.of("parentWorkItemId", prd), HttpStatus.BAD_REQUEST);
+        call(HttpMethod.PATCH, items() + "/" + child, Map.of("parentWorkItemId", "no-such-item"), HttpStatus.NOT_FOUND);
         call(HttpMethod.PATCH, items() + "/" + child, Map.of("priority", "P9"), HttpStatus.BAD_REQUEST);
         call(HttpMethod.PATCH, items() + "/" + child, Map.of("appetite", "soon"), HttpStatus.BAD_REQUEST);
 

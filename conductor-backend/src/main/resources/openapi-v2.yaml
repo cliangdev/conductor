@@ -287,6 +287,21 @@ paths:
             false, only items that are not. Omit for both.
           schema:
             type: boolean
+        - name: q
+          in: query
+          required: false
+          description: >-
+            Only Work Items whose display id (e.g. `COND-12`) or title contains this text, case
+            insensitive. Combine with `parentId=any` to search children too.
+          schema:
+            type: string
+        - name: limit
+          in: query
+          required: false
+          description: Return at most this many Work Items, applied after filtering and ordering.
+          schema:
+            type: integer
+            minimum: 0
       responses:
         "200":
           description: List of Work Items
@@ -436,7 +451,9 @@ paths:
               schema:
                 $ref: "#/components/schemas/ErrorResponse"
         "404":
-          description: Work Item not found
+          description: >-
+            Work Item not found, or `parentWorkItemId` names a Work Item that does not exist or lives in
+            another Workspace (the two look the same, so nothing leaks across Workspaces)
           content:
             application/json:
               schema:

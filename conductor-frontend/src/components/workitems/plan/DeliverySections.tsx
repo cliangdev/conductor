@@ -23,6 +23,7 @@ import { Select } from '@/components/ui/select'
 import { Skeleton } from '@/components/ui/skeleton'
 import { toastError } from '@/components/ui/toast'
 import { PanelSection } from '@/components/workitems/PanelSection'
+import { ParentPicker } from '@/components/workitems/plan/ParentPicker'
 import { HealthSection } from '@/components/workitems/plan/HealthSection'
 import { NO_REF, type WorkItemRefState } from '@/components/workitems/plan/useWorkItemRef'
 import type {
@@ -89,7 +90,16 @@ export function DeliverySections({
         />
       )}
       {shows('parent') && (
-        <ParentSection parent={parent} parentWorkItemId={delivery.parentWorkItemId} childCount={delivery.childCount} />
+        <ParentSection
+          projectId={projectId}
+          issueId={issueId}
+          token={token}
+          canEdit={canEdit}
+          parent={parent}
+          parentWorkItemId={delivery.parentWorkItemId}
+          childCount={delivery.childCount}
+          onChanged={onChanged}
+        />
       )}
       {shows('dependencies') && (
         <BlockedBySection projectId={projectId} issueId={issueId} token={token} canEdit={canEdit} />
@@ -277,16 +287,26 @@ function AppetiteSection({
 }
 
 function ParentSection({
+  projectId,
+  issueId,
+  token,
+  canEdit,
   parent,
   parentWorkItemId,
   childCount,
+  onChanged,
 }: {
+  projectId: string
+  issueId: string
+  token: string
+  canEdit: boolean
   parent: WorkItemRefState
   parentWorkItemId?: string | null
   childCount?: number
+  onChanged: (patch: DeliveryPatchResult) => void
 }) {
   const subItems = childCount ?? 0
-  if (!parentWorkItemId && subItems === 0) return null
+  if (!canEdit && !parentWorkItemId && subItems === 0) return null
   return (
     <PanelSection label="Parent">
       <div className="space-y-1 text-sm">
@@ -305,6 +325,9 @@ function ParentSection({
           <p className="text-xs text-muted-foreground">
             {subItems} sub-item{subItems === 1 ? '' : 's'}
           </p>
+        )}
+        {canEdit && (
+          <ParentPicker projectId={projectId} issueId={issueId} token={token} parentWorkItemId={parentWorkItemId} onChanged={onChanged} />
         )}
       </div>
     </PanelSection>

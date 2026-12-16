@@ -184,8 +184,8 @@ describe('DeliverySections', () => {
       expect(screen.getByText('3 sub-items')).toBeInTheDocument()
     })
 
-    it('is absent for a plain item', () => {
-      setup({})
+    it('is absent for a plain item a reviewer-only member views', () => {
+      setup({}, false)
       expect(screen.queryByText('Parent')).not.toBeInTheDocument()
     })
   })

@@ -655,11 +655,12 @@ public class WorkItemService {
      * items only), {@code any} (children included) or a Work Item id (that item's direct children);
      * {@code rootId} narrows to the whole subtree beneath that item and overrides {@code parentId}. {@code
      * priority} is the stored 0..3 form. {@code sort} is {@code updated|created|priority|dueOn|sequence}, or
-     * null to leave the order alone.
+     * null to leave the order alone. {@code q} keeps items whose display id or title contains it (case
+     * insensitive); {@code limit} caps the result after filtering and ordering.
      */
     public record ListFilter(String type, String status, String workflow, String tag, LocalDate dueBefore,
                              String parentId, String rootId, String milestoneId, Integer priority,
-                             String assigneeId, String sort) {
+                             String assigneeId, String sort, String q, Integer limit) {
 
         public static final String PARENT_NONE = "none";
         public static final String PARENT_ANY = "any";
@@ -667,7 +668,8 @@ public class WorkItemService {
         /** The pre-hierarchy list: children included, so a caller that predates them sees what it always did. */
         public static ListFilter withoutHierarchy(String type, String status, String workflow, String tag,
                                                   LocalDate dueBefore) {
-            return new ListFilter(type, status, workflow, tag, dueBefore, PARENT_ANY, null, null, null, null, null);
+            return new ListFilter(type, status, workflow, tag, dueBefore, PARENT_ANY, null, null, null, null, null, null,
+                    null);
         }
     }
 
@@ -720,7 +722,20 @@ public class WorkItemService {
                     .sorted(Comparator.comparing(WorkItem::getDueOn))
                     .toList();
         }
-        return sorted(items, filter.sort());
+        String q = blankToNull(filter.q());
+        if (q != null) {
+            String needle = q.trim().toLowerCase(Locale.ROOT);
+            items = items.stream().filter(i -> matchesSearch(i, needle)).toList();
+        }
+        items = sorted(items, filter.sort());
+        return filter.limit() != null && filter.limit() >= 0 && items.size() > filter.limit()
+                ? items.subList(0, filter.limit()) : items;
+    }
+
+    private static boolean matchesSearch(WorkItem item, String needle) {
+        String displayId = item.getProject().getKey() + "-" + item.getSequenceNumber();
+        return displayId.toLowerCase(Locale.ROOT).contains(needle)
+                || item.getTitle() != null && item.getTitle().toLowerCase(Locale.ROOT).contains(needle);
     }
 
     /** Orders by {@code sort}; null or unknown leaves the order as it came. Items missing the key sort last. */
