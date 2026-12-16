@@ -80,6 +80,8 @@ function insertBridge(html: string, bridge: string): string {
   return html.slice(0, last.index) + script + html.slice(last.index)
 }
 
-export function prepareHtmlDocument(html: string, opts: { bridge: string }): string {
-  return insertBridge(insertCsp(html), opts.bridge)
+/** `bridge` is the comment bridge script; the editor preview passes none and gets the same document without it. */
+export function prepareHtmlDocument(html: string, opts: { bridge?: string }): string {
+  const withCsp = insertCsp(html)
+  return opts.bridge ? insertBridge(withCsp, opts.bridge) : withCsp
 }

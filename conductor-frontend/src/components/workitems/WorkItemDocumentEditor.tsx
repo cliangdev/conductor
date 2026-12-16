@@ -6,6 +6,8 @@
 
 import { useEffect, useRef } from 'react'
 import { DocEditor, type DocVersion } from '@/components/docs/DocEditor'
+import { ResizableSplit } from '@/components/ui/ResizableSplit'
+import { HtmlPreview } from './HtmlPreview'
 import { HtmlSourceEditor } from '@/components/workitems/HtmlSourceEditor'
 import { useEditorChrome } from '@/contexts/EditorChromeContext'
 import { apiGet, apiPut, type ApiError } from '@/lib/api'
@@ -127,7 +129,16 @@ export function WorkItemDocumentEditor({
         createNew={makeWorkItemCreate({ projectId, workItemId, filename, contentType, token })}
         onDirtyChange={onDirtyChange}
         renderSource={isHtmlDocument({ filename, contentType })
-          ? ({ value, onChange }) => <HtmlSourceEditor value={value} onChange={onChange} label={`HTML source of ${filename}`} />
+          ? ({ value, onChange }) => (
+            <ResizableSplit
+              storageKey="html_editor_pane_split"
+              defaultFraction={0.5}
+              min={240}
+              mobile="stack"
+              left={<HtmlSourceEditor value={value} onChange={onChange} label={`HTML source of ${filename}`} />}
+              right={<HtmlPreview html={value} />}
+            />
+          )
           : undefined}
         onSaved={onSaved}
         onCancel={onCancel}
