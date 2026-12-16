@@ -9,6 +9,7 @@ import com.conductor.generated.v2.model.DocumentVersionPage;
 import com.conductor.generated.v2.model.EditDocumentRequest;
 import com.conductor.generated.v2.model.EditDocumentResponse;
 import com.conductor.generated.v2.model.NameVersionRequest;
+import com.conductor.generated.v2.model.RenameDocumentRequest;
 import com.conductor.generated.v2.model.RestoreVersionRequest;
 import com.conductor.generated.v2.model.RestoreVersionResponse;
 import com.conductor.generated.v2.model.UpsertDocumentByFilenameRequest;
@@ -90,6 +91,15 @@ public class WorkItemDocumentsController implements WorkItemDocumentsApi {
     public ResponseEntity<DocumentResponse> getWorkItemDocumentByFilename(String projectId, String workItemId,
                                                                           String filename) {
         return ResponseEntity.ok(toV2(documentService.getDocumentByFilename(projectId, workItemId, filename)));
+    }
+
+    @Override
+    public ResponseEntity<DocumentSummaryResponse> renameWorkItemDocument(String projectId, String workItemId,
+                                                                          String docId,
+                                                                          RenameDocumentRequest renameDocumentRequest) {
+        DocumentView renamed = documentService.renameDocument(projectId, workItemId, docId,
+                renameDocumentRequest.getFilename());
+        return ResponseEntity.ok(toV2Summary(renamed));
     }
 
     @Override

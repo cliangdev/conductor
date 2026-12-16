@@ -5,6 +5,7 @@ import com.conductor.entity.Document;
 import com.conductor.entity.DocumentEditKey;
 import com.conductor.entity.WorkItem;
 import com.conductor.exception.DocumentBaseHashRequiredException;
+import com.conductor.exception.ConflictException;
 import com.conductor.exception.DocumentConflictException;
 import com.conductor.exception.FileTooLargeException;
 import com.conductor.exception.ForbiddenException;
@@ -49,6 +50,8 @@ import java.util.stream.Stream;
 
 @Service
 public class DocumentService {
+
+    static final String NAME_TAKEN = "That name is taken";
 
     static final int MAX_CONTENT_BYTES = 52_428_800; // 50 MB
 
@@ -945,6 +948,40 @@ public class DocumentService {
         // delete racing an edit cannot deadlock.
         if (searchIndex != null) {
             searchIndex.remove(com.conductor.search.SearchIndexWriter.KIND_WORK_ITEM_DOCUMENT, document.getId());
+        }
+    }
+
+    /**
+     * Renames a live document (COND-189). Only {@code filename} changes: the id, every version, the comments and the stored
+     * objects stay, and no version is added. The row is locked first, as a save locks it, so a rename and an edit run one
+     * after the other. A name a live document of the Work Item holds is a 409; one held only by a trashed document is free.
+     * Two renames to one name race on the unique index of live names: the loser's violation is mapped to the same 409.
+     * The search row takes the new name through the entity listener when the row is saved.
+     */
+    public DocumentView renameDocument(String projectId, String workItemId, String docId, String newFilename) {
+        findWorkItemInProject(projectId, workItemId);
+        projectSecurityService.requireProjectEditor(projectId);
+        try {
+            Document renamed = inTx(() -> {
+                documentRepository.findByIdAndWorkItemIdAndDeletedAtIsNull(docId, workItemId)
+                        .orElseThrow(() -> new EntityNotFoundException("Document not found"));
+                Document document = documentRepository.findForUpdateById(docId)
+                        .filter(d -> d.getDeletedAt() == null)
+                        .orElseThrow(() -> new EntityNotFoundException("Document not found"));
+                if (document.getFilename().equals(newFilename)) {
+                    return document;
+                }
+                if (documentRepository.existsLiveFilename(workItemId, newFilename, docId)) {
+                    throw new ConflictException(NAME_TAKEN);
+                }
+                document.setFilename(newFilename);
+                return documentRepository.saveAndFlush(document);
+            });
+            return toDocumentView(renamed, workItemId, null);
+        } catch (EntityNotFoundException missing) {
+            throw missing; // a PersistenceException too, so it is let through before the race below
+        } catch (PersistenceException | DataIntegrityViolationException raced) {
+            throw new ConflictException(NAME_TAKEN);
         }
     }
 
