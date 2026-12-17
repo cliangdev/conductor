@@ -78,7 +78,28 @@ describe('document draft kept in the browser', () => {
 
     expect(apiPut.mock.calls[0][1]).toMatchObject({ content: 'typed before the tab closed', baseContentHash: 'hash-OLD' })
     expect(await screen.findByText('This doc changed since you opened it')).toBeInTheDocument()
+    expect(apiPut).toHaveBeenCalledTimes(1)
     expect(onSaved).not.toHaveBeenCalled()
+  })
+
+  it('typing while the offer is open keeps the offered draft; Restore waits, and Discard keeps the typed text', async () => {
+    seed()
+    mount()
+    fireEvent.change(screen.getByRole('textbox'), { target: { value: 'typed over the offer' } })
+    act(() => { vi.advanceTimersByTime(2000) })
+    expect(JSON.parse(localStorage.getItem(KEY)!).text).toBe('typed before the tab closed')
+    expect(screen.getByRole('button', { name: 'Restore' })).toBeDisabled()
+    expect(screen.getByRole('textbox')).toHaveValue('typed over the offer')
+
+    await userEvent.click(screen.getByRole('button', { name: 'Discard' }))
+    expect(localStorage.getItem(KEY)).toBeNull()
+    expect(screen.getByRole('textbox')).toHaveValue('typed over the offer')
+  })
+
+  it('a draft dated far in the future is ignored', () => {
+    seed({ savedAt: 1e308 })
+    mount()
+    expect(screen.queryByRole('status')).not.toBeInTheDocument()
   })
 
   it('TP-20: Discard removes the draft', async () => {

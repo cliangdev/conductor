@@ -9,6 +9,7 @@ import { clearPersisted, readPersistedJSON, writePersistedJSON } from '@/lib/per
 
 export const DRAFT_MAX_AGE_MS = 7 * 24 * 60 * 60 * 1000
 const WRITE_DELAY_MS = 750
+const FUTURE_SLACK_MS = 60_000
 
 export interface DocumentDraft {
   version: 1
@@ -27,7 +28,15 @@ export function documentDraftKey(userId: string, documentId: string): string {
 function isDraft(v: unknown): v is DocumentDraft {
   if (!v || typeof v !== 'object') return false
   const d = v as Record<string, unknown>
-  return d.version === 1 && typeof d.text === 'string' && typeof d.baseHash === 'string' && typeof d.savedAt === 'number'
+  return (
+    d.version === 1 &&
+    typeof d.text === 'string' &&
+    typeof d.baseHash === 'string' &&
+    typeof d.savedAt === 'number' &&
+    // A time far in the future would never expire.
+    Number.isFinite(d.savedAt) &&
+    d.savedAt <= Date.now() + FUTURE_SLACK_MS
+  )
 }
 
 function readFreshDraft(key: string): DocumentDraft | null {
@@ -57,6 +66,9 @@ export function useDocumentDraft(userId: string | null | undefined, documentId: 
   const pending = useRef<DocumentDraft | null>(null)
   const timer = useRef<ReturnType<typeof setTimeout> | null>(null)
   const wrote = useRef(false)
+  // While an offer is open the stored draft is the person's to restore or discard: nothing is written over it.
+  const offerOpen = useRef(offer !== null)
+  useEffect(() => { offerOpen.current = offer !== null }, [offer])
 
   const cancelTimer = useCallback(() => {
     if (timer.current) clearTimeout(timer.current)
@@ -81,7 +93,7 @@ export function useDocumentDraft(userId: string | null | undefined, documentId: 
   }, [key, cancelTimer])
 
   const track = useCallback((text: string, baseHash: string, dirty: boolean) => {
-    if (!key) return
+    if (!key || offerOpen.current) return
     if (!dirty) {
       // Typed back to the original: drop what this session wrote, but never an untouched offered draft.
       if (pending.current || wrote.current) {

@@ -4,7 +4,7 @@
 // editing; this supplies the Work Item calls: a save is a PUT naming the hash the editor opened, and
 // "latest" is a read of the same document by id.
 
-import { useEffect, useMemo, useRef, useState } from 'react'
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { DocEditor, type DocVersion } from '@/components/docs/DocEditor'
 import { Button } from '@/components/ui/button'
 import { ResizableSplit } from '@/components/ui/ResizableSplit'
@@ -113,6 +113,13 @@ export function WorkItemDocumentEditor({
 
   const draft = useDocumentDraft(userId, documentId)
   const [restore, setRestore] = useState<{ content: string; baseHash: string } | null>(null)
+  // Typing before choosing leaves the offered draft untouched; Restore would replace that typing, so it waits for Discard.
+  const [typedOverOffer, setTypedOverOffer] = useState(false)
+  const { track } = draft
+  const onTextChange = useCallback((text: string, baseHash: string, dirty: boolean) => {
+    setTypedOverOffer(dirty)
+    track(text, baseHash, dirty)
+  }, [track])
   const draftIsStale = !!draft.offer && draft.offer.baseHash !== initialHash
   const offerTime = useMemo(
     () => (draft.offer ? new Date(draft.offer.savedAt).toLocaleString([], { dateStyle: 'medium', timeStyle: 'short' }) : ''),
@@ -139,10 +146,14 @@ export function WorkItemDocumentEditor({
             {draftIsStale && (
               <span className="block text-muted-foreground">The document changed since this draft; saving will ask you to choose.</span>
             )}
+            {typedOverOffer && (
+              <span className="block text-muted-foreground">You have typed since opening. Discard the draft to keep your text.</span>
+            )}
           </span>
           <Button
             size="sm"
             variant="outline"
+            disabled={typedOverOffer}
             onClick={() => {
               if (!draft.offer) return
               setRestore({ content: draft.offer.text, baseHash: draft.offer.baseHash })
@@ -163,7 +174,7 @@ export function WorkItemDocumentEditor({
         loadLatest={loadLatest}
         createNew={makeWorkItemCreate({ projectId, workItemId, filename, contentType, token })}
         onDirtyChange={onDirtyChange}
-        onTextChange={draft.track}
+        onTextChange={onTextChange}
         restore={restore}
         renderSource={isHtmlDocument({ filename, contentType })
           ? ({ value, onChange }) => (
