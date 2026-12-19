@@ -8,6 +8,8 @@ import com.fasterxml.jackson.databind.ObjectMapper;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.context.annotation.Lazy;
 import org.springframework.dao.DataIntegrityViolationException;
+import org.springframework.data.domain.PageRequest;
+import org.springframework.data.domain.Pageable;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Propagation;
 import org.springframework.transaction.annotation.Transactional;
@@ -149,11 +151,30 @@ public class KnowledgeIngestionService {
     }
 
     /** Cheap inbox browse -- never resolves offloaded payload content. {@code domain} is an optional
-     *  exact-match filter (null = every lane, including the null/generalist one). */
+     *  exact-match filter (null = every lane, including the null/generalist one). Newest first, unbounded. */
     public List<KnowledgeSourceView> listSources(String projectId, KnowledgeSourceStatus status, String domain) {
-        List<KnowledgeSource> sources = domain == null || domain.isBlank()
-                ? repository.findByProjectIdAndStatusOrderByReceivedAtDesc(projectId, status)
-                : repository.findByProjectIdAndStatusAndDomainOrderByReceivedAtDesc(projectId, status, domain);
+        return listSources(projectId, status, domain, null);
+    }
+
+    /**
+     * Inbox browse with an optional {@code limit}. A null limit is the unbounded newest-first browse;
+     * a limit caps the result and flips the order to oldest {@code receivedAt} first, the order a
+     * filing pass works through the inbox in.
+     */
+    public List<KnowledgeSourceView> listSources(String projectId, KnowledgeSourceStatus status, String domain,
+                                                 Integer limit) {
+        boolean anyLane = domain == null || domain.isBlank();
+        List<KnowledgeSource> sources;
+        if (limit == null) {
+            sources = anyLane
+                    ? repository.findByProjectIdAndStatusOrderByReceivedAtDesc(projectId, status)
+                    : repository.findByProjectIdAndStatusAndDomainOrderByReceivedAtDesc(projectId, status, domain);
+        } else {
+            Pageable page = PageRequest.of(0, limit);
+            sources = anyLane
+                    ? repository.findByProjectIdAndStatusOrderByReceivedAtAsc(projectId, status, page)
+                    : repository.findByProjectIdAndStatusAndDomainOrderByReceivedAtAsc(projectId, status, domain, page);
+        }
         return sources.stream().map(s -> toView(s, false)).collect(Collectors.toList());
     }
 

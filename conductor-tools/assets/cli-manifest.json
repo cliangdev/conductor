@@ -197,7 +197,7 @@
       },
       {
         "name": "conductor:knowledge",
-        "description": "Ask the project wiki a question, add a note for the librarian to file, or check the knowledge inbox status."
+        "description": "Ask the project wiki a question, add a note for the librarian to file, check the knowledge inbox status, or file waiting inbox sources into pages from Claude Code."
       },
       {
         "name": "conductor:workflow",
@@ -729,11 +729,9 @@
     },
     {
       "name": "read_knowledge_sources",
-      "description": "Fetch knowledge-inbox sources by id, with offloaded payload content resolved inline.",
+      "description": "Read the knowledge inbox: sources by id in full, or (no ids) a metadata-only list by status/domain/limit, oldest first.",
       "category": "knowledge",
-      "requiredParams": [
-        "ids"
-      ]
+      "requiredParams": []
     },
     {
       "name": "search_knowledge",

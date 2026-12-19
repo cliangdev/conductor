@@ -374,13 +374,58 @@ class KnowledgeControllerTest {
     @Test
     void listSources_defaultsToPendingStatus() throws Exception {
         when(projectMemberRepository.existsByProjectIdAndUserId(PROJECT_ID, "user-1")).thenReturn(true);
-        when(ingestionService.listSources(eq(PROJECT_ID), eq(com.conductor.knowledge.KnowledgeSourceStatus.PENDING), isNull()))
+        when(ingestionService.listSources(eq(PROJECT_ID), eq(com.conductor.knowledge.KnowledgeSourceStatus.PENDING), isNull(), isNull()))
                 .thenReturn(List.of());
 
         mockMvc.perform(get("/api/v1/projects/" + PROJECT_ID + "/knowledge/sources")
                         .header("Authorization", "Bearer valid-token"))
                 .andExpect(status().isOk())
                 .andExpect(jsonPath("$.length()").value(0));
+    }
+
+    @Test
+    void listSources_withLimit_passesLimitToService() throws Exception {
+        when(projectMemberRepository.existsByProjectIdAndUserId(PROJECT_ID, "user-1")).thenReturn(true);
+        when(ingestionService.listSources(eq(PROJECT_ID), eq(com.conductor.knowledge.KnowledgeSourceStatus.PENDING),
+                eq("marketing"), eq(5)))
+                .thenReturn(List.of(new KnowledgeSourceView("src-1", PROJECT_ID, "manual_note", null, null,
+                        null, null, false, null, null, null, null,
+                        com.conductor.knowledge.KnowledgeSourceStatus.PENDING, 0, null, null, null, "marketing")));
+
+        mockMvc.perform(get("/api/v1/projects/" + PROJECT_ID + "/knowledge/sources?domain=marketing&limit=5")
+                        .header("Authorization", "Bearer valid-token"))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.length()").value(1))
+                .andExpect(jsonPath("$[0].id").value("src-1"));
+    }
+
+    @Test
+    void listSources_limitOutOfRange_is400() throws Exception {
+        when(projectMemberRepository.existsByProjectIdAndUserId(PROJECT_ID, "user-1")).thenReturn(true);
+
+        for (String bad : List.of("0", "101", "-1")) {
+            mockMvc.perform(get("/api/v1/projects/" + PROJECT_ID + "/knowledge/sources?limit=" + bad)
+                            .header("Authorization", "Bearer valid-token"))
+                    .andExpect(status().isBadRequest());
+        }
+    }
+
+    @Test
+    void listSources_limitIgnoredWhenIdsSupplied() throws Exception {
+        when(projectMemberRepository.existsByProjectIdAndUserId(PROJECT_ID, "user-1")).thenReturn(true);
+        when(ingestionService.getSources(eq(PROJECT_ID), any()))
+                .thenReturn(List.of(
+                        new KnowledgeSourceView("src-1", PROJECT_ID, "manual_note", null, null, null, "a", false,
+                                null, null, null, null, com.conductor.knowledge.KnowledgeSourceStatus.PENDING, 0,
+                                null, null, null, null),
+                        new KnowledgeSourceView("src-2", PROJECT_ID, "manual_note", null, null, null, "b", false,
+                                null, null, null, null, com.conductor.knowledge.KnowledgeSourceStatus.PENDING, 0,
+                                null, null, null, null)));
+
+        mockMvc.perform(get("/api/v1/projects/" + PROJECT_ID + "/knowledge/sources?ids=src-1,src-2&limit=1")
+                        .header("Authorization", "Bearer valid-token"))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.length()").value(2));
     }
 
     @Test
@@ -408,7 +453,7 @@ class KnowledgeControllerTest {
     @Test
     void listSources_statusSkipped_roundTripsToDomainEnum() throws Exception {
         when(projectMemberRepository.existsByProjectIdAndUserId(PROJECT_ID, "user-1")).thenReturn(true);
-        when(ingestionService.listSources(eq(PROJECT_ID), eq(com.conductor.knowledge.KnowledgeSourceStatus.SKIPPED), isNull()))
+        when(ingestionService.listSources(eq(PROJECT_ID), eq(com.conductor.knowledge.KnowledgeSourceStatus.SKIPPED), isNull(), isNull()))
                 .thenReturn(List.of(new KnowledgeSourceView("src-1", PROJECT_ID, "manual_note", null, null,
                         null, null, false, null, null, null, null,
                         com.conductor.knowledge.KnowledgeSourceStatus.SKIPPED, 0, null, "not material", null, null)));
