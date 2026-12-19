@@ -3,12 +3,21 @@
 // format selector can share them without importing each other.
 
 import type { InstagramPublishOptionValues } from '@/components/marketing/InstagramPublishOptions'
+import type { PinterestPublishOptionValues } from '@/components/marketing/PinterestPublishOptions'
 import type { PostFormat } from '@/components/marketing/PostFormatSelector'
 import type { TikTokPublishOptionValues } from '@/components/marketing/TikTokPublishOptions'
 import type { YouTubePublishOptionValues } from '@/components/marketing/YouTubePublishOptions'
 
-export type PublishPlatform = 'facebook' | 'instagram' | 'youtube' | 'tiktok'
+export type PublishPlatform = 'facebook' | 'instagram' | 'youtube' | 'tiktok' | 'pinterest'
 export type PublishLane = 'NATIVE' | 'APP_MANAGED' | 'MANUAL'
+
+/** A Pinterest board a Pin can be saved to. */
+export interface PublishTargetBoard {
+  id: string
+  name: string
+  /** PUBLIC, SECRET or PROTECTED. */
+  privacy?: string | null
+}
 
 /**
  * One selectable destination.
@@ -44,6 +53,11 @@ export interface PublishTargetOption {
   appEnvironment?: 'production' | 'sandbox' | null
   /** The handle the creator would recognise, for the consent step's "you are posting to @…". */
   creatorNickname?: string | null
+  /**
+   * Pinterest only: the boards of the connected account, cached on the connection. `null` = never
+   * loaded (refresh to fetch them); `[]` = the account has none. Absent on every other platform.
+   */
+  boards?: PublishTargetBoard[] | null
   /** The `publishOptions` keys a target on this platform accepts, from the server's platform registry. */
   optionKeys?: string[]
   /** The formats this platform offers, e.g. `['feed', 'reel', 'story']`. Every platform lists `feed`. */
@@ -53,7 +67,8 @@ export interface PublishTargetOption {
 /** The union of every platform's own option bag. Field names never collide across platforms. */
 export type PublishOptionsBag = Partial<TikTokPublishOptionValues> &
   Partial<InstagramPublishOptionValues> &
-  Partial<YouTubePublishOptionValues> & {
+  Partial<YouTubePublishOptionValues> &
+  Partial<PinterestPublishOptionValues> & {
     /** A music CAROUSEL goes out as its slides (`photos`) or as its slideshow MP4 (`video`). The backend
      *  writes it on attach whenever the Creative has a track; never sent to a connector. */
     carouselAs?: CarouselAs

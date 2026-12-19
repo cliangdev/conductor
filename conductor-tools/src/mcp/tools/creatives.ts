@@ -1522,7 +1522,8 @@ async function previewSheet(
 
 /**
  * Whether the Post has a destination that takes this Creative's 9x16 frames, mirroring the backend's
- * CreativePlacementTargetMapper (matches / matchesVideo / carouselVideoFor). Returns true (check and block)
+ * CreativePlacementTargetMapper (matches / matchesVideo / carouselVideoFor). Pinterest never uses them: its
+ * `2x3` Pins are images only and a video frame never maps to it, so a Pinterest target is not counted. Returns true (check and block)
  * when the targets cannot be read or the Post has none yet, since then nothing says the 9x16 frames are unused.
  */
 async function postUsesVerticalFrames(

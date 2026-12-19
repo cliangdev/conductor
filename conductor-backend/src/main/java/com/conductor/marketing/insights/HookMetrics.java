@@ -10,13 +10,15 @@ import com.fasterxml.jackson.databind.JsonNode;
  *   <li><b>hookRate</b> (0 to 1): the share of viewers who stayed past the opening. Instagram Reels only:
  *       {@code 1 - reels_skip_rate}, where Meta documents {@code reels_skip_rate} as a percentage (0 to 100) of
  *       initial views skipped within 3 seconds. It is the one real 3 second measure any platform reports;
- *       TikTok, Facebook and YouTube have no comparable number, so their hookRate is null.</li>
+ *       TikTok, Facebook, YouTube and Pinterest have no comparable number, so their hookRate is null.</li>
  *   <li><b>holdRate</b> (0 to 1): average watch time over video duration, capped at 1 (replays push an
  *       average past the video length). Instagram and Facebook: average watch time in milliseconds over
  *       {@code video_duration_s}; Instagram's Graph API does not expose duration, so its holdRate is null
  *       unless a duration is present. YouTube: {@code avg_view_pct / 100}, else {@code avg_view_duration_s}
  *       over duration.</li>
  * </ul>
+ *
+ * Pinterest publishes image Pins only, so it has no opening or watch time at all: both its rates are null.
  *
  * A lift is always taken against the baseline of the same platform and format ({@link PostBaselineService}),
  * never across platforms. A rate that is not

@@ -82,7 +82,7 @@ offers all three:
   `retry_failed_publish_targets` resumes after those and never reposts them.
 
 A multi-image post (a CAROUSEL Creative's slides) only goes to **feed** formats: Instagram feed
-(up to 10), Facebook feed (up to 10) and TikTok photo posts (up to 35). A reel, a story or YouTube
+(up to 10), Facebook feed (up to 10), TikTok photo posts (up to 35) and Pinterest carousel Pins (2 to 5). A reel, a story or YouTube
 destination can't take one (a carousel's slides are not a story sequence), and the preflight blocks
 with `MULTI_IMAGE_UNSUPPORTED` naming the destination: switch it to Feed or remove it, then retry. A one-slide carousel is a single image and
 fits anywhere an image does.
@@ -123,9 +123,14 @@ connectors gain capabilities — so read `optionKeys` off that destination's row
 `list_publish_targets` and use exactly those keys. Never guess a key by analogy with another
 platform, and never invent one because it sounds plausible; an unrecognized key is silently
 dropped rather than acted on. TikTok needs a `privacyLevel` from that account's
-`privacyLevelOptions` before it will publish at all; nothing else needs an option to go out, so
-absent a stated preference (a publish pack, below, counts as one), leave every other option unset
-rather than filling in a default.
+`privacyLevelOptions` before it will publish at all, and a Pinterest destination needs a `boardId`; nothing
+else needs an option to go out, so absent a stated preference (a publish pack, below, counts as one),
+leave every other option unset rather than filling in a default. A Pinterest `boardId` must be one of
+the `boards` listed on its `list_publish_targets` row (each Pin is saved to one board); if `boards` is
+null they have never been loaded and if it is empty the account has none, so ask the person to open
+the Post's Pinterest options and refresh the boards (no tool does it), and never invent an id. Its `link` (an absolute http(s) URL, the Pin's
+destination) is not required but a Pin with none goes nowhere, so offer the Post's tracked link or the
+one the person names.
 
 `carouselAs` (`photos` or `video`) is the one option that is Conductor's own rather than the
 platform's. It appears only on a destination whose media comes from a CAROUSEL Creative with a music
@@ -142,15 +147,18 @@ post to Instagram or Facebook (or leaves `carouselAs` on `photos` for them), say
 line, and offer the video form: a slideshow's MP4 (`carouselAs: "video"`), with a spoken first line
 once a voice is available and, until then, music and text only. Do not block: the person decides, and
 a photo post goes out if they say so. TikTok takes photo slideshows and video; YouTube takes video
-only.
+only; Pinterest takes images only (a still or a 2 to 5 image carousel, no video yet), and an image is
+the right form there rather than a fallback.
 
 Then run this checklist against the copy, per destination, and **halt on any failure** — report it
 and ask how to proceed. Do not fix content yourself.
 
 - Length: Instagram and TikTok captions ≤ 2200 characters; YouTube title ≤ 100, description ≤ 5000
-  bytes; a TikTok photo post title ≤ 90.
+  bytes; a TikTok photo post title ≤ 90; a Pinterest Pin title ≤ 100 and description (the caption) ≤ 800,
+  alt text ≤ 500.
 - Media: Instagram and TikTok refuse a post with no media; YouTube needs exactly one video; TikTok
-  photo posts take JPEG/WEBP only. A destination that needs different media than the rest gets its
+  photo posts take JPEG/WEBP only; Pinterest takes 1 to 5 JPEG or PNG images of at most 20 MB each
+  and no video. A destination that needs different media than the rest gets its
   own `assetIds`.
 - Hashtags and mentions are part of the copy: do not add, remove or reorder them.
 - Anything the person marked as a question, placeholder or TODO means the copy is not final.

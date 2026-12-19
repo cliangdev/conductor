@@ -25,6 +25,10 @@ describe('nearestAspectPlacement', () => {
     expect(nearestAspectPlacement(PLACEMENTS, 1920, 1080)).toBe('16x9')
   })
 
+  it('picks 2x3 for a 2:3 video (the Pinterest size, whose placement a video never maps to)', () => {
+    expect(nearestAspectPlacement(PLACEMENTS, 1000, 1500)).toBe('2x3')
+  })
+
   it('picks 4x5 for a video whose ratio sits between 1x1 and 9x16, closer to 4x5', () => {
     // 4:5 is 0.8; 9x16 is 0.5625. 0.75 is closer to 0.8 than to 0.5625.
     expect(nearestAspectPlacement(PLACEMENTS, 900, 1200)).toBe('4x5')

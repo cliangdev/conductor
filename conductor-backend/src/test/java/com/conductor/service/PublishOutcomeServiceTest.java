@@ -229,7 +229,8 @@ class PublishOutcomeServiceTest extends AbstractNoneWebIntegrationTest {
             "facebook,facebook_post",
             "instagram,instagram_post",
             "youtube,youtube_video",
-            "tiktok,tiktok_post"
+            "tiktok,tiktok_post",
+            "pinterest,pinterest_pin"
     })
     void eachPlatformRecordsItsOwnAssetType(String platform, String expectedAssetType) {
         PostPublishTarget target = publishing(platform);
@@ -242,6 +243,39 @@ class PublishOutcomeServiceTest extends AbstractNoneWebIntegrationTest {
             assertThat(asset.getRef()).isEqualTo(permalink);
         });
         assertThat(reload(target).getState()).isEqualTo(PostPublishTargetState.PUBLISHED);
+    }
+
+    @Test
+    void aPinterestOutcomeStoresThePinIdAsThePlatformPostIdAndRecordsItsPermalink() {
+        PostPublishTarget target = publishing("pinterest");
+
+        boolean moved = service.recordOutcome(target.getId(), com.conductor.integration.ActionResult.ok(
+                new java.util.LinkedHashMap<>(java.util.Map.of("pin_id", "813744226420795884",
+                        "permalink", "https://www.pinterest.com/pin/813744226420795884/"))));
+
+        assertThat(moved).isTrue();
+        PostPublishTarget stored = reload(target);
+        assertThat(stored.getState()).isEqualTo(PostPublishTargetState.PUBLISHED);
+        assertThat(stored.getPlatformPostId()).isEqualTo("813744226420795884");
+        assertThat(stored.getPermalink()).isEqualTo("https://www.pinterest.com/pin/813744226420795884/");
+        assertThat(assetsOn(target)).singleElement().satisfies(asset ->
+                assertThat(asset.getType()).isEqualTo("pinterest_pin"));
+    }
+
+    @Test
+    void aPinterestPublishFailureKeepsTheCheckTheProfileAdviceOnTheFailedRow() {
+        PostPublishTarget target = publishing("pinterest");
+
+        service.recordOutcome(target.getId(), com.conductor.integration.ActionResult.error(
+                "Check the Pinterest profile before retrying: the Pin may already be live, and a retry would post a"
+                        + " duplicate. Pinterest did not confirm it (Pinterest Pin create got no answer (Read timed"
+                        + " out))."));
+
+        PostPublishTarget stored = reload(target);
+        assertThat(stored.getState()).isEqualTo(PostPublishTargetState.FAILED);
+        // The human message keeps only the first sentence, so the advice has to be it.
+        assertThat(stored.getErrorMessage()).startsWith("Check the Pinterest profile before retrying")
+                .contains("duplicate");
     }
 
     @Test

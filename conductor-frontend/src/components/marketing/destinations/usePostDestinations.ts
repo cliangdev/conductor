@@ -98,6 +98,7 @@ export function usePostDestinations({
   const [consentServer, setConsentServer] = useState<PublishConsentState | null>(null)
   const [consentError, setConsentError] = useState<string | null>(null)
   const [consentSaving, setConsentSaving] = useState(false)
+  const [trackedLink, setTrackedLink] = useState<string | null>(null)
 
   // The draft is read inside event handlers and async work; a ref keeps that read current without
   // re-creating the callbacks. The parent's handlers are inline arrows, so the same for them.
@@ -163,6 +164,27 @@ export function usePostDestinations({
       cancelled = true
     }
   }, [enabled, projectId, workItemId, token, status, refreshKey])
+
+  // A Pinterest Pin's link defaults to the Post's own tracked link, so installs from the Pin are attributed.
+  // Only asked for when the project has a Pinterest account to publish to; a failed read just offers nothing.
+  const offersPinterest = options.some((o) => o.platform === 'pinterest' && o.connectionId)
+  useEffect(() => {
+    if (!enabled || !offersPinterest) return
+    let cancelled = false
+    apiGet<{ links: { url: string; kind: string; workItemId?: string | null }[] }>(
+      `/api/v2/projects/${projectId}/marketing/links?workItemId=${encodeURIComponent(workItemId)}&kind=POST&limit=1`,
+      token
+    )
+      .then((res) => {
+        if (!cancelled) setTrackedLink(res.links.find((l) => l.kind === 'POST')?.url ?? null)
+      })
+      .catch(() => {
+        if (!cancelled) setTrackedLink(null)
+      })
+    return () => {
+      cancelled = true
+    }
+  }, [enabled, offersPinterest, projectId, workItemId, token])
 
   // Metrics exist only once something has published; a draft never asks.
   const finished = statusMeta(workflowView, status).category === 'terminal'
@@ -312,6 +334,17 @@ export function usePostDestinations({
         void save({ ...draftRef.current, instagram: { ...draftRef.current.instagram, [row.key]: next } }),
       setYouTubeOptions: (row, next) =>
         void save({ ...draftRef.current, youtube: { ...draftRef.current.youtube, [row.key]: next } }),
+      setPinterestOptions: (row, next) =>
+        void save({ ...draftRef.current, pinterest: { ...draftRef.current.pinterest, [row.key]: next } }),
+      refreshBoards: async (row) => {
+        if (!row.option.connectionId) return
+        const refreshed = await apiPost<PublishTargetOption>(
+          `/api/v2/projects/${projectId}/publish-targets/connections/${row.option.connectionId}/board-syncs`,
+          {},
+          token
+        )
+        setOptions((list) => list.map((o) => (o.connectionId === refreshed.connectionId ? refreshed : o)))
+      },
       setCarouselAs: (row, next) =>
         void save({ ...draftRef.current, carouselAs: { ...draftRef.current.carouselAs, [row.key]: next } }),
       setContent: (row, next) =>
@@ -380,8 +413,9 @@ export function usePostDestinations({
         approvedOrLater,
         mode,
         assets,
+        trackedLink,
       }),
-    [options, selected, draft, preflight, metrics, consentRequired, consentServer, consentGiven, approvedOrLater, mode, assets]
+    [options, selected, draft, preflight, metrics, consentRequired, consentServer, consentGiven, approvedOrLater, mode, assets, trackedLink]
   )
 
   const summary = useMemo(() => summarize(rows, mode), [rows, mode])

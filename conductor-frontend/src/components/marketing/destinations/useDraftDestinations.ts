@@ -6,7 +6,7 @@
 // that does not exist yet has none.
 
 import { useEffect, useMemo, useState } from 'react'
-import { apiErrorMessage, apiGet } from '@/lib/api'
+import { apiErrorMessage, apiGet, apiPost } from '@/lib/api'
 import type { MediaAsset } from '@/components/workitems/MediaUploadPanel'
 import { buildRows, summarize, type DestinationActions, type DestinationsState } from './model'
 import { EMPTY_DRAFT, type DestinationDraft } from './selectionState'
@@ -82,6 +82,16 @@ export function useDraftDestinations({
       setTikTokOptions: (row, next) => setDraft((d) => ({ ...d, tiktok: { ...d.tiktok, [row.key]: next } })),
       setInstagramOptions: (row, next) => setDraft((d) => ({ ...d, instagram: { ...d.instagram, [row.key]: next } })),
       setYouTubeOptions: (row, next) => setDraft((d) => ({ ...d, youtube: { ...d.youtube, [row.key]: next } })),
+      setPinterestOptions: (row, next) => setDraft((d) => ({ ...d, pinterest: { ...d.pinterest, [row.key]: next } })),
+      refreshBoards: async (row) => {
+        if (!row.option.connectionId) return
+        const refreshed = await apiPost<PublishTargetOption>(
+          `/api/v2/projects/${projectId}/publish-targets/connections/${row.option.connectionId}/board-syncs`,
+          {},
+          token
+        )
+        setOptions((list) => list.map((o) => (o.connectionId === refreshed.connectionId ? refreshed : o)))
+      },
       setCarouselAs: (row, next) => setDraft((d) => ({ ...d, carouselAs: { ...d.carouselAs, [row.key]: next } })),
       setContent: (row, next) => setDraft((d) => ({ ...d, content: { ...d.content, [row.key]: next } })),
       retry: async () => {},
@@ -89,7 +99,7 @@ export function useDraftDestinations({
       setConsent: async () => {},
       editDestinations: () => {},
     }),
-    []
+    [projectId, token]
   )
 
   return {

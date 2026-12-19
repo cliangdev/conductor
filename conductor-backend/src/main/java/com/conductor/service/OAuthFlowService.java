@@ -7,6 +7,7 @@ import com.conductor.integration.AuthType;
 import com.conductor.integration.ConnectionContext;
 import com.conductor.integration.ConnectionEnvironment;
 import com.conductor.integration.ConnectorRegistry;
+import com.conductor.integration.DecryptedCredentials;
 import com.conductor.integration.OAuth2Connector;
 import com.conductor.integration.OAuthReauthRequiredException;
 import com.conductor.repository.IntegrationOAuthStateRepository;
@@ -16,9 +17,7 @@ import org.slf4j.LoggerFactory;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.context.annotation.Lazy;
 import org.springframework.http.HttpEntity;
-import org.springframework.http.HttpHeaders;
 import org.springframework.http.HttpMethod;
-import org.springframework.http.MediaType;
 import org.springframework.http.ResponseEntity;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
@@ -101,7 +100,7 @@ public class OAuthFlowService {
         this.objectMapper = objectMapper;
         this.connectionHealthService = connectionHealthService;
         this.connectionDisconnectService = connectionDisconnectService;
-        this.restTemplate = new RestTemplate();
+        this.restTemplate = com.conductor.integration.ConnectorHttp.restTemplate();
     }
 
     /** Scopes for the consent URL: the connector's own declaration, else the legacy default. */
@@ -585,10 +584,11 @@ public class OAuthFlowService {
                     + " has an expired access token and no refresh token — reconnect the account", null);
         }
         try {
-            String newToken = refreshAccessToken(conn, ctx.refreshToken());
+            RefreshedTokens refreshed = refreshTokens(conn, ctx.refreshToken());
             // The real expiry is on the connection now; null here so nobody treats the new token as stale.
+            // The refresh token is the one now stored: a provider that rotates it has killed ctx's copy.
             return new ConnectionContext(ctx.projectId(), ctx.connectorId(), ctx.connectionId(),
-                    newToken, ctx.refreshToken(), null, ctx.config(), ctx.webhookSecret());
+                    refreshed.accessToken(), refreshed.refreshToken(), null, ctx.config(), ctx.webhookSecret());
         } catch (OAuthReauthRequiredException e) {
             throw e;
         } catch (Exception e) {
@@ -597,12 +597,73 @@ public class OAuthFlowService {
         }
     }
 
+    /** The access and refresh token a connection holds once a refresh has settled. */
+    private record RefreshedTokens(String accessToken, String refreshToken) {}
+
     /**
      * Refreshes the access token for an existing connection. Resolves the connector from the
      * connection's connectorId — a connection whose connector doesn't support OAuth2 attempting a
      * refresh indicates a bug elsewhere, so this fails loudly rather than silently.
+     *
+     * <p>Refreshes of one connection are serialised across instances (see
+     * {@link ConnectionService#withTokenRefreshLock}), and a provider-rotated refresh token is persisted,
+     * so the second caller in a burst finds the first caller's result instead of presenting a dead token.
      */
     public String refreshAccessToken(Connection conn, String refreshToken) {
+        return refreshTokens(conn, refreshToken).accessToken();
+    }
+
+    /**
+     * One in-JVM gate per connection being refreshed, so callers on this instance queue here, holding no
+     * database connection, instead of each pinning a pooled connection while it waits on the advisory lock
+     * the holder keeps across its provider call. Entries live only while someone holds or awaits them.
+     */
+    private final java.util.concurrent.ConcurrentHashMap<String, RefreshGate> refreshGates =
+            new java.util.concurrent.ConcurrentHashMap<>();
+
+    /** How long a caller waits behind other refreshers of the same connection on this instance. */
+    private static final long REFRESH_GATE_WAIT_SECONDS = 30;
+
+    private static final class RefreshGate {
+        final java.util.concurrent.locks.ReentrantLock lock = new java.util.concurrent.locks.ReentrantLock();
+        int users; // guarded by ConcurrentHashMap.compute on refreshGates
+    }
+
+    /** Runs {@code work} as the only refresher of {@code connectionId} on this instance. */
+    private <T> T withRefreshGate(String connectionId, java.util.function.Supplier<T> work) {
+        RefreshGate gate = refreshGates.compute(connectionId, (id, existing) -> {
+            RefreshGate g = existing != null ? existing : new RefreshGate();
+            g.users++;
+            return g;
+        });
+        boolean locked = false;
+        try {
+            try {
+                locked = gate.lock.tryLock(REFRESH_GATE_WAIT_SECONDS, java.util.concurrent.TimeUnit.SECONDS);
+            } catch (InterruptedException e) {
+                Thread.currentThread().interrupt();
+                throw new IllegalStateException("Interrupted waiting to refresh the token of connection " + connectionId, e);
+            }
+            if (!locked) {
+                // Transient by design: callers fall back to the stored token and the next call tries again.
+                throw new IllegalStateException("Timed out waiting for another refresh of connection "
+                        + connectionId + " to finish");
+            }
+            return work.get();
+        } finally {
+            if (locked) {
+                gate.lock.unlock();
+            }
+            refreshGates.compute(connectionId, (id, existing) -> existing == null || --existing.users <= 0 ? null : existing);
+        }
+    }
+
+    /** Number of connections with a refresh in flight or queued on this instance; for tests. */
+    int refreshGateCount() {
+        return refreshGates.size();
+    }
+
+    private RefreshedTokens refreshTokens(Connection conn, String presentedRefreshToken) {
         OAuth2Connector connector = connectorRegistry.findOAuth2(conn.getConnectorId())
                 .orElseThrow(() -> new IllegalStateException(
                         "Connector does not support OAuth2 refresh: " + conn.getConnectorId()));
@@ -610,27 +671,55 @@ public class OAuthFlowService {
         // And that app's own environment: a Sandbox token is never refreshed with the production pair.
         OAuthCredentials creds = requireOAuthConfig(conn.getProjectId(), connector, appEnvironmentOf(conn));
 
-        HttpHeaders headers = new HttpHeaders();
-        headers.setContentType(MediaType.APPLICATION_FORM_URLENCODED);
+        // In-JVM gate first (no database connection held while queued), then the cross-instance advisory lock.
+        return withRefreshGate(conn.getId(), () -> {
+            Connection[] lockedRow = new Connection[1];
+            RefreshedTokens tokens = connectionService.withTokenRefreshLock(conn.getId(), locked -> {
+                lockedRow[0] = locked;
+                DecryptedCredentials stored = connectionService.decrypt(locked);
+                if (storedAccessTokenIsFresh(stored)) {
+                    log.info("Token refresh for connection={} skipped: another caller already refreshed it", conn.getId());
+                    return new RefreshedTokens(stored.accessToken(), stored.refreshToken());
+                }
+                // The stored refresh token is authoritative: a rotating provider has killed the one the
+                // caller presented if another refresh landed, and it may have landed with a token that
+                // is itself already stale.
+                String refreshToken = stored != null && stored.refreshToken() != null && !stored.refreshToken().isBlank()
+                        ? stored.refreshToken()
+                        : presentedRefreshToken;
+                return requestRefresh(locked, connector, creds, refreshToken);
+            });
+            // The refresh persisted on the instance re-read under the lock. Bring the caller's own copy in
+            // line, so anyone who saves it later does not write the rotated-away tokens back.
+            conn.copyCredentialsFrom(lockedRow[0]);
+            return tokens;
+        });
+    }
 
-        MultiValueMap<String, String> params = new LinkedMultiValueMap<>();
-        params.add("grant_type", "refresh_token");
-        params.add("refresh_token", refreshToken);
-        params.add(connector.clientIdParamName(), creds.clientId());
-        params.add("client_secret", creds.clientSecret());
+    /** Whether the stored access token is good beyond the refresh buffer, so nobody needs to refresh. */
+    private static boolean storedAccessTokenIsFresh(DecryptedCredentials stored) {
+        return stored != null && stored.accessToken() != null && !stored.accessToken().isBlank()
+                && stored.expiresAt() != null && stored.expiresAt()
+                .isAfter(OffsetDateTime.now().plusMinutes(TOKEN_REFRESH_BUFFER_MINUTES).toInstant());
+    }
 
-        HttpEntity<MultiValueMap<String, String>> request = new HttpEntity<>(params, headers);
+    private RefreshedTokens requestRefresh(Connection conn, OAuth2Connector connector, OAuthCredentials creds,
+                                           String refreshToken) {
+        MultiValueMap<String, String> grant = new LinkedMultiValueMap<>();
+        grant.add("grant_type", "refresh_token");
+        grant.add("refresh_token", refreshToken);
+
         ResponseEntity<Map> response;
         try {
-            response = restTemplate.exchange(connector.tokenUrl(), HttpMethod.POST, request, Map.class);
+            response = postToTokenEndpoint(connector, creds, grant);
         } catch (HttpClientErrorException e) {
             // Only a permanent auth rejection costs the connection its health. A rate limit, a 5xx,
             // or a network blip (which never reaches this catch at all) is transient: retrying the
             // same credentials can still succeed, so the connection stays as healthy as it was.
-            if (isAuthFailure(e)) {
+            if (isAuthFailure(connector, e)) {
                 connectionHealthService.markUnhealthy(conn.getId(), providerMessage(e));
             }
-            if (isInvalidGrant(e)) {
+            if (isInvalidGrant(connector, e)) {
                 throw new OAuthReauthRequiredException(
                         "Refresh token for connection " + conn.getId() + " is no longer valid ("
                                 + e.getStatusCode() + ") — the user must reconnect via OAuth", e);
@@ -649,13 +738,29 @@ public class OAuthFlowService {
         OffsetDateTime newExpiresAt = expiresIn != null
                 ? OffsetDateTime.now().plusSeconds(((Number) expiresIn).longValue())
                 : null;
+        // A rotating provider (Pinterest, TikTok) returns a new refresh token and kills the old one;
+        // one that does not rotate omits it, and the stored one stays.
+        String rotated = body.get("refresh_token") instanceof String s && !s.isBlank() ? s : null;
 
-        connectionService.updateAccessToken(conn, newAccessToken, newExpiresAt);
+        connectionService.updateTokens(conn, newAccessToken, rotated, newExpiresAt);
         // The provider just honoured these credentials, which is the strongest health signal there
         // is — so a connection previously marked unhealthy clears itself without human intervention.
         connectionHealthService.markHealthy(conn.getId());
-        log.info("Access token refreshed for connection={}", conn.getId());
-        return newAccessToken;
+        log.info("Access token refreshed for connection={}{}", conn.getId(),
+                rotated != null ? " (refresh token rotated)" : "");
+        return new RefreshedTokens(newAccessToken, rotated != null ? rotated : refreshToken);
+    }
+
+    /**
+     * The one place OAuthFlowService POSTs to a connector's token endpoint, so the code exchange and the
+     * refresh grant authenticate the client identically.
+     */
+    @SuppressWarnings("rawtypes")
+    private ResponseEntity<Map> postToTokenEndpoint(OAuth2Connector connector, OAuthCredentials creds,
+                                                    MultiValueMap<String, String> grantParams) {
+        HttpEntity<MultiValueMap<String, String>> request = TokenEndpointRequests.build(
+                connector, creds.clientId(), creds.clientSecret(), grantParams);
+        return restTemplate.exchange(connector.tokenUrl(), HttpMethod.POST, request, Map.class);
     }
 
     /**
@@ -679,9 +784,8 @@ public class OAuthFlowService {
     /** Google (and most providers) return 400 {@code invalid_grant} both for a genuinely
      * expired/revoked refresh token and, rarely, for a malformed request — either way, retrying the
      * same refresh token will never succeed. */
-    private boolean isInvalidGrant(HttpClientErrorException e) {
-        String body = e.getResponseBodyAsString();
-        return body != null && body.contains("invalid_grant");
+    private boolean isInvalidGrant(OAuth2Connector connector, HttpClientErrorException e) {
+        return connector.isRefreshTokenRejected(e.getStatusCode().value(), e.getResponseBodyAsString());
     }
 
     /**
@@ -690,8 +794,9 @@ public class OAuthFlowService {
      * usable. Anything else (429, 5xx, a network error) is transient by default — the safe direction
      * to be wrong in, since a false UNHEALTHY tells a human to reconnect a connection that is fine.
      */
-    private boolean isAuthFailure(HttpClientErrorException e) {
-        if (e.getStatusCode().value() == 401 || e.getStatusCode().value() == 403) {
+    private boolean isAuthFailure(OAuth2Connector connector, HttpClientErrorException e) {
+        if (e.getStatusCode().value() == 401 || e.getStatusCode().value() == 403
+                || isInvalidGrant(connector, e)) {
             return true;
         }
         String body = e.getResponseBodyAsString();
@@ -736,18 +841,12 @@ public class OAuthFlowService {
             return stubTokenResponse(connector.getId());
         }
 
-        HttpHeaders headers = new HttpHeaders();
-        headers.setContentType(MediaType.APPLICATION_FORM_URLENCODED);
-
         MultiValueMap<String, String> params = new LinkedMultiValueMap<>();
         params.add("grant_type", "authorization_code");
         params.add("code", code);
         params.add("redirect_uri", redirectUri);
-        params.add(connector.clientIdParamName(), creds.clientId());
-        params.add("client_secret", creds.clientSecret());
 
-        HttpEntity<MultiValueMap<String, String>> request = new HttpEntity<>(params, headers);
-        ResponseEntity<Map> response = restTemplate.exchange(connector.tokenUrl(), HttpMethod.POST, request, Map.class);
+        ResponseEntity<Map> response = postToTokenEndpoint(connector, creds, params);
         Map<String, Object> body = response.getBody();
         if (body == null || !body.containsKey("access_token")) {
             throw new com.conductor.exception.BusinessException("Token exchange failed: no access_token in response");

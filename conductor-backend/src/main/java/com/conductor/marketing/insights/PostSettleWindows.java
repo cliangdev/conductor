@@ -17,11 +17,20 @@ public final class PostSettleWindows {
     /** Facebook reach accrues for longer: 7 days. */
     public static final Duration FACEBOOK = Duration.ofDays(7);
 
+    /**
+     * Pinterest settles after 7 days. Pins are discovered through search and boards rather than a feed, so
+     * their distribution ramps over days and then keeps a long tail, and Pinterest's analytics land one to two
+     * days late. 72 hours would judge a Pin on a fraction of its first week; 7 days matches Facebook, the
+     * other platform whose reach accrues slowly, and still leaves 80 days of the 89 a Pin is read for.
+     */
+    public static final Duration PINTEREST = Duration.ofDays(7);
+
     private static final Map<String, Duration> BY_PLATFORM = Map.of(
             "tiktok", DEFAULT,
             "instagram", DEFAULT,
             "youtube", DEFAULT,
-            "facebook", FACEBOOK);
+            "facebook", FACEBOOK,
+            "pinterest", PINTEREST);
 
     private PostSettleWindows() {}
 

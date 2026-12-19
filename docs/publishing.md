@@ -159,7 +159,7 @@ refuses every other edit: its record is done.
 A publishing connector authenticates to its platform as an **OAuth app**, and who owns that app differs
 per platform. `OAuth2Connector.appOwnership()` names which of three models applies.
 
-**`DEPLOYMENT_ONLY`, for TikTok, Meta and YouTube.** Conductor registers one app per platform and gets it
+**`DEPLOYMENT_ONLY`, for TikTok, Meta, YouTube and Pinterest.** Conductor registers one app per platform and gets it
 reviewed once; every workspace then authorizes its own account through that app. This is the model both
 platforms are built around: the app is granted its scopes once, and each user separately grants the app
 access to their account. It is also the only model that works. TikTok caps an unaudited client at
@@ -168,7 +168,7 @@ audit, and an app whose only purpose is posting to its own owner's account is pr
 declines to approve.
 
 The credentials come from the deployment environment (`TIKTOK_CLIENT_KEY`/`TIKTOK_CLIENT_SECRET`,
-`META_APP_ID`/`META_APP_SECRET`, `YOUTUBE_OAUTH_CLIENT_ID`/`YOUTUBE_OAUTH_CLIENT_SECRET`), bound from Secret Manager in `backend-cd.yml`. A workspace has nothing
+`META_APP_ID`/`META_APP_SECRET`, `YOUTUBE_OAUTH_CLIENT_ID`/`YOUTUBE_OAUTH_CLIENT_SECRET`, `PINTEREST_APP_ID`/`PINTEREST_APP_SECRET`; Pinterest's redirect URI is `<OAUTH_CALLBACK_BASE_URL>/api/v1/oauth/callback`), bound from Secret Manager in `backend-cd.yml`. A workspace has nothing
 to enter and no way to override it: the app-credential endpoints refuse writes for these connectors, and
 the status they report carries neither the client id nor the secret's last four characters. That last
 part matters because the integrations list and catalog are readable by any project **member**, not just
@@ -216,8 +216,8 @@ Each target has a **lane**, which decides who does the posting:
 | Lane | Who publishes | Platforms | At fire time |
 |---|---|---|---|
 | `NATIVE` | The platform's own scheduler | Facebook, YouTube | Conductor hands the post and its time over ahead of the window and stops being involved |
-| `APP_MANAGED` | Conductor | Instagram, TikTok | Conductor holds the post and calls the platform when it comes due |
-| `MANUAL` | A person | all four | Conductor calls nothing; the target is flagged for a human |
+| `APP_MANAGED` | Conductor | Instagram, TikTok, Pinterest | Conductor holds the post and calls the platform when it comes due |
+| `MANUAL` | A person | all five | Conductor calls nothing; the target is flagged for a human |
 
 A native hand-off waits until the fire time is within the platform's maximum lead: 75 days for a Facebook
 feed post, 29 for a reel, and **24 hours for YouTube**. YouTube accepts any `publishAt`, but the hand-off
@@ -420,6 +420,7 @@ ordered multi-image selection, one explicit list per destination, picked by form
 | Instagram feed | `4x5`, else `1x1` | 10 |
 | Facebook feed | `1x1`, else `4x5` | 10 |
 | TikTok (photo post) | `9x16`, else `4x5` | 35 |
+| Pinterest feed | `2x3` only | 5 |
 | Instagram reel, any story, YouTube | none | not supported |
 
 A destination that cannot take a multi-image post gets an explicit empty selection and the preflight
@@ -472,6 +473,7 @@ target's rules don't apply to a reel or story target on the same account.
 | **Facebook story** | 1–7 images or clips, each its own story, in order (`STORY_ITEM_COUNT`; each checked alone; off-vertical warns, `STORY_ASPECT`) | none — dropped if sent (`STORY_CAPTION_IGNORED`) | expires 24h after publish; fired by Conductor, 1-minute lead |
 | **TikTok video** | 1 video (≤ 4 GB, within the creator's own duration cap) | caption ≤ 2200 | — |
 | **TikTok photo** | 1–35 images, **JPEG or WEBP only** — PNG is refused here and nowhere else | title ≤ 90 (cut, with a warning), description ≤ 4000 | — |
+| **Pinterest Pin** | 1 image, or a carousel of 2-5 images; **JPEG or PNG**, each ≤ 20 MB. Video Pins are refused on the API lane (a manual target accepts video). A single image outside 1:2 to 4:5 warns (2:3 is ideal); a carousel of mixed aspect ratios warns (the first sets it) | title ≤ 100 (blocker), description ≤ 800 | — |
 | **YouTube video** | exactly 1 video, no images | title ≤ 100 characters; description ≤ 5000 **bytes** of UTF-8 | — |
 
 A carousel of mixed aspect ratios is a warning, not a refusal: Instagram will publish it, cropping every
@@ -551,6 +553,10 @@ with a warning naming why (`OPTION_IGNORED`).
 | TikTok | `videoCoverTimestampMs` | non-negative integer | video posts |
 | TikTok | `autoAddMusic` | boolean | photo posts |
 | TikTok | `photoCoverIndex` | zero-based integer | photo posts |
+| Pinterest | `boardId` | string, one of the account's boards (required) | — |
+| Pinterest | `link` | absolute http(s) URL, ≤ 2048 chars (no link is a warning) | — |
+| Pinterest | `altText` | string, ≤ 500 chars | single images (dropped on a carousel) |
+| Pinterest | `aiModified` | boolean; declares the `AI_MODIFIED` disclosure | — |
 | TikTok, Instagram, Facebook, YouTube | `carouselAs` | `photos` or `video` | media from a CAROUSEL Creative with a music track |
 
 `carouselAs` is Conductor's own key: it chooses between the slides and the slideshow video and is never
@@ -558,6 +564,35 @@ sent to the platform. It is accepted without `OPTION_UNKNOWN`, checked against i
 (`OPTION_INVALID`), and dropped with `OPTION_IGNORED` when the target's media is not from such a
 Creative. `autoAddMusic` applies only to photo posts and is not how a chosen track gets onto a carousel:
 leave it unset unless the person picked it, since TikTok chooses the song.
+
+### Pinterest
+
+Pinterest publishes organic image and carousel Pins through the `publish_pin` action (`get_pin` reads one
+back); video Pins are not built yet. The Post's title is the Pin title and its caption the description.
+
+- **Boards.** Every Pin lands on a board, so `boardId` is required at the approval gate
+  ("has no board chosen"). A connection's boards are cached on its config (`boards`: `[{id, name, privacy}]`)
+  when the account is connected, and `GET /publish-targets` returns them on each Pinterest option as
+  `boards: [{id, name, privacy?}]` (`null` when never cached, so the picker should offer a refresh).
+  `POST /projects/{projectId}/publish-targets/connections/{connectionId}/board-syncs` (editor role) re-reads
+  them from Pinterest and returns the refreshed option. A `boardId` that is not in a non-empty cache is
+  refused; an empty or missing cache never blocks.
+- **No idempotency key, so no blind retries.** Pinterest creates a duplicate Pin for a repeated request. Only
+  a `429` and a connect failure that proves nothing was sent are thrown (and so retried by the invocation
+  layer). A 5xx, a 408, a read timeout or a dropped connection becomes a permanent failure whose message
+  starts "Check the Pinterest profile before retrying": the Pin may be live, and Retry would duplicate it.
+- A personal (non-business) account is allowed with a warning; a missing link is a warning.
+- Placement: a Creative's `2x3` slides attach to a Pinterest feed target (see [`creatives.md`](creatives.md)).
+- **Metrics.** The `get_pin_metrics` action reads each Pin with one `GET /v5/pins/{id}/analytics` over the last
+  89 days (the widest window Pinterest allows, which is a Pin's whole life, since Pins are read for 89 days after
+  publishing). Pinterest's analytics budget is 60 calls a minute per user, so the feed reads at most 20 Pins an
+  action call and 2 calls a pull (40 Pins, never more than 40 analytics calls). The multi-Pin analytics endpoint is beta and not open to every
+  app, so it is not used. Mapping onto the snapshot: `IMPRESSION` is both `views` (what insights divide engagement by)
+  and `impressions`; `SAVE` is `saves`; `TOTAL_REACTIONS` is `likes` and `TOTAL_COMMENTS` is `comments`; `PIN_CLICK` and
+  `OUTBOUND_CLICK` ride in `extra` as `pin_clicks` and `outbound_clicks`. There is no `shares` or `reach`. A Pin Pinterest no
+  longer returns (404) is recorded as unavailable. Pinterest analytics land one to two days late and Pins keep
+  accruing for weeks, so a Pinterest destination counts as settled for baselines and verdicts after **7 days** (like
+  Facebook), not 72 hours. Image Pins have no opening or watch time, so there is no hook or hold rate.
 
 ## Firing on time
 
@@ -639,7 +674,7 @@ on the Integrations page's Feeds panel with the same health and backoff, and eve
 counters of that connection's published destinations — views, likes, comments and shares where the
 platform reports them — filing one `post_publish_target_metric` row per destination per period. Posts are
 read newest first, at most ten platform calls per pull (fifty ids a call on Meta and YouTube, twenty on
-TikTok), and only posts that fired in the last ninety days; a post the platform no longer returns is
+TikTok; Pinterest is one analytics call per Pin, so twenty Pins a call and two calls a pull), and only posts that fired in the last ninety days (eighty-nine on Pinterest); a post the platform no longer returns is
 recorded as unavailable rather than failing the pull. Every call carries a period-scoped idempotency key,
 so a retried pull replays the stored answer instead of spending the budget twice.
 
@@ -799,7 +834,8 @@ each step looks like in the logs — is [`publishing-live-test.md`](publishing-l
 - **Instagram stickers and links on stories** (polls, countdowns, the swipe-up/link sticker) aren't
   reachable at all — the Graph API's story-publishing endpoint doesn't expose them, not a gap in
   Conductor's own coverage.
-- **New platforms** — Threads, Bluesky, LinkedIn, X and Pinterest — are still deferred. Adding one is
+- **Pinterest video Pins** are not built yet (images and carousels only), so Pinterest has no watch-time metrics.
+- **New platforms** — Threads, Bluesky, LinkedIn and X — are still deferred. Adding one is
   the same shape of work as any other entry in `PublishPlatformRegistry` (see below); none is
   currently scheduled.
 

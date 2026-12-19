@@ -74,4 +74,40 @@ final class LocalMetrics {
         }
         return ActionResult.ok(Map.of("metrics", rows));
     }
+
+    /**
+     * Pinterest's stub: impressions as views, saves, reactions and comments, plus the click counts the real
+     * connector files under {@code extra}. No reach, shares or watch time, as on Pinterest.
+     */
+    static ActionResult answerPinterest(Map<String, Object> input) {
+        Object raw = input.get("post_ids");
+        List<Map<String, Object>> rows = new ArrayList<>();
+        if (raw instanceof Collection<?> ids) {
+            long tick = System.currentTimeMillis() / 60_000L / 10L;
+            for (Object id : ids) {
+                if (id == null) {
+                    continue;
+                }
+                String postId = String.valueOf(id);
+                Map<String, Object> row = new LinkedHashMap<>();
+                row.put("post_id", postId);
+                if (postId.endsWith("-gone")) {
+                    row.put("unavailable", true);
+                    rows.add(row);
+                    continue;
+                }
+                long base = Math.floorMod(postId.hashCode(), 500);
+                row.put("unavailable", false);
+                row.put("views", base * 30 + tick);
+                row.put("impressions", base * 30 + tick);
+                row.put("saves", base / 4 + tick / 40);
+                row.put("likes", base / 10 + tick / 150);
+                row.put("comments", base / 50 + tick / 400);
+                row.put("pin_clicks", base / 3 + tick / 30);
+                row.put("outbound_clicks", base / 6 + tick / 60);
+                rows.add(row);
+            }
+        }
+        return ActionResult.ok(Map.of("metrics", rows));
+    }
 }

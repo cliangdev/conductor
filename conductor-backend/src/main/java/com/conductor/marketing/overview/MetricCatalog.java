@@ -92,7 +92,7 @@ public final class MetricCatalog {
             "redownloads", "total_downloads", "downloads_of_record", "tap_installs", "tap_new_downloads",
             "view_through_installs", "taps", "spend", "visitors", "sessions", "pageviews", "conversion_sessions",
             "conversion_events", "clicks", "followers", "posts", "likes", "channel_views", "website_clicks",
-            "rating_count", "rating_avg", "position", "engaged_accounts");
+            "rating_count", "rating_avg", "position", "engaged_accounts", "saves", "pin_clicks");
 
     /** The prefix of a measure that names a product feed's own metric. */
     public static final String PRODUCT_MEASURE_PREFIX = "product:";
@@ -242,6 +242,7 @@ public final class MetricCatalog {
             "meta", "Meta",
             "youtube", "YouTube",
             "tiktok", "TikTok",
+            "pinterest", "Pinterest",
             "app-store-connect", "App Store Connect",
             PRODUCT_CONNECTOR_ID, "Product metrics");
 
@@ -422,10 +423,10 @@ public final class MetricCatalog {
                     4),
             // TikTok's account stats (followers, video count, likes) are written only when the server flag
             // enables the user.info.stats scope and the connection's granted scopes include it.
-            new Channel(MetricChannel.SOCIAL, "Social", List.of("meta", "youtube", "tiktok"),
+            new Channel(MetricChannel.SOCIAL, "Social", List.of("meta", "youtube", "tiktok", "pinterest"),
                     List.of(
                             defined(level("followers", "Followers", false),
-                                    count("Meta, YouTube and TikTok: followers or subscribers on the latest reading",
+                                    count("Meta, YouTube, TikTok and Pinterest: followers or subscribers on the latest reading",
                                             "followers")),
                             defined(level("media_count", "Posts", true),
                                     count("Meta, YouTube and TikTok: posts or videos on the account, latest reading",
@@ -433,9 +434,19 @@ public final class MetricCatalog {
                             defined(level("channel_views", "Channel views", true),
                                     count("YouTube: lifetime channel views, latest reading", "channel_views")),
                             defined(optionalSum("website_clicks", "Website clicks", Unit.COUNT, Good.UP, true),
-                                    count("Meta: taps on the profile's website link", "website_clicks")),
+                                    count("Meta: taps on the profile's website link; Pinterest: outbound clicks from Pins to your "
+                                            + "website (organic)", "website_clicks")),
                             defined(level("likes", "Likes", true),
                                     count("TikTok: total likes the account has received, latest reading", "likes")),
+                            // Pinterest-native daily flows (organic): nothing the other platforms report means the same
+                            // thing (a save is not a like, a Pin click is a close-up rather than a view), so each has its
+                            // own metric. They appear only for a workspace with a Pinterest connection.
+                            defined(optionalSum("impressions", "Impressions", Unit.COUNT, Good.UP, true),
+                                    count("Pinterest: times your Pins were shown (organic)", "impressions")),
+                            defined(optionalSum("saves", "Saves", Unit.COUNT, Good.UP, true),
+                                    count("Pinterest: times people saved your Pins (organic)", "saves")),
+                            defined(optionalSum("pin_clicks", "Pin clicks", Unit.COUNT, Good.UP, true),
+                                    count("Pinterest: clicks to open a close-up of your Pins (organic)", "pin_clicks")),
                             // Audience demographics ride dimension rows (instagram|age:25-34); hidden so they never
                             // join the headline or the totals, and read only by the audience tables below.
                             defined(hiddenLevel("audience_followers"),
@@ -449,7 +460,10 @@ public final class MetricCatalog {
                             levelColumn("media_count", "Posts"),
                             levelColumn("channel_views", "Channel views"),
                             sumColumn("website_clicks", "website_clicks", "Website clicks", Unit.COUNT),
-                            levelColumn("likes", "Likes"))),
+                            levelColumn("likes", "Likes"),
+                            sumColumn("impressions", "impressions", "Impressions", Unit.COUNT),
+                            sumColumn("saves", "saves", "Saves", Unit.COUNT),
+                            sumColumn("pin_clicks", "pin_clicks", "Pin clicks", Unit.COUNT))),
                             audienceDimension("audience_age", "Audience by age", "age"),
                             audienceDimension("audience_gender", "Audience by gender", "gender"),
                             audienceDimension("audience_country", "Audience by country", "country")),

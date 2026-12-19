@@ -17,7 +17,7 @@ import { ExternalLink } from 'lucide-react'
 import type { PublishPlatform } from '@/components/marketing/destinations/types'
 import type { WorkItemExternalLink } from '@/components/workitems/listTypes'
 
-const POST_PLATFORMS: readonly PublishPlatform[] = ['facebook', 'instagram', 'youtube', 'tiktok']
+const POST_PLATFORMS: readonly PublishPlatform[] = ['facebook', 'instagram', 'youtube', 'tiktok', 'pinterest']
 
 /** Whether a link is a live social post: its Asset type starts with `<platform>_`. */
 export function isPostLink(link: WorkItemExternalLink): boolean {

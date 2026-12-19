@@ -11,7 +11,7 @@ export const MARKETING_VIEW: WorkflowView = {
   defaultView: 'list',
   version: 1,
   types: ['POST'],
-  assetTypes: ['facebook_post', 'instagram_post', 'youtube_video', 'tiktok_post'],
+  assetTypes: ['facebook_post', 'instagram_post', 'youtube_video', 'tiktok_post', 'pinterest_pin'],
   statuses: [
     { id: 'DRAFT', label: 'Draft', category: 'open' },
     { id: 'IN_REVIEW', label: 'In Review', category: 'in_progress' },
@@ -56,6 +56,7 @@ export function manualOption(platform: PublishTargetOption['platform']): Publish
     instagram: 'Instagram (manual)',
     youtube: 'YouTube (manual)',
     tiktok: 'TikTok (manual)',
+    pinterest: 'Pinterest (manual)',
   }
   return {
     platform,

@@ -23,6 +23,7 @@ const NAMES: Record<string, string> = {
   instagram: 'Instagram',
   youtube: 'YouTube',
   tiktok: 'TikTok',
+  pinterest: 'Pinterest',
 }
 
 function displayName(platform: string): string {

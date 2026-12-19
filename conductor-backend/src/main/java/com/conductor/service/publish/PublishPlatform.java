@@ -80,7 +80,12 @@ public record PublishPlatform(String id,
         /** The creator's recorded consent must stand for the current bundle. */
         CREATOR_CONSENT,
         /** Video length is capped per connected creator, read from the connection's cached config. */
-        CREATOR_DURATION_CAP
+        CREATOR_DURATION_CAP,
+        /**
+         * A destination board must be chosen from the boards cached on the connection (Pinterest: a Pin is
+         * created on a board, which Pinterest does not default for the account).
+         */
+        BOARD_REQUIRED
     }
 
     /**

@@ -27,6 +27,7 @@ import java.util.concurrent.Executors;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.Mockito.lenient;
 import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.verify;
@@ -238,7 +239,7 @@ class IntegrationFetchServiceTest {
                 PROJECT_ID, CONNECTOR_ID, CONNECTION_ID, "stale-token", "refresh-token",
                 Instant.now().minusSeconds(60), Map.of(), null));
         when(cacheRepository.findByConnectionId(CONNECTION_ID)).thenReturn(Optional.empty());
-        when(oAuthFlowService.refreshAccessToken(oauthConn, "refresh-token"))
+        when(oAuthFlowService.withFreshToken(eq(oauthConn), any(ConnectionContext.class)))
                 .thenThrow(new OAuthReauthRequiredException("refresh token dead", null));
 
         ConnectorData result = service.fetchData(CONNECTION_ID, true);

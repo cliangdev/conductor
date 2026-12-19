@@ -210,13 +210,35 @@ class MetricCatalogDefinitionsTest {
     void socialListsTikTokAndLikesAsAnOptionalLevelWithALikesColumn() {
         Channel social = MetricCatalog.channel(MetricChannel.SOCIAL).orElseThrow();
 
-        assertThat(social.connectorIds()).containsExactly("meta", "youtube", "tiktok");
+        assertThat(social.connectorIds()).containsExactly("meta", "youtube", "tiktok", "pinterest");
         assertThat(MetricCatalog.connectorName("tiktok")).isEqualTo("TikTok");
+        assertThat(MetricCatalog.connectorName("pinterest")).isEqualTo("Pinterest");
         Metric likes = social.metric("likes").orElseThrow();
         assertThat(likes.label()).isEqualTo("Likes");
         assertThat(likes.agg()).isEqualTo(Aggregation.LEVEL);
         assertThat(likes.optional()).isTrue();
         assertThat(social.dimensions().get(0).columns()).extracting(MetricCatalog.Column::key).contains("likes");
+    }
+
+    @Test
+    void socialDeclaresPinterestsDailyFlowsAsOptionalSumsWithPlatformColumns() {
+        Channel social = MetricCatalog.channel(MetricChannel.SOCIAL).orElseThrow();
+
+        for (String key : List.of("impressions", "saves", "pin_clicks", "website_clicks")) {
+            Metric metric = social.metric(key).orElseThrow();
+            assertThat(metric.agg()).as(key).isEqualTo(Aggregation.SUM);
+            assertThat(metric.optional()).as(key).isTrue();
+            assertThat(metric.definition()).as(key).isNotNull();
+        }
+        assertThat(social.dimensions().get(0).columns()).extracting(MetricCatalog.Column::key)
+                .contains("impressions", "saves", "pin_clicks", "website_clicks");
+        // Pinterest's outbound clicks share the existing metric, so the definition names both platforms.
+        assertThat(social.metric("website_clicks").orElseThrow().definition().source()).contains("Pinterest");
+        // The Pinterest-native metrics must not displace the four headline numbers.
+        assertThat(social.headlineMetrics()).extracting(Metric::key)
+                .containsExactly("followers", "media_count", "channel_views", "website_clicks");
+        assertThat(MetricCatalog.isMeasure("saves")).isTrue();
+        assertThat(MetricCatalog.isMeasure("pin_clicks")).isTrue();
     }
 
     @Test

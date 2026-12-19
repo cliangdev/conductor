@@ -140,7 +140,7 @@ class WorkflowSeederTest {
         assertThat(chart.schemaVersion()).isEqualTo(1);
         assertThat(chart.types()).containsExactly("POST");
         assertThat(chart.assetTypes())
-                .containsExactly("facebook_post", "instagram_post", "youtube_video", "tiktok_post");
+                .containsExactly("facebook_post", "instagram_post", "youtube_video", "tiktok_post", "pinterest_pin");
     }
 
     @Test

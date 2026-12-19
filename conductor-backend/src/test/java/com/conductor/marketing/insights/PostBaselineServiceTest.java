@@ -47,6 +47,10 @@ class PostBaselineServiceTest {
         assertThat(PostSettleWindows.isSettled("instagram", NOW.minusHours(71), NOW)).isFalse();
         assertThat(PostSettleWindows.isSettled("youtube", NOW.minusHours(72), NOW)).isTrue();
         assertThat(PostSettleWindows.isSettled("facebook", NOW.minusDays(7), NOW)).isTrue();
+        // Pinterest keeps accruing for a week and reports a day or two late.
+        assertThat(PostSettleWindows.of("pinterest")).isEqualTo(java.time.Duration.ofDays(7));
+        assertThat(PostSettleWindows.isSettled("pinterest", NOW.minusDays(6), NOW)).isFalse();
+        assertThat(PostSettleWindows.isSettled("pinterest", NOW.minusDays(7), NOW)).isTrue();
         assertThat(PostSettleWindows.isSettled("somewhere-else", NOW.minusHours(80), NOW)).isTrue();
         assertThat(PostSettleWindows.isSettled("somewhere-else", NOW.minusHours(10), NOW)).isFalse();
         // No fire time, no age: never settled, so it stays out of every baseline, lift and verdict.

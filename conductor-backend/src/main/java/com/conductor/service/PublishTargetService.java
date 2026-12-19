@@ -58,6 +58,7 @@ import java.util.stream.Collectors;
  *       (work item, platform, connection) triple rather than on (work item, connection).</li>
  *   <li><b>youtube</b> → a {@code youtube} target for the channel.</li>
  *   <li><b>tiktok</b> → a {@code tiktok} target for the creator.</li>
+ *   <li><b>pinterest</b> → a {@code pinterest} target for the account, carrying its cached boards.</li>
  * </ul>
  *
  * <p>A platform the project has no connection for simply does not appear — an unavailable destination is
@@ -105,11 +106,13 @@ public class PublishTargetService {
     static final String CONNECTOR_META = "meta";
     static final String CONNECTOR_YOUTUBE = "youtube";
     static final String CONNECTOR_TIKTOK = "tiktok";
+    static final String CONNECTOR_PINTEREST = "pinterest";
 
     static final String PLATFORM_FACEBOOK = "facebook";
     static final String PLATFORM_INSTAGRAM = "instagram";
     static final String PLATFORM_YOUTUBE = "youtube";
     static final String PLATFORM_TIKTOK = "tiktok";
+    static final String PLATFORM_PINTEREST = "pinterest";
 
     /**
      * The non-secret identifiers each connector stores on its connection row. Duplicated as literals
@@ -131,6 +134,7 @@ public class PublishTargetService {
     private static final String CONFIG_CHANNEL_TITLE = "channelTitle";
     private static final String CONFIG_CREATOR_NICKNAME = "creatorNickname";
     private static final String CONFIG_CREATOR_USERNAME = "creatorUsername";
+    private static final String CONFIG_PINTEREST_USERNAME = "username";
 
     private static final String ACTIVE = "ACTIVE";
 
@@ -161,6 +165,8 @@ public class PublishTargetService {
      *                            than one that names nothing
      */
     /**
+     * @param boards     a Pinterest account's boards as cached on the connection; null off Pinterest and for a
+     *                   connection whose boards were never cached ({@code PinterestBoardsService} refreshes them)
      * @param optionKeys the {@code publishOptions} keys this platform's targets accept — the
      *                   {@link PublishPlatform#optionParams()} whitelist, so a client can discover what a
      *                   target may carry rather than guessing from a platform name
@@ -181,12 +187,16 @@ public class PublishTargetService {
                                Boolean duetDisabled,
                                Boolean stitchDisabled,
                                Integer maxVideoPostDurationSec,
-                               String appEnvironment) {
+                               String appEnvironment,
+                               List<Board> boards) {
 
         String key() {
             return selectionKey(platform, connectionId);
         }
     }
+
+    /** One Pinterest board as cached on its connection. */
+    public record Board(String id, String name, String privacy) {}
 
     /**
      * One chosen destination, as a client expresses it: where the post goes, and how it goes out there.
@@ -1134,7 +1144,7 @@ public class PublishTargetService {
 
     private List<TargetOption> deriveOptions(String projectId) {
         List<TargetOption> options = new ArrayList<>();
-        // ONE query for all three connectors, selecting only the columns a picker needs: the full rows carry
+        // ONE query for every publishing connector, selecting only the columns a picker needs: the full rows carry
         // the encrypted access, refresh and webhook tokens, which nothing here reads.
         Map<String, List<ConnectionRepository.PublishableConnection>> connections = activeConnections(projectId);
         for (ConnectionRepository.PublishableConnection connection : connections.getOrDefault(CONNECTOR_META, List.of())) {
@@ -1164,7 +1174,14 @@ public class PublishTargetService {
             options.add(option(connection, platformRegistry.require(PLATFORM_TIKTOK),
                     nickname != null ? nickname : stringValue(config, CONFIG_CREATOR_USERNAME),
                     stringListValue(config, PublishOptionsValidator.CONFIG_PRIVACY_LEVEL_OPTIONS),
-                    nickname, creatorFlags(config), tiktokAppEnvironment(config)));
+                    nickname, creatorFlags(config), tiktokAppEnvironment(config), null));
+        }
+        for (ConnectionRepository.PublishableConnection connection : connections.getOrDefault(CONNECTOR_PINTEREST, List.of())) {
+            Map<String, Object> config = parseConfig(connection.getConfigJson());
+            String username = stringValue(config, CONFIG_PINTEREST_USERNAME);
+            options.add(option(connection, platformRegistry.require(PLATFORM_PINTEREST),
+                    username != null ? "@" + username : null, null, null, new Object[4], null,
+                    boards(config)));
         }
         // Manual destinations last, and always, one per platform the pipeline knows. Offering them even to
         // a fully connected project is deliberate rather than a fallback: a post that has to go out
@@ -1175,14 +1192,29 @@ public class PublishTargetService {
         for (PublishPlatform platform : platformRegistry.all()) {
             options.add(new TargetOption(platform.id(), null, null, platform.manualLabel(),
                     PublishLane.MANUAL, null, null, null, null, null, optionKeys(platform), formats(platform),
-                    null, null, null, null, null));
+                    null, null, null, null, null, null));
         }
         return List.copyOf(options);
     }
 
     private static TargetOption option(ConnectionRepository.PublishableConnection connection, PublishPlatform platform,
                                        String label) {
-        return option(connection, platform, label, null, null, new Object[4], null);
+        return option(connection, platform, label, null, null, new Object[4], null, null);
+    }
+
+    /** The boards cached on a Pinterest connection, in Pinterest's order; null when never cached. */
+    private static List<Board> boards(Map<String, Object> config) {
+        if (!(config.get(PublishOptionsValidator.CONFIG_BOARDS) instanceof List<?> rows)) {
+            return null;
+        }
+        List<Board> boards = new ArrayList<>();
+        for (Object row : rows) {
+            if (row instanceof Map<?, ?> map && map.get("id") instanceof String id && !id.isBlank()) {
+                boards.add(new Board(id, map.get("name") instanceof String name ? name : id,
+                        map.get("privacy") instanceof String privacy ? privacy : null));
+            }
+        }
+        return List.copyOf(boards);
     }
 
     /** The creator's cached interaction switches and duration cap; null entries are unknown. */
@@ -1196,14 +1228,14 @@ public class PublishTargetService {
 
     private static TargetOption option(ConnectionRepository.PublishableConnection connection, PublishPlatform platform,
                                        String label, List<String> privacyLevelOptions, String creatorNickname,
-                                       Object[] creatorFlags, String appEnvironment) {
+                                       Object[] creatorFlags, String appEnvironment, List<Board> boards) {
         return new TargetOption(platform.id(), connection.getConnectorId(), connection.getId(),
                 label != null ? label : fallbackLabel(connection),
                 platform.automatedLane(), connection.getHealthStatus(), connection.getHealthMessage(),
                 connection.getHealthDetail(),
                 privacyLevelOptions, creatorNickname, optionKeys(platform), formats(platform),
                 (Boolean) creatorFlags[0], (Boolean) creatorFlags[1], (Boolean) creatorFlags[2],
-                (Integer) creatorFlags[3], appEnvironment);
+                (Integer) creatorFlags[3], appEnvironment, boards);
     }
 
     /** Which platform app authorized a TikTok connection; no stored value is a production one, an unrecognised one is null. */
@@ -1236,7 +1268,7 @@ public class PublishTargetService {
      */
     private Map<String, List<ConnectionRepository.PublishableConnection>> activeConnections(String projectId) {
         return connectionRepository.findPublishableByProjectIdAndConnectorIdIn(projectId,
-                        List.of(CONNECTOR_META, CONNECTOR_YOUTUBE, CONNECTOR_TIKTOK)).stream()
+                        List.of(CONNECTOR_META, CONNECTOR_YOUTUBE, CONNECTOR_TIKTOK, CONNECTOR_PINTEREST)).stream()
                 .filter(c -> ACTIVE.equals(c.getStatus()))
                 .sorted(Comparator.comparing(ConnectionRepository.PublishableConnection::getId))
                 .collect(Collectors.groupingBy(ConnectionRepository.PublishableConnection::getConnectorId,

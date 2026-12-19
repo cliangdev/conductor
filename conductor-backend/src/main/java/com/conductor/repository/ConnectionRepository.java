@@ -53,6 +53,24 @@ public interface ConnectionRepository extends JpaRepository<Connection, String> 
     Optional<Connection> findByIdAndConnectorId(String id, String connectorId);
 
     /**
+     * Blocks until this connection's token-refresh advisory lock is free, then holds it until the current
+     * transaction ends. Must run inside a transaction. Keyed on the connection id only, so it serialises
+     * refreshes of one connection across every backend instance without touching the row itself.
+     */
+    @Query(value = "SELECT count(*) FROM (SELECT pg_advisory_xact_lock(hashtextextended(:id, 0))) AS locked",
+            nativeQuery = true)
+    long lockTokenRefresh(@Param("id") String id);
+
+    /**
+     * Bounds how long this transaction waits for any lock ({@code SET LOCAL lock_timeout}, which Postgres
+     * cannot parameterise, hence {@code set_config(..., true)}). Run before {@link #lockTokenRefresh} so a
+     * pathological wait on the advisory lock fails fast with a lock-timeout error instead of holding a
+     * pooled connection indefinitely. Must run inside a transaction.
+     */
+    @Query(value = "SELECT set_config('lock_timeout', :timeout, true)", nativeQuery = true)
+    String setLocalLockTimeout(@Param("timeout") String timeout);
+
+    /**
      * Generic, connector-agnostic config-routing mechanism: looks up connections by a top-level
      * value inside {@code config_json}. This is the intended extensibility point for resolving a
      * connection from an inbound payload without a connector-specific column on this generic table

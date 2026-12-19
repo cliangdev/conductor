@@ -6,8 +6,13 @@ import { DestinationRowDetails } from './DestinationRowDetails'
 import type { DestinationActions, DestinationRowModel } from './model'
 import type { CarouselAs } from './types'
 
-function row(platform: 'tiktok' | 'instagram', carouselAs: CarouselAs | null): DestinationRowModel {
-  const opt = platform === 'tiktok' ? tiktokOption('c1') : option({ platform: 'instagram', connectionId: 'ig' })
+function row(platform: 'tiktok' | 'instagram' | 'pinterest', carouselAs: CarouselAs | null): DestinationRowModel {
+  const opt =
+    platform === 'tiktok'
+      ? tiktokOption('c1')
+      : platform === 'pinterest'
+        ? option({ platform: 'pinterest', connectionId: 'pi', boards: [{ id: 'b1', name: 'Recipes' }] })
+        : option({ platform: 'instagram', connectionId: 'ig' })
   return {
     key: `${platform} x`,
     option: { ...opt, formats: ['feed'] },
@@ -31,6 +36,8 @@ function row(platform: 'tiktok' | 'instagram', carouselAs: CarouselAs | null): D
     },
     instagramOptions: {},
     youtubeOptions: {},
+    pinterestOptions: {},
+    trackedLink: null,
     carouselAs,
     effectiveAssets: [],
     blockers: [],
@@ -111,5 +118,39 @@ describe('a handed-off row note', () => {
         completing={false} consentSaving={false} consentError={null} actions={actions} onCancelComplete={() => {}} />,
     )
     expect(screen.getByText('TikTok rejected it.').className).toContain('text-status-failed')
+  })
+})
+
+describe('DestinationRowDetails — Pinterest', () => {
+  it('shows the board, link, alt text and AI options and wires them to the actions', async () => {
+    const actions = {
+      setCarouselAs: vi.fn(),
+      setFormat: vi.fn(),
+      setContent: vi.fn(),
+      setPinterestOptions: vi.fn(),
+      refreshBoards: vi.fn(async () => {}),
+    } as unknown as DestinationActions
+    const r = row('pinterest', null)
+    render(
+      <DestinationRowDetails row={r} mode="pick" assets={[]} caption={null} saving={false} locked={false}
+        completing={false} consentSaving={false} consentError={null} actions={actions} onCancelComplete={() => {}} />,
+    )
+    await userEvent.selectOptions(screen.getByLabelText('Board'), 'b1')
+    expect(actions.setPinterestOptions).toHaveBeenCalledWith(r, { boardId: 'b1' })
+    await userEvent.click(screen.getByRole('button', { name: /refresh boards/i }))
+    expect(actions.refreshBoards).toHaveBeenCalledWith(r)
+    expect(screen.getByLabelText('Link')).toBeInTheDocument()
+    expect(screen.getByLabelText('Alt text')).toBeInTheDocument()
+  })
+
+  it('shows no Pinterest options on a manual destination', () => {
+    const r = row('pinterest', null)
+    r.manual = true
+    const actions = { setCarouselAs: vi.fn(), setFormat: vi.fn(), setContent: vi.fn() } as unknown as DestinationActions
+    render(
+      <DestinationRowDetails row={r} mode="pick" assets={[]} caption={null} saving={false} locked={false}
+        completing={false} consentSaving={false} consentError={null} actions={actions} onCancelComplete={() => {}} />,
+    )
+    expect(screen.queryByLabelText('Board')).not.toBeInTheDocument()
   })
 })

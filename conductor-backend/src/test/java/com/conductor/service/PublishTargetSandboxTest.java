@@ -60,7 +60,7 @@ class PublishTargetSandboxTest {
                 view("tt-legacy", "tiktok", "{\"creatorNickname\":\"Acme\"}"),
                 view("yt", "youtube", "{\"channelId\":\"c\",\"channelTitle\":\"Chan\"}"));
 
-        List<PublishTargetOption> options = new PublishTargetController(service, null, null, null)
+        List<PublishTargetOption> options = new PublishTargetController(service, null, null, null, null)
                 .listProjectPublishTargets(PROJECT).getBody();
 
         assertThat(env(options, "tt-sandbox")).isEqualTo(PublishTargetOption.AppEnvironmentEnum.SANDBOX);

@@ -11,6 +11,7 @@ const PLATFORMS: [PublishPlatform, string, string][] = [
   ['instagram', 'Instagram', 'Ig'],
   ['youtube', 'YouTube', 'Yt'],
   ['tiktok', 'TikTok', 'Tt'],
+  ['pinterest', 'Pinterest', 'Pi'],
 ]
 
 describe('PlatformIcon', () => {

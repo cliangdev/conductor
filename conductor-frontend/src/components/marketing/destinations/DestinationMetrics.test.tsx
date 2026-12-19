@@ -9,6 +9,7 @@ describe('unreportedNote', () => {
     // Views come from the insights edges the Meta connection is granted, for Instagram and Facebook alike.
     expect(unreportedNote(['instagram', 'youtube', 'instagram'])).toBe("Youtube doesn't report shares.")
     expect(unreportedNote(['instagram', 'facebook'])).toBeNull()
+    expect(unreportedNote(['pinterest'])).toBe("Pinterest doesn't report shares.")
     expect(unreportedNote(['mastodon'])).toBeNull()
   })
 })

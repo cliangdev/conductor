@@ -1,4 +1,4 @@
-# Testing publishing against live Facebook, Instagram, TikTok and YouTube
+# Testing publishing against live Facebook, Instagram, TikTok, YouTube and Pinterest
 
 Everything in the publishing pipeline has been exercised against stub connectors and a real browser,
 but nothing has yet published to a real Facebook Page, Instagram account or TikTok creator. This is
@@ -101,18 +101,40 @@ before the production app is approved. Its figures are test data, so they never 
    public. That is Google's lock on the API project, not a Conductor bug. Upload quota is about 100 a day
    for the whole app; check the live quota page.
 
+### Pinterest
+
+1. The account that will publish must be a Pinterest **business** account (Settings → Account
+   management → Account type). Apps registered after Sep 14 2026 get `403 PINNER_DATA_ACCESS_DENIED`
+   for personal accounts, and Conductor refuses those at connect with a message saying so.
+2. A **Pinterest developer app** (developers.pinterest.com → My apps) with
+   `https://conductor.rexipe.io/api/v1/oauth/callback` as a redirect URI. Store its app id and secret in
+   Secret Manager as `PINTEREST_APP_ID` and `PINTEREST_APP_SECRET`, bound to the backend service. The
+   deploy binds both, so they must exist before the backend deploys.
+3. Scopes Conductor requests: `user_accounts:read` (account and analytics), `boards:read`,
+   `boards:write`, `pins:read`, `pins:write`. Pinterest's Create Pin endpoint requires all four
+   boards/pins scopes even though Conductor never creates boards.
+4. **While the app has Trial access, every Pin and board it creates is visible only to the account
+   owner.** That is Pinterest's sandboxing, not a Conductor bug, and it makes Trial safe for this
+   matrix. Trial also caps writes at 300 and analytics at 1,000 requests a day for the whole app.
+   Standard access lifts both; the upgrade needs a screen recording of the OAuth flow and a publish.
+5. Access tokens last 30 days and refresh tokens 60 days, and every refresh **replaces** the refresh
+   token. Conductor persists the new one and serialises refreshes per connection; the 6-hourly metrics
+   feed keeps an idle connection's token alive.
+
 ## Connect the accounts in Conductor
 
 Only a workspace **ADMIN** can authorize a connection.
 
-1. Nothing to configure for Meta, TikTok or YouTube. All three publish through Conductor's own app,
+1. Nothing to configure for Meta, TikTok, YouTube or Pinterest. All four publish through Conductor's own app,
    whose credentials come from the deployment environment, so the connector page shows a read-only
    note rather than a credential form. If it instead says the deployment has not configured the
    platform app, the `TIKTOK_CLIENT_KEY`/`TIKTOK_CLIENT_SECRET`, `META_APP_ID`/`META_APP_SECRET` or
-   `YOUTUBE_OAUTH_CLIENT_ID`/`YOUTUBE_OAUTH_CLIENT_SECRET` secrets are missing from the backend service.
+   `YOUTUBE_OAUTH_CLIENT_ID`/`YOUTUBE_OAUTH_CLIENT_SECRET` or `PINTEREST_APP_ID`/`PINTEREST_APP_SECRET`
+   secrets are missing from the backend service.
 2. **Authorize** → consent as the account that holds the app role → pick the Page. The connection
    card should show the Page and, if linked, the Instagram username. For TikTok the card shows the
-   creator's nickname and caches the privacy levels the account may use.
+   creator's nickname and caches the privacy levels the account may use. For Pinterest it shows
+   `@username` and caches the account's boards.
 3. Open a Post's *Destinations* panel. You should see one row per account: the Page, the linked
    Instagram account, the TikTok creator, and a by-hand destination for any platform with no account.
    Open a row (the chevron) for its format control (Feed / Reel / Story), on the Meta rows only.
@@ -150,9 +172,16 @@ the Post reaching Published or Failed.
 | 11 | Any of 1–3 | Unschedule from Scheduled | Native post disappears from the Page's scheduled posts (`REVOKED`), Post back to Approved |
 | 12 | Any failed row | **Retry** on the Post | Row back to `PENDING` with a fresh idempotency key, fires again |
 | 13 | One vertical MP4 under 3 min, title, scheduled | YouTube | Uploaded as private with a publish time; the row hands off and the permalink appears. **Until the audit, it stays private after the time** (expected); after it, YouTube flips it public |
+| 14 | One 2:3 JPEG (a `2x3` Creative via **Use in Post**), title, caption, board, **Use tracked link**, alt text | Pinterest | Row stays `PENDING` until the time, `Dispatching publish`, Pin appears on the chosen board with the title, description and link; `pin_id` and permalink on the row. On Trial it is visible only when signed in as the account owner |
+| 15 | 2–5 JPEG/PNG, board, link | Pinterest | Carousel Pin, same lifecycle as 14; mixed aspects warn at preflight |
+| 16 | Pinterest row with a video, or with no board | Pinterest | Refused at the gate: "Pinterest video Pins aren't supported yet" / "has no board chosen" |
 
 For YouTube, row 13 is preceded by connecting a channel (the card shows its title), and followed by a metrics pull
 (views, likes, comments, watch time and average view percentage; the last two need `yt-analytics.readonly`).
+
+For Pinterest, before row 14: create a board on Pinterest after connecting, then **Refresh boards** in the
+row; the new board must appear in the picker. Opening an approved Post's Pinterest row must not change its
+approval (the tracked link is offered with a button, never filled in on open).
 
 Also worth one deliberate failure: a TikTok Post with `privacyLevel: PUBLIC_TO_EVERYONE` on an
 unaudited app must be refused at the gate, naming the allowed levels.
@@ -168,6 +197,13 @@ unaudited app must be refused at the gate, naming the allowed levels.
   `GET /api/v2/projects/{projectId}/work-items/{id}/publish-metrics` or the MCP `get_post_analytics`.
   Instagram counts likes and comments; Facebook adds shares (feed posts) and reads views and reach
   (feed posts) or views (Reels) via `read_insights`; TikTok needs the `video.list` scope.
+  Pinterest reads each Pin's analytics (impressions as views, saves, reactions, comments, pin and
+  outbound clicks); Pinterest reports with a 1–2 day lag, so a Pin published today shows numbers after
+  a day or two.
+- Pinterest's `channel_metrics` feed stores a day only once Pinterest marks it `READY`, so the latest
+  one or two days are always missing from the overview. Followers come from the account read at pull
+  time; outbound clicks count as website clicks in the Social row; impressions, saves and Pin clicks
+  appear in the Social channel's By-platform breakdown.
 - Compare the recorded counts for one Facebook feed post and one Reel against what Facebook shows:
   likes should match the reaction total, and views should be non-null (reach too, for the feed post).
   A connection made before `read_insights` returns a reconnect hint instead of views.
@@ -179,13 +215,16 @@ unaudited app must be refused at the gate, naming the allowed levels.
 - **A Facebook story cannot be scheduled on Facebook's side**, so its row does not hand off; it waits
   `PENDING` and fires at the time. That is the app-managed lane, not a stuck row.
 - **A vertical video under three minutes on YouTube becomes a Short.** Preflight warns.
+- **A Pinterest publish that times out or gets a 5xx is not retried automatically.** Pinterest has no
+  idempotency key, so a retry could duplicate the Pin (which its spam rules penalise). The row fails
+  with "Check the Pinterest profile before retrying"; check, then Retry or Mark published.
 - **Signed URLs expire after 15 minutes.** Media is fetched at hand-off or dispatch, so this only
   bites if a platform is slow to pull a large video; the row fails with the platform's message and
   Retry re-signs.
 
 ## Sign-off
 
-The feature is proven when rows 1, 3, 4, 5, 7, 8 and 9 have published, one native post has been
+The feature is proven when rows 1, 3, 4, 5, 7, 8, 9 and 14 have published, one native post has been
 unscheduled cleanly, one failed row has been retried, and a metrics pull has filled at least one
 target's counts. Record the platform post ids and permalinks from the destination rows in the test
 workspace's Post comments so the run can be audited later.

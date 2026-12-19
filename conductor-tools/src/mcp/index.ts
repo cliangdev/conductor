@@ -1170,7 +1170,7 @@ export const TOOLS = [
   },
   {
     name: 'list_publish_targets',
-    description: 'Accounts a project can publish to: platform, connectionId, label, lane, health, accepted options and post formats, plus a manual destination per platform. With issueId, also that Work Item\'s selected targets and their outcomes. Call before set_publish_targets or create_post.',
+    description: 'Accounts a project can publish to: platform, connectionId, label, lane, health, accepted options and post formats (a Pinterest account also lists its boards: its boardId option must be one of them; null boards means refresh them in the app first), plus a manual destination per platform. With issueId, also that Work Item\'s selected targets and their outcomes. Call before set_publish_targets or create_post.',
     inputSchema: {
       type: 'object',
       properties: {
@@ -1276,7 +1276,7 @@ export const TOOLS = [
       type: 'object',
       properties: {
         text: { type: 'string', description: 'The caption that goes out' },
-        title: { type: 'string', description: 'Post title (optional — defaults to the caption\'s first line). Published as the YouTube title and TikTok headline.' },
+        title: { type: 'string', description: 'Post title (optional — defaults to the caption\'s first line). Published as the YouTube title, TikTok headline and Pinterest Pin title.' },
         media: {
           type: 'array',
           items: {
@@ -1298,7 +1298,7 @@ export const TOOLS = [
           items: {
             type: 'object',
             properties: {
-              platform: { type: 'string', description: 'facebook, instagram, youtube, tiktok, … (from list_publish_targets)' },
+              platform: { type: 'string', description: 'facebook, instagram, youtube, tiktok, pinterest, … (from list_publish_targets)' },
               account: { type: 'string', description: 'The account\'s label or connectionId from list_publish_targets. Omit for the manual destination.' },
               format: { type: 'string', enum: ['feed', 'reel', 'story'], description: 'The surface this destination publishes to (default feed). Must be one of that platform\'s formats in list_publish_targets.' },
               captionOverride: { type: 'string', description: 'Copy for this destination alone (optional). Ignored by a story.' },
@@ -2380,7 +2380,7 @@ export const TOOLS = [
   },
   {
     name: 'attach_creative_to_post',
-    description: "Attach a Creative's rendered frames to a Post as its media — placement to platform (9x16 to TikTok/Instagram Reels, 4x5 to Instagram feed, 1x1 to Facebook, story to story targets; sequence frames in order) — for every destination that has not set its own custom media. A Post holds one render of a Creative: attaching a newer render replaces the Post's assets from the older render (a destination with its own media keeps its choice but its old-render frame is swapped for the new one). A CAROUSEL goes to Instagram feed (4x5), Facebook feed (1x1, else 4x5) and TikTok (9x16); Reels, Stories and YouTube cannot take its photos. A CAROUSEL with a track also has a slideshow video: per target, carouselAs (photos | video) in publish options picks which is sent (default video for TikTok and YouTube, photos for Instagram and Facebook feed). Uses the latest SUCCEEDED, non-preview render unless renderId is given (a CLIP or CAROUSEL with none is rendered first). A DRAFT Creative that passes readiness becomes READY on attach; the result's creativeState is its state afterwards and stateNote, when set, says why it stayed DRAFT. Call get_post_status (postId) to verify. Pre-flight for a CAROUSEL or CLIP with a 9x16 placement: the rendered pixels are read for text under the platform UI, and an error (top y<290 on slide 1 or in the first 3 s) is refused with code SAFE_ZONE_TEXT and the checks; fix the media, or pass ignoreSafeZone: true only after the person accepts it. Warnings are returned as safeZoneChecks.",
+    description: "Attach a Creative's rendered frames to a Post as its media — placement to platform (9x16 to TikTok/Instagram Reels, 4x5 to Instagram feed, 1x1 to Facebook, 2x3 to Pinterest, story to story targets; sequence frames in order) — for every destination that has not set its own custom media. A Post holds one render of a Creative: attaching a newer render replaces the Post's assets from the older render (a destination with its own media keeps its choice but its old-render frame is swapped for the new one). A CAROUSEL goes to Instagram feed (4x5), Facebook feed (1x1, else 4x5) TikTok (9x16) and Pinterest (2x3, up to 5 slides); Reels, Stories and YouTube cannot take its photos. Video frames never go to Pinterest. A CAROUSEL with a track also has a slideshow video: per target, carouselAs (photos | video) in publish options picks which is sent (default video for TikTok and YouTube, photos for Instagram and Facebook feed). Uses the latest SUCCEEDED, non-preview render unless renderId is given (a CLIP or CAROUSEL with none is rendered first). A DRAFT Creative that passes readiness becomes READY on attach; the result's creativeState is its state afterwards and stateNote, when set, says why it stayed DRAFT. Call get_post_status (postId) to verify. Pre-flight for a CAROUSEL or CLIP with a 9x16 placement: the rendered pixels are read for text under the platform UI, and an error (top y<290 on slide 1 or in the first 3 s) is refused with code SAFE_ZONE_TEXT and the checks; fix the media, or pass ignoreSafeZone: true only after the person accepts it. Warnings are returned as safeZoneChecks.",
     inputSchema: {
       type: 'object',
       properties: {

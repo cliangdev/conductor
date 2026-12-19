@@ -52,7 +52,8 @@ each media file's provenance (`aiGenerated` in `context/media.json`) and the scr
   Spoken lines go through the claims check (section 4) like any other copy.
 - **Yes**: set TikTok `isAigc: true` on a video post. Conductor does not send `isAigc` on a TikTok
   photo post, so for a photo post note "turn on TikTok's AI label by hand" as a manual step. Set
-  YouTube `containsSyntheticMedia: true`. Meta has no option: note that Instagram's and Facebook's
+  YouTube `containsSyntheticMedia: true`. On Pinterest set `aiModified: true`, which sends its AI-modified
+  disclosure. Meta has no option: note that Instagram's and Facebook's
   "AI info" label must be turned on in the app.
 - **No**: text, motion graphics over a real photo, and real photos are exempt. So is content that
   is obviously unrealistic or animated. Say which of these applies.

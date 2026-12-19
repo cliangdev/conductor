@@ -23,14 +23,15 @@ class PublishPlatformRegistryTest {
     private final PublishPlatformRegistry registry = new PublishPlatformRegistry();
 
     @Test
-    void listsTheFourPlatformsInPickerOrder() {
-        assertThat(registry.ids()).containsExactly("facebook", "instagram", "youtube", "tiktok");
+    void listsThePlatformsInPickerOrder() {
+        assertThat(registry.ids()).containsExactly("facebook", "instagram", "youtube", "tiktok", "pinterest");
         assertThat(registry.all()).extracting(PublishPlatform::label)
-                .containsExactly("Facebook", "Instagram", "YouTube", "TikTok");
+                .containsExactly("Facebook", "Instagram", "YouTube", "TikTok", "Pinterest");
         assertThat(registry.all()).extracting(PublishPlatform::manualLabel)
-                .containsExactly("Facebook (manual)", "Instagram (manual)", "YouTube (manual)", "TikTok (manual)");
+                .containsExactly("Facebook (manual)", "Instagram (manual)", "YouTube (manual)", "TikTok (manual)",
+                        "Pinterest (manual)");
         assertThat(registry.all()).extracting(PublishPlatform::assetType)
-                .containsExactly("facebook_post", "instagram_post", "youtube_video", "tiktok_post");
+                .containsExactly("facebook_post", "instagram_post", "youtube_video", "tiktok_post", "pinterest_pin");
     }
 
     @Test
@@ -73,6 +74,36 @@ class PublishPlatformRegistryTest {
         assertThat(tiktok.copyAliases()).containsEntry("description", PublishPlatform.CopySource.CAPTION)
                 .containsEntry("headline", PublishPlatform.CopySource.TITLE);
         assertThat(tiktok.postIdOutputKey()).isEqualTo("post_id");
+    }
+
+    @Test
+    void pinterestIsAnAppManagedFeedOnlyPlatformWithItsOwnVocabulary() {
+        PublishPlatform pinterest = registry.require("pinterest");
+        assertThat(pinterest.connectorId()).isEqualTo("pinterest");
+        assertThat(pinterest.automatedLane()).isEqualTo(PublishLane.APP_MANAGED);
+        assertThat(pinterest.isNative()).isFalse();
+        assertThat(pinterest.publish().actionId()).isEqualTo("publish_pin");
+        assertThat(pinterest.publish().captionParam()).isEqualTo("description");
+        assertThat(pinterest.publish().copyAliases()).containsExactlyEntriesOf(
+                Map.of("title", PublishPlatform.CopySource.TITLE));
+        assertThat(pinterest.publish().postIdOutputKey()).isEqualTo("pin_id");
+        assertThat(pinterest.publish().scheduleParam()).isNull();
+        assertThat(pinterest.revoke()).isNull();
+        assertThat(pinterest.confirm()).isNull();
+        // One analytics call per Pin against a 60/min budget: 20 Pins an action call, never more.
+        assertThat(pinterest.metrics().actionId()).isEqualTo("get_pin_metrics");
+        assertThat(pinterest.metrics().maxBatch()).isEqualTo(20);
+        assertThat(pinterest.gates()).containsExactly(PublishPlatform.Gate.BOARD_REQUIRED);
+        assertThat(pinterest.formats()).containsExactly(PostFormat.FEED);
+        assertThat(pinterest.minLead()).isEqualTo(PublishPlatformRegistry.APP_MANAGED_MIN_LEAD);
+        assertThat(pinterest.optionParams()).containsExactly(
+                Map.entry("boardId", "board_id"),
+                Map.entry("link", "link"),
+                Map.entry("altText", "alt_text"),
+                Map.entry("aiModified", "ai_modified"));
+        // No slideshow video exists for Pinterest yet, so carouselAs has no meaning there.
+        assertThat(PublishPlatformRegistry.acceptsConductorOnlyOption("pinterest",
+                PublishPlatformRegistry.OPTION_CAROUSEL_AS)).isFalse();
     }
 
     @Test
@@ -121,11 +152,14 @@ class PublishPlatformRegistryTest {
     }
 
     @Test
-    void gatesAreTikToksAlone() {
+    void gatesAreDeclaredPerPlatform_tiktokOwnsTheCreatorGatesAndPinterestTheBoardGate() {
         PublishPlatform tiktok = registry.require("tiktok");
         assertThat(tiktok.has(PublishPlatform.Gate.PRIVACY_LEVEL)).isTrue();
         assertThat(tiktok.has(PublishPlatform.Gate.CREATOR_CONSENT)).isTrue();
         assertThat(tiktok.has(PublishPlatform.Gate.CREATOR_DURATION_CAP)).isTrue();
+        assertThat(tiktok.has(PublishPlatform.Gate.BOARD_REQUIRED)).isFalse();
+        assertThat(registry.require("pinterest").has(PublishPlatform.Gate.BOARD_REQUIRED)).isTrue();
+        assertThat(registry.require("pinterest").has(PublishPlatform.Gate.PRIVACY_LEVEL)).isFalse();
         for (String other : List.of("facebook", "instagram", "youtube")) {
             assertThat(registry.require(other).gates()).as(other).isEmpty();
         }

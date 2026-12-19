@@ -8,6 +8,7 @@ import { dedupeFindings, type PublishFinding, type PublishPreflight } from '@/co
 import type { PublishMetricsResponse, PublishMetricsTarget } from './DestinationMetrics'
 import type { PostFormat } from '@/components/marketing/PostFormatSelector'
 import type { InstagramPublishOptionValues } from '@/components/marketing/InstagramPublishOptions'
+import type { PinterestPublishOptionValues } from '@/components/marketing/PinterestPublishOptions'
 import type { YouTubePublishOptionValues } from '@/components/marketing/YouTubePublishOptions'
 import {
   EMPTY_TIKTOK_OPTIONS,
@@ -94,6 +95,9 @@ export interface DestinationRowModel {
   tiktokOptions: TikTokPublishOptionValues
   instagramOptions: InstagramPublishOptionValues
   youtubeOptions: YouTubePublishOptionValues
+  pinterestOptions: PinterestPublishOptionValues
+  /** The Post's own tracked link, offered to a Pinterest row's empty link. Null on every other row. */
+  trackedLink: string | null
   /** How a music CAROUSEL goes out here; null when this target's Creative has no track (no choice to make). */
   carouselAs: CarouselAs | null
   /** What actually goes out here: the chosen subset in its order, or the whole Post's media. */
@@ -120,6 +124,8 @@ export interface BuildRowsArgs {
   approvedOrLater: boolean
   mode: DestinationMode
   assets: MediaAsset[]
+  /** The Post's tracked link, when it has one (Pinterest rows offer it as their link). */
+  trackedLink?: string | null
 }
 
 /** A fire time as a person reads it on the row. Relative once it is behind us, a short calendar form ahead. */
@@ -183,7 +189,7 @@ function noteFor(
 }
 
 export function buildRows(args: BuildRowsArgs, now: Date = new Date()): DestinationRowModel[] {
-  const { options, selected, draft, preflight, metrics, consent, approvedOrLater, mode, assets } = args
+  const { options, selected, draft, preflight, metrics, consent, approvedOrLater, mode, assets, trackedLink } = args
   const availableKeys = new Set(options.map((o) => targetKey(o.platform, o.connectionId)))
   const selectedByKey = new Map(selected.map((t) => [targetKey(t.platform, t.connectionId), t]))
   // Any still-selected target whose connection has since disappeared stays visible, so it can be seen
@@ -254,6 +260,8 @@ export function buildRows(args: BuildRowsArgs, now: Date = new Date()): Destinat
       tiktokOptions,
       instagramOptions: draft.instagram[key] ?? {},
       youtubeOptions: draft.youtube[key] ?? {},
+      pinterestOptions: draft.pinterest[key] ?? {},
+      trackedLink: option.platform === 'pinterest' ? (trackedLink ?? null) : null,
       carouselAs: draft.carouselAs?.[key] ?? null,
       effectiveAssets: effectiveAssetsFor(content, assets),
       blockers: findingsFor(target, preflight?.blockers),
@@ -327,6 +335,9 @@ export interface DestinationActions {
   setTikTokOptions: (row: DestinationRowModel, next: TikTokPublishOptionValues) => void
   setInstagramOptions: (row: DestinationRowModel, next: InstagramPublishOptionValues) => void
   setYouTubeOptions: (row: DestinationRowModel, next: YouTubePublishOptionValues) => void
+  setPinterestOptions: (row: DestinationRowModel, next: PinterestPublishOptionValues) => void
+  /** Re-reads a Pinterest account's boards from Pinterest; rejects with the reason when it can't. */
+  refreshBoards: (row: DestinationRowModel) => Promise<void>
   setCarouselAs: (row: DestinationRowModel, next: CarouselAs) => void
   setContent: (row: DestinationRowModel, next: TargetContent) => void
   /** Re-sends every failed destination; the server has no per-target retry. */

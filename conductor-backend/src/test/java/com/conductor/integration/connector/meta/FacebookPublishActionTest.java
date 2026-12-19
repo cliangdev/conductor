@@ -1,12 +1,13 @@
 package com.conductor.integration.connector.meta;
 
+import com.conductor.integration.media.PublishMediaResolver;
 import com.conductor.entity.ActionInvocation;
 import com.conductor.entity.ActionInvocationStatus;
 import com.conductor.entity.Connection;
 import com.conductor.integration.ActionResult;
 import com.conductor.integration.ConnectionContext;
 import com.conductor.integration.ConnectorRegistry;
-import com.conductor.integration.connector.meta.MetaConnector.PublishMedia;
+import com.conductor.integration.media.PublishMedia;
 import com.conductor.repository.ActionInvocationRepository;
 import com.conductor.service.ActionInvocationService;
 import com.conductor.service.ConnectionService;
@@ -1118,7 +1119,7 @@ class FacebookPublishActionTest {
      * Stands in for the asset-backed resolver. Mints a distinct URL on every {@code resolve} call so a
      * test can prove the URL Meta received was created during that invocation rather than earlier.
      */
-    private static final class RecordingMediaResolver implements MetaConnector.PublishMediaResolver {
+    private static final class RecordingMediaResolver implements PublishMediaResolver {
 
         private List<PublishMedia> media = List.of();
         private byte[] bytes = new byte[0];

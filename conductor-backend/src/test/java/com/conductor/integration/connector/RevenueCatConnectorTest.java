@@ -455,7 +455,7 @@ class RevenueCatConnectorTest {
             when(connectionService.toContext(conn)).thenReturn(CREDS);
             when(cacheRepository.findByConnectionId("conn")).thenReturn(Optional.empty());
             IntegrationFetchService service = new IntegrationFetchService(registry, connectionService,
-                    mock(OAuthFlowService.class), cacheRepository, new ObjectMapper(), executor);
+                    passThroughOAuth(), cacheRepository, new ObjectMapper(), executor);
 
             ConnectorData result = service.fetchData("conn", true);
 
@@ -467,5 +467,12 @@ class RevenueCatConnectorTest {
         } finally {
             executor.shutdownNow();
         }
+    }
+
+    /** An OAuth flow whose withFreshToken hands the context back untouched, as it does for a fresh token. */
+    private static OAuthFlowService passThroughOAuth() {
+        OAuthFlowService oauth = mock(OAuthFlowService.class);
+        when(oauth.withFreshToken(any(), any())).thenAnswer(inv -> inv.getArgument(1));
+        return oauth;
     }
 }

@@ -22,6 +22,9 @@ let consentFails = false
 let consentPutBodies: Array<{ consented: boolean }> = []
 let tiktokConsentPuts: Array<{ ifMatch: string | null; body: Record<string, unknown> }> = []
 let consentPageReads = 0
+let trackedLinks: Array<{ url: string; kind: string }> = []
+let linkReads = 0
+let boardSyncs = 0
 
 const fetchMock = vi.fn(async (url: string, init?: RequestInit) => {
   const method = init?.method ?? 'GET'
@@ -38,6 +41,14 @@ const fetchMock = vi.fn(async (url: string, init?: RequestInit) => {
       return { ...selection(o, WORK_ITEM), publishOptions: t.publishOptions as never }
     })
     return jsonResponse(200, selectedTargets)
+  }
+  if (method === 'GET' && url.includes('/marketing/links')) {
+    linkReads += 1
+    return jsonResponse(200, { links: trackedLinks, total: trackedLinks.length })
+  }
+  if (method === 'POST' && url.endsWith('/connections/pi/board-syncs')) {
+    boardSyncs += 1
+    return jsonResponse(200, { ...availableTargets.find((o) => o.connectionId === 'pi')!, boards: [{ id: 'b9', name: 'Fresh' }] })
   }
   if (method === 'GET' && url.endsWith('/publish-metrics')) {
     metricsReads += 1
@@ -77,6 +88,9 @@ beforeEach(() => {
   consentPutBodies = []
   tiktokConsentPuts = []
   consentPageReads = 0
+  trackedLinks = []
+  linkReads = 0
+  boardSyncs = 0
   fetchMock.mockClear()
   vi.stubEnv('NEXT_PUBLIC_API_URL', API)
   vi.stubGlobal('fetch', fetchMock)
@@ -309,6 +323,47 @@ describe('usePostDestinations', () => {
       const prod = tiktokOption('prod', { appEnvironment: 'production' })
       const result = await load([sandbox, prod], [selection(prod, WORK_ITEM)])
       expect(result.current.sandboxTikTok).toBe(false)
+    })
+  })
+
+  describe('Pinterest', () => {
+    const pinterest = option({ platform: 'pinterest', connectionId: 'pi', label: 'rexipe', boards: null })
+
+    it('offers the Post tracked link on the row but writes nothing on load', async () => {
+      availableTargets = [pinterest]
+      selectedTargets = [selection(pinterest, WORK_ITEM)]
+      trackedLinks = [{ url: 'https://apps.apple.com/app/id1?ct=p1', kind: 'POST' }]
+      const { result } = renderHook(() => usePostDestinations(args()))
+      await waitFor(() => expect(result.current.rows[0]?.trackedLink).toBe('https://apps.apple.com/app/id1?ct=p1'))
+      expect(linkReads).toBe(1)
+      expect(putBodies).toHaveLength(0)
+    })
+
+    it('does not ask for links when there is no Pinterest account', async () => {
+      availableTargets = [facebook]
+      const { result } = renderHook(() => usePostDestinations(args()))
+      await waitFor(() => expect(result.current.loading).toBe(false))
+      expect(linkReads).toBe(0)
+    })
+
+    it('saves the tracked link only when the option is set through the normal save path', async () => {
+      availableTargets = [pinterest]
+      selectedTargets = [selection(pinterest, WORK_ITEM)]
+      trackedLinks = [{ url: 'https://t.example/x', kind: 'POST' }]
+      const { result } = renderHook(() => usePostDestinations(args()))
+      await waitFor(() => expect(result.current.rows[0]?.trackedLink).toBe('https://t.example/x'))
+      await act(async () => result.current.actions.setPinterestOptions(result.current.rows[0]!, { boardId: 'b1', link: 'https://t.example/x' }))
+      await waitFor(() => expect(putBodies).toHaveLength(1))
+      expect(putBodies[0].targets[0]).toMatchObject({ platform: 'pinterest', publishOptions: { boardId: 'b1', link: 'https://t.example/x' } })
+    })
+
+    it('refreshes the boards into the option', async () => {
+      availableTargets = [pinterest]
+      const { result } = renderHook(() => usePostDestinations(args()))
+      await waitFor(() => expect(result.current.rows[0]).toBeDefined())
+      await act(async () => result.current.actions.refreshBoards(result.current.rows[0]!))
+      expect(boardSyncs).toBe(1)
+      expect(result.current.rows[0]!.option.boards).toEqual([{ id: 'b9', name: 'Fresh' }])
     })
   })
 })

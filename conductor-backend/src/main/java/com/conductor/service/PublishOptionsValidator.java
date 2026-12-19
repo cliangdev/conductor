@@ -92,6 +92,9 @@ public class PublishOptionsValidator {
     /** Option keys on a {@code tiktok} target's bag, as {@code PostPublishScheduler} maps them out. */
     static final String OPTION_PRIVACY_LEVEL = "privacyLevel";
     static final String OPTION_BRAND_CONTENT_TOGGLE = "brandContentToggle";
+    /** Option keys on a {@code pinterest} target's bag. */
+    static final String OPTION_BOARD_ID = "boardId";
+    static final String OPTION_LINK = "link";
 
     /**
      * Key {@code TikTokConnector} caches the creator's allowed privacy levels under, inside the
@@ -100,6 +103,18 @@ public class PublishOptionsValidator {
      * {@link MediaTargetValidator#CONFIG_MAX_VIDEO_DURATION_SEC} makes.
      */
     static final String CONFIG_PRIVACY_LEVEL_OPTIONS = "privacyLevelOptions";
+
+    /**
+     * Keys {@code PinterestConnector} caches the account's boards ({@code [{id, name, privacy}]}) and its
+     * account type under, inside the connection's non-secret {@code config_json}. Duplicated for the same
+     * reason as {@link #CONFIG_PRIVACY_LEVEL_OPTIONS}.
+     */
+    static final String CONFIG_BOARDS = "boards";
+    static final String CONFIG_ACCOUNT_TYPE = "accountType";
+
+    /** Pinterest's own ceilings for a Pin's link and alt text. */
+    static final int PINTEREST_MAX_LINK_CHARS = 2048;
+    static final int PINTEREST_MAX_ALT_TEXT_CHARS = 500;
 
     /** Finding codes: a per-target option is missing, disallowed or unreadable; the creator's consent does not stand. */
     public static final String PUBLISH_OPTIONS = "PUBLISH_OPTIONS";
@@ -111,6 +126,8 @@ public class PublishOptionsValidator {
     public static final String OPTION_UNKNOWN = "OPTION_UNKNOWN";
     /** A well-formed option the platform will silently ignore given the rest of the target's shape. */
     public static final String OPTION_IGNORED = "OPTION_IGNORED";
+    /** A choice the platform accepts but that costs the post something (a Pin with no link drives no clicks). */
+    public static final String OPTION_ADVISORY = "OPTION_ADVISORY";
 
     /** What shape a generic option value must have, beyond "the platform accepts this key at all". */
     private enum OptionType { BOOLEAN, ALT_TEXT, COLLABORATORS, PLAYLIST_IDS, NON_NEGATIVE_INT, PHOTO_COVER_INDEX, IMAGE_ASSET_ID, CAROUSEL_AS }
@@ -139,6 +156,7 @@ public class PublishOptionsValidator {
             Map.entry("madeForKids", OptionType.BOOLEAN),
             Map.entry("containsSyntheticMedia", OptionType.BOOLEAN),
             Map.entry("isAigc", OptionType.BOOLEAN),
+            Map.entry("aiModified", OptionType.BOOLEAN),
             Map.entry("autoAddMusic", OptionType.BOOLEAN),
             Map.entry("altText", OptionType.ALT_TEXT),
             Map.entry("collaborators", OptionType.COLLABORATORS),
@@ -270,6 +288,9 @@ public class PublishOptionsValidator {
                 List<String> problems = new ArrayList<>();
                 inspectTikTok(target, problems);
                 problems.forEach(p -> findings.add(PublishFinding.blocker(PUBLISH_OPTIONS, p, target.getId())));
+            }
+            if (platform.has(PublishPlatform.Gate.BOARD_REQUIRED)) {
+                inspectPinterest(target, findings);
             }
             if (platform.has(PublishPlatform.Gate.CREATOR_CONSENT)) {
                 consentRequired = true;
@@ -528,6 +549,98 @@ public class PublishOptionsValidator {
             problems.add(describe(target) + " is marked as branded content (paid partnership) with privacy"
                     + " level '" + privacyLabel(PRIVACY_SELF_ONLY) + "' — TikTok rejects that combination; either choose a"
                     + " visible privacy level or turn the paid-partnership disclosure off");
+        }
+    }
+
+    /**
+     * A Pinterest Pin's own options, for an API-connected target. A board is required and must be one of the
+     * connection's cached boards (when the cache is empty or absent there is nothing to check membership
+     * against, so only presence is enforced); the link must be an absolute http(s) URL within Pinterest's
+     * length limit; the alt text within its own. A Pin with no link is allowed but warned, and so is a
+     * personal (PINNER) account, which Pinterest restricts for newer apps.
+     */
+    private void inspectPinterest(PostPublishTarget target, List<PublishFinding> findings) {
+        JsonNode options = readOptions(target);
+        String where = describe(target);
+        if (options == null) {
+            findings.add(PublishFinding.blocker(PUBLISH_OPTIONS, where + " has publish options that cannot be"
+                    + " read — re-save this target's options", target.getId()));
+            return;
+        }
+        JsonNode config = connectionConfig(target);
+
+        String boardId = text(options.path(OPTION_BOARD_ID));
+        List<String> boardIds = new ArrayList<>();
+        List<String> boardNames = new ArrayList<>();
+        if (config != null && config.path(CONFIG_BOARDS).isArray()) {
+            config.path(CONFIG_BOARDS).forEach(board -> {
+                String id = text(board.path("id"));
+                if (id != null) {
+                    boardIds.add(id);
+                    String name = text(board.path("name"));
+                    boardNames.add(name != null ? name : id);
+                }
+            });
+        }
+        if (boardId == null) {
+            findings.add(PublishFinding.blocker(PUBLISH_OPTIONS, where + " has no board chosen — Pinterest needs "
+                    + "the board this Pin goes on" + (boardNames.isEmpty() ? ""
+                    : " (options: " + String.join(", ", boardNames) + ")"), target.getId()));
+        } else if (!boardIds.isEmpty() && !boardIds.contains(boardId)) {
+            findings.add(PublishFinding.blocker(PUBLISH_OPTIONS, where + " has board '" + boardId + "', which is not"
+                    + " one of this account's boards — choose one of " + String.join(", ", boardNames)
+                    + ", or refresh the account's boards if it is new", target.getId()));
+        }
+
+        JsonNode link = options.path(OPTION_LINK);
+        if (link.isMissingNode() || link.isNull() || (link.isTextual() && link.asText().isBlank())) {
+            findings.add(PublishFinding.warning(OPTION_ADVISORY, where + " has no link — Pins without a link can't"
+                    + " drive clicks", target.getId()));
+        } else if (!link.isTextual() || !isAbsoluteHttpUrl(link.asText().trim())) {
+            findings.add(PublishFinding.blocker(PUBLISH_OPTIONS, where + " has a link that is not an absolute"
+                    + " http(s) URL — use a full address such as https://example.com/page", target.getId()));
+        } else if (link.asText().trim().length() > PINTEREST_MAX_LINK_CHARS) {
+            findings.add(PublishFinding.blocker(PUBLISH_OPTIONS, where + " has a " + link.asText().trim().length()
+                    + "-character link — Pinterest allows " + PINTEREST_MAX_LINK_CHARS, target.getId()));
+        }
+
+        JsonNode altText = options.path("altText");
+        if (altText.isTextual() && altText.asText().length() > PINTEREST_MAX_ALT_TEXT_CHARS) {
+            findings.add(PublishFinding.blocker(OPTION_INVALID, where + " has a " + altText.asText().length()
+                    + "-character 'altText' — Pinterest allows " + PINTEREST_MAX_ALT_TEXT_CHARS, target.getId()));
+        }
+
+        if (config != null && "PINNER".equalsIgnoreCase(text(config.path(CONFIG_ACCOUNT_TYPE)))) {
+            findings.add(PublishFinding.warning(OPTION_ADVISORY, where + " is a personal Pinterest account — "
+                    + "Pinterest limits what apps can do with personal accounts, so this may be refused; convert "
+                    + "it to a free business account", target.getId()));
+        }
+    }
+
+    private static boolean isAbsoluteHttpUrl(String value) {
+        try {
+            java.net.URI uri = java.net.URI.create(value);
+            String scheme = uri.getScheme() == null ? "" : uri.getScheme().toLowerCase(Locale.ROOT);
+            return ("http".equals(scheme) || "https".equals(scheme)) && uri.getHost() != null;
+        } catch (IllegalArgumentException e) {
+            return false;
+        }
+    }
+
+    /** The target's connection config as JSON, or null when it has none, is gone, or is unreadable. */
+    private JsonNode connectionConfig(PostPublishTarget target) {
+        if (target.getConnectionId() == null) {
+            return null;
+        }
+        Optional<Connection> connection = connectionRepository.findById(target.getConnectionId());
+        if (connection.isEmpty() || connection.get().getConfigJson() == null) {
+            return null;
+        }
+        try {
+            return objectMapper.readTree(connection.get().getConfigJson());
+        } catch (Exception e) {
+            log.warn("Unreadable config on connection {}: {}", target.getConnectionId(), e.toString());
+            return null;
         }
     }
 
