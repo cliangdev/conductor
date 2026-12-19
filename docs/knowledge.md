@@ -19,6 +19,7 @@ creates and edits them; humans and other agents read them.
 - [Retention](#retention)
 - [Pipeline & tracing](#pipeline--tracing)
 - [MCP tools](#mcp-tools)
+- [Filing from Claude Code](#filing-from-claude-code)
 - [REST endpoints](#rest-endpoints)
 - [Frontend surfaces](#frontend-surfaces)
 - [Roadmap](#roadmap)
@@ -639,7 +640,7 @@ and available to any Claude Code session with the Conductor MCP server configure
 | Tool | Purpose |
 |---|---|
 | `submit_knowledge_source` | Push one source into the inbox. Idempotent on `dedupKey`; `DUPLICATE` status is not an error. Optional `domain` requests an explicit [domain](#domains) lane (validated); omitted lets the registry route by `sourceType` pattern. |
-| `read_knowledge_sources` | Fetch inbox sources by id, with offloaded payloads resolved inline. |
+| `read_knowledge_sources` | Two modes. With `ids`: fetch those sources in full, offloaded payloads resolved inline. Without `ids`: **list mode**, the inbox by `status` (default `PENDING`), optional `domain`, `limit` (default 10, max 100), oldest `receivedAt` first. List rows are metadata only (`id`, `title`, `sourceType`, `domain`, `status`, `receivedAt`, `occurredAt`, `payloadSize`, `payloadOffloaded`), never payloads, so a long inbox does not flood the context; read the ones you pick by `ids`. `status`, `domain` and `limit` apply to list mode only and are ignored when `ids` is given. |
 | `search_knowledge` | Full-text search over pages — path, type, title, description, snippet, rank. Orientation before reading. |
 | `read_knowledge_pages` | Fetch full page content by path. `["index.md"]`/`["log.md"]` return the virtual orientation pages. Returned `version` feeds `baseVersion` on the next write. |
 | `write_knowledge_pages` | Atomic batch create/update/delete, plus settlement of the batch's sources: `sourceIds` are the ones you filed (→ `PROCESSED`), `skipped` (`[{sourceId, reason}]`) the ones you reviewed and deliberately didn't (→ `SKIPPED` with the reason). Both may be set in one call; a source in both is a 400, and a blank reason is a 400. `writes` may be empty when either list is set. A stale write returns a structured `{conflict: true, conflicts: [...]}` result instead of throwing, per [MCP tool guidelines](mcp-tool-guidelines.md) — merge and retry once. Verify with `read_knowledge_sources`. |
@@ -655,6 +656,16 @@ whether the agent runs the `api` runtime (calling this provider directly) or the
 `KnowledgeWorkflowProvisioner` backfills the two domain tools onto any librarian agent seeded before they
 existed (`backfillToolIdsIfMissing`, additive — preserves any custom tool ids an operator added).
 
+## Filing from Claude Code
+
+A person's own Claude Code session can do the librarian's filing job instead of the cloud `knowledge-librarian` run, with `/conductor:knowledge file [<area>]`. It needs no extra endpoint: any project member can call `write_knowledge_pages` (`POST /knowledge/pages/batch-write`) with `sourceIds`/`skipped`, which settles `PENDING` sources the same way the cloud run does, and `read_knowledge_sources` in list mode shows what is waiting.
+
+1. **Pause the cloud librarian** (Automation → Workflows → knowledge-librarian → disable). While it is enabled it keeps claiming the oldest sources per area for filing, and may take the ones you are working on. The ingest scheduler skips a workspace whose librarian workflow is disabled, so a paused one leaves the inbox alone. Sources still arrive and wait as `PENDING`. The command checks `librarianPaused` and asks before continuing if the librarian is not paused.
+2. **Run `/conductor:knowledge file`** (add an area to limit it). One batch is one area and at most 10 sources, oldest first. The session reads the root and area `_schema.md` and `_curation.md` plus `index.md`, reads the batch, prefers editing existing pages (with `baseVersion`), then settles the whole batch in one `write_knowledge_pages` call: every source in exactly one of `sourceIds` or `skipped` (with a reason a person can act on). It retries once on a conflict, verifies with `read_knowledge_sources`, reports, and offers the next batch.
+3. **The 60-minute window.** A new source is scheduled `knowledgeIngestIntervalMinutes` (default 60) ahead of its arrival, so a cloud run only claims it after that. Sources younger than that are still `PENDING` and can be filed from Claude Code straight away. Resume the librarian when done; anything left is filed by it as normal.
+
+The filing rules come from the workspace's own `knowledge-librarian` agent prompt when `list_agents` returns one (it includes `systemPrompt`), else from the rules built into the command, which follow the librarian's (file what is durable, skip what is not, one write, every source accounted for) in domain-neutral wording.
+
 ---
 
 ## REST endpoints
@@ -666,7 +677,7 @@ are `ProjectScopedPrincipal` — see [`docs/workflows.md`](workflows.md)):
 | Method | Path | Purpose |
 |---|---|---|
 | `POST` | `/sources` | Submit a source. `202` with `{sourceId, status}`; `409` when Knowledge is off for the workspace. Optional `domain` requests an explicit lane. |
-| `GET` | `/sources` | List by `status` (default `PENDING`), optionally filtered by `domain` (exact match), or multi-get via `ids` (`ids` wins over both filters). |
+| `GET` | `/sources` | List by `status` (default `PENDING`), optionally filtered by `domain` (exact match), or multi-get via `ids` (`ids` wins over both filters). Optional `limit` (1-100, browse mode only, ignored with `ids`) caps the result and returns it oldest `receivedAt` first; without `limit` the browse is unbounded and newest first, unchanged. |
 | `GET` | `/sources/counts` | Per-status inbox counts (`pending`/`processing`/`processed`/`skipped`/`dead`), zero-defaulted, plus `knowledgeEnabled` and `librarianPaused` flags — the cheap summary the frontend's health chip and Activity badges poll instead of a full `listSources` per status. |
 | `POST` | `/sources/retry` | Reset every `DEAD` source in the project back to `PENDING` (attempts 0, backoff/error cleared) for the scheduler to re-claim. ADMIN-only — an ops recovery action for after fixing the underlying cause (usually the librarian's credential). Returns `{retried}`. |
 | `GET` | `/domains` | List the [domain](#domains) registry, slug-ordered, each with live pending/processing/processed counts. Membership-gated, no admin requirement. |

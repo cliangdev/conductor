@@ -116,6 +116,59 @@ class KnowledgeIngestionServiceIntegrationTest extends AbstractNoneWebIntegratio
                 .isEqualTo("some content");
     }
 
+    @Test
+    void listSourcesWithLimitReturnsOldestFirstAndCapsTheResult() {
+        List<String> ids = new java.util.ArrayList<>();
+        for (int i = 0; i < 3; i++) {
+            KnowledgeSubmission submission = new KnowledgeSubmission(projectId, "manual-note", "note://order-" + i,
+                    "Note " + i, "text/plain", "content " + i, null, "order-" + i, null, null, null);
+            ids.add(ingestionService.submit(submission).sourceId());
+        }
+        for (int i = 0; i < ids.size(); i++) {
+            KnowledgeSource row = sourceRepository.findById(ids.get(i)).orElseThrow();
+            row.setReceivedAt(OffsetDateTime.now().minusHours(10 - i));
+            sourceRepository.save(row);
+        }
+
+        List<KnowledgeSourceView> limited = ingestionService.listSources(projectId, KnowledgeSourceStatus.PENDING, null, 2);
+
+        assertThat(limited).extracting(KnowledgeSourceView::id).containsExactly(ids.get(0), ids.get(1));
+    }
+
+    @Test
+    void listSourcesWithoutLimitStaysNewestFirstAndUnbounded() {
+        List<String> ids = new java.util.ArrayList<>();
+        for (int i = 0; i < 3; i++) {
+            KnowledgeSubmission submission = new KnowledgeSubmission(projectId, "manual-note", "note://desc-" + i,
+                    "Note " + i, "text/plain", "content " + i, null, "desc-" + i, null, null, null);
+            ids.add(ingestionService.submit(submission).sourceId());
+        }
+        for (int i = 0; i < ids.size(); i++) {
+            KnowledgeSource row = sourceRepository.findById(ids.get(i)).orElseThrow();
+            row.setReceivedAt(OffsetDateTime.now().minusHours(10 - i));
+            sourceRepository.save(row);
+        }
+
+        List<KnowledgeSourceView> all = ingestionService.listSources(projectId, KnowledgeSourceStatus.PENDING, null);
+
+        assertThat(all).extracting(KnowledgeSourceView::id).containsExactly(ids.get(2), ids.get(1), ids.get(0));
+    }
+
+    @Test
+    void listSourcesWithLimitAndDomainFiltersToThatLane() {
+        domainRepository.save(activeDomain("lane-a", List.of()));
+        KnowledgeSubmission inLane = new KnowledgeSubmission(projectId, "manual-note", "note://lane-1",
+                "In lane", "text/plain", "x", null, "lane-1", null, null, "lane-a");
+        KnowledgeSubmission other = new KnowledgeSubmission(projectId, "manual-note", "note://lane-2",
+                "Other", "text/plain", "y", null, "lane-2", null, null, null);
+        String inLaneId = ingestionService.submit(inLane).sourceId();
+        ingestionService.submit(other);
+
+        List<KnowledgeSourceView> result = ingestionService.listSources(projectId, KnowledgeSourceStatus.PENDING, "lane-a", 10);
+
+        assertThat(result).extracting(KnowledgeSourceView::id).containsOnly(inLaneId);
+    }
+
     // ---- domain-lane resolution (KnowledgeDomainResolver, wired through submit()) ----
 
     @Test

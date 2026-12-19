@@ -96,6 +96,13 @@ public interface KnowledgeSourceRepository extends JpaRepository<KnowledgeSource
     List<KnowledgeSource> findByProjectIdAndStatusAndDomainOrderByReceivedAtDesc(
             String projectId, KnowledgeSourceStatus status, String domain);
 
+    /** Bounded browse, oldest first -- the order a filing pass works through the inbox in. */
+    List<KnowledgeSource> findByProjectIdAndStatusOrderByReceivedAtAsc(
+            String projectId, KnowledgeSourceStatus status, Pageable pageable);
+
+    List<KnowledgeSource> findByProjectIdAndStatusAndDomainOrderByReceivedAtAsc(
+            String projectId, KnowledgeSourceStatus status, String domain, Pageable pageable);
+
     /**
      * Sources whose {@code metadata->>'traceId'} matches -- the forward edge from a webhook/signal
      * origin to the knowledge source(s) it produced (see issue #342, {@code PipelineTraceService}).

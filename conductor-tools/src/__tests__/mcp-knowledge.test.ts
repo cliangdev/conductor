@@ -100,6 +100,102 @@ describe('knowledge MCP tools', () => {
     ])
   })
 
+  describe('read_knowledge_sources list mode', () => {
+    const row = (over: Record<string, unknown> = {}) => ({
+      id: 's1',
+      projectId: 'proj-1',
+      sourceType: 'conductor.manual.note',
+      sourceRef: 'ref',
+      title: 'A note',
+      contentType: 'text/plain',
+      payload: 'hello world',
+      payloadOffloaded: false,
+      metadata: { big: 'x' },
+      origin: 'USER',
+      occurredAt: '2026-12-01T00:00:00Z',
+      receivedAt: '2026-12-02T00:00:00Z',
+      status: 'PENDING',
+      attempts: 0,
+      domain: 'marketing',
+      ...over,
+    })
+
+    it('lists PENDING with limit 10 by default when no ids are given', async () => {
+      ;(apiGet as ReturnType<typeof vi.fn>).mockResolvedValue([])
+      await readKnowledgeSources({}, config)
+      expect(apiGet).toHaveBeenCalledWith(
+        '/api/v1/projects/proj-1/knowledge/sources?status=PENDING&limit=10',
+        config
+      )
+    })
+
+    it('treats an empty ids array as list mode', async () => {
+      ;(apiGet as ReturnType<typeof vi.fn>).mockResolvedValue([])
+      await readKnowledgeSources({ ids: [] }, config)
+      expect(apiGet).toHaveBeenCalledWith(
+        '/api/v1/projects/proj-1/knowledge/sources?status=PENDING&limit=10',
+        config
+      )
+    })
+
+    it('passes status, domain and limit through', async () => {
+      ;(apiGet as ReturnType<typeof vi.fn>).mockResolvedValue([])
+      await readKnowledgeSources({ status: 'SKIPPED', domain: 'product', limit: 25 }, config)
+      expect(apiGet).toHaveBeenCalledWith(
+        '/api/v1/projects/proj-1/knowledge/sources?status=SKIPPED&domain=product&limit=25',
+        config
+      )
+    })
+
+    it('clamps limit into 1..100', async () => {
+      ;(apiGet as ReturnType<typeof vi.fn>).mockResolvedValue([])
+      await readKnowledgeSources({ limit: 500 }, config)
+      expect((apiGet as ReturnType<typeof vi.fn>).mock.calls.at(-1)?.[0]).toContain('limit=100')
+      await readKnowledgeSources({ limit: 0 }, config)
+      expect((apiGet as ReturnType<typeof vi.fn>).mock.calls.at(-1)?.[0]).toContain('limit=1')
+    })
+
+    it('returns metadata only: no payload, with its size, and the offloaded flag', async () => {
+      ;(apiGet as ReturnType<typeof vi.fn>).mockResolvedValue([
+        row(),
+        row({ id: 's2', payload: null, payloadOffloaded: true, domain: null }),
+      ])
+      const result = await readKnowledgeSources({}, config)
+      expect(result).toEqual([
+        {
+          id: 's1',
+          title: 'A note',
+          sourceType: 'conductor.manual.note',
+          domain: 'marketing',
+          status: 'PENDING',
+          receivedAt: '2026-12-02T00:00:00Z',
+          occurredAt: '2026-12-01T00:00:00Z',
+          payloadSize: 11,
+          payloadOffloaded: false,
+        },
+        {
+          id: 's2',
+          title: 'A note',
+          sourceType: 'conductor.manual.note',
+          domain: null,
+          status: 'PENDING',
+          receivedAt: '2026-12-02T00:00:00Z',
+          occurredAt: '2026-12-01T00:00:00Z',
+          payloadSize: null,
+          payloadOffloaded: true,
+        },
+      ])
+      for (const r of result as Record<string, unknown>[]) expect(r).not.toHaveProperty('payload')
+    })
+
+    it('ids mode ignores status, domain and limit', async () => {
+      ;(apiGet as ReturnType<typeof vi.fn>).mockResolvedValue([{ id: 's1', payload: 'full' }])
+      const result = await readKnowledgeSources({ ids: ['s1'], status: 'SKIPPED', limit: 3 }, config)
+      expect(apiGet).toHaveBeenCalledWith('/api/v1/projects/proj-1/knowledge/sources?ids=s1', config)
+      expect(result).toEqual([{ id: 's1', payload: 'full' }])
+    })
+  })
+
   it('search_knowledge GETs the search resource with q required and optional filters', async () => {
     ;(apiGet as ReturnType<typeof vi.fn>).mockResolvedValue([{ path: 'a.md', rank: 0.9 }])
     await searchKnowledge({ q: 'deploy' }, config)

@@ -57,23 +57,65 @@ export async function submitKnowledgeSource(
   )
 }
 
+const LIST_DEFAULT_LIMIT = 10
+const LIST_MAX_LIMIT = 100
+
+/** One inbox row in list mode: metadata only, never the payload (context budget). */
+export interface KnowledgeSourceListItem {
+  id: string
+  title: string | null
+  sourceType: string
+  domain: string | null
+  status: string
+  receivedAt: string | null
+  occurredAt: string | null
+  /** Characters of inline payload, or null when it is offloaded to storage or already purged. */
+  payloadSize: number | null
+  payloadOffloaded: boolean
+}
+
+function toListItem(row: Record<string, unknown>): KnowledgeSourceListItem {
+  const payload = row['payload']
+  return {
+    id: row['id'] as string,
+    title: (row['title'] as string | null | undefined) ?? null,
+    sourceType: row['sourceType'] as string,
+    domain: (row['domain'] as string | null | undefined) ?? null,
+    status: row['status'] as string,
+    receivedAt: (row['receivedAt'] as string | null | undefined) ?? null,
+    occurredAt: (row['occurredAt'] as string | null | undefined) ?? null,
+    payloadSize: typeof payload === 'string' ? payload.length : null,
+    payloadOffloaded: row['payloadOffloaded'] === true,
+  }
+}
+
 /**
- * Fetch inbox sources by id. A returned source with `payload: null` and `purgedAt` set means the
- * backend's hourly retention sweep already compacted it (its payload — and any offloaded GCS object —
- * has been reclaimed once it aged past the processed-sources retention window); that's not the same as
- * an empty/missing source. `purgedAt: null` means the payload is still intact.
+ * Two modes. With `ids`: fetch those sources in full, offloaded payload resolved inline. A returned
+ * source with `payload: null` and `purgedAt` set means the backend's hourly retention sweep already
+ * compacted it (its payload, and any offloaded GCS object, was reclaimed once it aged past the
+ * processed-sources retention window); that's not the same as an empty/missing source.
+ *
+ * Without `ids` (absent or empty): list the inbox by `status` (default PENDING), optionally one
+ * `domain`, oldest first, at most `limit` (default 10, clamped to 1..100). List rows carry metadata
+ * only, so a long inbox never floods the context.
  */
 export async function readKnowledgeSources(
-  params: { ids: string[] },
+  params: { ids?: string[]; status?: string; domain?: string; limit?: number },
   config: Config
 ): Promise<unknown[]> {
+  const base = `/api/v1/projects/${config.projectId}/knowledge/sources`
   const query = new URLSearchParams()
-  query.set('ids', params.ids.join(','))
-  const raw = await apiGet<unknown[]>(
-    `/api/v1/projects/${config.projectId}/knowledge/sources?${query.toString()}`,
-    config
-  )
-  return Array.isArray(raw) ? raw : []
+  if (params.ids && params.ids.length > 0) {
+    query.set('ids', params.ids.join(','))
+    const raw = await apiGet<unknown[]>(`${base}?${query.toString()}`, config)
+    return Array.isArray(raw) ? raw : []
+  }
+  query.set('status', params.status ?? 'PENDING')
+  if (params.domain) query.set('domain', params.domain)
+  const limit = Math.min(Math.max(Math.trunc(params.limit ?? LIST_DEFAULT_LIMIT), 1), LIST_MAX_LIMIT)
+  query.set('limit', String(limit))
+  const raw = await apiGet<Record<string, unknown>[]>(`${base}?${query.toString()}`, config)
+  return Array.isArray(raw) ? raw.map(toListItem) : []
 }
 
 export async function searchKnowledge(

@@ -5858,6 +5858,17 @@ paths:
             submit time). Ignored when `ids` is supplied. Omit for every lane, including the
             unclassified/null lane.
           schema: {type: string}
+        - name: limit
+          in: query
+          required: false
+          description: >-
+            Browse mode only: cap the result at this many sources and return them oldest `receivedAt`
+            first (the order a filing pass wants to work in). Ignored when `ids` is supplied. Omit it and
+            the browse is unbounded and newest first, as before.
+          schema:
+            type: integer
+            minimum: 1
+            maximum: 100
       responses:
         '200':
           description: Matching knowledge sources
