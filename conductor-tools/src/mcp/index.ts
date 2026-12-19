@@ -915,13 +915,15 @@ export const TOOLS = [
   },
   {
     name: 'read_knowledge_sources',
-    description: "Fetch knowledge-inbox sources by id, with offloaded payload content resolved inline. Companion to submit_knowledge_source (verify a submission landed) and the librarian's read path for filing pending sources.",
+    description: "Read the knowledge inbox. With ids: fetch those sources in full, offloaded payload resolved inline (verify a submission or filing landed; the read path for filing). Without ids: list sources by status (default PENDING), optionally one domain, oldest first, at most limit (default 10, max 100) — metadata only (id, title, sourceType, domain, status, receivedAt, occurredAt, payloadSize, payloadOffloaded), never payloads; pass the ids you pick back in ids mode to read them. status, domain and limit apply to list mode only.",
     inputSchema: {
       type: 'object',
       properties: {
-        ids: { type: 'array', items: { type: 'string' }, description: 'Source IDs to fetch' },
+        ids: { type: 'array', items: { type: 'string' }, description: 'Source IDs to fetch in full. Omit to list instead.' },
+        status: { type: 'string', enum: ['PENDING', 'PROCESSING', 'PROCESSED', 'SKIPPED', 'DEAD'], description: 'List mode: status to list (default PENDING)' },
+        domain: { type: 'string', description: 'List mode: only sources routed to this domain slug (optional)' },
+        limit: { type: 'number', description: 'List mode: max sources, 1-100 (default 10)' },
       },
-      required: ['ids'],
     },
   },
   {
@@ -2991,7 +2993,12 @@ export async function runMcpServer(): Promise<void> {
         }
         case 'read_knowledge_sources': {
           const result = await readKnowledgeSources(
-            { ids: (params['ids'] as string[] | undefined) ?? [] },
+            {
+              ids: params['ids'] as string[] | undefined,
+              status: params['status'] as string | undefined,
+              domain: params['domain'] as string | undefined,
+              limit: params['limit'] as number | undefined,
+            },
             config
           )
           return successResponse(result)

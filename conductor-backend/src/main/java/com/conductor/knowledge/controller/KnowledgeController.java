@@ -103,7 +103,7 @@ public class KnowledgeController implements KnowledgeApi {
 
     @Override
     public ResponseEntity<List<KnowledgeSourceDto>> listKnowledgeSources(String projectId, KnowledgeSourceStatus status,
-                                                                          String ids, String domain) {
+                                                                          String ids, String domain, Integer limit) {
         requireProjectAccess(projectId);
         List<KnowledgeSourceView> views;
         if (ids != null && !ids.isBlank()) {
@@ -112,7 +112,7 @@ public class KnowledgeController implements KnowledgeApi {
             com.conductor.knowledge.KnowledgeSourceStatus sourceStatus = status != null
                     ? com.conductor.knowledge.KnowledgeSourceStatus.valueOf(status.name())
                     : com.conductor.knowledge.KnowledgeSourceStatus.PENDING;
-            views = ingestionService.listSources(projectId, sourceStatus, domain);
+            views = ingestionService.listSources(projectId, sourceStatus, domain, limit);
         }
         return ResponseEntity.ok(views.stream().map(this::toDto).toList());
     }
