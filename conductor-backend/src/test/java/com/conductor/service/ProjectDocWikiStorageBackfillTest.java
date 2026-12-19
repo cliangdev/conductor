@@ -93,6 +93,7 @@ class ProjectDocWikiStorageBackfillTest extends AbstractNoneWebIntegrationTest {
     private Object realDocStorage;
     private Object realPageStorage;
     private Object realReaderStorage;
+    private Object realDocSecurity;
     private String projectId;
     private User user;
     private ProjectActor human;
@@ -104,6 +105,7 @@ class ProjectDocWikiStorageBackfillTest extends AbstractNoneWebIntegrationTest {
         realDocStorage = ReflectionTestUtils.getField(docTarget, "storageService");
         realPageStorage = ReflectionTestUtils.getField(pageTarget, "storageService");
         realReaderStorage = ReflectionTestUtils.getField(documentContentReader, "storageService");
+        realDocSecurity = ReflectionTestUtils.getField(docTarget, "projectSecurityService");
         ProjectSecurityService security = mock(ProjectSecurityService.class);
         when(security.credentialType()).thenReturn("JWT_COOKIE");
         ReflectionTestUtils.setField(docTarget, "storageService", bucket);
@@ -134,7 +136,7 @@ class ProjectDocWikiStorageBackfillTest extends AbstractNoneWebIntegrationTest {
     @AfterEach
     void restore() {
         ReflectionTestUtils.setField(docTarget, "storageService", realDocStorage);
-        ReflectionTestUtils.setField(docTarget, "projectSecurityService", null);
+        ReflectionTestUtils.setField(docTarget, "projectSecurityService", realDocSecurity);
         ReflectionTestUtils.setField(pageTarget, "storageService", realPageStorage);
         ReflectionTestUtils.setField(documentContentReader, "storageService", realReaderStorage);
         ReflectionTestUtils.setField(docTarget, "rowCopyEnabled", true);
