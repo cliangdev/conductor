@@ -1,4 +1,13 @@
 import '@testing-library/jest-dom'
+import { configure } from '@testing-library/react'
+
+// Testing Library's default 1000 ms findBy*/waitFor limit and vitest's 5 s test limit assume an idle
+// machine. A page-level test (WorkItemDetailView, the document editor, userEvent typing a long
+// string) takes 100-500 ms alone but several seconds when the full suite runs in parallel with other
+// test runs, so the defaults fail tests that are correct. These limits only bound how long a failing
+// test waits; a passing test still returns as soon as its condition holds. The matching
+// testTimeout is in vitest.config.ts.
+configure({ asyncUtilTimeout: 8000 })
 
 // jsdom has no matchMedia. Default to a 1280px-wide desktop viewport: width queries are evaluated
 // against that width, every other media feature (reduced motion, hover, ...) reports no match.

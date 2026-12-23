@@ -65,7 +65,16 @@ describe('Work Item document editor: unsaved changes guard', () => {
   })
   afterEach(async () => {
     // Unmounting takes the guard's history entry off with history.back(), which jsdom delivers a moment later.
+    // jsdom delivers it on a task of its own; under parallel load a fixed 30 ms wait let the popstate
+    // land in the next test and open its prompt. Wait for the popstate itself, with a cap for tests
+    // that never pushed a guard entry.
+    const delivered = new Promise<void>((resolve) => {
+      const done = () => { window.removeEventListener('popstate', done); resolve() }
+      window.addEventListener('popstate', done)
+      setTimeout(done, 400)
+    })
     cleanup()
+    await delivered
     await new Promise((resolve) => setTimeout(resolve, 30))
     window.history.replaceState(null, '', '/')
     document.getElementById('outside-link')?.remove()
