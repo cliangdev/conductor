@@ -659,9 +659,7 @@ public class DocumentService {
         boolean inCallersTransaction = TransactionSynchronizationManager.isActualTransactionActive();
         return commit(cleanup, () -> {
             Document locked = documentRepository.findForUpdateByWorkItemIdAndFilename(workItemId, filename)
-                    .orElseThrow(() -> isEdit
-                            ? new EntityNotFoundException("Document not found") // an edit never creates one
-                            : new DocumentConflictException(NO_LONGER_EXISTS, null));
+                    .orElseThrow(() -> lockMissed(workItemId, filename, seen.id(), baseContentHash, isEdit));
             if (inCallersTransaction) {
                 refresh(locked);
             }
@@ -702,6 +700,22 @@ public class DocumentService {
             }
             return resultOf(locked, false).withRecorded(recorded);
         });
+    }
+
+    /**
+     * No live row has this name when the commit step locks it. A save that held a base hash (or an edit) is told when
+     * the document was renamed in between, with its current name, exactly as a write to a past name is; otherwise the
+     * document is gone: an edit is a 404 (it never creates one) and a write the usual "no longer exists" conflict.
+     */
+    private RuntimeException lockMissed(String workItemId, String filename, String documentId,
+                                        String baseContentHash, boolean isEdit) {
+        if (isEdit || !isBlank(baseContentHash)) {
+            Optional<Document> now = documentRepository.findByIdAndWorkItemIdAndDeletedAtIsNull(documentId, workItemId);
+            if (now.isPresent() && !now.get().getFilename().equals(filename)) {
+                return renamedConflict(now.get().getFilename());
+            }
+        }
+        return isEdit ? new EntityNotFoundException("Document not found") : new DocumentConflictException(NO_LONGER_EXISTS, null);
     }
 
     /** {@code path}: the hash-named object the replaced content was written to, or null. */
