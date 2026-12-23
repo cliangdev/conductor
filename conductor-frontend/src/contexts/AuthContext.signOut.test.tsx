@@ -1,5 +1,8 @@
 import { describe, it, expect, vi, beforeEach } from 'vitest'
 import { render, act, waitFor } from '@testing-library/react'
+import { useDocumentDraft, allowDocumentDrafts } from '@/components/workitems/useDocumentDraft'
+import { renderHook } from '@testing-library/react'
+import * as api from '@/lib/api'
 import { AuthProvider, useAuth } from './AuthContext'
 
 vi.mock('@/lib/firebase', () => ({ getFirebaseAuth: () => ({ currentUser: null }) }))
@@ -43,5 +46,45 @@ describe('signOut (TP-87)', () => {
     await act(async () => { await ref.current?.signOut() })
     expect(localStorage.getItem('doc_draft_user-1_d1')).toBeNull()
     expect(localStorage.getItem('doc_draft_other_d2')).toBeNull()
+  })
+
+  it('removes drafts even when the logout call throws', async () => {
+    localStorage.setItem('access_token', 'tok')
+    localStorage.setItem('user', JSON.stringify(user))
+    localStorage.setItem('doc_draft_user-1_d1', '{}')
+    const ref: { current: ReturnType<typeof useAuth> | null } = { current: null }
+    function C() { ref.current = useAuth(); return null }
+    render(<AuthProvider><C /></AuthProvider>)
+    await waitFor(() => expect(ref.current?.user).toEqual(user))
+    const firebase = await import('firebase/auth')
+    vi.mocked(firebase.signOut).mockRejectedValueOnce(new Error('boom'))
+    vi.mocked(api.apiPost).mockResolvedValueOnce({})
+    await act(async () => { await ref.current?.signOut().catch(() => {}) })
+    expect(localStorage.getItem('doc_draft_user-1_d1')).toBeNull()
+  })
+
+  it('a sign-out in another tab clears and locks this tab, so a pending flush writes nothing', async () => {
+    allowDocumentDrafts()
+    localStorage.setItem('access_token', 'tok')
+    localStorage.setItem('user', JSON.stringify(user))
+    const ref: { current: ReturnType<typeof useAuth> | null } = { current: null }
+    function C() { ref.current = useAuth(); return null }
+    render(<AuthProvider><C /></AuthProvider>)
+    await waitFor(() => expect(ref.current?.user).toEqual(user))
+    const hook = renderHook(() => useDocumentDraft('user-1', 'd1'))
+    act(() => hook.result.current.track('typed', 'h', true))
+
+    act(() => { window.dispatchEvent(new StorageEvent('storage', { key: 'access_token', newValue: null, oldValue: 'tok' })) })
+    hook.unmount()
+
+    expect(localStorage.getItem('doc_draft_user-1_d1')).toBeNull()
+  })
+
+  it('ignores storage events for other keys', async () => {
+    allowDocumentDrafts()
+    localStorage.setItem('doc_draft_user-1_d1', '{}')
+    render(<AuthProvider><></></AuthProvider>)
+    act(() => { window.dispatchEvent(new StorageEvent('storage', { key: 'theme', newValue: null })) })
+    expect(localStorage.getItem('doc_draft_user-1_d1')).toBe('{}')
   })
 })

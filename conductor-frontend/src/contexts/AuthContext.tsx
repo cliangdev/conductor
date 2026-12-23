@@ -114,6 +114,15 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     setLoading(false)
   }, [])
 
+  // Another tab signed out: clear and lock this tab's drafts too, so its pending flush cannot re-create them.
+  useEffect(() => {
+    function onStorage(e: StorageEvent) {
+      if (e.key === 'access_token' && e.newValue === null) clearAllDocumentDrafts()
+    }
+    window.addEventListener('storage', onStorage)
+    return () => window.removeEventListener('storage', onStorage)
+  }, [])
+
   function storeSession(response: AuthResponse) {
     allowDocumentDrafts()
     sweepStaleDocumentDrafts()
@@ -169,6 +178,8 @@ export function AuthProvider({ children }: { children: ReactNode }) {
   }
 
   async function signOut(): Promise<void> {
+    // First, so a failing logout or Firebase call still leaves no drafts behind.
+    clearAllDocumentDrafts()
     const token = accessToken
     if (token) {
       try {
@@ -188,7 +199,6 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     setAccessToken(null)
     localStorage.removeItem('access_token')
     localStorage.removeItem('user')
-    clearAllDocumentDrafts()
     clearAccessTokenCookie()
   }
 
