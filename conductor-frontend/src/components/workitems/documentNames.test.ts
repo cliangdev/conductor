@@ -14,6 +14,11 @@ describe('documentNameProblem', () => {
     ['a bidi embedding', 'a‪b.md'],
     ['a bidi isolate', 'a⁦b.md'],
     ['a pop isolate', 'a⁩b.md'],
+    ['a word joiner', 'a\u2060b.md'],
+    ['a byte-order mark', 'a\ufeffb.md'],
+    ['a soft hyphen', 'a\u00adb.md'],
+    ['a line separator', 'a\u2028b.md'],
+    ['a paragraph separator', 'a\u2029b.md'],
   ])('refuses %s', (_label, name) => {
     expect(documentNameProblem(name)).toBe(ALLOWED_NAMES_TEXT)
   })

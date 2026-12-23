@@ -7,9 +7,10 @@ export const NAME_TAKEN_TEXT = 'That name is taken'
 
 const MAX_NAME_BYTES = 255
 
-// Path separators, C0 and C1 controls, zero-width and directional marks, bidi embeddings/overrides and isolates:
+// Path separators, C0 and C1 controls, soft hyphen, zero-width and directional marks, line and paragraph separators,
+// bidi embeddings/overrides, word joiner, bidi isolates and the byte-order mark:
 // characters that are invisible or reorder text, so a name could look like another.
-const HIDDEN_OR_SEPARATOR = /[/\\\u0000-\u001f\u007f-\u009f\u200b-\u200f\u202a-\u202e\u2066-\u2069]/
+const HIDDEN_OR_SEPARATOR = /[/\\\u0000-\u001f\u007f-\u009f\u00ad\u200b-\u200f\u2028-\u202e\u2060\u2066-\u2069\ufeff]/
 
 /** A message for why `name` cannot be a document name, or null when it can. */
 export function documentNameProblem(name: string): string | null {

@@ -980,9 +980,34 @@ public class DocumentService {
             return toDocumentView(renamed, workItemId, null);
         } catch (EntityNotFoundException missing) {
             throw missing; // a PersistenceException too, so it is let through before the race below
-        } catch (PersistenceException | DataIntegrityViolationException raced) {
-            throw new ConflictException(NAME_TAKEN);
+        } catch (PersistenceException | DataIntegrityViolationException failed) {
+            // Only the live-filename index means the name is taken. A lock timeout, another constraint or a
+            // transient database failure is not, and must reach the caller as what it is.
+            if (isLiveFilenameViolation(failed)) {
+                throw new ConflictException(NAME_TAKEN);
+            }
+            throw failed;
         }
+    }
+
+    private static final String LIVE_FILENAME_INDEX = "idx_documents_live_filename";
+
+    /**
+     * True when {@code failure} is Postgres's unique violation (SQLState 23505) of the live-filename index, found by
+     * walking the cause chain: Spring wraps Hibernate's ConstraintViolationException, which wraps the driver's.
+     */
+    static boolean isLiveFilenameViolation(Throwable failure) {
+        for (Throwable cause = failure; cause != null; cause = cause.getCause() == cause ? null : cause.getCause()) {
+            if (cause instanceof org.hibernate.exception.ConstraintViolationException hibernate
+                    && LIVE_FILENAME_INDEX.equals(hibernate.getConstraintName())) {
+                return true;
+            }
+            if (cause instanceof java.sql.SQLException sql && "23505".equals(sql.getSQLState())
+                    && sql.getMessage() != null && sql.getMessage().contains("\"" + LIVE_FILENAME_INDEX + "\"")) {
+                return true;
+            }
+        }
+        return false;
     }
 
     /** A project's trashed documents, newest first, with the Work Item each belongs to. */
