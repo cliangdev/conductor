@@ -241,6 +241,25 @@ class WorkItemDocumentTrashTest extends AbstractE2ETest {
         assertThat(status(HttpMethod.GET, trash(), reviewer)).isEqualTo(HttpStatus.OK);
     }
 
+    /** COND-191 AC-P0-6.1: a member with the Editor (CREATOR) role, not an Admin, deletes and the Trash names that person. */
+    @Test
+    void anEditorsDeleteTrashesTheDocumentAndTheTrashNamesTheEditor() {
+        String editorEmail = "editor-" + tag + "@witrash.test";
+        HttpHeaders editor = login(editorEmail);
+        var invite = post("/api/v1/projects/" + projectId + "/invites", Map.of("email", editorEmail, "role", "CREATOR"));
+        rest.exchange(url("/api/v1/invites/" + invite.get("token") + "/accept"), HttpMethod.POST,
+                new HttpEntity<>(Map.of(), editor), Map.class);
+        String id = put("notes.md", "words\n", null);
+
+        assertThat(delete(docs() + "/" + id, editor)).isEqualTo(HttpStatus.NO_CONTENT);
+
+        assertThat(filenames(docs())).isEmpty();
+        Map by = (Map) ((List<Map>) getMap(trash()).get("items")).get(0).get("deletedBy");
+        assertThat(by.get("id")).isEqualTo(jdbc.queryForObject("SELECT id FROM users WHERE email = ?", String.class, editorEmail));
+        assertThat(by.get("name")).isEqualTo(jdbc.queryForObject("SELECT name FROM users WHERE email = ?", String.class, editorEmail));
+        assertThat(by.get("name")).isNotNull();
+    }
+
     /** COND-191 TP-42 / AC-P0-6.3: a Reviewer-only member's direct DELETE is 403, and the document, versions and trash are untouched. */
     @Test
     void aReviewerOnlyMembersDirectDeleteIs403AndTheDocumentStaysWithItsVersions() {
