@@ -13,7 +13,12 @@ export function ReviewerStaleFlag({ changedDocuments }: { changedDocuments?: Cha
       <ul className="mt-0.5 space-y-0.5">
         {changedDocuments.map((doc) => (
           <li key={doc.documentId} className="truncate">
-            {doc.fromVersion != null && doc.toVersion != null ? (
+            {doc.change === 'added' || doc.change === 'removed' ? (
+              <>
+                <span className="font-medium text-foreground">{doc.change === 'added' ? 'Added:' : 'Removed:'}</span>{' '}
+                <span className="text-muted-foreground">{doc.filename}</span>
+              </>
+            ) : doc.fromVersion != null && doc.toVersion != null ? (
               <a
                 href={`?doc=${encodeURIComponent(doc.filename)}&compare=${doc.fromVersion}..${doc.toVersion}`}
                 aria-label={`Compare ${doc.filename}, version ${doc.fromVersion} with version ${doc.toVersion}`}
