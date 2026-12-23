@@ -130,6 +130,8 @@ interface Props {
    * renaming is not offered (no edit rights, a phone, a publishing Workflow, full view).
    */
   onRename?: (documentId: string, filename: string) => Promise<void>
+  /** Deletes a document to Trash; adds Delete to each tab's menu. Left out where deleting is not offered. */
+  onDelete?: (documentId: string) => Promise<void>
   /** The document Rename must wait for (it is open in the editor). */
   renameBlockedId?: string | null
   /**
@@ -152,6 +154,7 @@ export function DocumentTabs({
   tabId,
   panelId,
   onRename,
+  onDelete,
   renameBlockedId = null,
   menuHost = null,
 }: Props) {
@@ -334,6 +337,8 @@ export function DocumentTabs({
                 existingFilenames={documents.map((d) => d.filename)}
                 onRename={(filename) => onRename(doc.id, filename)}
                 renameBlockedReason={doc.id === renameBlockedId ? 'Close the editor to rename this document' : null}
+                onDelete={onDelete ? () => onDelete(doc.id) : undefined}
+                deleteBlockedReason={doc.id === renameBlockedId ? 'Close the editor to delete this document' : null}
               />
             </div>
           )

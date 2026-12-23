@@ -26,6 +26,7 @@ import { useUnsavedGuard } from '@/components/workitems/useUnsavedGuard'
 import { NewDocumentDialog } from '@/components/workitems/NewDocumentDialog'
 import { initialDocumentContent } from '@/components/workitems/documentNames'
 import { contentTypeForFilename } from '@/components/workitems/documentUpload'
+import { removeDocumentDraft } from '@/components/workitems/useDocumentDraft'
 import { DocumentEmptyState } from '@/components/workitems/DocumentEmptyState'
 import { DocumentUploadButton } from '@/components/workitems/DocumentUploadButton'
 import { FullViewToggle } from '@/components/workitems/FullViewToggle'
@@ -177,6 +178,13 @@ export function WorkItemDocumentPane({
     const id = await doc.createDocument(filename, initialDocumentContent(filename), contentTypeForFilename(filename)!)
     // Opens in the editor when the pane can edit that kind of document (Markdown today); startEdit is inert otherwise.
     doc.startEdit(id)
+  }
+  // Delete, like Rename, waits while the document is open in the editor (simpler than routing it through the unsaved guard).
+  async function deleteDocument(docId: string) {
+    const next = await doc.deleteDocument(docId)
+    removeDocumentDraft(userId, docId)
+    // The menu that held focus is gone: focus the tab that opened, once it has rendered.
+    if (next) requestAnimationFrame(() => document.getElementById(tabButtonId(next))?.focus())
   }
   const goToTab = (tab: string) => leaveEditor(() => setActiveTab(tab))
   const activateTab = (tab: string) => leaveEditor(() => doc.activateTab(tab))
@@ -448,6 +456,7 @@ export function WorkItemDocumentPane({
           panelId="wi-tabpanel-main"
           // Rename is an editing action: where New document is offered (not on a phone, not on a Post).
           onRename={canEdit && isDesktop && !publishing ? doc.renameDocument : undefined}
+          onDelete={canEdit && isDesktop && !publishing ? deleteDocument : undefined}
           renameBlockedId={editing ? selectedDoc?.id : null}
           menuHost={menuHost}
         />

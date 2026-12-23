@@ -7,7 +7,7 @@
 
 import { useCallback, useEffect, useRef, useState } from 'react'
 import { applySelection, parseSelection, type HistorySelection } from '@/components/versions/historyLink'
-import { apiGet, apiPost, apiPut, apiErrorMessage } from '@/lib/api'
+import { apiDelete, apiGet, apiPost, apiPut, apiErrorMessage } from '@/lib/api'
 import { toastError, toastSuccess } from '@/components/ui/toast'
 import { useCommentDeepLink } from '@/components/comments/useCommentDeepLink'
 import { readTabLink, resolveLinkedDoc, writeTabLink, type TabLink } from '@/components/workitems/tabLink'
@@ -377,6 +377,36 @@ export function useWorkItemDocuments({
     }
   }
 
+  /**
+   * Deletes a document to the Workspace Trash and reads the list again. When it was the open tab the neighbour
+   * opens (the one after it, else the one before); with none left the content tab returns the empty state.
+   * Resolves with the id of the tab now open, or null when none is.
+   */
+  async function deleteDocument(docId: string): Promise<string | null> {
+    if (!accessToken) throw new Error('Not signed in')
+    const index = documents.findIndex((d) => d.id === docId)
+    const wasOpen = selectedDocId === docId
+    try {
+      await apiDelete(`/api/v2/projects/${projectId}/work-items/${issueId}/documents/${docId}`, accessToken)
+    } catch (err) {
+      toastError(apiErrorMessage(err, 'Could not delete the document'))
+      throw err
+    }
+    const remaining = documents.filter((d) => d.id !== docId)
+    const next = wasOpen ? (remaining[index] ?? remaining[index - 1] ?? null) : null
+    try {
+      await fetchDocuments()
+    } catch (err) {
+      toastError(apiErrorMessage(err, 'Deleted, but could not reload the documents'))
+    }
+    if (wasOpen) {
+      setSelectedDocId(next?.id ?? null)
+      if (activeTab === docId) setActiveTab(next?.id ?? '')
+      return next?.id ?? null
+    }
+    return selectedDocId
+  }
+
   async function putDocument(upload: PendingUpload, baseContentHash: string | undefined, hadHash = baseContentHash !== undefined) {
     const { filename, content, contentType } = upload
     try {
@@ -579,6 +609,7 @@ export function useWorkItemDocuments({
     uploadDocument,
     createDocument,
     renameDocument,
+    deleteDocument,
     uploadConflict,
     uploadConflictBusy,
     dismissUploadConflict: () => setUploadConflict(null),

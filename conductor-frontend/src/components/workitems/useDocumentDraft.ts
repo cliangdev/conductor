@@ -49,6 +49,11 @@ export function clearAllDocumentDrafts(): void {
   } catch { /* private browsing */ }
 }
 
+/** The document was deleted: its stored draft goes with it (the key is per user and document). */
+export function removeDocumentDraft(userId: string, documentId: string): void {
+  try { localStorage.removeItem(documentDraftKey(userId, documentId)) } catch { /* private browsing */ }
+}
+
 /** A new session started: drafts may be written again. */
 export function allowDocumentDrafts(): void {
   draftsLocked = false

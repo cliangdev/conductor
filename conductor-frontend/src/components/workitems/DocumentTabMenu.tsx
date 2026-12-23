@@ -1,13 +1,14 @@
 'use client'
 
 import { useState } from 'react'
-import { MoreHorizontal, Pencil } from 'lucide-react'
+import { MoreHorizontal, Pencil, Trash2 } from 'lucide-react'
 import {
   DropdownMenu,
   DropdownMenuContent,
   DropdownMenuItem,
   DropdownMenuTrigger,
 } from '@/components/ui/dropdown-menu'
+import { ConfirmModal } from '@/components/ui/confirm-modal'
 import { RenameDocumentDialog } from '@/components/workitems/RenameDocumentDialog'
 import { cn } from '@/lib/utils'
 
@@ -19,12 +20,31 @@ interface Props {
   onRename: (filename: string) => Promise<void>
   /** Why Rename cannot be used now (the document is open in the editor), or null. */
   renameBlockedReason?: string | null
+  /** Deletes the document to Trash; left out where deleting is not offered. */
+  onDelete?: () => Promise<void>
+  /** Why Delete cannot be used now (the document is open in the editor), or null. */
+  deleteBlockedReason?: string | null
   className?: string
 }
 
 /** The per-tab menu: a trigger beside the tab, today with Rename. Owns the rename dialog so it outlives the menu. */
-export function DocumentTabMenu({ filename, existingFilenames, onRename, renameBlockedReason = null, className }: Props) {
+export function DocumentTabMenu({ filename, existingFilenames, onRename, renameBlockedReason = null, onDelete, deleteBlockedReason = null, className }: Props) {
   const [renameOpen, setRenameOpen] = useState(false)
+  const [deleteOpen, setDeleteOpen] = useState(false)
+  const [deleting, setDeleting] = useState(false)
+  async function confirmDelete() {
+    if (!onDelete) return
+    setDeleting(true)
+    try {
+      await onDelete()
+      setDeleteOpen(false)
+    } catch {
+      // The caller has already told the person why; the tab stays and the dialog closes.
+      setDeleteOpen(false)
+    } finally {
+      setDeleting(false)
+    }
+  }
   return (
     <>
       <DropdownMenu>
@@ -50,6 +70,17 @@ export function DocumentTabMenu({ filename, existingFilenames, onRename, renameB
             <Pencil className="h-3.5 w-3.5" aria-hidden="true" />
             Rename…
           </DropdownMenuItem>
+          {onDelete && (
+            <DropdownMenuItem
+              disabled={!!deleteBlockedReason}
+              title={deleteBlockedReason ?? undefined}
+              onSelect={() => setDeleteOpen(true)}
+              className="gap-2 text-destructive focus:text-destructive"
+            >
+              <Trash2 className="h-3.5 w-3.5" aria-hidden="true" />
+              Delete…
+            </DropdownMenuItem>
+          )}
         </DropdownMenuContent>
       </DropdownMenu>
       {renameOpen && (
@@ -60,6 +91,22 @@ export function DocumentTabMenu({ filename, existingFilenames, onRename, renameB
           onRename={onRename}
           onClose={() => setRenameOpen(false)}
         />
+      )}
+      {onDelete && (
+        <ConfirmModal
+          open={deleteOpen}
+          title={`Delete ${filename}?`}
+          confirmLabel="Delete"
+          busyLabel="Deleting…"
+          busy={deleting}
+          onConfirm={() => void confirmDelete()}
+          onCancel={() => setDeleteOpen(false)}
+        >
+          <p className="text-sm text-muted-foreground">
+            &ldquo;{filename}&rdquo; moves to Trash. It can be restored from Trash for 30 days, with its versions and
+            comments.
+          </p>
+        </ConfirmModal>
       )}
     </>
   )
