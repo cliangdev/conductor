@@ -42,7 +42,7 @@ export function DocumentEmptyState({ canEdit, publishing, isDesktop, onNewDocume
       action={
         <div className="flex items-center justify-center gap-2">
           {isDesktop && (
-            <Button variant="outline" size="sm" className="h-8" onClick={onNewDocument}>
+            <Button id="wi-new-document-button" variant="outline" size="sm" className="h-8" onClick={onNewDocument}>
               <FilePlus className="h-3.5 w-3.5 mr-1.5" />
               New document
             </Button>

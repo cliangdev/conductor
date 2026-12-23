@@ -29,7 +29,7 @@ export function Modal({ open, onOpenChange, title, description, children, footer
           )}
         >
           <div className="px-4 pt-4 md:px-6 md:pt-6 shrink-0">
-            <Dialog.Title className="text-lg font-semibold text-foreground">{title}</Dialog.Title>
+            <Dialog.Title className="text-lg font-semibold text-foreground [overflow-wrap:anywhere]">{title}</Dialog.Title>
             {description && (
               <Dialog.Description className="mt-1 text-sm text-muted-foreground">
                 {description}

@@ -1,5 +1,5 @@
 import { describe, it, expect, vi, beforeEach } from 'vitest'
-import { act, render, screen, waitFor, within } from '@testing-library/react'
+import { act, cleanup, render, screen, waitFor, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 
 const state = vi.hoisted(() => ({
@@ -7,7 +7,18 @@ const state = vi.hoisted(() => ({
   assetTypes: [] as string[],
   docs: [] as Array<Record<string, unknown>>,
   del: vi.fn(),
+  put: vi.fn(),
+  reviewers: [] as Array<Record<string, unknown>>,
+  reviews: [] as Array<Record<string, unknown>>,
+  comments: [] as Array<Record<string, unknown>>,
+  commentFetches: 0,
+  toastSuccess: vi.fn(),
+  toastError: vi.fn(),
 }))
+vi.mock('@/components/ui/toast', async (importOriginal) => {
+  const actual = await importOriginal<typeof import('@/components/ui/toast')>()
+  return { ...actual, toastSuccess: state.toastSuccess, toastError: state.toastError }
+})
 
 vi.mock('@/lib/useBreakpoint', () => ({
   useIsDesktop: () => true,
@@ -25,12 +36,15 @@ vi.mock('@/lib/workflows', async (importOriginal) => {
   const actual = await importOriginal<typeof import('@/lib/workflows')>()
   const view = () => ({
     slug: 'ENGINEERING', noun: 'PRD', area: 'ENGINEERING', defaultView: 'list', version: 1,
-    types: ['PRD'], statuses: [], transitions: [], assetTypes: state.assetTypes,
+    types: ['PRD'],
+    statuses: [{ id: 'DRAFT', label: 'Draft', category: 'in_progress' }, { id: 'IN_REVIEW', label: 'In review', category: 'in_progress' }],
+    transitions: [{ from: 'IN_REVIEW', to: 'APPROVED', label: 'Approve', requiresReview: true, reviewOutcomes: ['approve', 'request_changes'] }],
+    assetTypes: state.assetTypes,
   })
   return { ...actual, useWorkflowView: () => view(), useWorkflowViewSettled: () => ({ view: view(), settled: true }) }
 })
 
-const ISSUE = { id: 'wi-1', title: 'My PRD', type: 'PRD', status: 'DRAFT', displayId: 'COND-42', createdBy: 'user-2',
+const ISSUE = { id: 'wi-1', title: 'My PRD', type: 'PRD', status: 'IN_REVIEW', displayId: 'COND-42', createdBy: 'user-2',
   createdAt: '2026-07-01T00:00:00Z', updatedAt: '2026-07-10T00:00:00Z', workflow: 'ENGINEERING' }
 
 vi.mock('@/lib/api', () => ({
@@ -39,12 +53,15 @@ vi.mock('@/lib/api', () => ({
     const one = url.match(/\/documents\/([^/]+)$/)
     if (one) return Promise.resolve(state.docs.find((d) => d.id === one[1]))
     if (url.includes('/documents')) return Promise.resolve(state.docs.map((d) => ({ ...d, content: undefined })))
+    if (/\/reviewers$/.test(url)) return Promise.resolve(state.reviewers)
+    if (/\/reviews$/.test(url)) return Promise.resolve(state.reviews)
+    if (/\/comments$/.test(url)) { state.commentFetches++; return Promise.resolve(state.comments) }
     if (url.includes('/members')) {
       return Promise.resolve([{ userId: 'user-1', role: state.role, roles: [state.role], name: 'Ada', email: 'a@x.com' }])
     }
     return Promise.resolve([])
   },
-  apiPost: vi.fn(), apiPatch: vi.fn(), apiPut: vi.fn(),
+  apiPost: vi.fn(), apiPatch: vi.fn(), apiPut: (...args: unknown[]) => state.put(...args),
   apiDelete: (...args: unknown[]) => state.del(...args),
   apiErrorMessage: (_e: unknown, fallback: string) => fallback,
 }))
@@ -77,6 +94,17 @@ beforeEach(() => {
   state.assetTypes = []
   state.docs = [DOC('doc-1', 'prd.md', 'THE BODY'), DOC('doc-2', 'notes.md', 'NOTES BODY')]
   state.del.mockReset()
+  state.put.mockReset()
+  state.put.mockImplementation(async (url: string) => {
+    const filename = decodeURIComponent(url.match(/\/documents\/([^/]+)$/)![1])
+    state.docs = [...state.docs, DOC(`doc-new-${filename}`, filename, '# New\n')]
+  })
+  state.reviewers = []
+  state.reviews = []
+  state.comments = []
+  state.commentFetches = 0
+  state.toastSuccess.mockReset()
+  state.toastError.mockReset()
   state.del.mockImplementation(async (url: string) => {
     const id = url.match(/\/documents\/([^/]+)$/)![1]
     state.docs = state.docs.filter((d) => d.id !== id)
@@ -170,5 +198,154 @@ describe('DocumentTabMenu delete', () => {
     state.assetTypes = ['TIKTOK_VIDEO']
     await openPage()
     expect(screen.queryByRole('button', { name: /^Actions for / })).not.toBeInTheDocument()
+  })
+})
+
+const REVIEWER = { userId: 'user-3', name: 'Rita Reviewer', email: 'rita@x.com' }
+const APPROVED = { reviewerId: 'user-3', name: 'Rita Reviewer', verdict: 'APPROVED', submittedAt: '2026-12-01T00:00:00Z', current: true }
+
+describe('deleting refreshes the rest of the page', () => {
+  it('a delete re-reads reviews and comments: the reviewer flag names the removed document, without a reload', async () => {
+    state.reviewers = [REVIEWER]
+    state.reviews = [{ ...APPROVED, stale: false, changedDocuments: [] }]
+    state.comments = [{ id: 'c-1', documentId: 'doc-2', content: 'on notes', replies: [] }]
+    state.del.mockImplementation(async (url: string) => {
+      const id = url.match(/\/documents\/([^/]+)$/)![1]
+      state.docs = state.docs.filter((d) => d.id !== id)
+      state.comments = []
+      state.reviews = [{ ...APPROVED, stale: true,
+        changedDocuments: [{ documentId: 'doc-2', filename: 'notes.md', change: 'removed' }] }]
+    })
+    const user = await openPage()
+    expect(screen.queryByTestId('reviewer-stale-flag')).not.toBeInTheDocument()
+    const fetchesBefore = state.commentFetches
+    const dialog = await askToDelete(user, 'notes.md')
+    await user.click(within(dialog).getByRole('button', { name: 'Delete' }))
+    const flag = await screen.findByTestId('reviewer-stale-flag')
+    expect(flag).toHaveTextContent('notes.md')
+    await waitFor(() => expect(state.commentFetches).toBeGreaterThan(fetchesBefore))
+  })
+
+  it('adding a document re-reads reviews too: the flag names it as added', async () => {
+    state.reviewers = [REVIEWER]
+    state.reviews = [{ ...APPROVED, stale: false, changedDocuments: [] }]
+    state.put.mockImplementation(async (url: string) => {
+      const filename = decodeURIComponent(url.match(/\/documents\/([^/]+)$/)![1])
+      state.docs = [...state.docs, DOC('doc-new', filename, '# New\n')]
+      state.reviews = [{ ...APPROVED, stale: true,
+        changedDocuments: [{ documentId: 'doc-new', filename, change: 'added', fromVersion: null, toVersion: 1 }] }]
+    })
+    const user = await openPage()
+    await user.click(screen.getByRole('button', { name: /New document/ }))
+    await user.type(await screen.findByLabelText('Filename'), 'fresh.md')
+    await user.click(screen.getByRole('button', { name: 'Create' }))
+    const flag = await screen.findByTestId('reviewer-stale-flag')
+    expect(flag).toHaveTextContent('fresh.md')
+  })
+})
+
+describe('deleting: failures, races and the address bar', () => {
+  it('a 404 means it is already gone: the tab goes, the next opens, the user is told, the draft is removed', async () => {
+    localStorage.setItem('doc_draft_user-1_doc-2', JSON.stringify({ text: 'x', baseHash: 'h', savedAt: Date.now() }))
+    state.del.mockImplementation(async () => {
+      state.docs = state.docs.filter((d) => d.id !== 'doc-2')
+      throw Object.assign(new Error('gone'), { status: 404 })
+    })
+    const user = await openPage(/notes\.md/)
+    await user.click(screen.getByRole('tab', { name: /notes\.md/ }))
+    const dialog = await askToDelete(user, 'notes.md')
+    await user.click(within(dialog).getByRole('button', { name: 'Delete' }))
+    await waitFor(() => expect(screen.queryByRole('tab', { name: /notes\.md/ })).not.toBeInTheDocument())
+    expect(await screen.findByRole('tab', { name: /prd\.md/ })).toHaveAttribute('aria-selected', 'true')
+    expect(state.toastSuccess).toHaveBeenCalledWith(expect.stringMatching(/notes\.md.*already deleted/))
+    expect(state.toastError).not.toHaveBeenCalled()
+    expect(localStorage.getItem('doc_draft_user-1_doc-2')).toBeNull()
+  })
+
+  it('a 404 where the re-read still lists the document keeps its draft', async () => {
+    localStorage.setItem('doc_draft_user-1_doc-2', JSON.stringify({ text: 'x', baseHash: 'h', savedAt: Date.now() }))
+    state.del.mockRejectedValue(Object.assign(new Error('gone'), { status: 404 }))
+    const user = await openPage()
+    const dialog = await askToDelete(user, 'notes.md')
+    await user.click(within(dialog).getByRole('button', { name: 'Delete' }))
+    await waitFor(() => expect(state.del).toHaveBeenCalled())
+    await waitFor(() => expect(screen.queryByRole('dialog')).not.toBeInTheDocument())
+    expect(localStorage.getItem('doc_draft_user-1_doc-2')).not.toBeNull()
+  })
+
+  it('a failed delete keeps the draft and says so', async () => {
+    localStorage.setItem('doc_draft_user-1_doc-2', JSON.stringify({ text: 'x', baseHash: 'h', savedAt: Date.now() }))
+    state.del.mockRejectedValueOnce(Object.assign(new Error('boom'), { status: 500 }))
+    const user = await openPage()
+    const dialog = await askToDelete(user, 'notes.md')
+    await user.click(within(dialog).getByRole('button', { name: 'Delete' }))
+    await waitFor(() => expect(state.toastError).toHaveBeenCalled())
+    expect(localStorage.getItem('doc_draft_user-1_doc-2')).not.toBeNull()
+    expect(screen.getByRole('tab', { name: /notes\.md/ })).toBeInTheDocument()
+  })
+
+  it('?doc= follows to the next tab after the open document is deleted', async () => {
+    const user = await openPage(/notes\.md/)
+    await user.click(screen.getByRole('tab', { name: /notes\.md/ }))
+    await waitFor(() => expect(new URLSearchParams(window.location.search).get('doc')).toBe('notes.md'))
+    const dialog = await askToDelete(user, 'notes.md')
+    await user.click(within(dialog).getByRole('button', { name: 'Delete' }))
+    await waitFor(() => expect(new URLSearchParams(window.location.search).get('doc')).toBe('prd.md'))
+  })
+
+  it('?doc= is cleared when the last document is deleted', async () => {
+    state.docs = [DOC('doc-1', 'prd.md', 'THE BODY')]
+    const user = await openPage()
+    await waitFor(() => expect(new URLSearchParams(window.location.search).get('doc')).toBe('prd.md'))
+    const dialog = await askToDelete(user, 'prd.md')
+    await user.click(within(dialog).getByRole('button', { name: 'Delete' }))
+    await screen.findByRole('button', { name: /New document/ })
+    await waitFor(() => expect(new URLSearchParams(window.location.search).get('doc')).toBeNull())
+  })
+
+  it('a double-click on Delete sends one request, and Escape does not close the dialog while it runs', async () => {
+    let finish!: () => void
+    state.del.mockImplementation(() => new Promise<void>((resolve) => {
+      finish = () => { state.docs = state.docs.filter((d) => d.id !== 'doc-2'); resolve() }
+    }))
+    const user = await openPage()
+    const dialog = await askToDelete(user, 'notes.md')
+    const button = within(dialog).getByRole('button', { name: 'Delete' })
+    await user.dblClick(button)
+    await user.keyboard('{Escape}')
+    expect(state.del).toHaveBeenCalledTimes(1)
+    expect(screen.getByRole('dialog')).toBeInTheDocument()
+    await act(async () => { finish() })
+    await waitFor(() => expect(screen.queryByRole('tab', { name: /notes\.md/ })).not.toBeInTheDocument())
+  })
+
+  it('the neighbour is worked out from the list at the time the delete finishes', async () => {
+    state.docs = [DOC('doc-1', 'prd.md', 'A'), DOC('doc-2', 'notes.md', 'B'), DOC('doc-3', 'third.md', 'C')]
+    // While the delete is in flight someone else removes the document after notes.md.
+    state.del.mockImplementation(async () => {
+      state.docs = state.docs.filter((d) => d.id !== 'doc-2' && d.id !== 'doc-3')
+    })
+    const user = await openPage(/notes\.md/)
+    await user.click(screen.getByRole('tab', { name: /notes\.md/ }))
+    const dialog = await askToDelete(user, 'notes.md')
+    await user.click(within(dialog).getByRole('button', { name: 'Delete' }))
+    await waitFor(() => expect(screen.queryByRole('tab', { name: /notes\.md/ })).not.toBeInTheDocument())
+    expect(await screen.findByRole('tab', { name: /prd\.md/ })).toHaveAttribute('aria-selected', 'true')
+  })
+})
+
+describe('after a restore from Trash', () => {
+  it('TP-69 the Work Item page lists the restored document and shows its tab after a reload', async () => {
+    const trashed = DOC('doc-2', 'notes.md', 'NOTES BODY')
+    const user = await openPage()
+    const dialog = await askToDelete(user, 'notes.md')
+    await user.click(within(dialog).getByRole('button', { name: 'Delete' }))
+    await waitFor(() => expect(screen.queryByRole('tab', { name: /notes\.md/ })).not.toBeInTheDocument())
+
+    // The Trash page's restore puts the document back on the server; the page is then loaded fresh.
+    state.docs = [...state.docs, trashed]
+    cleanup()
+    render(<WorkItemDetailView projectId="proj-1" workItemId="wi-1" slug="ENGINEERING" />)
+    expect(await screen.findByRole('tab', { name: /notes\.md/ })).toBeInTheDocument()
   })
 })

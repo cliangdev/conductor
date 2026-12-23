@@ -551,6 +551,12 @@ export function WorkItemDetailView({
     activeTab,
     setActiveTab,
     editFlagAllowed: can(roles, 'issue.edit') && isDesktop && workflowViewSettled && !workflowDeclaresPublishTargets(workflowView),
+    // A document added, saved, restored or deleted can move the status and make verdicts stale, and its comment threads go or return.
+    onDocumentsChanged: () => {
+      void refreshIssueStatus()
+      void fetchReviewers().catch(() => {})
+      void fetchComments()
+    },
   })
   const { documents, documentsLoading } = documentArea
 

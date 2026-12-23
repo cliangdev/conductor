@@ -181,10 +181,12 @@ export function WorkItemDocumentPane({
   }
   // Delete, like Rename, waits while the document is open in the editor (simpler than routing it through the unsaved guard).
   async function deleteDocument(docId: string) {
-    const next = await doc.deleteDocument(docId)
-    removeDocumentDraft(userId, docId)
-    // The menu that held focus is gone: focus the tab that opened, once it has rendered.
-    if (next) requestAnimationFrame(() => document.getElementById(tabButtonId(next))?.focus())
+    const { nextId, gone } = await doc.deleteDocument(docId)
+    if (gone) removeDocumentDraft(userId, docId)
+    // The menu that held focus is gone: focus the tab that opened, or New document in the empty state.
+    requestAnimationFrame(() => {
+      document.getElementById(nextId ? tabButtonId(nextId) : 'wi-new-document-button')?.focus()
+    })
   }
   const goToTab = (tab: string) => leaveEditor(() => setActiveTab(tab))
   const activateTab = (tab: string) => leaveEditor(() => doc.activateTab(tab))

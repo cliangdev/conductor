@@ -60,6 +60,11 @@ interface Options {
   setActiveTab: (tab: string) => void
   /** Whether the editor may open from an `?edit=1` link: can edit, desktop, not a publishing Workflow. */
   editFlagAllowed?: boolean
+  /**
+   * The document set changed (one was added, saved, restored or deleted): what else on the page depends on it
+   * (the status, the reviewers' "Changed since you reviewed" flags, the comment threads) is read again.
+   */
+  onDocumentsChanged?: () => void
 }
 
 export function useWorkItemDocuments({
@@ -73,6 +78,7 @@ export function useWorkItemDocuments({
   activeTab,
   setActiveTab,
   editFlagAllowed = false,
+  onDocumentsChanged,
 }: Options) {
   const [documents, setDocuments] = useState<DetailDocument[]>([])
   const [documentsLoading, setDocumentsLoading] = useState(true)
@@ -104,6 +110,10 @@ export function useWorkItemDocuments({
   const [fullViewClosed, setFullViewClosed] = useState(false)
   // The document the editor was opened on (by id, so a later rename or delete can be followed).
   const [editingDocId, setEditingDocId] = useState<string | null>(null)
+
+  // The latest list and selection, for work that finishes after the render it started in (a delete).
+  const latest = useRef({ documents, selectedDocId, activeTab })
+  latest.current = { documents, selectedDocId, activeTab }
 
   const fetchDocuments = useCallback(async (): Promise<DetailDocument[]> => {
     if (!accessToken) return []
@@ -342,6 +352,7 @@ export function useWorkItemDocuments({
       setDocuments((prev) => prev.map((d) => (d.id === created.id ? { ...d, content } : d)))
       setSelectedDocId(created.id)
       setActiveTab(created.id)
+      onDocumentsChanged?.()
       return created.id
     } catch (err) {
       toastError(apiErrorMessage(err, `Could not open ${filename}`))
@@ -378,33 +389,51 @@ export function useWorkItemDocuments({
   }
 
   /**
-   * Deletes a document to the Workspace Trash and reads the list again. When it was the open tab the neighbour
-   * opens (the one after it, else the one before); with none left the content tab returns the empty state.
-   * Resolves with the id of the tab now open, or null when none is.
+   * Deletes a document to the Workspace Trash and reads the list again. A 404 means someone else already did, so it is
+   * treated as gone (and the user told) when the list agrees. When it was the open tab the neighbour in the list as it
+   * is now opens (the one after it, else the one before); with none left the content tab returns the empty state and
+   * the address bar is cleared. `gone` says whether the list confirms the document is no longer there.
    */
-  async function deleteDocument(docId: string): Promise<string | null> {
+  async function deleteDocument(docId: string): Promise<{ nextId: string | null; gone: boolean }> {
     if (!accessToken) throw new Error('Not signed in')
-    const index = documents.findIndex((d) => d.id === docId)
-    const wasOpen = selectedDocId === docId
+    const before = latest.current
+    const filename = before.documents.find((d) => d.id === docId)?.filename ?? 'The document'
+    let alreadyGone = false
     try {
       await apiDelete(`/api/v2/projects/${projectId}/work-items/${issueId}/documents/${docId}`, accessToken)
     } catch (err) {
-      toastError(apiErrorMessage(err, 'Could not delete the document'))
-      throw err
+      if ((err as { status?: number }).status !== 404) {
+        toastError(apiErrorMessage(err, 'Could not delete the document'))
+        throw err
+      }
+      alreadyGone = true
     }
-    const remaining = documents.filter((d) => d.id !== docId)
-    const next = wasOpen ? (remaining[index] ?? remaining[index - 1] ?? null) : null
+    let fresh: DetailDocument[]
     try {
-      await fetchDocuments()
+      fresh = await fetchDocuments()
     } catch (err) {
       toastError(apiErrorMessage(err, 'Deleted, but could not reload the documents'))
+      return { nextId: before.selectedDocId, gone: !alreadyGone }
     }
-    if (wasOpen) {
-      setSelectedDocId(next?.id ?? null)
-      if (activeTab === docId) setActiveTab(next?.id ?? '')
-      return next?.id ?? null
+    const gone = !fresh.some((d) => d.id === docId)
+    if (alreadyGone && !gone) {
+      toastError('Could not delete the document')
+      throw new Error('Not found, but still listed')
     }
-    return selectedDocId
+    if (alreadyGone) toastSuccess(`${filename} was already deleted`)
+    onDocumentsChanged?.()
+    if (latest.current.selectedDocId !== docId) return { nextId: latest.current.selectedDocId, gone }
+    const oldIds = before.documents.map((d) => d.id)
+    const at = oldIds.indexOf(docId)
+    const live = new Set(fresh.map((d) => d.id))
+    const next = oldIds.slice(at + 1).find((id) => live.has(id))
+      ?? oldIds.slice(0, Math.max(at, 0)).reverse().find((id) => live.has(id))
+      ?? fresh[0]?.id
+      ?? null
+    setSelectedDocId(next)
+    if (latest.current.activeTab === docId) setActiveTab(next ?? '')
+    if (!next) writeTabLink(null)
+    return { nextId: next, gone }
   }
 
   async function putDocument(upload: PendingUpload, baseContentHash: string | undefined, hadHash = baseContentHash !== undefined) {
@@ -452,6 +481,7 @@ export function useWorkItemDocuments({
       }
       // Comments report `outdated` against the document as it now is.
       void fetchComments()
+      onDocumentsChanged?.()
       toastSuccess(`Uploaded ${filename}`)
     } catch (err) {
       toastError(apiErrorMessage(err, `Could not upload ${filename}`))
@@ -471,6 +501,7 @@ export function useWorkItemDocuments({
         )
       }
       void fetchComments()
+      onDocumentsChanged?.()
     } catch (err) {
       toastError(apiErrorMessage(err, 'Could not reload the document'))
     }
@@ -508,6 +539,7 @@ export function useWorkItemDocuments({
     try {
       await fetchDocuments()
       void fetchComments()
+      onDocumentsChanged?.()
     } catch (err) {
       toastError(apiErrorMessage(err, 'Could not reload the documents'))
     }

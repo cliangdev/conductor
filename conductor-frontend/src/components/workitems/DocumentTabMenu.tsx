@@ -33,7 +33,7 @@ export function DocumentTabMenu({ filename, existingFilenames, onRename, renameB
   const [deleteOpen, setDeleteOpen] = useState(false)
   const [deleting, setDeleting] = useState(false)
   async function confirmDelete() {
-    if (!onDelete) return
+    if (!onDelete || deleting) return
     setDeleting(true)
     try {
       await onDelete()
@@ -101,8 +101,9 @@ export function DocumentTabMenu({ filename, existingFilenames, onRename, renameB
           busy={deleting}
           onConfirm={() => void confirmDelete()}
           onCancel={() => setDeleteOpen(false)}
+          onDismiss={() => { if (!deleting) setDeleteOpen(false) }}
         >
-          <p className="text-sm text-muted-foreground">
+          <p className="text-sm text-muted-foreground [overflow-wrap:anywhere]">
             &ldquo;{filename}&rdquo; moves to Trash. It can be restored from Trash for 30 days, with its versions and
             comments.
           </p>
