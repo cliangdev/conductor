@@ -260,6 +260,20 @@ class WorkItemDocumentPastNameTest extends AbstractE2ETest {
         assertThat(String.valueOf(readAsOutsider.getBody())).doesNotContain("secret-name.md");
     }
 
+    /** AC-P0-5.2 "anyone with access": a member with only the Reviewer role reads by a past name and gets the renamed document. */
+    @Test
+    void aReviewerOnlyMemberReadsByAPastNameAndGetsTheRenamedDocument() {
+        String id = put("notes.md", "shared\n", null).id;
+        rename(id, "meeting-notes.md");
+
+        var resp = exchange(HttpMethod.GET, docs() + "/by-filename/notes.md", reviewer, null);
+
+        assertThat(resp.getStatusCode()).isEqualTo(HttpStatus.OK);
+        assertThat(resp.getBody().get("id")).isEqualTo(id);
+        assertThat(resp.getBody().get("filename")).isEqualTo("meeting-notes.md");
+        assertThat(resp.getBody().get("content")).isEqualTo("shared\n");
+    }
+
     /** Ruling 8: purging a trashed document, or deleting its Work Item, removes its past names. */
     @Test
     void purgingADocumentOrDeletingItsWorkItemRemovesItsPastNames() {

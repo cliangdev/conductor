@@ -11936,6 +11936,14 @@ components:
             The `contentHash` the caller last read. Not needed to create a document. Required to overwrite one:
             absent -> 428, not the current hash -> 409 with `currentContentHash`. A hash for a filename that has
             no document is refused with 409 (the document was deleted), never silently created.
+        documentId:
+          type: string
+          description: |
+            Optional. The id of the document the caller means (from the list or a read). When sent, it must be the live
+            document of this Work Item that holds the filename in the path; otherwise nothing is written. That document
+            live under another name: 409 with `currentFilename`, whatever now holds the requested name. In Trash, purged,
+            or on another Work Item: 409 "no longer exists", with no other hint. Without it the filename alone decides.
+            Never sent when creating a document.
 
     EditDocumentRequest:
       type: object
@@ -12045,6 +12053,14 @@ components:
         name:
           type: string
           description: Up to 100 characters after trimming. Empty or blank clears the name.
+        documentId:
+          type: string
+          description: |
+            Optional. The id of the document the caller means (from the list or a read). When sent, it must be the live
+            document of this Work Item that holds the filename in the path; otherwise nothing is written. That document
+            live under another name: 409 with `currentFilename`, whatever now holds the requested name. In Trash, purged,
+            or on another Work Item: 409 "no longer exists", with no other hint. Without it the filename alone decides.
+            Same check as on a write by filename.
 
     RestoreVersionRequest:
       type: object
@@ -12054,6 +12070,14 @@ components:
         baseContentHash:
           type: string
           description: The `contentHash` of the document the caller last saw. Absent or blank -> 428.
+        documentId:
+          type: string
+          description: |
+            Optional. The id of the document the caller means (from the list or a read). When sent, it must be the live
+            document of this Work Item that holds the filename in the path; otherwise nothing is written. That document
+            live under another name: 409 with `currentFilename`, whatever now holds the requested name. In Trash, purged,
+            or on another Work Item: 409 "no longer exists", with no other hint. Without it the filename alone decides.
+            Same check as on a write by filename.
 
     RestoreVersionResponse:
       type: object

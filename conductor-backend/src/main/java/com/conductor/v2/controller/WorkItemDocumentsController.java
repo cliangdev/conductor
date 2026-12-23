@@ -118,7 +118,8 @@ public class WorkItemDocumentsController implements WorkItemDocumentsApi {
         boolean allowMissingBase = !identified && !requireBaseHashForLegacyClients;
         DocumentWriteResult saved = documentService.upsertDocumentByFilename(projectId, workItemId, filename,
                 upsertDocumentByFilenameRequest.getContent(), upsertDocumentByFilenameRequest.getContentType(),
-                upsertDocumentByFilenameRequest.getBaseContentHash(), null, allowMissingBase);
+                upsertDocumentByFilenameRequest.getBaseContentHash(), null, allowMissingBase, null,
+                upsertDocumentByFilenameRequest.getDocumentId());
         DocumentResponse body = new DocumentResponse(saved.id(), workItemId, filename, saved.contentType(),
                 saved.createdAt())
                 .content(upsertDocumentByFilenameRequest.getContent())
@@ -165,7 +166,7 @@ public class WorkItemDocumentsController implements WorkItemDocumentsApi {
             String projectId, String workItemId, String filename, Integer number,
             RestoreVersionRequest restoreVersionRequest) {
         DocumentService.RestoreOutcome outcome = documentService.restoreVersion(projectId, workItemId, filename,
-                number, restoreVersionRequest.getBaseContentHash());
+                number, restoreVersionRequest.getBaseContentHash(), restoreVersionRequest.getDocumentId());
         RestoreVersionResponse body = new RestoreVersionResponse(outcome.alreadyCurrent());
         if (outcome.version() != null) {
             body.version(toVersionSummary(outcome.version()));
@@ -178,7 +179,7 @@ public class WorkItemDocumentsController implements WorkItemDocumentsApi {
                                                                       String filename, Integer number,
                                                                       NameVersionRequest nameVersionRequest) {
         return ResponseEntity.ok(toVersionSummary(documentService.nameVersion(projectId, workItemId, filename,
-                number, nameVersionRequest.getName())));
+                number, nameVersionRequest.getName(), nameVersionRequest.getDocumentId())));
     }
 
     private static VersionSummary toVersionSummary(DocumentVersionService.Summary v) {

@@ -211,9 +211,15 @@ public class DocumentService {
      */
     public DocumentVersionService.Summary nameVersion(String projectId, String workItemId, String filename,
                                                       int number, String name) {
+        return nameVersion(projectId, workItemId, filename, number, name, null);
+    }
+
+    /** As above; with {@code expectedDocumentId} the version is named only on that document (see {@link #liveTarget}). */
+    public DocumentVersionService.Summary nameVersion(String projectId, String workItemId, String filename,
+                                                      int number, String name, String expectedDocumentId) {
         requireEditorHidingProject(projectId);
         findWorkItemInProject(projectId, workItemId);
-        String documentId = inReadTx(() -> documentRepository.findByWorkItemIdAndFilenameAndDeletedAtIsNull(workItemId, filename))
+        String documentId = inReadTx(() -> liveTarget(workItemId, filename, expectedDocumentId))
                 .orElseThrow(() -> new EntityNotFoundException("Document not found")).getId();
         return versionService.rename(documentId, number, name)
                 .orElseThrow(() -> new EntityNotFoundException("Version not found"));
@@ -287,10 +293,19 @@ public class DocumentService {
      */
     public RestoreOutcome restoreVersion(String projectId, String workItemId, String filename, int number,
                                          String baseContentHash) {
+        return restoreVersion(projectId, workItemId, filename, number, baseContentHash, null);
+    }
+
+    /** As above; with {@code expectedDocumentId} the restore goes to that document only (see {@link #liveTarget}). */
+    public RestoreOutcome restoreVersion(String projectId, String workItemId, String filename, int number,
+                                         String baseContentHash, String expectedDocumentId) {
         ProjectActor actor = requireEditorHidingProject(projectId);
-        VersionContent old = readVersion(projectId, workItemId, filename, number);
-        Document seen = inReadTx(() -> documentRepository.findByWorkItemIdAndFilenameAndDeletedAtIsNull(workItemId, filename))
+        findWorkItemInProject(projectId, workItemId);
+        boolean pinned = !isBlank(expectedDocumentId);
+        // First, so a name that now belongs to another document is refused before anything of it is read.
+        Document seen = inReadTx(() -> liveTarget(workItemId, filename, expectedDocumentId))
                 .orElseThrow(() -> new EntityNotFoundException("Document not found"));
+        VersionContent old = readVersion(projectId, workItemId, filename, number);
         String seenHash = Seen.of(seen).hash();
         requireBase(seenHash, baseContentHash, false);
         String oldHash = old.version().contentHash();
@@ -308,7 +323,7 @@ public class DocumentService {
                 .map(v -> hashNamed.equals(v.storagePath())).orElse(false);
         DocumentVersionService.Stamp stamp = versionStamp(actor, null).restoring(number);
         DocumentWriteResult saved = saveOver(projectId, workItemId, filename, seen, baseContentHash, old.content(),
-                contentType, true, null, null, false, stamp, objectExists);
+                contentType, true, null, null, false, stamp, objectExists, pinned);
         // The version this restore wrote, not the newest one now: a save that lands after our commit must not be named.
         return new RestoreOutcome(saved.recorded(), false);
     }
@@ -408,14 +423,28 @@ public class DocumentService {
                                                         String content, String requestContentType,
                                                         String baseContentHash, Runnable withinCommit,
                                                         boolean allowMissingBase, String versionSource) {
+        return upsertDocumentByFilename(projectId, workItemId, filename, content, requestContentType, baseContentHash,
+                withinCommit, allowMissingBase, versionSource, null);
+    }
+
+    /**
+     * As above, for a caller that knows which document it means (COND-193). With {@code documentId} the write goes to
+     * that document or nowhere: see {@link #liveTarget}. Without it the filename alone decides, as it always did.
+     * The checks run after the permission checks, so a name is only ever shown to someone who may edit.
+     */
+    public DocumentWriteResult upsertDocumentByFilename(String projectId, String workItemId, String filename,
+                                                        String content, String requestContentType,
+                                                        String baseContentHash, Runnable withinCommit,
+                                                        boolean allowMissingBase, String versionSource,
+                                                        String documentId) {
         WorkItem workItem = findWorkItemInProject(projectId, workItemId);
         ProjectActor actor = projectSecurityService.requireProjectEditor(projectId);
         DocumentVersionService.Stamp stamp = versionStamp(actor, versionSource);
         String contentType = requestContentType != null ? requestContentType : "text/markdown";
         checkSize(content);
+        boolean pinned = !isBlank(documentId);
 
-        Document seen = inReadTx(() -> documentRepository.findByWorkItemIdAndFilenameAndDeletedAtIsNull(workItemId, filename))
-                .orElse(null);
+        Document seen = inReadTx(() -> liveTarget(workItemId, filename, documentId)).orElse(null);
         if (seen == null) {
             return create(projectId, workItem, filename, content, contentType, baseContentHash, stamp);
         }
@@ -423,7 +452,7 @@ public class DocumentService {
         boolean legacy = allowMissingBase && isBlank(baseContentHash) && seenHash != null;
         requireBase(seenHash, baseContentHash, allowMissingBase);
         DocumentWriteResult saved = saveOver(projectId, workItemId, filename, seen, baseContentHash, content,
-                contentType, false, withinCommit, null, allowMissingBase, stamp, false);
+                contentType, false, withinCommit, null, allowMissingBase, stamp, false, pinned);
         return legacy ? saved.asLegacyOverwrite() : saved;
     }
 
@@ -582,6 +611,25 @@ public class DocumentService {
                 .saved();
     }
 
+    /**
+     * The live document a write by filename means. Without {@code documentId} that is whoever holds the name. With it:
+     * the holder of the name when that is the document; the document live under another name is a 409 naming it, whatever
+     * holds the requested name; a document in Trash, purged, or in another Work Item is the "no longer exists" 409 with no
+     * other hint. Callers have checked permissions. Runs in the caller's read transaction.
+     */
+    private Optional<Document> liveTarget(String workItemId, String filename, String documentId) {
+        Optional<Document> byName = documentRepository.findByWorkItemIdAndFilenameAndDeletedAtIsNull(workItemId, filename);
+        if (isBlank(documentId) || byName.filter(d -> d.getId().equals(documentId)).isPresent()) {
+            return byName;
+        }
+        Document meant = documentRepository.findByIdAndWorkItemIdAndDeletedAtIsNull(documentId, workItemId)
+                .orElseThrow(() -> new DocumentConflictException(NO_LONGER_EXISTS, null));
+        if (meant.getFilename().equals(filename)) {
+            return Optional.of(meant); // renamed back between the two reads
+        }
+        throw renamedConflict(meant.getFilename());
+    }
+
     /** What a save saw when it read the row: enough to know the version it started from. */
     private record Seen(String id, String hash, String storagePath) {
         static Seen of(Document row) {
@@ -626,6 +674,16 @@ public class DocumentService {
                                          boolean isEdit, Runnable withinCommit,
                                          Consumer<Document> underLock, boolean allowMissingBase,
                                          DocumentVersionService.Stamp stamp, boolean objectExists) {
+        return saveOver(projectId, workItemId, filename, seenRow, baseContentHash, content, contentType, isEdit,
+                withinCommit, underLock, allowMissingBase, stamp, objectExists, false);
+    }
+
+    /** {@code pinned}: the caller named the document by id, so a different holder of the name under the lock is told the rename. */
+    private DocumentWriteResult saveOver(String projectId, String workItemId, String filename, Document seenRow,
+                                         String baseContentHash, String content, String contentType,
+                                         boolean isEdit, Runnable withinCommit,
+                                         Consumer<Document> underLock, boolean allowMissingBase,
+                                         DocumentVersionService.Stamp stamp, boolean objectExists, boolean pinned) {
         Seen seen = Seen.of(seenRow);
         boolean lastWriteWins = allowMissingBase && isBlank(baseContentHash);
         String newHash = DocumentContent.sha256Hex(content);
@@ -662,6 +720,12 @@ public class DocumentService {
                     .orElseThrow(() -> lockMissed(workItemId, filename, seen.id(), baseContentHash, isEdit));
             if (inCallersTransaction) {
                 refresh(locked);
+            }
+            if (pinned && !locked.getId().equals(seen.id())) {
+                throw documentRepository.findByIdAndWorkItemIdAndDeletedAtIsNull(seen.id(), workItemId)
+                        .filter(d -> !d.getFilename().equals(filename))
+                        .<RuntimeException>map(d -> renamedConflict(d.getFilename()))
+                        .orElseGet(() -> new DocumentConflictException(NO_LONGER_EXISTS, null));
             }
             if (underLock != null) {
                 underLock.accept(locked); // before the hash check: a duplicate of a committed edit replays, not 409s
