@@ -95,6 +95,14 @@ class WorkItemDocumentRenameRulesTest extends AbstractE2ETest {
         return org.junit.jupiter.params.provider.Arguments.of(label, name, message);
     }
 
+    /** The permission check comes before the name rule: a Reviewer gets 403, not 422. */
+    @Test
+    void aReviewerRenamingToABadNameGets403Not422() {
+        String id = put("a.md", "alpha\n", null);
+
+        assertThat(rename(id, "../x.md", reviewer).getStatusCode()).isEqualTo(HttpStatus.FORBIDDEN);
+    }
+
     /** The rule runs before the 409 check: a bad name that also clashes is a 422. */
     @Test
     void theRuleRunsBeforeTheNameTakenCheck() {

@@ -5,6 +5,7 @@ import { Modal } from '@/components/ui/modal'
 import { Button } from '@/components/ui/button'
 import { Input } from '@/components/ui/input'
 import { Label } from '@/components/ui/label'
+import { Alert } from '@/components/ui/alert'
 import { ALLOWED_NAMES_TEXT, COMMAND_NAME_WARNING, NAME_TAKEN_TEXT, isCommandName, renameNameProblem } from './documentNames'
 
 interface Props {
@@ -25,6 +26,9 @@ export function RenameDocumentDialog({ open, filename, existingFilenames, onRena
   const [busy, setBusy] = useState(false)
   const inputId = useId()
   const errorId = `${inputId}-error`
+  const warningId = `${inputId}-warning`
+  const warn = isCommandName(filename)
+  const describedBy = [warn ? warningId : null, error ? errorId : null].filter(Boolean).join(' ') || undefined
 
   function close() {
     setError(null)
@@ -72,12 +76,12 @@ export function RenameDocumentDialog({ open, filename, existingFilenames, onRena
           onFocus={(e) => e.currentTarget.select()}
           onChange={(e) => { setName(e.target.value); setError(null) }}
           aria-invalid={error ? true : undefined}
-          aria-describedby={error ? errorId : undefined}
+          aria-describedby={describedBy}
         />
-        {isCommandName(filename) && (
-          <p data-testid="command-name-warning" className="rounded-md border border-border bg-muted px-3 py-2 text-xs text-foreground">
+        {warn && (
+          <Alert variant="warning" id={warningId} data-testid="command-name-warning" className="text-xs">
             {COMMAND_NAME_WARNING}
-          </p>
+          </Alert>
         )}
         {error ? (
           <p id={errorId} role="alert" className="text-xs text-destructive">{error}</p>

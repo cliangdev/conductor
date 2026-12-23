@@ -24,7 +24,7 @@ for (const dark of [false, true]) {
         const input = page.getByLabel('Filename')
         await input.fill('notes.md')
         await page.getByRole('button', { name: 'Rename', exact: true }).click()
-        await expect(page.getByRole('dialog').getByRole('alert')).toHaveText('That name is taken')
+        await expect(page.getByRole('dialog').getByRole('alert').filter({ hasText: 'That name is taken' })).toHaveText('That name is taken')
       }
       await expect(page).toHaveScreenshot(`tab-menu-${state}-${mode}.png`, SHOT)
     })

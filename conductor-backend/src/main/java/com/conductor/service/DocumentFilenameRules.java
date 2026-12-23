@@ -42,7 +42,7 @@ final class DocumentFilenameRules {
         }
         String kept = extension(currentName);
         if (!kept.equals(extension(newName)) && !(isHtml(kept) && isHtml(extension(newName)))) {
-            return Optional.of("Keep the " + kept + " extension.");
+            return Optional.of(kept.isEmpty() ? "Keep the name without an extension." : "Keep the " + kept + " extension.");
         }
         if (newName.equals(extension(newName))) {
             return Optional.of("Enter a name before the " + kept + " extension.");

@@ -1,5 +1,7 @@
+import { readFileSync } from 'node:fs'
+import { resolve } from 'node:path'
 import { describe, expect, it } from 'vitest'
-import { ALLOWED_NAMES_TEXT, documentNameProblem } from './documentNames'
+import { ALLOWED_NAMES_TEXT, documentNameProblem, renameNameProblem } from './documentNames'
 
 describe('documentNameProblem', () => {
   it.each(['notes.md', 'page.html', 'meeting notes (v2).md', 'été.md'])('accepts %j', (name) => {
@@ -31,5 +33,25 @@ describe('documentNameProblem', () => {
     const over = 'a' + atLimit
     expect(new TextEncoder().encode(over).length).toBe(256)
     expect(documentNameProblem(over)).toBe(ALLOWED_NAMES_TEXT)
+  })
+})
+
+describe('renameNameProblem', () => {
+  // The server's DocumentFilenameRulesTest reads this same table, so the two rules cannot drift apart unnoticed.
+  const rows: { current: string; next: string; problem: string | null }[] = JSON.parse(
+    readFileSync(resolve(__dirname, '../../../../conductor-backend/src/test/resources/rename-name-rules.json'), 'utf8'),
+  )
+
+  it('has the shared table', () => {
+    expect(rows.length).toBeGreaterThan(30)
+  })
+
+  it.each(rows.map((r) => [`${JSON.stringify(r.current)} -> ${JSON.stringify(r.next)}`, r] as const))('%s', (_label, row) => {
+    expect(renameNameProblem(row.current, row.next)).toBe(row.problem)
+  })
+
+  it('leaves the create rule as it was', () => {
+    expect(documentNameProblem('notes.txt')).toBe(ALLOWED_NAMES_TEXT)
+    expect(documentNameProblem('a.htm')).toBe(ALLOWED_NAMES_TEXT)
   })
 })

@@ -26,16 +26,26 @@ export async function renameDocument(
 ): Promise<Record<string, unknown>> {
   const { issueId, filename, newFilename } = params
   const base = `/api/v2/projects/${config.projectId}/work-items/${issueId}/documents`
-  const notFound = new Error(`No document named ${filename} on ${issueId}`)
+  // The message names the Work Item by its display id; the lookup runs only on the not-found path.
+  const notFound = async () => {
+    let shown = issueId
+    try {
+      const item = await apiGet<{ displayId?: string }>(`/api/v2/projects/${config.projectId}/work-items/${issueId}`, config)
+      if (item.displayId) shown = item.displayId
+    } catch {
+      // fall back to the id that was passed
+    }
+    return new Error(`No document named ${filename} on ${shown}`)
+  }
 
   let docId: string | undefined
   try {
     docId = (await apiGet<{ id?: string }>(`${base}/by-filename/${encodeURIComponent(filename)}`, config)).id
   } catch (err) {
-    if (statusOf(err) === 404) throw notFound
+    if (statusOf(err) === 404) throw await notFound()
     throw err
   }
-  if (!docId) throw notFound
+  if (!docId) throw await notFound()
 
   try {
     const renamed = await apiPost<{ filename?: string }>(`${base}/${docId}/rename`, { filename: newFilename }, config)
@@ -46,7 +56,7 @@ export async function renameDocument(
     if (status === 409) throw new Error(`${newFilename} is taken by another document on ${issueId}, so nothing was renamed. Pick another name.`)
     if (status === 422) throw new Error(`The name was not accepted, and ${filename} is unchanged: ${detail || 'keep the extension and avoid / \\ .. and control characters.'}`)
     if (status === 403) throw new Error('You can read this document but not change it: renaming needs the Editor role (or Admin). Nothing was renamed.')
-    if (status === 404) throw notFound
+    if (status === 404) throw await notFound()
     throw err
   }
 }

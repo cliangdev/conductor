@@ -1,0 +1,187 @@
+[
+ {
+  "current": "a.md",
+  "next": "b.md",
+  "problem": null
+ },
+ {
+  "current": "a.md",
+  "next": "pr d-\u00e9.md",
+  "problem": null
+ },
+ {
+  "current": "a.html",
+  "next": "b.html",
+  "problem": null
+ },
+ {
+  "current": "a.html",
+  "next": "b.htm",
+  "problem": null
+ },
+ {
+  "current": "a.htm",
+  "next": "b.html",
+  "problem": null
+ },
+ {
+  "current": "a.htm",
+  "next": "b.htm",
+  "problem": null
+ },
+ {
+  "current": "A.MD",
+  "next": "b.MD",
+  "problem": null
+ },
+ {
+  "current": "a.md",
+  "next": "b.Md",
+  "problem": null
+ },
+ {
+  "current": "notes.txt",
+  "next": "n2.txt",
+  "problem": null
+ },
+ {
+  "current": "notes",
+  "next": "other",
+  "problem": null
+ },
+ {
+  "current": "a.md",
+  "next": "",
+  "problem": "Enter a name."
+ },
+ {
+  "current": "a.md",
+  "next": "../x.md",
+  "problem": "Names can't contain / or \\."
+ },
+ {
+  "current": "a.md",
+  "next": "a/b.md",
+  "problem": "Names can't contain / or \\."
+ },
+ {
+  "current": "a.md",
+  "next": "a\\b.md",
+  "problem": "Names can't contain / or \\."
+ },
+ {
+  "current": "a.md",
+  "next": "a..b.md",
+  "problem": "Names can't contain ..."
+ },
+ {
+  "current": "a.md",
+  "next": "a\u0007b.md",
+  "problem": "Names can't contain control or hidden characters."
+ },
+ {
+  "current": "a.md",
+  "next": "a\nb.md",
+  "problem": "Names can't contain control or hidden characters."
+ },
+ {
+  "current": "a.md",
+  "next": "a\u0085b.md",
+  "problem": "Names can't contain control or hidden characters."
+ },
+ {
+  "current": "a.md",
+  "next": "a\u200bb.md",
+  "problem": "Names can't contain control or hidden characters."
+ },
+ {
+  "current": "a.md",
+  "next": "a\u202eb.md",
+  "problem": "Names can't contain control or hidden characters."
+ },
+ {
+  "current": "a.md",
+  "next": "a\u2060b.md",
+  "problem": "Names can't contain control or hidden characters."
+ },
+ {
+  "current": "a.md",
+  "next": "a\ufeffb.md",
+  "problem": "Names can't contain control or hidden characters."
+ },
+ {
+  "current": "a.md",
+  "next": "a\u00adb.md",
+  "problem": "Names can't contain control or hidden characters."
+ },
+ {
+  "current": "a.md",
+  "next": "a\u2028b.md",
+  "problem": "Names can't contain control or hidden characters."
+ },
+ {
+  "current": "a.md",
+  "next": "a\u2029b.md",
+  "problem": "Names can't contain control or hidden characters."
+ },
+ {
+  "current": "a.md",
+  "next": "\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9.md",
+  "problem": "Names can be up to 255 bytes."
+ },
+ {
+  "current": "a.md",
+  "next": "xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx.md",
+  "problem": "Names can be up to 255 bytes."
+ },
+ {
+  "current": "a.md",
+  "next": "a.html",
+  "problem": "Keep the .md extension."
+ },
+ {
+  "current": "a.html",
+  "next": "a.md",
+  "problem": "Keep the .html extension."
+ },
+ {
+  "current": "a.htm",
+  "next": "a.md",
+  "problem": "Keep the .htm extension."
+ },
+ {
+  "current": "A.MD",
+  "next": "a.html",
+  "problem": "Keep the .md extension."
+ },
+ {
+  "current": "a.md",
+  "next": "a.txt",
+  "problem": "Keep the .md extension."
+ },
+ {
+  "current": "a.md",
+  "next": "a",
+  "problem": "Keep the .md extension."
+ },
+ {
+  "current": "notes.txt",
+  "next": "notes.md",
+  "problem": "Keep the .txt extension."
+ },
+ {
+  "current": "notes",
+  "next": "notes.md",
+  "problem": "Keep the name without an extension."
+ },
+ {
+  "current": "a.md",
+  "next": ".md",
+  "problem": "Enter a name before the .md extension."
+ },
+ {
+  "current": "a.html",
+  "next": ".htm",
+  "problem": "Enter a name before the .html extension."
+ }
+]

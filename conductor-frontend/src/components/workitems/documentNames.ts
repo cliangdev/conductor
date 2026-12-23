@@ -32,17 +32,31 @@ export function isCommandName(filename: string): boolean {
   return COMMAND_NAMES.includes(filename)
 }
 
-const extensionOf = (name: string) => name.slice(name.lastIndexOf('.')).toLowerCase()
+const SEPARATOR = /[/\\]/
+const HIDDEN = /[\u0000-\u001f\u007f-\u009f\u00ad\u200b-\u200f\u2028-\u202e\u2060\u2066-\u2069\ufeff]/
+
+/** The lower-cased text from the last dot, or "" when the name has no dot. */
+const extensionOf = (name: string) => (name.includes('.') ? name.slice(name.lastIndexOf('.')).toLowerCase() : '')
 const isHtml = (ext: string) => ext === '.html' || ext === '.htm'
 
-/** Why `next` cannot replace `current` on rename (the rule the server applies too), or null. The extension never changes. */
+/**
+ * Why `next` cannot replace `current` on rename, or null. The same rule, order and messages as the server's
+ * DocumentFilenameRules.java (both are tested against conductor-backend/src/test/resources/rename-name-rules.json).
+ * Unlike create, any extension is fine so long as it stays the same: .html and .htm count as one.
+ */
 export function renameNameProblem(current: string, next: string): string | null {
-  const problem = documentNameProblem(next)
-  if (problem) return problem
+  if (!next) return 'Enter a name.'
+  if (SEPARATOR.test(next)) return "Names can't contain / or \\."
+  if (next.includes('..')) return "Names can't contain ..."
+  if (HIDDEN.test(next)) return "Names can't contain control or hidden characters."
+  if (new TextEncoder().encode(next).length > MAX_NAME_BYTES) return `Names can be up to ${MAX_NAME_BYTES} bytes.`
   const kept = extensionOf(current)
   const now = extensionOf(next)
-  if (kept === now || (isHtml(kept) && isHtml(now))) return null
-  return `Keep the ${kept} extension.`
+  if (kept !== now && !(isHtml(kept) && isHtml(now))) {
+    return kept ? `Keep the ${kept} extension.` : 'Keep the name without an extension.'
+  }
+  if (next === now) return `Enter a name before the ${kept} extension.`
+  return null
 }
 
 /** The starting text of a new document: empty Markdown, or the minimal HTML shell titled by the filename. */

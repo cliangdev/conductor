@@ -37,8 +37,27 @@ describe('rename_document', () => {
     expect(mockPost).not.toHaveBeenCalled()
   })
 
+  it('names the Work Item by its display id when the argument is a UUID', async () => {
+    const uuid = '0b294345-33bd-4431-b3a4-73c12b11a9aa'
+    mockGet.mockImplementation(async (path: string) => {
+      if (path.includes('/by-filename/')) throw new ApiError(404, 'Document not found')
+      return { id: uuid, displayId: 'COND-167' }
+    })
+
+    await expect(handler({ issueId: uuid, filename: 'nope.md', newFilename: 'x.md' }, config))
+      .rejects.toThrow('No document named nope.md on COND-167')
+    expect(mockGet).toHaveBeenCalledWith(`/api/v2/projects/p1/work-items/${uuid}`, config)
+  })
+
+  it('falls back to the id it was given when the Work Item lookup fails too', async () => {
+    mockGet.mockRejectedValue(new ApiError(404, 'nf'))
+
+    await expect(handler({ issueId: 'abc-uuid', filename: 'nope.md', newFilename: 'x.md' }, config))
+      .rejects.toThrow('No document named nope.md on abc-uuid')
+  })
+
   it('a 404 from the rename itself reads the same way', async () => {
-    mockGet.mockResolvedValue({ id: 'doc-1' })
+    mockGet.mockImplementation(async (path: string) => (path.includes('/by-filename/') ? { id: 'doc-1' } : { displayId: 'COND-9' }))
     mockPost.mockRejectedValue(new ApiError(404, 'Document not found'))
 
     await expect(handler({ issueId: 'COND-9', filename: 'a.md', newFilename: 'x.md' }, config))

@@ -39,3 +39,12 @@ test('no axe violations with the rename dialog open', async ({ page }) => {
   await expect(page.getByLabel('Filename')).toBeVisible()
   await expectNoA11yViolations(page, { include: '[role="dialog"]' })
 })
+
+// COND-190: prd.md is a name commands look for, so the dialog shows the warning, and the scan covers it.
+test('no axe violations while the commands warning shows, and the field is described by it', async ({ page }) => {
+  await page.getByRole('button', { name: 'Actions for prd.md' }).click()
+  await page.getByRole('menuitem', { name: /Rename/ }).click()
+  await expect(page.getByTestId('command-name-warning')).toBeVisible()
+  await expect(page.getByLabel('Filename')).toHaveAccessibleDescription(/Conductor commands/)
+  await expectNoA11yViolations(page, { include: '[role="dialog"]' })
+})

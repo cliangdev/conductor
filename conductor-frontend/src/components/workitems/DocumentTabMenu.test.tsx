@@ -137,7 +137,7 @@ describe('DocumentTabMenu rename', () => {
     await user.clear(input)
     await user.type(input, 'notes.txt')
     await user.click(screen.getByRole('button', { name: 'Rename' }))
-    expect(await screen.findByRole('alert')).toHaveTextContent('ending in .md or .html')
+    expect(await screen.findByText('Keep the .md extension.')).toHaveAttribute('role', 'alert')
     expect(api.post).not.toHaveBeenCalled()
   })
 
