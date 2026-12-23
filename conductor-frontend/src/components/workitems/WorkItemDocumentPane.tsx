@@ -153,6 +153,7 @@ export function WorkItemDocumentPane({
   } = doc
   const onPlan = showPlan && activeTab === 'plan'
   const tabStripRef = useRef<HTMLDivElement>(null)
+  const [menuHost, setMenuHost] = useState<HTMLDivElement | null>(null)
   const tabStripFade = useScrollFade(tabStripRef, [documents.length, activeTab])
 
   // Lives in the document's top-right corner: Full view on the page, Exit full view inside it.
@@ -411,6 +412,7 @@ export function WorkItemDocumentPane({
           after them so it never scrolls out of sight, and the actions sit behind a divider. */}
       {!historyMode && (
       <div className="flex items-stretch mb-4">
+      <div className="relative flex flex-1 min-w-0">
       <div
         ref={tabStripRef}
         onScroll={tabStripFade.onScroll}
@@ -444,6 +446,10 @@ export function WorkItemDocumentPane({
           onSelect={activateTab}
           tabId={tabButtonId}
           panelId="wi-tabpanel-main"
+          // Rename is an editing action: where New document is offered (not on a phone, not on a Post).
+          onRename={canEdit && isDesktop && !publishing ? doc.renameDocument : undefined}
+          renameBlockedId={editing ? selectedDoc?.id : null}
+          menuHost={menuHost}
         />
         {documentTabs.length > 0 && <span aria-hidden="true" className="mx-1 h-5 w-px shrink-0 bg-border" />}
         {showPlan && (
@@ -487,6 +493,9 @@ export function WorkItemDocumentPane({
         >
           Details
         </button>
+      </div>
+      {/* Tab menu triggers are drawn here, over the tabs: a tablist may only own tabs. */}
+      <div ref={setMenuHost} className="pointer-events-none absolute inset-0" />
       </div>
       {canEdit && !publishing && !documentsLoading && (
         <div className={cn('flex shrink-0 items-center gap-1', !emptyStateShown && 'border-b border-border')}>

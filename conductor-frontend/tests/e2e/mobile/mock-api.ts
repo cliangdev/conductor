@@ -94,6 +94,14 @@ export const EMPTY_DOCS_ITEM = {
   ...ISSUES[0], id: 'wi-10', displayId: 'COND-10', sequenceNumber: 10, title: 'Spec the export flow', unresolvedCommentCount: 0,
 }
 
+/** An Issue with several documents, long names among them: the per-tab menu and the "+N more" fit. */
+export const TAB_MENU_ITEM = {
+  ...ISSUES[0], id: 'wi-11', displayId: 'COND-11', sequenceNumber: 11, title: 'Plan the export flow', unresolvedCommentCount: 0,
+}
+export const TAB_MENU_DOCS = [
+  'prd.md', 'notes.md', 'architecture-overview.md', 'data-model.md', 'wireframes.html', 'curator-spec.md', 'meeting-notes-2026-12.md',
+].map((filename, i) => ({ id: `doc-tm-${i}`, filename, contentType: filename.endsWith('.html') ? 'text/html' : 'text/markdown' }))
+
 /** A Work Item awaiting review where the signed-in user is the assigned reviewer. */
 export const REVIEW_ITEM = {
   ...ISSUES[0], id: 'wi-5', displayId: 'COND-5', sequenceNumber: 5, title: 'Review me: phone checkout copy',
@@ -373,6 +381,13 @@ const SEEDED: Rule[] = [
   [/\/work-items\/wi-10$/, EMPTY_DOCS_ITEM],
   [/\/work-items\/wi-10\/documents$/, []],
   [/\/work-items\/wi-10\/dependencies$/, { blockedBy: [], blocks: [], relatesTo: [] }],
+  [/\/work-items\/by-display\/COND-11$/, TAB_MENU_ITEM],
+  [/\/work-items\/wi-11$/, TAB_MENU_ITEM],
+  [/\/work-items\/wi-11\/documents$/, TAB_MENU_DOCS],
+  [/\/work-items\/wi-11\/documents\/(doc-tm-\d+)$/, (m: RegExpMatchArray) => ({
+    ...TAB_MENU_DOCS.find((d) => d.id === m[1]), content: m[1] === 'doc-tm-4' ? '<h1>Wireframes</h1>' : '# Notes\n\nSome text.\n', contentHash: `h-${m[1]}`,
+  })],
+  [/\/work-items\/wi-11\/dependencies$/, { blockedBy: [], blocks: [], relatesTo: [] }],
   [/\/work-items\/by-display\/COND-8$/, PARENT_PICKER_ITEM],
   [/\/work-items\/wi-8$/, PARENT_PICKER_ITEM],
   [/\/work-items\/by-display\/COND-7$/, STALE_ITEM],

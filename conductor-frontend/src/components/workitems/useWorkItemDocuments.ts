@@ -7,7 +7,7 @@
 
 import { useCallback, useEffect, useRef, useState } from 'react'
 import { applySelection, parseSelection, type HistorySelection } from '@/components/versions/historyLink'
-import { apiGet, apiPut, apiErrorMessage } from '@/lib/api'
+import { apiGet, apiPost, apiPut, apiErrorMessage } from '@/lib/api'
 import { toastError, toastSuccess } from '@/components/ui/toast'
 import { useCommentDeepLink } from '@/components/comments/useCommentDeepLink'
 import { readTabLink, resolveLinkedDoc, writeTabLink, type TabLink } from '@/components/workitems/tabLink'
@@ -349,6 +349,34 @@ export function useWorkItemDocuments({
     }
   }
 
+  /**
+   * Renames a document by id and reads the list again; the document keeps its id, so it stays the open tab and
+   * the address bar's `?doc=` follows its new name. A name in use comes back as 409 and is rejected as
+   * `{ nameTaken: true }`.
+   */
+  async function renameDocument(docId: string, filename: string): Promise<void> {
+    if (!accessToken) throw new Error('Not signed in')
+    try {
+      await apiPost(
+        `/api/v2/projects/${projectId}/work-items/${issueId}/documents/${docId}/rename`,
+        { filename },
+        accessToken,
+        { 'X-Conductor-Client': 'web' }
+      )
+    } catch (err) {
+      if ((err as { status?: number }).status === 409) {
+        throw Object.assign(new Error('That name is taken'), { nameTaken: true })
+      }
+      toastError(apiErrorMessage(err, 'Could not rename the document'))
+      throw err
+    }
+    try {
+      await fetchDocuments()
+    } catch (err) {
+      toastError(apiErrorMessage(err, 'Renamed, but could not reload the documents'))
+    }
+  }
+
   async function putDocument(upload: PendingUpload, baseContentHash: string | undefined, hadHash = baseContentHash !== undefined) {
     const { filename, content, contentType } = upload
     try {
@@ -550,6 +578,7 @@ export function useWorkItemDocuments({
     selectDocument,
     uploadDocument,
     createDocument,
+    renameDocument,
     uploadConflict,
     uploadConflictBusy,
     dismissUploadConflict: () => setUploadConflict(null),
