@@ -73,6 +73,12 @@ public class CommentToolProvider implements AgentToolProvider {
     static final String READ_FIRST_MESSAGE =
             "This document already exists, so nothing was written. Call read_document for it first, then call "
                     + "write_document again with the contentHash it returns as baseContentHash.";
+    /** A write that carried a base hash to the name a document had before it was renamed: nothing was written. */
+    static String renamedMessage(String asked, String current) {
+        return asked + " was renamed to " + current + ", so nothing was written. Call read_document for " + current
+                + ", then call write_document with that filename and the contentHash it returns as baseContentHash.";
+    }
+
     static final String DOCUMENT_GONE_MESSAGE =
             "That document no longer exists, so nothing was written. To create it, call write_document again "
                     + "without baseContentHash.";
@@ -449,7 +455,9 @@ public class CommentToolProvider implements AgentToolProvider {
                 try {
                     DocumentView current = asProjectMachine(context.projectId(), context.agentRunId(),
                             () -> documentService.getDocumentByFilename(context.projectId(), issueId, filename));
-                    existing = current != null ? current.contentType() : null;
+                    // A read follows a past name to the renamed document; a write to that name makes a new one, so
+                    // only the document that holds this very name lends its type.
+                    existing = current != null && filename.equals(current.filename()) ? current.contentType() : null;
                 } catch (jakarta.persistence.EntityNotFoundException notThere) {
                     // a create
                 }
@@ -466,6 +474,9 @@ public class CommentToolProvider implements AgentToolProvider {
             } catch (DocumentBaseHashRequiredException e) {
                 return ToolResult.error(READ_FIRST_MESSAGE);
             } catch (DocumentConflictException e) {
+                if (e.currentFilename() != null) {
+                    return ToolResult.error(renamedMessage(filename, e.currentFilename()));
+                }
                 if (e.currentContentHash() != null) {
                     return ToolResult.error(CONFLICT_MESSAGE);
                 }

@@ -3,6 +3,7 @@ package com.conductor.service;
 import com.conductor.creative.AfterCommitStorageCleanup;
 import com.conductor.entity.Document;
 import com.conductor.entity.DocumentEditKey;
+import com.conductor.entity.DocumentPastFilename;
 import com.conductor.entity.WorkItem;
 import com.conductor.exception.DocumentBaseHashRequiredException;
 import com.conductor.exception.ConflictException;
@@ -14,6 +15,7 @@ import com.conductor.exception.StorageUploadException;
 import com.conductor.exception.UnprocessableEntityException;
 import com.conductor.repository.CommentRepository;
 import com.conductor.repository.DocumentEditKeyRepository;
+import com.conductor.repository.DocumentPastFilenameRepository;
 import com.conductor.repository.DocumentRepository;
 import com.conductor.repository.WorkItemRepository;
 import com.conductor.service.anchoring.CommentAnchorService;
@@ -38,6 +40,7 @@ import java.time.OffsetDateTime;
 import java.time.ZoneOffset;
 import java.time.temporal.ChronoUnit;
 import java.util.List;
+import java.util.Map;
 import java.util.Objects;
 import java.util.Optional;
 import java.util.Set;
@@ -92,6 +95,14 @@ public class DocumentService {
     @Autowired(required = false)
     void setVersionService(DocumentVersionService versionService) {
         this.versionService = versionService;
+    }
+
+    /** Names a document had before a rename (COND-193); null only in plain unit tests, where renames leave none. */
+    private DocumentPastFilenameRepository pastFilenames;
+
+    @Autowired(required = false)
+    void setPastFilenames(DocumentPastFilenameRepository pastFilenames) {
+        this.pastFilenames = pastFilenames;
     }
 
     /** Removes a deleted document's search row; null only in plain unit tests. */
@@ -306,11 +317,33 @@ public class DocumentService {
     public List<DocumentView> listDocuments(String projectId, String workItemId) {
         findWorkItemInProject(projectId, workItemId);
         // Summaries only: the list never reads document content (no row text, no download).
-        return documentRepository.findSummariesByWorkItemId(workItemId).stream()
+        List<DocumentRepository.Summary> summaries = documentRepository.findSummariesByWorkItemId(workItemId);
+        Map<String, List<String>> past = pastNamesByDocument(workItemId, summaries);
+        return summaries.stream()
                 .map(d -> new DocumentView(d.getId(), d.getWorkItemId(), d.getFilename(), d.getContentType(),
                         d.getCreatedAt(), null, d.getStoragePath(), null, null, d.getUpdatedAt(),
-                        d.getContentHash()))
+                        d.getContentHash(), past.getOrDefault(d.getId(), List.of())))
                 .toList();
+    }
+
+    /**
+     * Each live document's past names for the list, from one query for the whole Work Item. A name a live document
+     * holds now is left out, and a name goes to the document renamed away from it most recently only, so what a
+     * client resolves from this list is what a read by that name would open.
+     */
+    private Map<String, List<String>> pastNamesByDocument(String workItemId, List<DocumentRepository.Summary> live) {
+        if (pastFilenames == null) {
+            return Map.of();
+        }
+        Set<String> taken = new java.util.HashSet<>();
+        live.forEach(d -> taken.add(d.getFilename()));
+        Map<String, List<String>> byDocument = new java.util.HashMap<>();
+        for (DocumentPastFilename past : pastFilenames.findLiveByWorkItemId(workItemId)) {
+            if (taken.add(past.getFilename())) { // newest rename first, so the first holder of a name keeps it
+                byDocument.computeIfAbsent(past.getDocumentId(), k -> new java.util.ArrayList<>()).add(past.getFilename());
+            }
+        }
+        return byDocument;
     }
 
     public DocumentView getDocument(String projectId, String workItemId, String docId) {
@@ -490,6 +523,10 @@ public class DocumentService {
                 idempotent == null ? null : idempotent.key()));
         if (rows.isEmpty()) {
             findWorkItemInProject(projectId, workItemId);
+            // An edit never follows a rename on its own: the caller (an editor, checked) is told the current name.
+            livePastNameHolder(workItemId, filename).ifPresent(renamed -> {
+                throw renamedConflict(renamed.getFilename());
+            });
             throw new EntityNotFoundException("Document not found");
         }
         return new EditRead((Document) rows.get(0)[0], (DocumentEditKey) rows.get(0)[1]);
@@ -705,11 +742,36 @@ public class DocumentService {
         return new Materialised(path, false);
     }
 
+    /**
+     * The 409 for a write that carries a base hash to a name no live document has: the document was renamed (its
+     * current name is in the body, nothing is created) or deleted. Callers have checked access, so a name is only
+     * ever shown to someone who may edit the document.
+     */
+    private DocumentConflictException noDocumentAtName(String workItemId, String filename) {
+        return livePastNameHolder(workItemId, filename)
+                .map(renamed -> renamedConflict(renamed.getFilename()))
+                .orElseGet(() -> new DocumentConflictException(NO_LONGER_EXISTS, null));
+    }
+
+    private static DocumentConflictException renamedConflict(String currentFilename) {
+        return new DocumentConflictException("This document was renamed to " + currentFilename
+                + ". Save to that name instead; nothing was saved.", null, currentFilename);
+    }
+
+    /** The live document of the Work Item that once had {@code filename}, the most recently renamed first. */
+    private Optional<Document> livePastNameHolder(String workItemId, String filename) {
+        if (pastFilenames == null) {
+            return Optional.empty();
+        }
+        return inReadTx(() -> pastFilenames.findLiveDocumentsByPastName(workItemId, filename,
+                org.springframework.data.domain.PageRequest.of(0, 1)).stream().findFirst());
+    }
+
     private DocumentWriteResult create(String projectId, WorkItem workItem, String filename, String content,
                                        String contentType, String baseContentHash,
                                        DocumentVersionService.Stamp stamp) {
         if (baseContentHash != null && !baseContentHash.isBlank()) {
-            throw new DocumentConflictException(NO_LONGER_EXISTS, null);
+            throw noDocumentAtName(workItem.getId(), filename);
         }
         try {
             return resultOf(insertNew(projectId, workItem, filename, content, contentType, stamp), true);
@@ -898,7 +960,11 @@ public class DocumentService {
 
     public DocumentView getDocumentByFilename(String projectId, String workItemId, String filename) {
         findWorkItemInProject(projectId, workItemId);
-        Loaded loaded = load(() -> documentRepository.findByWorkItemIdAndFilenameAndDeletedAtIsNull(workItemId, filename), d -> true);
+        // A live document's current name first; only when none has it, a name a live document of this Work Item once had.
+        Loaded loaded = load(() -> documentRepository.findByWorkItemIdAndFilenameAndDeletedAtIsNull(workItemId, filename)
+                .or(() -> pastFilenames == null ? Optional.empty()
+                        : pastFilenames.findLiveDocumentsByPastName(workItemId, filename,
+                                org.springframework.data.domain.PageRequest.of(0, 1)).stream().findFirst()), d -> true);
         return toDocumentView(loaded.document(), workItemId, loaded.content());
     }
 
@@ -978,6 +1044,10 @@ public class DocumentService {
                 }
                 if (documentRepository.existsLiveFilename(workItemId, newFilename, docId)) {
                     throw new ConflictException(NAME_TAKEN);
+                }
+                if (pastFilenames != null) {
+                    pastFilenames.remember(UUID.randomUUID().toString(), docId, workItemId, document.getFilename(),
+                            asStored(OffsetDateTime.now()));
                 }
                 document.setFilename(newFilename);
                 return documentRepository.saveAndFlush(document);

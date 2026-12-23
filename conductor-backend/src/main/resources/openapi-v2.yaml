@@ -983,7 +983,9 @@ paths:
       description: >
         One request, straight from the database row: `content`, `contentType`, `contentHash` and `updatedAt`
         are what is stored now, never read back from file storage. A filename that does not exist on the Work
-        Item, or a Work Item in another project, is a 404.
+        Item, or a Work Item in another project, is a 404. A name the document had before a rename opens the
+        renamed document (the response shows its current `filename`), unless a live document holds that name
+        now or the document is in Trash.
       operationId: getWorkItemDocumentByFilename
       security:
         - bearerAuth: []
@@ -1095,7 +1097,9 @@ paths:
         "409":
           description: |
             baseContentHash is not the current hash: the document changed since it was read (or, for a new
-            filename, another request created it first). `currentContentHash` is the hash to read against.
+            filename, another request created it first). `currentContentHash` is the hash to read against. A
+            request with `baseContentHash` for a past name of a renamed document is a 409 with `currentFilename`
+            and creates nothing; a request without a hash for that name creates a new document.
           content:
             application/json:
               schema:
@@ -1192,7 +1196,8 @@ paths:
         "409":
           description: |
             baseContentHash is not the current hash: the document changed since it was read.
-            `currentContentHash` is the hash to read against. Nothing is written.
+            `currentContentHash` is the hash to read against. Nothing is written. A past name of a renamed
+            document is also a 409, with `currentFilename`: an edit never follows a rename on its own.
           content:
             application/json:
               schema:
@@ -11872,6 +11877,15 @@ components:
             Null when the document has no inline content (for example a binary file). It changes whenever the
             content changes, so a client that sends it back as `documentHash` when commenting records the
             version of the document the reviewer was looking at.
+        pastFilenames:
+          type: array
+          items:
+            type: string
+          description: |
+            Names this document had before a rename, newest first, for resolving old `?doc=` links. Only on the
+            list endpoint. A name is left out when a live document of the Work Item holds it now, or when another
+            document was renamed away from it more recently, so a name appears on at most one document and
+            never shadows a current name. Empty for a document that was never renamed.
         storagePath:
           type: string
           deprecated: true
@@ -12133,6 +12147,13 @@ components:
           type: string
           nullable: true
           description: The document's hash now; absent when the document no longer exists.
+        currentFilename:
+          type: string
+          nullable: true
+          description: |
+            Set when the filename in the request is a past name of a document in this Work Item (it was renamed):
+            the document's name now. Nothing was written or created. Retry on this name with the same
+            `baseContentHash`; the usual hash check still applies.
 
     TextQuoteAnchor:
       type: object

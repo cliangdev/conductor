@@ -76,7 +76,7 @@ public class WorkItemDocumentsController implements WorkItemDocumentsApi {
     @Override
     public ResponseEntity<List<DocumentSummaryResponse>> listWorkItemDocuments(String projectId, String workItemId) {
         List<DocumentSummaryResponse> documents = documentService.listDocuments(projectId, workItemId).stream()
-                .map(WorkItemDocumentsController::toV2Summary)
+                .map(v -> toV2Summary(v).pastFilenames(v.pastFilenames()))
                 .toList();
         return ResponseEntity.ok(documents);
     }

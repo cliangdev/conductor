@@ -71,7 +71,9 @@ class WorkItemDocumentRenameTest extends AbstractE2ETest {
         assertThat(resp.getStatusCode()).as(String.valueOf(resp.getBody())).isEqualTo(HttpStatus.OK);
         assertThat(resp.getBody().get("id")).isEqualTo(id);
         assertThat(resp.getBody().get("filename")).isEqualTo("meeting-notes.md");
-        assertThat(status(HttpMethod.GET, docs() + "/by-filename/notes.md", admin)).isEqualTo(HttpStatus.NOT_FOUND);
+        // COND-193 (intended change): the old name is remembered, so a read by it opens the renamed document.
+        assertThat(getMap(docs() + "/by-filename/notes.md").get("filename")).isEqualTo("meeting-notes.md");
+        assertThat(filenames(docs())).containsExactly("meeting-notes.md");
         assertThat(getMap(docs() + "/by-filename/meeting-notes.md").get("id")).isEqualTo(id);
         assertThat(hashOf("meeting-notes.md")).isEqualTo(hashBefore);
         assertThat(versionNumbers("meeting-notes.md")).containsExactly(3, 2, 1);

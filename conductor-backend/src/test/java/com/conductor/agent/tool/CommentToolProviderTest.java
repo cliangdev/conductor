@@ -319,6 +319,20 @@ class CommentToolProviderTest {
     }
 
     @Test
+    void aHashForAPastNameNamesTheCurrentFilenameInsteadOfSayingTheDocumentIsGone() {
+        when(documentService.upsertDocumentByFilename(any(), any(), any(), any(), any(), eq("old")))
+                .thenThrow(new com.conductor.exception.DocumentConflictException("renamed", null, "log.md"));
+
+        ToolResult result = call("write_document", Map.of("issueId", "wi-1", "filename", "notes.md", "content", "x",
+                "baseContentHash", "old"));
+
+        assertThat(result.ok()).isFalse();
+        assertThat(result.payload()).isEqualTo(CommentToolProvider.renamedMessage("notes.md", "log.md"))
+                .contains("notes.md was renamed to log.md").contains("nothing was written")
+                .doesNotContain("no longer exists");
+    }
+
+    @Test
     void writeDocumentSchemaSaysTheHashIsRequiredToOverwriteAndNotToCreate() {
         AgentTool tool = provider.resolve(PROJECT, "comment:write_document").orElseThrow();
         assertThat(tool.description()).contains("required to overwrite").contains("not needed to create");
