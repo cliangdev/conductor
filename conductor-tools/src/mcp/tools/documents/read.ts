@@ -140,6 +140,8 @@ export async function readDocument(
       contentType: doc.contentType,
       contentHash: doc.contentHash ?? null,
       updatedAt: doc.updatedAt ?? null,
+      // A name the document had before a rename opens it; the result shows what it is called now.
+      ...(doc.filename && doc.filename !== params.filename ? { renamedFrom: params.filename } : {}),
     },
     { offset, limit },
     'read_document'

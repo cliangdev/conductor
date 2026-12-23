@@ -40,7 +40,12 @@ export async function renameDocument(
 
   let docId: string | undefined
   try {
-    docId = (await apiGet<{ id?: string }>(`${base}/by-filename/${encodeURIComponent(filename)}`, config)).id
+    const found = await apiGet<{ id?: string; filename?: string }>(`${base}/by-filename/${encodeURIComponent(filename)}`, config)
+    // The lookup follows a name the document had before a rename; renaming must never act on a document the caller did not name.
+    if (found.filename && found.filename !== filename) {
+      throw new Error(`${filename} is now called ${found.filename}. Nothing was renamed. Use ${found.filename} as the filename to rename it.`)
+    }
+    docId = found.id
   } catch (err) {
     if (statusOf(err) === 404) throw await notFound()
     throw err
