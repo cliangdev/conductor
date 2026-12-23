@@ -21,6 +21,30 @@ export function documentNameProblem(name: string): string | null {
   return null
 }
 
+/** Names Conductor commands (PRD, breakdown, implement) look up by filename. */
+const COMMAND_NAMES = ['prd.html', 'prd.md', 'test-plan.md']
+
+export const COMMAND_NAME_WARNING =
+  'Conductor commands (PRD, breakdown, implement) look for this name. If you rename it, they may not find the document.'
+
+/** True when a Conductor command looks for a document by this exact name. */
+export function isCommandName(filename: string): boolean {
+  return COMMAND_NAMES.includes(filename)
+}
+
+const extensionOf = (name: string) => name.slice(name.lastIndexOf('.')).toLowerCase()
+const isHtml = (ext: string) => ext === '.html' || ext === '.htm'
+
+/** Why `next` cannot replace `current` on rename (the rule the server applies too), or null. The extension never changes. */
+export function renameNameProblem(current: string, next: string): string | null {
+  const problem = documentNameProblem(next)
+  if (problem) return problem
+  const kept = extensionOf(current)
+  const now = extensionOf(next)
+  if (kept === now || (isHtml(kept) && isHtml(now))) return null
+  return `Keep the ${kept} extension.`
+}
+
 /** The starting text of a new document: empty Markdown, or the minimal HTML shell titled by the filename. */
 export function initialDocumentContent(filename: string): string {
   if (!filename.endsWith('.html')) return ''

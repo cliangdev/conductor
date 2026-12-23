@@ -5,7 +5,7 @@ import { Modal } from '@/components/ui/modal'
 import { Button } from '@/components/ui/button'
 import { Input } from '@/components/ui/input'
 import { Label } from '@/components/ui/label'
-import { ALLOWED_NAMES_TEXT, NAME_TAKEN_TEXT, documentNameProblem } from './documentNames'
+import { ALLOWED_NAMES_TEXT, COMMAND_NAME_WARNING, NAME_TAKEN_TEXT, isCommandName, renameNameProblem } from './documentNames'
 
 interface Props {
   open: boolean
@@ -35,7 +35,7 @@ export function RenameDocumentDialog({ open, filename, existingFilenames, onRena
     if (busy) return
     const next = name.trim()
     if (next === filename) return close()
-    const problem = documentNameProblem(next) ?? (existingFilenames.includes(next) ? NAME_TAKEN_TEXT : null)
+    const problem = renameNameProblem(filename, next) ?? (existingFilenames.includes(next) ? NAME_TAKEN_TEXT : null)
     setError(problem)
     if (problem) return
     setBusy(true)
@@ -74,6 +74,11 @@ export function RenameDocumentDialog({ open, filename, existingFilenames, onRena
           aria-invalid={error ? true : undefined}
           aria-describedby={error ? errorId : undefined}
         />
+        {isCommandName(filename) && (
+          <p data-testid="command-name-warning" className="rounded-md border border-border bg-muted px-3 py-2 text-xs text-foreground">
+            {COMMAND_NAME_WARNING}
+          </p>
+        )}
         {error ? (
           <p id={errorId} role="alert" className="text-xs text-destructive">{error}</p>
         ) : (

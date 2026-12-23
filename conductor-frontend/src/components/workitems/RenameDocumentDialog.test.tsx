@@ -1,0 +1,52 @@
+import { describe, expect, it, vi } from 'vitest'
+import { render, screen, waitFor } from '@testing-library/react'
+import userEvent from '@testing-library/user-event'
+import { RenameDocumentDialog } from './RenameDocumentDialog'
+
+function setup(filename: string, onRename = vi.fn().mockResolvedValue(undefined)) {
+  render(
+    <RenameDocumentDialog open filename={filename} existingFilenames={[filename, 'other.md']} onRename={onRename} onClose={vi.fn()} />,
+  )
+  return onRename
+}
+
+describe('RenameDocumentDialog commands warning', () => {
+  it.each(['prd.html', 'prd.md', 'test-plan.md'])('TP-38 warns before confirm that commands look for %s', (name) => {
+    setup(name)
+
+    const note = screen.getByTestId('command-name-warning')
+    expect(note).toHaveTextContent(/Conductor commands/)
+    expect(note).toHaveTextContent(/PRD, breakdown, implement/)
+  })
+
+  it.each(['notes.md', 'prd-draft.md', 'PRD.md'])('TP-38 shows no warning for %s', (name) => {
+    setup(name)
+
+    expect(screen.queryByTestId('command-name-warning')).toBeNull()
+  })
+})
+
+describe('RenameDocumentDialog extension rule', () => {
+  it('refuses a different extension before sending', async () => {
+    const onRename = setup('a.md')
+    const input = screen.getByLabelText('Filename')
+
+    await userEvent.clear(input)
+    await userEvent.type(input, 'a.html')
+    await userEvent.click(screen.getByRole('button', { name: 'Rename' }))
+
+    expect(screen.getByRole('alert')).toHaveTextContent('Keep the .md extension.')
+    expect(onRename).not.toHaveBeenCalled()
+  })
+
+  it('sends a new name with the same extension', async () => {
+    const onRename = setup('a.html')
+    const input = screen.getByLabelText('Filename')
+
+    await userEvent.clear(input)
+    await userEvent.type(input, 'b.html')
+    await userEvent.click(screen.getByRole('button', { name: 'Rename' }))
+
+    await waitFor(() => expect(onRename).toHaveBeenCalledWith('b.html'))
+  })
+})
