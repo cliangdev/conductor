@@ -1355,7 +1355,7 @@ describe('HTML documents', () => {
         await waitFor(() => expect(apiPut).toHaveBeenCalledTimes(1))
         expect(apiPut).toHaveBeenCalledWith(
           PUT_URL,
-          { content: '<p>new</p>', contentType: 'text/html', baseContentHash: 'h1' },
+          { content: '<p>new</p>', contentType: 'text/html', baseContentHash: 'h1', documentId: 'doc-1' },
           'token',
           { 'X-Conductor-Client': 'web' }
         )
@@ -1378,7 +1378,7 @@ describe('HTML documents', () => {
 
         await userEvent.click(modal.getByRole('button', { name: 'Replace current version' }))
         await waitFor(() => expect(apiPut).toHaveBeenCalledTimes(2))
-        expect(apiPut.mock.calls[1][1]).toEqual({ content: '<p>new</p>', contentType: 'text/html', baseContentHash: 'h2' })
+        expect(apiPut.mock.calls[1][1]).toEqual({ content: '<p>new</p>', contentType: 'text/html', baseContentHash: 'h2', documentId: 'doc-1' })
         await waitFor(() => expect(toastSuccessSpy).toHaveBeenCalledWith('Uploaded prd.html'))
       })
 
@@ -1417,7 +1417,7 @@ describe('HTML documents', () => {
         expect(apiPut.mock.calls[0][1]).toEqual({ content: '<p>mine</p>', contentType: 'text/html' })
         await userEvent.click(modal.getByRole('button', { name: 'Replace current version' }))
         await waitFor(() => expect(apiPut).toHaveBeenCalledTimes(2))
-        expect(apiPut.mock.calls[1][1]).toEqual({ content: '<p>mine</p>', contentType: 'text/html', baseContentHash: 'live' })
+        expect(apiPut.mock.calls[1][1]).toEqual({ content: '<p>mine</p>', contentType: 'text/html', baseContentHash: 'live', documentId: 'doc-9' })
       })
 
       it('creates the document again, without a hash, when it was deleted since the page loaded', async () => {
@@ -1450,11 +1450,13 @@ describe('HTML documents', () => {
           const modal = within(await screen.findByTestId('modal'))
           expect(modal.getByText(/renamed to final\.html/i)).toBeInTheDocument()
           expect(apiPut).toHaveBeenCalledTimes(1)
+          // The upload says which document it overwrites, so a name taken by another document cannot be written to.
+          expect(apiPut.mock.calls[0][1]).toMatchObject({ baseContentHash: 'h1', documentId: 'doc-1' })
 
           await userEvent.click(modal.getByRole('button', { name: 'Replace current version' }))
           await waitFor(() => expect(apiPut).toHaveBeenCalledTimes(2))
           expect(apiPut.mock.calls[1][0]).toBe('/api/v2/projects/proj-1/work-items/wi-1/documents/final.html')
-          expect(apiPut.mock.calls[1][1]).toEqual({ content: '<p>new</p>', contentType: 'text/html', baseContentHash: 'h2' })
+          expect(apiPut.mock.calls[1][1]).toEqual({ content: '<p>new</p>', contentType: 'text/html', baseContentHash: 'h2', documentId: 'doc-1' })
           expect(DOCS.map((d) => d.filename)).toEqual(['final.html'])
         })
 

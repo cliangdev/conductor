@@ -131,7 +131,7 @@ describe('WorkItemDocumentEditor with an HTML document', () => {
     await waitFor(() => expect(apiPut).toHaveBeenCalledTimes(1))
     const [url, body, , headers] = apiPut.mock.calls[0]
     expect(url).toBe('/api/v2/projects/p1/work-items/w1/documents/prd.html')
-    expect(body).toEqual({ content: CRLF_HTML, contentType: 'text/html', baseContentHash: 'h1' })
+    expect(body).toEqual({ content: CRLF_HTML, contentType: 'text/html', baseContentHash: 'h1', documentId: 'd1' })
     expect(headers).toEqual({ 'X-Conductor-Client': 'web' })
   })
 

@@ -70,7 +70,7 @@ describe('Work Item document editor: save conflicts', () => {
     await waitFor(() => expect(onSaved).toHaveBeenCalledWith({ content: 'my edit', hash: 'hash-10' }))
     expect(apiPut).toHaveBeenLastCalledWith(
       PATH,
-      { content: 'my edit', contentType: 'text/markdown', baseContentHash: 'hash-9' },
+      { content: 'my edit', contentType: 'text/markdown', baseContentHash: 'hash-9', documentId: 'doc-1' },
       't',
       { 'X-Conductor-Client': 'web' }
     )

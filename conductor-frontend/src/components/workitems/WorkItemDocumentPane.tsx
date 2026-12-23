@@ -379,6 +379,7 @@ export function WorkItemDocumentPane({
         key={selectedDoc.id}
         projectId={projectId}
         workItemId={workItemId}
+        documentId={selectedDoc.id}
         filename={selectedDoc.filename}
         documents={documents.filter((d) => (isMarkdown(d) || isHtml(d)) && d.content !== '')}
         onSwitchDocument={doc.switchHistoryDoc}

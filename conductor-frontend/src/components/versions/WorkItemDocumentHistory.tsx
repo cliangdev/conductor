@@ -11,11 +11,14 @@ import { documentKindOf } from './documentKind'
 import { changedSections } from './inlineChanges/changedSections'
 import { InlineChanges } from './inlineChanges/InlineChanges'
 import type { HistorySelection } from './historyLink'
+import { currentFilenameOf } from '@/components/workitems/documentRename'
 import { VersionHistoryPanel, type VersionHistoryPanelProps } from './VersionHistoryPanel'
 
 interface Props {
   projectId: string
   workItemId: string
+  /** The document shown: version writes name it, so a filename that now belongs to another document is refused. */
+  documentId?: string
   filename: string
   /** The Work Item's documents history can switch between, and the switch itself (the owner keeps history open on it). */
   documents?: { id: string; filename: string }[]
@@ -38,7 +41,7 @@ interface Props {
 
 /** The shared history panel wired to a Work Item document: its version calls and its two viewers. */
 export function WorkItemDocumentHistory({
-  projectId, workItemId, filename, documents, onSwitchDocument, isHtml, token, onClose, restore, initialSelection, onSelectionChange, linkFor, onInitialApplied, renderChanges, className,
+  projectId, workItemId, documentId, filename, documents, onSwitchDocument, isHtml, token, onClose, restore, initialSelection, onSelectionChange, linkFor, onInitialApplied, renderChanges, className,
 }: Props) {
   const list = useCallback((cursor: string | null, namedOnly?: boolean) =>
     listWorkItemDocumentVersions(projectId, workItemId, filename, token, cursor, namedOnly),
@@ -48,15 +51,27 @@ export function WorkItemDocumentHistory({
   [projectId, workItemId, filename, token])
 
   // Naming is offered to the same people who may restore.
+  // A write refused because the document was renamed meanwhile: read the list again (the name here follows it) and say so.
+  const onRenamed = restore?.onDone
+  const renamedNotice = useCallback((err: unknown): unknown => {
+    const current = currentFilenameOf(err)
+    if (!current) return err
+    onRenamed?.()
+    const detail = `${filename} was renamed to ${current}. The page is up to date now; try again.`
+    return Object.assign(new Error(detail), { detail })
+  }, [filename, onRenamed])
+
   const rename = useCallback((n: number, name: string) =>
-    nameWorkItemDocumentVersion(projectId, workItemId, filename, n, name, token),
-  [projectId, workItemId, filename, token])
+    nameWorkItemDocumentVersion(projectId, workItemId, filename, n, name, token, documentId)
+      .catch((err) => { throw renamedNotice(err) }),
+  [projectId, workItemId, filename, token, documentId, renamedNotice])
 
   const restoreProps = restore && {
     currentHash: restore.currentHash,
     onDone: restore.onDone,
     run: (n: number, base: string) =>
-      restoreWorkItemDocumentVersion(projectId, workItemId, filename, n, base, token),
+      restoreWorkItemDocumentVersion(projectId, workItemId, filename, n, base, token, documentId)
+        .catch((err) => { throw renamedNotice(err) }),
   }
 
   const render = (v: VersionContent) => isHtml ? (

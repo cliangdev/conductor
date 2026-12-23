@@ -42,6 +42,8 @@ export interface PendingUpload {
   filename: string
   content: string
   contentType: DocumentContentType
+  /** The document this upload overwrites, when it replaces one: the server refuses a filename that now belongs to another. */
+  documentId?: string
 }
 
 export interface UploadConflict {
@@ -326,8 +328,12 @@ export function useWorkItemDocuments({
    */
   async function uploadDocument(filename: string, content: string, contentType: DocumentContentType) {
     if (!accessToken) return
-    const held = documents.find((d) => d.filename === filename)?.contentHash ?? undefined
-    await putDocument({ projectId, workItemId: issueId, filename, content, contentType }, held)
+    const existing = documents.find((d) => d.filename === filename)
+    const held = existing?.contentHash ?? undefined
+    await putDocument(
+      { projectId, workItemId: issueId, filename, content, contentType, ...(held && existing ? { documentId: existing.id } : {}) },
+      held
+    )
   }
 
   /**
@@ -457,7 +463,12 @@ export function useWorkItemDocuments({
     try {
       await apiPut(
         `/api/v2/projects/${upload.projectId}/work-items/${upload.workItemId}/documents/${encodeURIComponent(filename)}`,
-        { content, contentType, ...(baseContentHash ? { baseContentHash } : {}) },
+        {
+          content,
+          contentType,
+          ...(baseContentHash ? { baseContentHash } : {}),
+          ...(upload.documentId ? { documentId: upload.documentId } : {}),
+        },
         accessToken!,
         // Tells the server this client sends the base hash on every overwrite (it is held to it).
         { 'X-Conductor-Client': 'web' }
@@ -479,7 +490,8 @@ export function useWorkItemDocuments({
         if (status === 409 && hadHash) {
           // The document was deleted since the page loaded: there is nothing left to overwrite, so
           // the upload simply creates it, which is what the user asked for.
-          await putDocument(upload, undefined, false)
+          // Creating is not overwriting: no document id, or the server would refuse the name for a document that is gone.
+          await putDocument({ ...upload, documentId: undefined }, undefined, false)
           return
         }
         // Created by someone else since the page loaded: a 428 carries no hash, so ask for it fresh.
@@ -574,11 +586,14 @@ export function useWorkItemDocuments({
       // A renamed document is replaced under the name it has now; the old name is never written.
       const upload = conflict.renamedTo ? { ...conflict.upload, filename: conflict.renamedTo } : conflict.upload
       let hash = conflict.currentHash
+      let target = upload
       if (!hash) {
         const fresh = await fetchDocuments()
-        hash = fresh.find((d) => d.filename === upload.filename)?.contentHash ?? null
+        const found = fresh.find((d) => d.filename === upload.filename)
+        hash = found?.contentHash ?? null
+        if (hash && found && !upload.documentId) target = { ...upload, documentId: found.id }
       }
-      await putDocument(upload, hash ?? undefined, hash !== null)
+      await putDocument(target, hash ?? undefined, hash !== null)
     } catch {
       // putDocument has already told the user why.
     } finally {

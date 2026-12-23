@@ -40,6 +40,8 @@ interface Target {
   token: string
   /** The document's stored content type: HTML is decided by it as well as by the filename. */
   contentType?: string | null
+  /** The document an overwrite means; the server refuses a filename that now belongs to another one. Never sent when creating. */
+  documentId?: string
 }
 
 /** The content type a save of the document sends: HTML documents are `text/html`, the rest Markdown. */
@@ -61,14 +63,14 @@ function withCurrentHash(err: unknown): unknown {
  * editor keeps the text. `onRenamed` is told the name the save landed on, and later saves go there.
  */
 export function makeWorkItemSave(
-  { projectId, workItemId, filename, contentType, token }: Target,
+  { projectId, workItemId, filename, contentType, token, documentId }: Target,
   onRenamed?: (filename: string, landed: boolean) => void,
 ) {
   const put = (name: string, value: string, baseHash: string) =>
     apiPut<{ contentHash?: string | null }>(
       `/api/v2/projects/${projectId}/work-items/${workItemId}/documents/${encodeURIComponent(name)}`,
       // Always named, even when empty: the server holds a web save to the base hash and refuses one without it.
-      { content: value, contentType: editContentType({ filename: name, contentType }), baseContentHash: baseHash },
+      { content: value, contentType: editContentType({ filename: name, contentType }), baseContentHash: baseHash, ...(documentId ? { documentId } : {}) },
       token,
       { 'X-Conductor-Client': 'web' }
     )
@@ -147,6 +149,7 @@ export function WorkItemDocumentEditor({
   const renamedTo = useRef<string | null>(null)
   // Read when a save runs, not when the editor renders: the name can change between two saves with no render.
   const targetNow = (): Target => ({ projectId, workItemId, filename: renamedTo.current ?? filename, contentType, token })
+  useEffect(() => { renamedTo.current = null }, [filename])
   const handleRenamed = useCallback((newName: string, landed: boolean) => {
     renamedTo.current = newName
     if (landed) toastSuccess(`${filename} was renamed to ${newName}. Your changes were saved there.`)
@@ -211,7 +214,7 @@ export function WorkItemDocumentEditor({
         initialHash={initialHash}
         title={filename}
         canEdit
-        save={(value, baseHash) => makeWorkItemSave(targetNow(), handleRenamed)(value, baseHash)}
+        save={(value, baseHash) => makeWorkItemSave({ ...targetNow(), documentId }, handleRenamed)(value, baseHash)}
         loadLatest={loadLatest}
         createNew={(value) => makeWorkItemCreate(targetNow())(value)}
         onDirtyChange={onDirtyChange}

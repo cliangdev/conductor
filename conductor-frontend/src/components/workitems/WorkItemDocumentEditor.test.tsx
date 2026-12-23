@@ -66,7 +66,7 @@ describe('WorkItemDocumentEditor', () => {
     await waitFor(() => expect(apiPut).toHaveBeenCalledTimes(1))
     const [path, body, token, headers] = apiPut.mock.calls[0]
     expect(path).toBe('/api/v2/projects/proj-1/work-items/wi-1/documents/test-plan.md')
-    expect(body).toEqual({ content: 'line one\nline two', contentType: 'text/markdown', baseContentHash: 'hash-1' })
+    expect(body).toEqual({ content: 'line one\nline two', contentType: 'text/markdown', baseContentHash: 'hash-1', documentId: 'doc-1' })
     expect(token).toBe('token')
     expect(headers).toEqual({ 'X-Conductor-Client': 'web' })
     // The editor closes and the saved document shows.

@@ -38,6 +38,10 @@ function changed(hash: string) {
   return Object.assign(new Error('changed'), { status: 409, extensions: { currentContentHash: hash } })
 }
 
+function gone() {
+  return Object.assign(new Error('gone'), { status: 409, extensions: {} })
+}
+
 async function setup(filename = 'notes.md', contentType = 'text/markdown') {
   const onSaved = vi.fn()
   render(
@@ -115,5 +119,76 @@ describe('Work Item document editor: the document was renamed while it was open 
     expect(await screen.findByText('Server broke')).toBeInTheDocument()
     expect(onSaved).not.toHaveBeenCalled()
     expect(screen.getAllByRole('textbox')[0]).toHaveValue('my edit')
+  })
+
+  // COND-193 fix round 1: the editor knows which document it opened, and says so on every write to it.
+  describe('a save names the document it means (TP-167)', () => {
+    it('sends the document id on the first try, the retry and "Replace with mine", for the markdown editor', async () => {
+      apiPut.mockRejectedValueOnce(renamed('x.md')).mockRejectedValueOnce(changed('hash-9')).mockResolvedValueOnce({ contentHash: 'hash-10' })
+      const { onSaved } = await setup()
+      await userEvent.click(screen.getByRole('button', { name: 'Save' }))
+      await userEvent.click(await screen.findByRole('button', { name: 'Replace with mine' }))
+
+      await waitFor(() => expect(onSaved).toHaveBeenCalled())
+      expect(puts().map((p) => p.body.documentId)).toEqual(['doc-1', 'doc-1', 'doc-1'])
+    })
+
+    it('does the same for the HTML source editor', async () => {
+      apiPut.mockRejectedValueOnce(renamed('x.html')).mockResolvedValueOnce({ contentHash: 'hash-2' })
+      const { onSaved } = await setup('old.html', 'text/html')
+      await userEvent.click(screen.getByRole('button', { name: 'Save' }))
+
+      await waitFor(() => expect(onSaved).toHaveBeenCalled())
+      expect(puts().map((p) => p.body.documentId)).toEqual(['doc-1', 'doc-1'])
+      expect(puts()[1].path).toBe(BASE + 'x.html')
+    })
+
+    it('case A and B: a 409 naming this document\'s own new name is followed, and the text lands there', async () => {
+      // The server answers from the id, so another document holding or having held "notes.md" cannot be named instead.
+      apiPut.mockRejectedValueOnce(renamed('log.md')).mockResolvedValueOnce({ contentHash: 'hash-2' })
+      const { onSaved } = await setup()
+      await userEvent.click(screen.getByRole('button', { name: 'Save' }))
+
+      await waitFor(() => expect(onSaved).toHaveBeenCalledWith({ content: 'my edit', hash: 'hash-2' }))
+      expect(puts().map((p) => p.path)).toEqual([BASE + 'notes.md', BASE + 'log.md'])
+      expect(apiGet).not.toHaveBeenCalled()
+    })
+
+    it('"Save as a new document" creates without a document id', async () => {
+      apiPut.mockRejectedValueOnce(gone()).mockResolvedValueOnce({ contentHash: 'hash-3' })
+      await setup()
+      await userEvent.click(screen.getByRole('button', { name: 'Save' }))
+      await userEvent.click(await screen.findByRole('button', { name: 'Save as a new document' }))
+
+      await waitFor(() => expect(apiPut).toHaveBeenCalledTimes(2))
+      expect(puts()[1].body).not.toHaveProperty('documentId')
+      expect(puts()[1].body).not.toHaveProperty('baseContentHash')
+    })
+
+    it('forgets a followed rename when the document\'s filename prop changes', async () => {
+      apiPut.mockRejectedValueOnce(renamed('log.md')).mockRejectedValueOnce(Object.assign(new Error('x'), { status: 500, detail: 'Server broke' })) // the name followed is kept
+      const view = render(
+        <ToastProvider>
+          <WorkItemDocumentEditor projectId="proj-1" workItemId="wi-1" documentId="doc-1" filename="notes.md" token="t"
+            initialContent="mine to start" initialHash="hash-1" onSaved={vi.fn()} onCancel={vi.fn()} />
+        </ToastProvider>
+      )
+      fireEvent.change(screen.getAllByRole('textbox')[0], { target: { value: 'my edit' } })
+      await userEvent.click(screen.getByRole('button', { name: 'Save' }))
+      await screen.findByText('Server broke')
+
+      apiPut.mockResolvedValueOnce({ contentHash: 'hash-5' })
+      view.rerender(
+        <ToastProvider>
+          <WorkItemDocumentEditor projectId="proj-1" workItemId="wi-1" documentId="doc-1" filename="final.md" token="t"
+            initialContent="mine to start" initialHash="hash-1" onSaved={vi.fn()} onCancel={vi.fn()} />
+        </ToastProvider>
+      )
+      fireEvent.change(screen.getAllByRole('textbox')[0], { target: { value: 'again' } })
+      await userEvent.click(screen.getByRole('button', { name: 'Save' }))
+
+      await waitFor(() => expect(apiPut).toHaveBeenCalledTimes(3))
+      expect(puts()[2].path).toBe(BASE + 'final.md')
+    })
   })
 })

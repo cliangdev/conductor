@@ -50,17 +50,23 @@ export interface RestoreResult {
   alreadyCurrent: boolean
 }
 
-/** Saves an old version as a new one. `baseContentHash` is the hash of the document the caller last saw. */
+/**
+ * Saves an old version as a new one. `baseContentHash` is the hash of the document the caller last saw. `documentId` says
+ * which document is meant: a filename that now belongs to another document is refused instead of restoring its version.
+ */
 export function restoreWorkItemDocumentVersion(
   projectId: string, workItemId: string, filename: string, number: number, baseContentHash: string, token: string,
+  documentId?: string,
 ): Promise<RestoreResult> {
   return apiPost<RestoreResult>(`${documentPath(projectId, workItemId, filename)}/${number}/restore`,
-    { baseContentHash }, token)
+    { baseContentHash, ...(documentId ? { documentId } : {}) }, token)
 }
 
 /** Names, renames or clears (empty name) a version. Metadata only: no version is made and no content changes. */
 export function nameWorkItemDocumentVersion(
   projectId: string, workItemId: string, filename: string, number: number, name: string, token: string,
+  documentId?: string,
 ): Promise<VersionSummary> {
-  return apiPut<VersionSummary>(`${documentPath(projectId, workItemId, filename)}/${number}/name`, { name }, token)
+  return apiPut<VersionSummary>(`${documentPath(projectId, workItemId, filename)}/${number}/name`,
+    { name, ...(documentId ? { documentId } : {}) }, token)
 }
