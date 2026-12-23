@@ -1432,6 +1432,43 @@ describe('HTML documents', () => {
         expect(screen.queryByTestId('modal')).not.toBeInTheDocument()
       })
 
+      describe('when the document was renamed since the page loaded (COND-193)', () => {
+        const renamedMeanwhile = () => apiPut.mockImplementationOnce(async () => {
+          DOCS = [{ id: 'doc-1', filename: 'final.html', contentType: 'text/html', content: HTML, contentHash: 'h2' }]
+          throw Object.assign(new Error('renamed'), {
+            status: 409, detail: 'renamed', extensions: { currentFilename: 'final.html' },
+          })
+        })
+
+        it('does not create a duplicate under the old name: it asks, naming the new one, and replaces there on request', async () => {
+          DOCS = [{ id: 'doc-1', filename: 'prd.html', contentType: 'text/html', content: HTML, contentHash: 'h1' }]
+          renamedMeanwhile()
+          await renderView()
+          await upload('prd.html', '<p>new</p>')
+          await confirmReplace()
+
+          const modal = within(await screen.findByTestId('modal'))
+          expect(modal.getByText(/renamed to final\.html/i)).toBeInTheDocument()
+          expect(apiPut).toHaveBeenCalledTimes(1)
+
+          await userEvent.click(modal.getByRole('button', { name: 'Replace current version' }))
+          await waitFor(() => expect(apiPut).toHaveBeenCalledTimes(2))
+          expect(apiPut.mock.calls[1][0]).toBe('/api/v2/projects/proj-1/work-items/wi-1/documents/final.html')
+          expect(apiPut.mock.calls[1][1]).toEqual({ content: '<p>new</p>', contentType: 'text/html', baseContentHash: 'h2' })
+          expect(DOCS.map((d) => d.filename)).toEqual(['final.html'])
+        })
+
+        it('keeping the current version writes nothing more', async () => {
+          DOCS = [{ id: 'doc-1', filename: 'prd.html', contentType: 'text/html', content: HTML, contentHash: 'h1' }]
+          renamedMeanwhile()
+          await renderView()
+          await upload('prd.html', '<p>new</p>')
+          await confirmReplace()
+          await userEvent.click(await screen.findByRole('button', { name: 'Keep current version' }))
+          expect(apiPut).toHaveBeenCalledTimes(1)
+        })
+      })
+
       it('drops the pending upload, and sends nothing, when another Work Item is shown', async () => {
         DOCS = [{ id: 'doc-1', filename: 'prd.html', contentType: 'text/html', content: HTML, contentHash: 'h1' }]
         apiPut.mockRejectedValueOnce(apiError(409, 'h2'))

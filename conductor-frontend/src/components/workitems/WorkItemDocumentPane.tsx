@@ -41,6 +41,7 @@ import {
 } from '@/components/workitems/DocumentTabs'
 import { writeHistoryParams, type WorkItemDocuments } from '@/components/workitems/useWorkItemDocuments'
 import { canOpenEditor, isHtmlDocument, isMarkdownDocument } from '@/lib/documentKind'
+import { findDocByName } from '@/components/workitems/tabLink'
 import { cn } from '@/lib/utils'
 import { commentsIn } from '@/components/comments/commentCount'
 import type { Comment, PendingCommentDraft, TextQuoteAnchor } from '@/components/comments/types'
@@ -297,7 +298,7 @@ export function WorkItemDocumentPane({
         currentUserName={userName}
         isAdmin={roles.includes('ADMIN')}
         onDocumentNavigate={(filename) => {
-          const target = documents.find((d) => d.filename === filename)
+          const target = findDocByName(documents, filename)
           if (target) doc.selectDocument(target)
         }}
         reviewMode={reviewMode}
@@ -639,7 +640,7 @@ export function WorkItemDocumentPane({
 
       <ConfirmModal
         open={doc.uploadConflict !== null}
-        title={`${doc.uploadConflict?.upload.filename ?? 'This document'} changed`}
+        title={`${doc.uploadConflict?.renamedTo ?? doc.uploadConflict?.upload.filename ?? 'This document'} changed`}
         confirmLabel="Replace current version"
         busyLabel="Replacing…"
         cancelLabel="Keep current version"
@@ -647,6 +648,11 @@ export function WorkItemDocumentPane({
         onConfirm={() => void doc.replaceCurrentVersion()}
         onCancel={doc.dismissUploadConflict}
       >
+        {doc.uploadConflict?.renamedTo && (
+          <p className="mb-2 text-sm text-foreground">
+            {doc.uploadConflict.upload.filename} was renamed to {doc.uploadConflict.renamedTo}. Replacing writes your file over {doc.uploadConflict.renamedTo}; nothing is created under the old name.
+          </p>
+        )}
         <p className="text-sm text-muted-foreground">
           This document changed since you opened this page, so your upload was not saved. Replacing swaps in your file and drops what they changed. Keeping the current version leaves the
           document as it is now.

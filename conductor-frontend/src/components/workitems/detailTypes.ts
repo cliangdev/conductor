@@ -28,6 +28,8 @@ export interface DetailIssue extends Omit<Issue, 'createdAt' | 'updatedAt'> {
 export interface DetailDocument {
   id: string
   filename: string
+  /** Names it had before a rename (list response only), so an old `?doc=` link still opens it. */
+  pastFilenames?: string[]
   contentType: string
   content?: string
   /** Hash of the stored content; the version a comment is written against. Null on an older server or a binary. */

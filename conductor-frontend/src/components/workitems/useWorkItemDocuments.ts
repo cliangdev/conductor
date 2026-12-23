@@ -10,7 +10,8 @@ import { applySelection, parseSelection, type HistorySelection } from '@/compone
 import { apiDelete, apiGet, apiPost, apiPut, apiErrorMessage } from '@/lib/api'
 import { toastError, toastSuccess } from '@/components/ui/toast'
 import { useCommentDeepLink } from '@/components/comments/useCommentDeepLink'
-import { readTabLink, resolveLinkedDoc, writeTabLink, type TabLink } from '@/components/workitems/tabLink'
+import { findDocByName, readTabLink, resolveLinkedDoc, writeTabLink, type TabLink } from '@/components/workitems/tabLink'
+import { currentFilenameOf } from '@/components/workitems/documentRename'
 import { createBlankDocument } from '@/components/workitems/createBlankDocument'
 import { isFullViewShortcut } from '@/components/workitems/FullViewToggle'
 import { canOpenEditor, isHtmlDocument, isMarkdownDocument, isPrdDocument, withPrdFirst } from '@/lib/documentKind'
@@ -46,6 +47,8 @@ export interface PendingUpload {
 export interface UploadConflict {
   upload: PendingUpload
   currentHash: string | null
+  /** Set when the document was renamed since the page loaded: the name it has now, where "Replace" writes. */
+  renamedTo?: string
 }
 
 interface Options {
@@ -250,7 +253,7 @@ export function useWorkItemDocuments({
     if (!historyLink || historyLinkApplied.current || documentsLoading) return
     historyLinkApplied.current = true
     // The documentId an existing link carries is accepted too; a filename is what Copy link writes.
-    const doc = documents.find((d) => d.id === historyLink.doc || d.filename === historyLink.doc)
+    const doc = documents.find((d) => d.id === historyLink.doc) ?? findDocByName(documents, historyLink.doc)
     if (doc && (isMarkdown(doc) || isHtml(doc))) {
       setSelectedDocId(doc.id)
       setActiveTab(doc.id)
@@ -384,6 +387,8 @@ export function useWorkItemDocuments({
     } catch (err) {
       toastError(apiErrorMessage(err, 'Renamed, but could not reload the documents'))
     }
+    // The reviewers' "Changed since you reviewed" flags name documents by filename: read them again under the new one.
+    onDocumentsChanged?.()
   }
 
   /**
@@ -435,6 +440,18 @@ export function useWorkItemDocuments({
     return { nextId: next, gone }
   }
 
+  /** The upload's target was renamed: read the list for the document's hash under its new name, then ask. */
+  async function askAboutRenamed(upload: PendingUpload, renamedTo: string) {
+    let currentHash: string | null = null
+    try {
+      const fresh = await fetchDocuments()
+      currentHash = fresh.find((d) => d.filename === renamedTo)?.contentHash ?? null
+    } catch {
+      // The dialog still opens; "Replace" reads the list again for the hash.
+    }
+    setUploadConflict({ upload, currentHash, renamedTo })
+  }
+
   async function putDocument(upload: PendingUpload, baseContentHash: string | undefined, hadHash = baseContentHash !== undefined) {
     const { filename, content, contentType } = upload
     try {
@@ -447,6 +464,12 @@ export function useWorkItemDocuments({
       )
     } catch (err) {
       const status = (err as { status?: number }).status
+      const renamedTo = currentFilenameOf(err)
+      if (renamedTo) {
+        // Never create the old name again unasked: say the document was renamed and let the user choose.
+        await askAboutRenamed(upload, renamedTo)
+        return
+      }
       if (status === 409 || status === 428) {
         const current = (err as { extensions?: { currentContentHash?: unknown } }).extensions?.currentContentHash
         if (typeof current === 'string' && current) {
@@ -548,12 +571,14 @@ export function useWorkItemDocuments({
     if (conflict.upload.projectId !== projectId || conflict.upload.workItemId !== issueId) return
     setUploadConflictBusy(true)
     try {
+      // A renamed document is replaced under the name it has now; the old name is never written.
+      const upload = conflict.renamedTo ? { ...conflict.upload, filename: conflict.renamedTo } : conflict.upload
       let hash = conflict.currentHash
       if (!hash) {
         const fresh = await fetchDocuments()
-        hash = fresh.find((d) => d.filename === conflict.upload.filename)?.contentHash ?? null
+        hash = fresh.find((d) => d.filename === upload.filename)?.contentHash ?? null
       }
-      await putDocument(conflict.upload, hash ?? undefined, hash !== null)
+      await putDocument(upload, hash ?? undefined, hash !== null)
     } catch {
       // putDocument has already told the user why.
     } finally {

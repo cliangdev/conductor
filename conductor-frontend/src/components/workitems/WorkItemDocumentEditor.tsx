@@ -13,6 +13,8 @@ import { HtmlSourceEditor } from '@/components/workitems/HtmlSourceEditor'
 import { useEditorChrome } from '@/contexts/EditorChromeContext'
 import { apiGet, apiPut, type ApiError } from '@/lib/api'
 import { isHtmlDocument } from '@/lib/documentKind'
+import { toastSuccess } from '@/components/ui/toast'
+import { currentFilenameOf } from './documentRename'
 import { useDocumentDraft } from './useDocumentDraft'
 
 /** Largest document the web editor opens, in UTF-8 bytes. */
@@ -45,21 +47,51 @@ export function editContentType({ filename, contentType }: Pick<Target, 'filenam
   return isHtmlDocument({ filename, contentType }) ? 'text/html' : 'text/markdown'
 }
 
-export function makeWorkItemSave({ projectId, workItemId, filename, contentType, token }: Target) {
+function withCurrentHash(err: unknown): unknown {
+  const current = (err as Partial<ApiError>).extensions?.currentContentHash
+  if (typeof current === 'string' && current) (err as SaveError).currentContentHash = current
+  return err
+}
+
+/**
+ * A save is a PUT naming the hash the editor opened. When the document was renamed meanwhile, the server refuses the
+ * old name with a 409 that names the current one and writes nothing; the save is then sent once more to that name with
+ * the same base hash, so it lands on the renamed document (and an ordinary conflict still applies if the text changed).
+ * A second rename in between is not followed again: the error names the current filename and nothing is lost, as the
+ * editor keeps the text. `onRenamed` is told the name the save landed on, and later saves go there.
+ */
+export function makeWorkItemSave(
+  { projectId, workItemId, filename, contentType, token }: Target,
+  onRenamed?: (filename: string, landed: boolean) => void,
+) {
+  const put = (name: string, value: string, baseHash: string) =>
+    apiPut<{ contentHash?: string | null }>(
+      `/api/v2/projects/${projectId}/work-items/${workItemId}/documents/${encodeURIComponent(name)}`,
+      // Always named, even when empty: the server holds a web save to the base hash and refuses one without it.
+      { content: value, contentType: editContentType({ filename: name, contentType }), baseContentHash: baseHash },
+      token,
+      { 'X-Conductor-Client': 'web' }
+    )
   return async function save(value: string, baseHash: string): Promise<DocVersion> {
     try {
-      const saved = await apiPut<{ contentHash?: string | null }>(
-        `/api/v2/projects/${projectId}/work-items/${workItemId}/documents/${encodeURIComponent(filename)}`,
-        // Always named, even when empty: the server holds a web save to the base hash and refuses one without it.
-        { content: value, contentType: editContentType({ filename, contentType }), baseContentHash: baseHash },
-        token,
-        { 'X-Conductor-Client': 'web' }
-      )
+      const saved = await put(filename, value, baseHash)
       return { content: value, hash: saved?.contentHash ?? '' }
     } catch (err) {
-      const current = (err as Partial<ApiError>).extensions?.currentContentHash
-      if (typeof current === 'string' && current) (err as SaveError).currentContentHash = current
-      throw err
+      const renamed = currentFilenameOf(err)
+      if (!renamed) throw withCurrentHash(err)
+      // From here on the editor's writes go to the new name, even if this retry meets an ordinary conflict.
+      onRenamed?.(renamed, false)
+      try {
+        const saved = await put(renamed, value, baseHash)
+        onRenamed?.(renamed, true)
+        return { content: value, hash: saved?.contentHash ?? '' }
+      } catch (retryErr) {
+        const again = currentFilenameOf(retryErr)
+        if (!again) throw withCurrentHash(retryErr)
+        // No status: the editor treats it as a failed save (toast, text kept), not as a conflict or a deletion.
+        const detail = `${filename} was renamed again, to ${again}. Your changes were not saved and are still here. Copy them, then open ${again}.`
+        throw Object.assign(new Error(detail), { detail })
+      }
     }
   }
 }
@@ -110,6 +142,15 @@ export function WorkItemDocumentEditor({
   useEffect(() => () => {
     if (fullscreenRef.current) setFullscreen(false)
   }, [setFullscreen])
+
+  // The name a save landed on after the document was renamed; later saves (a conflict's "Replace with mine") go there.
+  const renamedTo = useRef<string | null>(null)
+  // Read when a save runs, not when the editor renders: the name can change between two saves with no render.
+  const targetNow = (): Target => ({ projectId, workItemId, filename: renamedTo.current ?? filename, contentType, token })
+  const handleRenamed = useCallback((newName: string, landed: boolean) => {
+    renamedTo.current = newName
+    if (landed) toastSuccess(`${filename} was renamed to ${newName}. Your changes were saved there.`)
+  }, [filename])
 
   const draft = useDocumentDraft(userId, documentId)
   const [restore, setRestore] = useState<{ content: string; baseHash: string } | null>(null)
@@ -170,9 +211,9 @@ export function WorkItemDocumentEditor({
         initialHash={initialHash}
         title={filename}
         canEdit
-        save={makeWorkItemSave({ projectId, workItemId, filename, contentType, token })}
+        save={(value, baseHash) => makeWorkItemSave(targetNow(), handleRenamed)(value, baseHash)}
         loadLatest={loadLatest}
-        createNew={makeWorkItemCreate({ projectId, workItemId, filename, contentType, token })}
+        createNew={(value) => makeWorkItemCreate(targetNow())(value)}
         onDirtyChange={onDirtyChange}
         onTextChange={onTextChange}
         restore={restore}
