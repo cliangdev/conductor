@@ -1,7 +1,7 @@
 import { expect, test } from '@playwright/test'
 import { installMockApp, openRoute } from '../mobile/mock-api'
 
-// TP-134: the per-tab menu open, and the rename dialog with the "That name is taken" error.
+// TP-134 / TP-162: the per-tab menu open, and the rename dialog with the "That name is taken" error.
 // Baselines are Linux-only; generate them with scripts/pw-docker.sh --project=visual --update-snapshots=all.
 
 const SHOT = { animations: 'disabled', caret: 'hide', maxDiffPixelRatio: 0.002 } as const
@@ -25,6 +25,11 @@ for (const dark of [false, true]) {
         await input.fill('notes.md')
         await page.getByRole('button', { name: 'Rename', exact: true }).click()
         await expect(page.getByRole('dialog').getByRole('alert').filter({ hasText: 'That name is taken' })).toHaveText('That name is taken')
+      }
+      // The open menu is compared as its own element: a whole page's 0.2% tolerance would hide a missing or added item.
+      if (state === 'menu') {
+        await expect(page.getByRole('menu')).toHaveScreenshot(`tab-menu-${state}-${mode}.png`, { ...SHOT, maxDiffPixelRatio: 0 })
+        return
       }
       await expect(page).toHaveScreenshot(`tab-menu-${state}-${mode}.png`, SHOT)
     })

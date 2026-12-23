@@ -20,6 +20,7 @@ for (const dark of [false, true]) {
     await page.getByRole('menuitem', { name: /Delete/ }).click()
     const dialog = page.getByRole('dialog')
     await expect(dialog.getByRole('heading', { name: 'Delete notes.md?' })).toBeVisible()
-    await expect(page).toHaveScreenshot(`doc-delete-${mode}.png`, SHOT)
+    // The dialog is compared as its own element: a whole page's 0.2% tolerance would hide a missing name or sentence.
+    await expect(dialog).toHaveScreenshot(`doc-delete-${mode}.png`, { ...SHOT, maxDiffPixelRatio: 0 })
   })
 }
