@@ -25,6 +25,57 @@ export function documentDraftKey(userId: string, documentId: string): string {
   return `doc_draft_${userId}_${documentId}`
 }
 
+const DRAFT_PREFIX = 'doc_draft_'
+
+// Set by sign-out: a debounced write or an unmount flush from the editor that was open must not re-create a draft
+// after storage was cleared. Lifted when the next session starts.
+let draftsLocked = false
+let swept = false
+
+function draftKeys(): string[] {
+  const keys: string[] = []
+  for (let i = 0; i < localStorage.length; i++) {
+    const k = localStorage.key(i)
+    if (k && k.startsWith(DRAFT_PREFIX)) keys.push(k)
+  }
+  return keys
+}
+
+/** Sign-out: removes every document draft in this browser (not only the signed-out user's) and blocks later writes. */
+export function clearAllDocumentDrafts(): void {
+  draftsLocked = true
+  try {
+    draftKeys().forEach((k) => localStorage.removeItem(k))
+  } catch { /* private browsing */ }
+}
+
+/** A new session started: drafts may be written again. */
+export function allowDocumentDrafts(): void {
+  draftsLocked = false
+}
+
+/** Once per app load: drops drafts older than the max age or that are not valid drafts. Touches `doc_draft_` keys only. */
+export function sweepStaleDocumentDrafts(): void {
+  if (swept) return
+  swept = true
+  try {
+    for (const k of draftKeys()) {
+      const raw = localStorage.getItem(k)
+      let keep = false
+      try {
+        const v: unknown = raw === null ? null : JSON.parse(raw)
+        keep = isDraft(v) && Date.now() - v.savedAt <= DRAFT_MAX_AGE_MS
+      } catch { /* unparseable: dropped */ }
+      if (!keep) localStorage.removeItem(k)
+    }
+  } catch { /* private browsing */ }
+}
+
+/** Test seam: lets a test run the once-per-load sweep again. */
+export function resetDraftSweepForTests(): void {
+  swept = false
+}
+
 function isDraft(v: unknown): v is DocumentDraft {
   if (!v || typeof v !== 'object') return false
   const d = v as Record<string, unknown>
@@ -77,7 +128,7 @@ export function useDocumentDraft(userId: string | null | undefined, documentId: 
 
   const flush = useCallback(() => {
     cancelTimer()
-    if (key && pending.current) {
+    if (key && pending.current && !draftsLocked) {
       writePersistedJSON(key, pending.current)
       wrote.current = true
     }

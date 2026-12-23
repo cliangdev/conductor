@@ -3,6 +3,7 @@
 import { loginUrlFor } from '@/lib/safe-next'
 import { createContext, useContext, useEffect, useState, ReactNode } from 'react'
 import type { User, AuthResponse } from '@/types'
+import { clearAllDocumentDrafts, allowDocumentDrafts, sweepStaleDocumentDrafts } from '@/components/workitems/useDocumentDraft'
 import { apiPost, setOnUnauthorized } from '@/lib/api'
 import { authErrorMessage, isEmailNotVerifiedError } from '@/lib/auth-errors'
 
@@ -80,6 +81,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     setAccessToken(null)
     localStorage.removeItem('access_token')
     localStorage.removeItem('user')
+    clearAllDocumentDrafts()
     clearAccessTokenCookie()
   }
 
@@ -97,6 +99,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     }
     const storedUser = localStorage.getItem('user')
     if (storedToken) {
+      sweepStaleDocumentDrafts()
       setAccessToken(storedToken)
       setAccessTokenCookie(storedToken)
       if (storedUser) {
@@ -112,6 +115,8 @@ export function AuthProvider({ children }: { children: ReactNode }) {
   }, [])
 
   function storeSession(response: AuthResponse) {
+    allowDocumentDrafts()
+    sweepStaleDocumentDrafts()
     setUser(response.user)
     setAccessToken(response.accessToken)
     localStorage.setItem('access_token', response.accessToken)
@@ -183,6 +188,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     setAccessToken(null)
     localStorage.removeItem('access_token')
     localStorage.removeItem('user')
+    clearAllDocumentDrafts()
     clearAccessTokenCookie()
   }
 
