@@ -92,6 +92,21 @@ queries, DB ms, pool wait, checkouts and response bytes (sorted by p95); per fro
 and average API calls; per API path the average client-minus-server overhead; and the SQL most repeated inside
 slow requests. Missing fields count as 0.
 
+## review-flags-timing.py
+
+```bash
+COMPOSE_PROJECT_NAME=cond194 docker compose up -d --build --wait db backend
+COMPOSE_PROJECT_NAME=cond194 ./scripts/review-flags-timing.py --runs 3
+COMPOSE_PROJECT_NAME=cond194 docker compose down -v
+```
+
+Measures what the "changed since you reviewed" flags add to `GET .../work-items/{id}/reviews` (COND-194, limit
+50 ms p95). Two identical Work Items (10 documents, 3 reviewers, 5 changed / 2 added / 2 removed), one with its
+review snapshots cleared. Per run it restarts the backend, reports the first 100 requests as "cold", warms up with
+500 requests per item, then times 100 interleaved pairs from the `Server-Timing` `app;dur`. It exits 1 if any
+run's added p95 exceeds 50 ms. It refuses non-localhost API URLs and reaches the database only through the
+compose project's own `db` container.
+
 ## Handy Cloud Logging queries
 
 ```

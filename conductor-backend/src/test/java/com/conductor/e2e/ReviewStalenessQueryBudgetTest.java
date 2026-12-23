@@ -23,7 +23,8 @@ import static org.assertj.core.api.Assertions.assertThat;
  * COND-194 (AC-P0-7.6, TP-67): listing reviews with their "changed since you reviewed" flags runs a fixed number of
  * queries however many documents or reviewers the Work Item has. Read from the {@code Server-Timing} header, which is
  * what production logs report as {@code dbQueries}. The fixtures include a changed, an added and a removed document
- * so every branch of the comparison runs.
+ * so every branch of the comparison runs; the large one has 5 changed, 2 added and 2 removed so a query per
+ * changed, added or removed document would show.
  */
 @SuppressWarnings({"unchecked", "rawtypes"})
 class ReviewStalenessQueryBudgetTest extends AbstractE2ETest {
@@ -35,27 +36,26 @@ class ReviewStalenessQueryBudgetTest extends AbstractE2ETest {
     /** TP-67 */
     @Test
     void listingReviewsWithFlagsIssuesTheSameNumberOfQueriesForASmallAndALargeWorkItem() {
-        Fixture small = build(2, 1);
-        Fixture large = build(10, 3);
+        Fixture small = build(2, 1, 1, 1, 1);
+        Fixture large = build(10, 3, 5, 2, 2);
 
         int smallQueries = measure(small);
         int largeQueries = measure(large);
 
-        System.out.println("REVIEW-FLAG-QUERIES: small(2 docs, 1 reviewer)=" + smallQueries
-                + " large(10 docs, 3 reviewers)=" + largeQueries);
         assertThat(largeQueries).as("queries must not grow with documents or reviewers").isEqualTo(smallQueries);
     }
 
     @Test
     void theLargeFixtureReallyReportsChangedAddedAndRemovedDocumentsForEveryReviewer() {
-        Fixture large = build(10, 3);
+        Fixture large = build(10, 3, 5, 2, 2);
         var resp = rest.exchange(url(large.wi() + "/reviews"), HttpMethod.GET, new HttpEntity<>(large.admin), List.class);
         List<Map> reviews = resp.getBody();
         assertThat(reviews).hasSize(3);
         for (Map review : reviews) {
             assertThat(review.get("stale")).isEqualTo(true);
             List<Map> changed = (List<Map>) review.get("changedDocuments");
-            assertThat(changed).extracting(c -> c.get("change")).containsExactlyInAnyOrder("changed", "added", "removed");
+            assertThat(changed).extracting(c -> c.get("change")).containsExactlyInAnyOrder(
+                    "changed", "changed", "changed", "changed", "changed", "added", "added", "removed", "removed");
         }
     }
 
@@ -80,8 +80,8 @@ class ReviewStalenessQueryBudgetTest extends AbstractE2ETest {
         }
     }
 
-    /** {@code documents} saved, {@code reviewers} approve, then one changed, one added and one removed. */
-    private Fixture build(int documents, int reviewers) {
+    /** {@code documents} saved, {@code reviewers} approve, then some changed, added and removed. */
+    private Fixture build(int documents, int reviewers, int changed, int added, int removed) {
         String tag = UUID.randomUUID().toString().substring(0, 8);
         HttpHeaders admin = login("admin-" + tag + "@qb.test");
         String projectId = (String) send(admin, "/api/v1/projects", HttpMethod.POST,
@@ -109,10 +109,16 @@ class ReviewStalenessQueryBudgetTest extends AbstractE2ETest {
             send(h, f.wi() + "/reviews", HttpMethod.POST, Map.of("verdict", "APPROVED"));
         }
 
-        save(f, "doc0.md", "content 0 edited\n", hashes);
-        save(f, "added.md", "new\n", hashes);
-        jdbc.update("UPDATE documents SET deleted_at = now() WHERE work_item_id = ? AND filename = 'doc1.md'",
-                workItemId);
+        for (int d = 0; d < changed; d++) {
+            save(f, "doc" + d + ".md", "content " + d + " edited\n", hashes);
+        }
+        for (int a = 0; a < added; a++) {
+            save(f, "added" + a + ".md", "new\n", hashes);
+        }
+        for (int d = documents - removed; d < documents; d++) {
+            jdbc.update("UPDATE documents SET deleted_at = now() WHERE work_item_id = ? AND filename = ?",
+                    workItemId, "doc" + d + ".md");
+        }
         return f;
     }
 
