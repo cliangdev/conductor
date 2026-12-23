@@ -53,7 +53,7 @@ export async function renameDocument(
   } catch (err) {
     const status = statusOf(err)
     const detail = err instanceof Error ? err.message : ''
-    if (status === 409) throw new Error(`${newFilename} is taken by another document on ${issueId}, so nothing was renamed. Pick another name.`)
+    if (status === 409) throw new Error(`${newFilename} is taken by another document, so nothing was renamed. Pick another name.`)
     if (status === 422) throw new Error(`The name was not accepted, and ${filename} is unchanged: ${detail || 'keep the extension and avoid / \\ .. and control characters.'}`)
     if (status === 403) throw new Error('You can read this document but not change it: renaming needs the Editor role (or Admin). Nothing was renamed.')
     if (status === 404) throw await notFound()
