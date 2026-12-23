@@ -6,6 +6,7 @@ import com.conductor.entity.DocumentEditKey;
 import com.conductor.entity.WorkItem;
 import com.conductor.exception.DocumentBaseHashRequiredException;
 import com.conductor.exception.ConflictException;
+import com.conductor.exception.UnprocessableEntityException;
 import com.conductor.exception.DocumentConflictException;
 import com.conductor.exception.FileTooLargeException;
 import com.conductor.exception.ForbiddenException;
@@ -963,8 +964,12 @@ public class DocumentService {
         projectSecurityService.requireProjectEditor(projectId);
         try {
             Document renamed = inTx(() -> {
-                documentRepository.findByIdAndWorkItemIdAndDeletedAtIsNull(docId, workItemId)
+                Document live = documentRepository.findByIdAndWorkItemIdAndDeletedAtIsNull(docId, workItemId)
                         .orElseThrow(() -> new EntityNotFoundException("Document not found"));
+                // Before the row lock and the name-taken check: a bad name never goes further.
+                DocumentFilenameRules.renameProblem(live.getFilename(), newFilename).ifPresent(problem -> {
+                    throw new UnprocessableEntityException(problem);
+                });
                 Document document = documentRepository.findForUpdateById(docId)
                         .filter(d -> d.getDeletedAt() == null)
                         .orElseThrow(() -> new EntityNotFoundException("Document not found"));
@@ -990,6 +995,8 @@ public class DocumentService {
         }
     }
 
+    private static final int MAX_CAUSE_HOPS = 16;
+
     private static final String LIVE_FILENAME_INDEX = "idx_documents_live_filename";
 
     /**
@@ -997,7 +1004,8 @@ public class DocumentService {
      * walking the cause chain: Spring wraps Hibernate's ConstraintViolationException, which wraps the driver's.
      */
     static boolean isLiveFilenameViolation(Throwable failure) {
-        for (Throwable cause = failure; cause != null; cause = cause.getCause() == cause ? null : cause.getCause()) {
+        Throwable cause = failure;
+        for (int hops = 0; cause != null && hops < MAX_CAUSE_HOPS; hops++, cause = cause.getCause() == cause ? null : cause.getCause()) {
             if (cause instanceof org.hibernate.exception.ConstraintViolationException hibernate
                     && LIVE_FILENAME_INDEX.equals(hibernate.getConstraintName())) {
                 return true;

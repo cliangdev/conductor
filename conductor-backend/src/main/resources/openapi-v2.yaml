@@ -965,6 +965,15 @@ paths:
             application/json:
               schema:
                 $ref: "#/components/schemas/ErrorResponse"
+        "422":
+          description: >
+            The new name breaks the rule: empty, over 255 bytes, a `/`, `\\`, `..`, a control or hidden character,
+            or an extension other than the current one (`.md` stays `.md`; `.html` and `.htm` stay HTML).
+            Nothing changes. `detail` is a plain message.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorResponse"
 
   /projects/{projectId}/work-items/{workItemId}/documents/by-filename/{filename}:
     get:
@@ -11883,9 +11892,7 @@ components:
       properties:
         filename:
           type: string
-          minLength: 1
-          maxLength: 255
-          description: The new filename. Filename rules beyond length are enforced separately.
+          description: The new filename. The rename rule (length in bytes, characters, extension) is a 422, not a schema limit.
 
     CreateDocumentRequest:
       type: object
