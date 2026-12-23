@@ -241,6 +241,42 @@ class WorkItemDocumentTrashTest extends AbstractE2ETest {
         assertThat(status(HttpMethod.GET, trash(), reviewer)).isEqualTo(HttpStatus.OK);
     }
 
+    /** COND-191 TP-42 / AC-P0-6.3: a Reviewer-only member's direct DELETE is 403, and the document, versions and trash are untouched. */
+    @Test
+    void aReviewerOnlyMembersDirectDeleteIs403AndTheDocumentStaysWithItsVersions() {
+        String id = put("notes.md", "one\n", null);
+        put("notes.md", "two\n", hashOf("notes.md"));
+
+        var denied = rest.exchange(url(docs() + "/" + id), HttpMethod.DELETE, new HttpEntity<>(reviewer), String.class);
+
+        assertThat(denied.getStatusCode()).isEqualTo(HttpStatus.FORBIDDEN);
+        assertThat(filenames(docs())).containsExactly("notes.md");
+        assertThat(versionNumbers("notes.md")).containsExactly(2, 1);
+        assertThat((List<Map>) getMap(trash()).get("items")).isEmpty();
+    }
+
+    /** COND-191 TP-62 / AC-P0-6.2: restoring a deleted document brings back every version and its comment threads. */
+    @Test
+    void aRestoredDocumentComesBackWithItsVersionsAndItsComments() {
+        String id = put("notes.md", "one\n", null);
+        put("notes.md", "two\n", hashOf("notes.md"));
+        String comments = "/api/v2/projects/" + projectId + "/work-items/" + workItemId + "/comments";
+        String commentId = (String) post(comments,
+                Map.of("documentId", id, "content", "keep this thread", "lineNumber", 1)).get("id");
+        assertThat(delete(docs() + "/" + id, admin)).isEqualTo(HttpStatus.NO_CONTENT);
+        assertThat(getList(comments)).isEmpty();
+
+        assertThat(restoreName(id)).isEqualTo("notes.md");
+
+        assertThat(filenames(docs())).containsExactly("notes.md");
+        assertThat(versionNumbers("notes.md")).containsExactly(2, 1);
+        List<Map> threads = getList(comments);
+        assertThat(threads).hasSize(1);
+        assertThat(threads.get(0).get("id")).isEqualTo(commentId);
+        assertThat(threads.get(0).get("documentId")).isEqualTo(id);
+        assertThat(threads.get(0).get("content")).isEqualTo("keep this thread");
+    }
+
     /** TP-77 / AC-P0-8.5: deleting the Work Item purges its trashed and live documents, versions, index rows and files. */
     @Test
     void deletingTheWorkItemPurgesTrashedAndLiveDocumentsWithVersionsIndexRowsAndFiles() {

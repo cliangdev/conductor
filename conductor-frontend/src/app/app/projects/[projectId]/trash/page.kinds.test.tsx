@@ -92,4 +92,20 @@ describe('Trash page: Work Item documents and wiki pages', () => {
     expect(toastSuccess).toHaveBeenCalledWith(expect.stringContaining('notes/launch-plan-restored.md'))
     await waitFor(() => expect(screen.queryByText('Launch plan')).toBeNull())
   })
+  it('restores a Work Item document by its kind, lists it no more and confirms it by name', async () => {
+    getTrash.mockResolvedValue({ items: [workItemDocument], retentionDays: 30 })
+    restoreFromTrash.mockResolvedValue({
+      kind: 'work_item_document',
+      id: 'd-1',
+      name: 'prd.md',
+      location: 'COND-12 / prd.md',
+    })
+
+    render(<TrashPage />)
+    fireEvent.click((await screen.findAllByRole('button', { name: 'Restore' }))[0])
+
+    await waitFor(() => expect(restoreFromTrash).toHaveBeenCalledWith('proj-1', 'work_item_document', 'd-1', 'tok'))
+    expect(toastSuccess).toHaveBeenCalledWith(expect.stringContaining('prd.md'))
+    await waitFor(() => expect(screen.queryByText('COND-12 / prd.md')).toBeNull())
+  })
 })
