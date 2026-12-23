@@ -1,5 +1,5 @@
 import { describe, it, expect, vi, beforeEach } from 'vitest'
-import { act, cleanup, render, screen, waitFor, within } from '@testing-library/react'
+import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 
 const state = vi.hoisted(() => ({
@@ -12,6 +12,7 @@ const state = vi.hoisted(() => ({
   reviews: [] as Array<Record<string, unknown>>,
   comments: [] as Array<Record<string, unknown>>,
   commentFetches: 0,
+  listFails: false,
   toastSuccess: vi.fn(),
   toastError: vi.fn(),
 }))
@@ -52,6 +53,7 @@ vi.mock('@/lib/api', () => ({
     if (/\/work-items\/[^/]+$/.test(url)) return Promise.resolve(ISSUE)
     const one = url.match(/\/documents\/([^/]+)$/)
     if (one) return Promise.resolve(state.docs.find((d) => d.id === one[1]))
+    if (url.includes('/documents') && state.listFails) return Promise.reject(Object.assign(new Error('down'), { status: 500 }))
     if (url.includes('/documents')) return Promise.resolve(state.docs.map((d) => ({ ...d, content: undefined })))
     if (/\/reviewers$/.test(url)) return Promise.resolve(state.reviewers)
     if (/\/reviews$/.test(url)) return Promise.resolve(state.reviews)
@@ -103,6 +105,7 @@ beforeEach(() => {
   state.reviews = []
   state.comments = []
   state.commentFetches = 0
+  state.listFails = false
   state.toastSuccess.mockReset()
   state.toastError.mockReset()
   state.del.mockImplementation(async (url: string) => {
@@ -347,5 +350,62 @@ describe('after a restore from Trash', () => {
     cleanup()
     render(<WorkItemDetailView projectId="proj-1" workItemId="wi-1" slug="ENGINEERING" />)
     expect(await screen.findByRole('tab', { name: /notes\.md/ })).toBeInTheDocument()
+  })
+})
+
+describe('a delete whose list reload fails', () => {
+  it('still removes the tab, opens the neighbour, does not call the delete failed, and refreshes the page', async () => {
+    state.reviewers = []
+    const user = await openPage(/notes\.md/)
+    await user.click(screen.getByRole('tab', { name: /notes\.md/ }))
+    const dialog = await askToDelete(user, 'notes.md')
+    const fetchesBefore = state.commentFetches
+    state.listFails = true
+    await user.click(within(dialog).getByRole('button', { name: 'Delete' }))
+    await waitFor(() => expect(screen.queryByRole('tab', { name: /notes\.md/ })).not.toBeInTheDocument())
+    expect(screen.getByRole('tab', { name: /prd\.md/ })).toHaveAttribute('aria-selected', 'true')
+    expect(state.toastError).not.toHaveBeenCalledWith(expect.stringMatching(/Could not delete/))
+    await waitFor(() => expect(state.commentFetches).toBeGreaterThan(fetchesBefore))
+  })
+
+  it('with no document left, shows the empty state and clears ?doc=', async () => {
+    state.docs = [DOC('doc-1', 'prd.md', 'THE BODY')]
+    const user = await openPage()
+    await waitFor(() => expect(new URLSearchParams(window.location.search).get('doc')).toBe('prd.md'))
+    const dialog = await askToDelete(user, 'prd.md')
+    state.listFails = true
+    await user.click(within(dialog).getByRole('button', { name: 'Delete' }))
+    expect(await screen.findByRole('button', { name: /New document/ })).toBeInTheDocument()
+    expect(screen.queryByRole('tab', { name: /prd\.md/ })).not.toBeInTheDocument()
+    await waitFor(() => expect(new URLSearchParams(window.location.search).get('doc')).toBeNull())
+  })
+})
+
+describe('what a document change refreshes', () => {
+  it('an upload reads the comments once, not twice', async () => {
+    const user = await openPage()
+    await act(async () => { await new Promise((r) => setTimeout(r, 100)) })
+    const before = state.commentFetches
+    fireEvent.change(screen.getByTestId('document-upload-input'), {
+      target: { files: [new File(['# Up\n'], 'up.md', { type: 'text/markdown' })] },
+    })
+    await screen.findByRole('tab', { name: /up\.md/ })
+    await act(async () => { await new Promise((r) => setTimeout(r, 300)) })
+    expect(state.commentFetches - before).toBe(1)
+    void user
+  })
+
+  it('text typed into the title is kept when a document change refreshes the Work Item', async () => {
+    const user = await openPage()
+    await user.click(await screen.findByRole('button', { name: /My PRD/ }))
+    const input = await screen.findByLabelText('Title')
+    await user.clear(input)
+    await user.type(input, 'Half-typed new tit')
+    fireEvent.change(screen.getByTestId('document-upload-input'), {
+      target: { files: [new File(['# Up\n'], 'up.md', { type: 'text/markdown' })] },
+    })
+    await screen.findByRole('tab', { name: /up\.md/ })
+    await act(async () => { await new Promise((r) => setTimeout(r, 300)) })
+    expect(screen.getByLabelText('Title')).toHaveValue('Half-typed new tit')
   })
 })

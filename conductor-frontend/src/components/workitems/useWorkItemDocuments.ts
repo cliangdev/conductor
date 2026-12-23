@@ -55,7 +55,6 @@ interface Options {
   issue: DetailIssue | null
   comments: Comment[]
   commentsLoading: boolean
-  fetchComments: () => Promise<void>
   activeTab: string
   setActiveTab: (tab: string) => void
   /** Whether the editor may open from an `?edit=1` link: can edit, desktop, not a publishing Workflow. */
@@ -74,7 +73,6 @@ export function useWorkItemDocuments({
   issue,
   comments,
   commentsLoading,
-  fetchComments,
   activeTab,
   setActiveTab,
   editFlagAllowed = false,
@@ -411,9 +409,10 @@ export function useWorkItemDocuments({
     let fresh: DetailDocument[]
     try {
       fresh = await fetchDocuments()
-    } catch (err) {
-      toastError(apiErrorMessage(err, 'Deleted, but could not reload the documents'))
-      return { nextId: before.selectedDocId, gone: !alreadyGone }
+    } catch {
+      // The delete worked; only the re-read failed. Drop the document from the list we hold rather than leave a dead tab.
+      fresh = latest.current.documents.filter((d) => d.id !== docId)
+      setDocuments(fresh)
     }
     const gone = !fresh.some((d) => d.id === docId)
     if (alreadyGone && !gone) {
@@ -479,8 +478,7 @@ export function useWorkItemDocuments({
         setSelectedDocId(saved.id)
         setActiveTab(saved.id)
       }
-      // Comments report `outdated` against the document as it now is.
-      void fetchComments()
+      // onDocumentsChanged reads the comments again: they report `outdated` against the document as it now is.
       onDocumentsChanged?.()
       toastSuccess(`Uploaded ${filename}`)
     } catch (err) {
@@ -500,7 +498,6 @@ export function useWorkItemDocuments({
           prev.map((d) => (d.id === saved.id ? { ...d, content: undefined, contentHash: saved.contentHash } : d))
         )
       }
-      void fetchComments()
       onDocumentsChanged?.()
     } catch (err) {
       toastError(apiErrorMessage(err, 'Could not reload the document'))
@@ -538,7 +535,6 @@ export function useWorkItemDocuments({
     focusEditButton()
     try {
       await fetchDocuments()
-      void fetchComments()
       onDocumentsChanged?.()
     } catch (err) {
       toastError(apiErrorMessage(err, 'Could not reload the documents'))

@@ -547,7 +547,6 @@ export function WorkItemDetailView({
     issue,
     comments,
     commentsLoading,
-    fetchComments,
     activeTab,
     setActiveTab,
     editFlagAllowed: can(roles, 'issue.edit') && isDesktop && workflowViewSettled && !workflowDeclaresPublishTargets(workflowView),
