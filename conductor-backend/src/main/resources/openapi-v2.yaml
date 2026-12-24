@@ -299,8 +299,11 @@ paths:
           in: query
           required: false
           description: >-
-            Return at most this many Work Items (1 to 100; larger values are clamped). The page is taken in
-            the database, newest-updated first, and `sort` then orders within it.
+            Return at most this many Work Items: 1 to 100. A value outside that range is a 400; it is not
+            clamped. The limit counts the items left after every filter. With no `ready`, `blocked`, `stale`,
+            `creativeId` or `mediaId` filter the page is taken in the database, newest-updated first, and `sort`
+            then orders within it. With one of those filters the whole filtered list is ordered by `sort`
+            first, and the first `limit` items are returned.
           schema:
             type: integer
             minimum: 1

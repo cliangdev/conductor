@@ -167,8 +167,9 @@ public class WorkItemController implements WorkItemsApi {
                                                                 Boolean stale, String q, Integer limit) {
         // Reads take a member or a project-scoped machine credential (a workflow run's MCP token, a project API key).
         projectSecurityService.requireProjectAccess(projectId);
-        // The Creative/Media narrowing below runs in Java, so the cap has to come after it.
-        boolean narrowsAfter = creativeId != null && !creativeId.isBlank() || mediaId != null && !mediaId.isBlank();
+        // The Creative/Media narrowing and the ready / blocked / stale flags run in Java, so the cap has to come after them.
+        boolean narrowsAfter = creativeId != null && !creativeId.isBlank() || mediaId != null && !mediaId.isBlank()
+                || ready != null || blocked != null || stale != null;
         List<WorkItem> items = workItemService.listWorkItemEntities(projectId,
                 new WorkItemService.ListFilter(type, status, workflow, tag, dueBefore, parentId, rootId,
                         milestoneId, priority == null ? null : PriorityScale.parse(priority.getValue()),
@@ -178,24 +179,29 @@ public class WorkItemController implements WorkItemsApi {
         if (using != null) {
             items = items.stream().filter(i -> using.contains(i.getId())).toList();
         }
+        // Derived signals in a few batched reads; ready / blocked / stale narrow the list here, in Java, because
+        // they are judged in each item's own Workflow (like dueBefore).
+        Map<String, WorkItemSignalService.Signals> judged = null;
+        if (ready != null || blocked != null || stale != null) {
+            judged = signalService.signalsFor(projectId, items);
+            Map<String, WorkItemSignalService.Signals> filterBy = judged;
+            items = items.stream()
+                    .filter(i -> ready == null || filterBy.get(i.getId()) != null
+                            && filterBy.get(i.getId()).ready() == ready)
+                    .filter(i -> blocked == null || filterBy.get(i.getId()) != null
+                            && filterBy.get(i.getId()).blocked() == blocked)
+                    .filter(i -> stale == null || filterBy.get(i.getId()) != null
+                            && filterBy.get(i.getId()).stale() == stale)
+                    .toList();
+        }
         if (narrowsAfter && limit != null) {
             items = items.stream().limit(Math.max(1, Math.min(limit, WorkItemService.MAX_LIST_LIMIT))).toList();
         }
-        // Derived signals for the whole page in a few batched reads; ready / blocked / stale narrow the list
-        // here, in Java, because they are judged in each item's own Workflow (like dueBefore).
-        Map<String, WorkItemSignalService.Signals> signals = signalService.signalsFor(projectId, items);
+        // Already read for the whole list when a flag narrowed it; the page is a subset of that.
+        final Map<String, WorkItemSignalService.Signals> signals =
+                judged != null ? judged : signalService.signalsFor(projectId, items);
         // Health for the page in two batched reads; no forecast here, so atRisk is the explicit/stale legs only.
         Map<String, WorkItemHealthService.Health> health = healthService.current(projectId, items);
-        if (ready != null || blocked != null || stale != null) {
-            items = items.stream()
-                    .filter(i -> ready == null || signals.get(i.getId()) != null
-                            && signals.get(i.getId()).ready() == ready)
-                    .filter(i -> blocked == null || signals.get(i.getId()) != null
-                            && signals.get(i.getId()).blocked() == blocked)
-                    .filter(i -> stale == null || signals.get(i.getId()) != null
-                            && signals.get(i.getId()).stale() == stale)
-                    .toList();
-        }
         List<String> ids = items.stream().map(WorkItem::getId).toList();
         Map<String, Long> counts = workItemService.unresolvedCommentCounts(ids);
         // Child counts for the whole page in one grouped query; progress only on request, as it reads each
