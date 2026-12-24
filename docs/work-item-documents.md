@@ -107,7 +107,7 @@ The editor keeps unsaved text in this browser only, never on the server. A close
 | `write_document` | With `baseContentHash`: error "was renamed to X", nothing written. Without: creates a new document. |
 | `edit_document` | Error "was renamed to X", nothing saved. |
 | `rename_document` | Refuses: "is now called X". It acts only on the document you named. |
-| `scaffold_document` | Creates a new document at that name. |
+| `scaffold_document` | Deprecated. Still creates a new document at that name. |
 
 ## Changed since you reviewed
 
