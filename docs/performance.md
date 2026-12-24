@@ -107,6 +107,8 @@ review snapshots cleared. Per run it restarts the backend, reports the first 100
 run's added p95 exceeds 50 ms. It refuses non-localhost API URLs and reaches the database only through the
 compose project's own `db` container.
 
+The script writes to the stack it points at: it adds test users, a project and Work Items, and restarts that stack's backend. Use it only with a throwaway `COMPOSE_PROJECT_NAME`, never a stack you want to keep. `docker compose down -v` removes the data it made.
+
 ## Handy Cloud Logging queries
 
 ```
