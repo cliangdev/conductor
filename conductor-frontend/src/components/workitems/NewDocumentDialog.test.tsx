@@ -137,6 +137,12 @@ describe('NewDocumentDialog', () => {
     expect(screen.queryByTestId('editor')).not.toBeInTheDocument()
   })
 
+  it('TP-180: the hint under the field is plain words, and the detail waits for the error', async () => {
+    await openDialog()
+    expect(screen.getByText("Use a name ending in .md or .html. It can't contain / or \\.")).toBeInTheDocument()
+    expect(screen.queryByText(/bytes|control characters/)).not.toBeInTheDocument()
+  })
+
   it.each(['notes.txt', '../x.md', 'a/b.md', 'a\\b.md', '.md', 'x'.repeat(253) + '.md', ''])(
     'TP-23 refuses %j with the allowed-names text and sends nothing',
     async (name) => {

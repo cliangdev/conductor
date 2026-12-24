@@ -5,7 +5,7 @@ import { Modal } from '@/components/ui/modal'
 import { Button } from '@/components/ui/button'
 import { Input } from '@/components/ui/input'
 import { Label } from '@/components/ui/label'
-import { ALLOWED_NAMES_TEXT, NAME_TAKEN_TEXT, documentNameProblem } from './documentNames'
+import { NEW_NAME_HINT, NAME_TAKEN_TEXT, documentNameProblem } from './documentNames'
 
 interface Props {
   open: boolean
@@ -75,7 +75,7 @@ export function NewDocumentDialog({ open, existingFilenames, onCreate, onClose }
         {error ? (
           <p id={errorId} role="alert" className="text-xs text-destructive">{error}</p>
         ) : (
-          <p className="text-xs text-muted-foreground">{ALLOWED_NAMES_TEXT}</p>
+          <p className="text-xs text-muted-foreground">{NEW_NAME_HINT}</p>
         )}
       </form>
     </Modal>

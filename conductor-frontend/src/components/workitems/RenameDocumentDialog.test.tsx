@@ -89,3 +89,11 @@ describe('RenameDocumentDialog extension rule', () => {
     await waitFor(() => expect(onRename).toHaveBeenCalledWith('b.html'))
   })
 })
+
+describe('RenameDocumentDialog hint (TP-180)', () => {
+  it('says in plain words which extension rename keeps, and no jargon', () => {
+    setup('notes.md')
+    expect(screen.getByText("Keep the .md extension. It can't contain / or \\.")).toBeInTheDocument()
+    expect(screen.queryByText(/bytes|control characters/)).not.toBeInTheDocument()
+  })
+})

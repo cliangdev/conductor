@@ -3,6 +3,16 @@
 export const ALLOWED_NAMES_TEXT =
   'Use a name ending in .md or .html, up to 255 bytes, without / \\ .. or control characters.'
 
+/** The short hint under the Filename field; ALLOWED_NAMES_TEXT, with the detail, is the error after a rule is broken. */
+export const NEW_NAME_HINT = "Use a name ending in .md or .html. It can't contain / or \\."
+
+/** The hint for Rename, which keeps the document's extension (see renameNameProblem). */
+export function renameNameHint(current: string): string {
+  const kept = extensionOf(current)
+  const keep = kept ? `Keep the ${kept} extension.` : 'Keep the name without an extension.'
+  return `${keep} It can't contain / or \\.`
+}
+
 export const NAME_TAKEN_TEXT = 'That name is taken'
 
 const MAX_NAME_BYTES = 255

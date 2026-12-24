@@ -6,7 +6,7 @@ import { Button } from '@/components/ui/button'
 import { Input } from '@/components/ui/input'
 import { Label } from '@/components/ui/label'
 import { Alert } from '@/components/ui/alert'
-import { ALLOWED_NAMES_TEXT, COMMAND_NAME_WARNING, NAME_TAKEN_TEXT, isCommandName, renameNameProblem } from './documentNames'
+import { COMMAND_NAME_WARNING, NAME_TAKEN_TEXT, isCommandName, renameNameHint, renameNameProblem } from './documentNames'
 
 interface Props {
   open: boolean
@@ -89,7 +89,7 @@ export function RenameDocumentDialog({ open, filename, existingFilenames, onRena
         {error ? (
           <p id={errorId} role="alert" className="text-xs text-destructive">{error}</p>
         ) : (
-          <p className="text-xs text-muted-foreground">{ALLOWED_NAMES_TEXT}</p>
+          <p className="text-xs text-muted-foreground">{renameNameHint(filename)}</p>
         )}
       </form>
     </Modal>

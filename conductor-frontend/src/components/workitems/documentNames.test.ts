@@ -1,7 +1,7 @@
 import { readFileSync } from 'node:fs'
 import { resolve } from 'node:path'
 import { describe, expect, it } from 'vitest'
-import { ALLOWED_NAMES_TEXT, documentNameProblem, renameNameProblem } from './documentNames'
+import { ALLOWED_NAMES_TEXT, NEW_NAME_HINT, documentNameProblem, renameNameHint, renameNameProblem } from './documentNames'
 
 describe('documentNameProblem', () => {
   it.each(['notes.md', 'page.html', 'meeting notes (v2).md', 'été.md'])('accepts %j', (name) => {
@@ -53,5 +53,19 @@ describe('renameNameProblem', () => {
   it('leaves the create rule as it was', () => {
     expect(documentNameProblem('notes.txt')).toBe(ALLOWED_NAMES_TEXT)
     expect(documentNameProblem('a.htm')).toBe(ALLOWED_NAMES_TEXT)
+  })
+})
+
+describe('filename hints (TP-180)', () => {
+  it('the New document hint is plain words, with the detail kept for the error', () => {
+    expect(NEW_NAME_HINT).toBe("Use a name ending in .md or .html. It can't contain / or \\.")
+    expect(NEW_NAME_HINT).not.toMatch(/byte|control/i)
+    expect(ALLOWED_NAMES_TEXT).toMatch(/255 bytes/)
+  })
+
+  it('the Rename hint names the extension rename keeps', () => {
+    expect(renameNameHint('notes.md')).toBe("Keep the .md extension. It can't contain / or \\.")
+    expect(renameNameHint('page.html')).toBe("Keep the .html extension. It can't contain / or \\.")
+    expect(renameNameHint('LICENSE')).toBe("Keep the name without an extension. It can't contain / or \\.")
   })
 })
