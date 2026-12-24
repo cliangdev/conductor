@@ -92,3 +92,61 @@ describe('docs/work-item-documents.md web editing, drafts, rename and stale verd
     expect(doc).toMatch(/\|\s*`rename_document`\s*\|/)
   })
 })
+
+describe('docs/work-item-documents.md numbers and dialog titles match the source (TP-61)', () => {
+  const doc = read('docs/work-item-documents.md')
+  const section = (title: string): string => {
+    const start = doc.search(new RegExp(`^## ${title}`, 'm'))
+    expect(start, `section "${title}"`).toBeGreaterThanOrEqual(0)
+    const rest = doc.slice(start + 3)
+    const next = rest.search(/^## /m)
+    return next < 0 ? rest : rest.slice(0, next)
+  }
+  const num = (rel: string, re: RegExp): number => {
+    const m = read(rel).match(re)
+    expect(m, `${re} in ${rel}`).not.toBeNull()
+    return Number(m![1].replace(/_/g, ''))
+  }
+  const FE = 'conductor-frontend/src/'
+
+  it('Web editing: the edit size limit, the desktop width and both dialog titles', () => {
+    const s = section('Web editing')
+    const bytes = num(FE + 'components/workitems/WorkItemDocumentEditor.tsx', /MAX_EDITABLE_BYTES = ([\d_]+)/)
+    expect(s).toContain(bytes.toLocaleString('en-US'))
+    expect(s).toContain(`${bytes / 1024 / 1024} MB`)
+    const up = read(FE + 'components/workitems/documentUpload.ts').match(/MAX_DOCUMENT_UPLOAD_BYTES = (\d+) \* 1024 \* 1024/)
+    expect(up, 'MAX_DOCUMENT_UPLOAD_BYTES').not.toBeNull()
+    expect(Number(up![1]) * 1024 * 1024).toBe(bytes)
+    const width = num(FE + 'lib/useBreakpoint.ts', /min-width: (\d+)px/)
+    expect(s).toContain(`${width} px`)
+    const editor = read(FE + 'components/docs/DocEditor.tsx')
+    for (const title of ['This doc changed since you opened it', 'This document was deleted']) {
+      expect(editor, title).toContain(`title="${title}"`)
+      expect(s, title).toContain(title)
+    }
+    expect(s).toMatch(/Rename and Delete in the tab menu are desktop only/)
+  })
+
+  it('Browser drafts: the expiry in days and the write delay', () => {
+    const s = section('Browser drafts')
+    const src = read(FE + 'components/workitems/useDocumentDraft.ts')
+    const m = src.match(/DRAFT_MAX_AGE_MS = (\d+) \* 24 \* 60 \* 60 \* 1000/)
+    expect(m, 'DRAFT_MAX_AGE_MS').not.toBeNull()
+    expect(s).toContain(`${m![1]} days`)
+    expect(s).not.toMatch(new RegExp(`\\b(?!${m![1]} )\\d+ days`))
+    const delay = num(FE + 'components/workitems/useDocumentDraft.ts', /WRITE_DELAY_MS = (\d+)/)
+    expect(s).toContain(`${delay / 1000} s`)
+  })
+
+  it('Rename: the filename byte limit, and the older-clients rule', () => {
+    const s = section('Rename')
+    const max = num('conductor-backend/src/main/java/com/conductor/service/DocumentFilenameRules.java', /MAX_NAME_BYTES = (\d+)/)
+    expect(s).toContain(`${max} bytes`)
+    const props = read('conductor-backend/src/main/resources/application.properties')
+    expect(props).toContain('conductor.documents.require-base-hash-for-legacy-clients=false')
+    expect(s).toContain('require-base-hash-for-legacy-clients=false')
+    expect(s).toMatch(/Older clients/)
+    expect(s).not.toMatch(/Older releases/)
+    expect(read('conductor-tools/src/mcp/tools/documents/read.ts')).toContain('renamedFrom')
+  })
+})
