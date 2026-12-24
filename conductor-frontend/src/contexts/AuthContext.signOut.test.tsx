@@ -165,3 +165,39 @@ describe('expired session keeps drafts (TP-170, AC-P0-3.1, AC-P0-3.3)', () => {
     expect(localStorage.getItem('doc_draft_user-2_d9')).toBe('{"theirs":1}')
   })
 })
+
+describe('another user signs in from a second tab (TP-170, AC-P0-3.3)', () => {
+  it('this tab clears the old user\'s drafts and writes none after the stored user changed', async () => {
+    allowDocumentDrafts()
+    localStorage.clear()
+    localStorage.setItem('access_token', 'tokA')
+    localStorage.setItem('user', JSON.stringify(user))
+    localStorage.setItem('doc_draft_user-1_d1', '{"a":1}')
+    const ref: { current: ReturnType<typeof useAuth> | null } = { current: null }
+    function C() { ref.current = useAuth(); return null }
+    render(<AuthProvider><C /></AuthProvider>)
+    await waitFor(() => expect(ref.current?.user).toEqual(user))
+    const hook = renderHook(() => useDocumentDraft('user-1', 'd2'))
+    act(() => hook.result.current.track('A typed', 'h', true))
+
+    const b = { ...user, id: 'user-2' }
+    localStorage.setItem('access_token', 'tokB')
+    localStorage.setItem('user', JSON.stringify(b))
+    act(() => { window.dispatchEvent(new StorageEvent('storage', { key: 'user', newValue: JSON.stringify(b), oldValue: JSON.stringify(user) })) })
+    hook.unmount()
+
+    expect(localStorage.getItem('doc_draft_user-1_d1')).toBeNull()
+    expect(localStorage.getItem('doc_draft_user-1_d2')).toBeNull()
+  })
+
+  it('a storage event for the same user changes nothing', async () => {
+    allowDocumentDrafts()
+    localStorage.clear()
+    localStorage.setItem('access_token', 'tokA')
+    localStorage.setItem('user', JSON.stringify(user))
+    localStorage.setItem('doc_draft_user-1_d1', '{"a":1}')
+    render(<AuthProvider><></></AuthProvider>)
+    act(() => { window.dispatchEvent(new StorageEvent('storage', { key: 'user', newValue: JSON.stringify(user) })) })
+    expect(localStorage.getItem('doc_draft_user-1_d1')).toBe('{"a":1}')
+  })
+})

@@ -74,3 +74,58 @@ describe('document drafts are private to one user (TP-19)', () => {
     expect(localStorage.getItem('other_key')).toBe('x')
   })
 })
+
+describe('a write checks that its owner is still the stored user (TP-170, AC-P0-3.3)', () => {
+  const stored = (id: string) => localStorage.setItem('user', JSON.stringify({ id }))
+  beforeEach(() => { localStorage.clear(); allowDocumentDrafts(); resetDraftSweepForTests(); vi.useFakeTimers() })
+  afterEach(() => vi.useRealTimers())
+
+  it('the debounce timer writes nothing once another user is stored, and locks later writes', () => {
+    stored('a')
+    const { result } = renderHook(() => useDocumentDraft('a', 'd1'))
+    act(() => result.current.track('A text', 'h', true))
+    stored('b') // B signed in from another tab
+    act(() => { vi.advanceTimersByTime(2000) })
+    expect(localStorage.getItem('doc_draft_a_d1')).toBeNull()
+    stored('a')
+    act(() => result.current.track('more', 'h', true))
+    act(() => { vi.advanceTimersByTime(2000) })
+    expect(localStorage.getItem('doc_draft_a_d1')).toBeNull()
+  })
+
+  it('the pagehide flush writes nothing once another user is stored', () => {
+    stored('a')
+    const { result } = renderHook(() => useDocumentDraft('a', 'd1'))
+    act(() => result.current.track('A text', 'h', true))
+    stored('b')
+    act(() => { window.dispatchEvent(new Event('pagehide')) })
+    expect(localStorage.getItem('doc_draft_a_d1')).toBeNull()
+  })
+
+  it('the unmount flush writes nothing once another user is stored', () => {
+    stored('a')
+    const hook = renderHook(() => useDocumentDraft('a', 'd1'))
+    act(() => hook.result.current.track('A text', 'h', true))
+    stored('b')
+    hook.unmount()
+    expect(localStorage.getItem('doc_draft_a_d1')).toBeNull()
+  })
+
+  it('with nobody signed in (an expired session) the text is still written', () => {
+    stored('a')
+    const hook = renderHook(() => useDocumentDraft('a', 'd1'))
+    act(() => hook.result.current.track('A text', 'h', true))
+    localStorage.removeItem('user')
+    localStorage.removeItem('access_token')
+    hook.unmount()
+    expect(localStorage.getItem('doc_draft_a_d1')).toContain('A text')
+  })
+
+  it('the same user stored keeps writing', () => {
+    stored('a')
+    const { result } = renderHook(() => useDocumentDraft('a', 'd1'))
+    act(() => result.current.track('A text', 'h', true))
+    act(() => { vi.advanceTimersByTime(2000) })
+    expect(localStorage.getItem('doc_draft_a_d1')).toContain('A text')
+  })
+})

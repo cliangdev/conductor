@@ -1,9 +1,9 @@
 'use client'
 
 import { loginUrlFor } from '@/lib/safe-next'
-import { createContext, useContext, useEffect, useState, ReactNode } from 'react'
+import { createContext, useContext, useEffect, useRef, useState, ReactNode } from 'react'
 import type { User, AuthResponse } from '@/types'
-import { clearAllDocumentDrafts, clearDocumentDraftsNotOwnedBy, allowDocumentDrafts, sweepStaleDocumentDrafts } from '@/components/workitems/useDocumentDraft'
+import { clearAllDocumentDrafts, clearDocumentDraftsNotOwnedBy, dropDraftsForNewUser, allowDocumentDrafts, sweepStaleDocumentDrafts } from '@/components/workitems/useDocumentDraft'
 import { apiPost, setOnUnauthorized } from '@/lib/api'
 import { authErrorMessage, isEmailNotVerifiedError } from '@/lib/auth-errors'
 
@@ -80,6 +80,9 @@ export function AuthProvider({ children }: { children: ReactNode }) {
   const [loading, setLoading] = useState(true)
   const [signInError, setSignInError] = useState<string | null>(null)
 
+  const userIdRef = useRef<string | null>(null)
+  useEffect(() => { userIdRef.current = user?.id ?? null }, [user])
+
   function clearLocalAuth() {
     setUser(null)
     setAccessToken(null)
@@ -120,6 +123,14 @@ export function AuthProvider({ children }: { children: ReactNode }) {
   // Another tab signed out (not merely expired): clear and lock this tab's drafts too, so its pending flush cannot re-create them.
   useEffect(() => {
     function onStorage(e: StorageEvent) {
+      if (e.key === 'user' && e.newValue) {
+        // Someone else signed in from another tab: drafts of the user this tab belongs to go, and this tab stops writing.
+        try {
+          const id = (JSON.parse(e.newValue) as { id?: string }).id
+          if (id && userIdRef.current && id !== userIdRef.current) dropDraftsForNewUser(id)
+        } catch { /* not a user */ }
+        return
+      }
       if (e.key !== 'access_token' || e.newValue !== null) return
       if (localStorage.getItem(SIGNED_OUT_MARKER)) clearAllDocumentDrafts()
     }

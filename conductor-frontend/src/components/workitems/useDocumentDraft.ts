@@ -49,6 +49,26 @@ export function clearAllDocumentDrafts(): void {
   } catch { /* private browsing */ }
 }
 
+/** The id of the user whose session this browser holds, or null when nobody is signed in (also after an expiry). */
+function storedUserId(): string | null {
+  try {
+    const raw = localStorage.getItem('user')
+    const id: unknown = raw ? (JSON.parse(raw) as { id?: unknown }).id : null
+    return typeof id === 'string' ? id : null
+  } catch {
+    return null
+  }
+}
+
+/**
+ * Another user's session replaced this tab's: every draft that is not theirs goes, and this tab stops writing
+ * (an editor still open here belongs to the old user).
+ */
+export function dropDraftsForNewUser(userId: string): void {
+  draftsLocked = true
+  clearDocumentDraftsNotOwnedBy(userId)
+}
+
 /** A different user signed in: every draft that is not theirs goes. Does not lock writes. */
 export function clearDocumentDraftsNotOwnedBy(userId: string): void {
   const own = `${DRAFT_PREFIX}${userId}_`
@@ -141,12 +161,16 @@ export function useDocumentDraft(userId: string | null | undefined, documentId: 
 
   const flush = useCallback(() => {
     cancelTimer()
+    // Checked at the write, so no order of events gets past it: a different stored user means the text is not
+    // this session's to keep. Nobody stored (an expired session) still writes: the same person comes back.
+    const stored = storedUserId()
+    if (stored && stored !== userId) draftsLocked = true
     if (key && pending.current && !draftsLocked) {
       writePersistedJSON(key, pending.current)
       wrote.current = true
     }
     pending.current = null
-  }, [key, cancelTimer])
+  }, [key, userId, cancelTimer])
 
   const clear = useCallback(() => {
     cancelTimer()
