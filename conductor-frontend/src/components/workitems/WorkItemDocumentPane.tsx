@@ -175,7 +175,7 @@ export function WorkItemDocumentPane({
     proceed()
   })
   const [newDocOpen, setNewDocOpen] = useState(false)
-  async function createBlankDocument(filename: string) {
+  async function createAndEditDocument(filename: string) {
     const id = await doc.createDocument(filename, initialDocumentContent(filename), contentTypeForFilename(filename)!)
     // Opens in the editor when the pane can edit that kind of document (Markdown today); startEdit is inert otherwise.
     doc.startEdit(id)
@@ -535,7 +535,7 @@ export function WorkItemDocumentPane({
               <NewDocumentDialog
                 open={newDocOpen}
                 existingFilenames={documents.map((d) => d.filename)}
-                onCreate={createBlankDocument}
+                onCreate={createAndEditDocument}
                 onClose={() => setNewDocOpen(false)}
               />
             </>
