@@ -49,3 +49,58 @@ test('no axe violations while the commands warning shows, and the field is descr
   await expect(page.getByLabel('Filename')).toHaveAccessibleDescription(/Conductor commands/)
   await expectNoA11yViolations(page, { include: '[role="dialog"]' })
 })
+
+// TP-179: a dialog opened from the tab menu takes the focus, keeps it, and gives it back to the trigger on close.
+// Asserting only that the dialog is visible let focus stay behind it, so these read document.activeElement itself.
+const activeInDialog = (page: import('@playwright/test').Page) =>
+  page.evaluate(() => !!document.activeElement?.closest('[role="dialog"]'))
+
+async function expectFocusStaysInDialog(page: import('@playwright/test').Page) {
+  // Polled: Tab out of the last control passes through a focus guard for a moment before it wraps.
+  for (let i = 0; i < 5; i++) {
+    await expect.poll(() => activeInDialog(page), { message: `after ${i} Tab presses` }).toBe(true)
+    await page.keyboard.press('Tab')
+  }
+}
+
+for (const how of ['keyboard', 'mouse'] as const) {
+  test(`Rename from the tab menu by ${how}: the Filename field has focus, Tab stays inside, closing returns to the trigger`, async ({ page }) => {
+    const trigger = page.getByRole('button', { name: 'Actions for notes.md' })
+    if (how === 'keyboard') {
+      await trigger.focus()
+      await page.keyboard.press('Enter')
+      await page.keyboard.press('Enter')
+    } else {
+      await trigger.click()
+      await page.getByRole('menuitem', { name: /Rename/ }).click()
+    }
+    const field = page.getByLabel('Filename')
+    await expect(field).toBeVisible()
+    await expect(field).toBeFocused()
+    await expectFocusStaysInDialog(page)
+    await page.keyboard.press('Escape')
+    await expect(field).toBeHidden()
+    await expect(trigger).toBeFocused()
+  })
+
+  test(`Delete from the tab menu by ${how}: Cancel has focus, Tab stays inside, closing returns to the trigger`, async ({ page }) => {
+    const trigger = page.getByRole('button', { name: 'Actions for notes.md' })
+    if (how === 'keyboard') {
+      await trigger.focus()
+      await page.keyboard.press('Enter')
+      await expect(page.getByRole('menuitem', { name: /Rename/ })).toBeFocused()
+      await page.keyboard.press('ArrowDown')
+      await expect(page.getByRole('menuitem', { name: /Delete/ })).toBeFocused()
+      await page.keyboard.press('Enter')
+    } else {
+      await trigger.click()
+      await page.getByRole('menuitem', { name: /Delete/ }).click()
+    }
+    await expect(page.getByRole('dialog')).toBeVisible()
+    await expect(page.getByRole('dialog').getByRole('button', { name: 'Cancel' })).toBeFocused()
+    await expectFocusStaysInDialog(page)
+    await page.keyboard.press('Escape')
+    await expect(page.getByRole('dialog')).toBeHidden()
+    await expect(trigger).toBeFocused()
+  })
+}

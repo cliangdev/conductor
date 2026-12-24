@@ -129,7 +129,8 @@ describe('DocumentTabMenu rename', () => {
     await user.type(input, 'late.md')
     await user.click(screen.getByRole('button', { name: 'Rename' }))
     expect(await screen.findByText('That name is taken')).toBeInTheDocument()
-    expect(screen.getByRole('tab', { name: /prd\.md/ })).toBeInTheDocument()
+    // The page behind an open modal is hidden from assistive technology now that the dialog opens after the menu closed.
+    expect(screen.getByRole('tab', { name: /prd\.md/, hidden: true })).toBeInTheDocument()
   })
 
   it('refuses a name that breaks the rule and sends nothing', async () => {

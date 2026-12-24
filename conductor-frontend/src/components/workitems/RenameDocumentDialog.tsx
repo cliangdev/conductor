@@ -1,6 +1,6 @@
 'use client'
 
-import { useId, useState } from 'react'
+import { useId, useState, type RefObject } from 'react'
 import { Modal } from '@/components/ui/modal'
 import { Button } from '@/components/ui/button'
 import { Input } from '@/components/ui/input'
@@ -17,10 +17,12 @@ interface Props {
   /** Renames the document. Rejects with `{ nameTaken: true }` when the server says the name is in use. */
   onRename: (filename: string) => Promise<void>
   onClose: () => void
+  /** Where focus goes when the dialog closes. */
+  finalFocus?: RefObject<HTMLElement | null>
 }
 
 /** Asks for a new filename; mount it when it opens so the field starts on the current name. Sends nothing for a name that breaks the rule or is already on the Work Item. */
-export function RenameDocumentDialog({ open, filename, existingFilenames, onRename, onClose }: Props) {
+export function RenameDocumentDialog({ open, filename, existingFilenames, onRename, onClose, finalFocus }: Props) {
   const [name, setName] = useState(filename)
   const [error, setError] = useState<string | null>(null)
   const [busy, setBusy] = useState(false)
@@ -58,6 +60,7 @@ export function RenameDocumentDialog({ open, filename, existingFilenames, onRena
     <Modal
       open={open}
       onOpenChange={(next) => { if (!next && !busy) close() }}
+      finalFocus={finalFocus}
       title="Rename document"
       description="Its versions and comments stay with it."
       footer={

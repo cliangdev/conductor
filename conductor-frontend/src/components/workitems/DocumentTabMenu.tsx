@@ -1,6 +1,6 @@
 'use client'
 
-import { useState } from 'react'
+import { useRef, useState } from 'react'
 import { MoreHorizontal, Pencil, Trash2 } from 'lucide-react'
 import {
   DropdownMenu,
@@ -32,15 +32,23 @@ export function DocumentTabMenu({ filename, existingFilenames, onRename, renameB
   const [renameOpen, setRenameOpen] = useState(false)
   const [deleteOpen, setDeleteOpen] = useState(false)
   const [deleting, setDeleting] = useState(false)
+  const triggerRef = useRef<HTMLButtonElement>(null)
+  // A menu item that opens a dialog only records it. The dialog opens once the menu has fully closed (its
+  // onCloseAutoFocus), so the open menu's focus trap and its return of focus to the trigger cannot fight the
+  // dialog's own focus. The dialogs hand focus back to the trigger when they close (finalFocus).
+  const afterMenuCloses = useRef<(() => void) | null>(null)
+  const openDialog = (open: () => void) => { afterMenuCloses.current = open }
+  const closeRename = () => setRenameOpen(false)
+  const closeDelete = () => setDeleteOpen(false)
   async function confirmDelete() {
     if (!onDelete || deleting) return
     setDeleting(true)
     try {
       await onDelete()
-      setDeleteOpen(false)
+      closeDelete()
     } catch {
       // The caller has already told the person why; the tab stays and the dialog closes.
-      setDeleteOpen(false)
+      closeDelete()
     } finally {
       setDeleting(false)
     }
@@ -50,6 +58,7 @@ export function DocumentTabMenu({ filename, existingFilenames, onRename, renameB
       <DropdownMenu>
         <DropdownMenuTrigger asChild>
           <button
+            ref={triggerRef}
             type="button"
             aria-label={`Actions for ${filename}`}
             className={cn(
@@ -60,11 +69,21 @@ export function DocumentTabMenu({ filename, existingFilenames, onRename, renameB
             <MoreHorizontal className="h-3.5 w-3.5" aria-hidden="true" />
           </button>
         </DropdownMenuTrigger>
-        <DropdownMenuContent align="start" className="w-44">
+        <DropdownMenuContent
+          align="start"
+          className="w-44"
+          onCloseAutoFocus={(e) => {
+            const open = afterMenuCloses.current
+            if (!open) return
+            afterMenuCloses.current = null
+            e.preventDefault()
+            open()
+          }}
+        >
           <DropdownMenuItem
             disabled={!!renameBlockedReason}
             title={renameBlockedReason ?? undefined}
-            onSelect={() => setRenameOpen(true)}
+            onSelect={() => openDialog(() => setRenameOpen(true))}
             className="gap-2"
           >
             <Pencil className="h-3.5 w-3.5" aria-hidden="true" />
@@ -74,7 +93,7 @@ export function DocumentTabMenu({ filename, existingFilenames, onRename, renameB
             <DropdownMenuItem
               disabled={!!deleteBlockedReason}
               title={deleteBlockedReason ?? undefined}
-              onSelect={() => setDeleteOpen(true)}
+              onSelect={() => openDialog(() => setDeleteOpen(true))}
               className="gap-2 text-destructive focus:text-destructive"
             >
               <Trash2 className="h-3.5 w-3.5" aria-hidden="true" />
@@ -89,19 +108,21 @@ export function DocumentTabMenu({ filename, existingFilenames, onRename, renameB
           filename={filename}
           existingFilenames={existingFilenames}
           onRename={onRename}
-          onClose={() => setRenameOpen(false)}
+          onClose={closeRename}
+          finalFocus={triggerRef}
         />
       )}
       {onDelete && (
         <ConfirmModal
           open={deleteOpen}
+          finalFocus={triggerRef}
           title={`Delete ${filename}?`}
           confirmLabel="Delete"
           busyLabel="Deleting…"
           busy={deleting}
           onConfirm={() => void confirmDelete()}
-          onCancel={() => setDeleteOpen(false)}
-          onDismiss={() => { if (!deleting) setDeleteOpen(false) }}
+          onCancel={closeDelete}
+          onDismiss={() => { if (!deleting) closeDelete() }}
         >
           <p className="text-sm text-muted-foreground [overflow-wrap:anywhere]">
             &ldquo;{filename}&rdquo; moves to Trash. It can be restored from Trash for 30 days, with its versions and
