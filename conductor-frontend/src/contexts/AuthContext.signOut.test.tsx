@@ -90,6 +90,33 @@ describe('signOut (TP-87)', () => {
     expect(localStorage.getItem('doc_draft_user-1_d1')).toBeNull()
   })
 
+  it('a sign-out that threw leaves no marker, and the user stays signed in (TP-170)', async () => {
+    localStorage.setItem('access_token', 'tok')
+    localStorage.setItem('user', JSON.stringify(user))
+    const ref: { current: ReturnType<typeof useAuth> | null } = { current: null }
+    function C() { ref.current = useAuth(); return null }
+    render(<AuthProvider><C /></AuthProvider>)
+    await waitFor(() => expect(ref.current?.user).toEqual(user))
+    const firebase = await import('firebase/auth')
+    vi.mocked(firebase.signOut).mockRejectedValueOnce(new Error('boom'))
+    await act(async () => { await ref.current?.signOut().catch(() => {}) })
+    expect(localStorage.getItem('signed_out_marker')).toBeNull()
+    expect(localStorage.getItem('access_token')).toBe('tok')
+  })
+
+  it('a sign-out whose logout call failed still completes and leaves the marker', async () => {
+    localStorage.setItem('access_token', 'tok')
+    localStorage.setItem('user', JSON.stringify(user))
+    const ref: { current: ReturnType<typeof useAuth> | null } = { current: null }
+    function C() { ref.current = useAuth(); return null }
+    render(<AuthProvider><C /></AuthProvider>)
+    await waitFor(() => expect(ref.current?.user).toEqual(user))
+    vi.mocked(api.apiPost).mockRejectedValueOnce(new Error('offline'))
+    await act(async () => { await ref.current?.signOut() })
+    expect(localStorage.getItem('signed_out_marker')).not.toBeNull()
+    expect(localStorage.getItem('access_token')).toBeNull()
+  })
+
   it('signOut leaves the marker for other tabs to read', async () => {
     localStorage.setItem('access_token', 'tok')
     localStorage.setItem('user', JSON.stringify(user))

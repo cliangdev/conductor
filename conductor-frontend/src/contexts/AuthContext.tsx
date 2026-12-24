@@ -197,7 +197,6 @@ export function AuthProvider({ children }: { children: ReactNode }) {
   async function signOut(): Promise<void> {
     // First, so a failing logout or Firebase call still leaves no drafts behind.
     clearAllDocumentDrafts()
-    localStorage.setItem(SIGNED_OUT_MARKER, '1')
     const token = accessToken
     if (token) {
       try {
@@ -213,6 +212,9 @@ export function AuthProvider({ children }: { children: ReactNode }) {
       await auth.signOut(app.getFirebaseAuth())
     }
 
+    // Only now that nothing can fail any more: a marker left by a sign-out that threw would make a later expiry look
+    // like one. Written before the token goes, so another tab reading the token's removal finds it.
+    localStorage.setItem(SIGNED_OUT_MARKER, '1')
     setUser(null)
     setAccessToken(null)
     localStorage.removeItem('access_token')
