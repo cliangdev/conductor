@@ -11,14 +11,17 @@ interface ModalProps {
   description?: string
   children: React.ReactNode
   footer?: React.ReactNode
+  /** Where focus goes when the dialog closes; by default it returns to whatever had it before the dialog opened. */
+  finalFocus?: React.RefObject<HTMLElement | null>
 }
 
-export function Modal({ open, onOpenChange, title, description, children, footer }: ModalProps) {
+export function Modal({ open, onOpenChange, title, description, children, footer, finalFocus }: ModalProps) {
   return (
     <Dialog.Root open={open} onOpenChange={onOpenChange}>
       <Dialog.Portal>
         <Dialog.Backdrop className="fixed inset-0 bg-black/40 dark:bg-black/60 z-40" />
         <Dialog.Popup
+          finalFocus={finalFocus}
           className={cn(
             'fixed z-50 bg-popover shadow-lg flex flex-col overflow-hidden',
             // Below md: edge-to-edge full-height sheet sized in dvh so the footer clears the on-screen keyboard.
@@ -29,7 +32,7 @@ export function Modal({ open, onOpenChange, title, description, children, footer
           )}
         >
           <div className="px-4 pt-4 md:px-6 md:pt-6 shrink-0">
-            <Dialog.Title className="text-lg font-semibold text-foreground">{title}</Dialog.Title>
+            <Dialog.Title className="text-lg font-semibold text-foreground [overflow-wrap:anywhere]">{title}</Dialog.Title>
             {description && (
               <Dialog.Description className="mt-1 text-sm text-muted-foreground">
                 {description}

@@ -23,6 +23,15 @@ for (const dark of [false, true]) {
         await installMockApp(context, baseURL!)
         await openRoute(page, url, { dark })
         await ready(page, text)
+        if (name === 'work-item-detail') {
+          // The Editor controls and the properties fill in after the heading: shoot only the finished page.
+          await expect(page.getByRole('button', { name: 'Edit', exact: true })).toBeVisible()
+          await expect(page.getByRole('button', { name: 'New document' })).toBeVisible()
+          await expect(page.getByText('Parent', { exact: true })).toBeVisible()
+          // One skeleton never goes: the mock API has no dependencies answer for this Work Item (COND-1), so the
+          // "Blocked by" row stays on its placeholder in every picture of it. Any second one is still loading.
+          await expect.poll(() => page.locator('[data-slot="skeleton"], .animate-pulse').count()).toBeLessThanOrEqual(1)
+        }
         if (name === 'settings-members-invite') {
           await page.getByRole('button', { name: /invite member/i }).first().click()
           await expect(page.getByRole('dialog')).toBeVisible()

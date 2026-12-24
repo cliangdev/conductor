@@ -47,7 +47,7 @@ class WorkItemDocumentsLegacyClientTest {
         DocumentWriteResult plain = new DocumentWriteResult("d1", "h", OffsetDateTime.now(), false,
                 "text/markdown", OffsetDateTime.now());
         when(documentService.upsertDocumentByFilename(anyString(), anyString(), anyString(), any(), any(), any(),
-                any(), Mockito.anyBoolean())).thenReturn(legacyOverwrite ? plain.asLegacyOverwrite() : plain);
+                any(), Mockito.anyBoolean(), any(), any())).thenReturn(legacyOverwrite ? plain.asLegacyOverwrite() : plain);
     }
 
     @Test
@@ -62,7 +62,7 @@ class WorkItemDocumentsLegacyClientTest {
                         "299 - \"Update the Conductor CLI: overwrites without baseContentHash will be refused\""));
 
         verify(documentService).upsertDocumentByFilename(eq("p"), eq("w"), eq("spec.md"), eq("x"),
-                eq("text/markdown"), eq(null), eq(null), eq(true));
+                eq("text/markdown"), eq(null), eq(null), eq(true), eq(null), eq(null));
     }
 
     @Test
@@ -76,7 +76,7 @@ class WorkItemDocumentsLegacyClientTest {
                 .andExpect(header().doesNotExist("Warning"));
 
         verify(documentService).upsertDocumentByFilename(eq("p"), eq("w"), eq("spec.md"), eq("x"),
-                eq("text/markdown"), eq(null), eq(null), eq(false));
+                eq("text/markdown"), eq(null), eq(null), eq(false), eq(null), eq(null));
     }
 
     @Test
@@ -87,7 +87,7 @@ class WorkItemDocumentsLegacyClientTest {
                 .header("X-Conductor-Client", "web")).andExpect(status().isOk());
 
         verify(documentService).upsertDocumentByFilename(eq("p"), eq("w"), eq("spec.md"), eq("x"),
-                eq("text/markdown"), eq(null), eq(null), eq(false));
+                eq("text/markdown"), eq(null), eq(null), eq(false), eq(null), eq(null));
     }
 
     @Test
@@ -98,7 +98,7 @@ class WorkItemDocumentsLegacyClientTest {
                 .andExpect(status().isOk());
 
         verify(documentService).upsertDocumentByFilename(eq("p"), eq("w"), eq("spec.md"), eq("x"),
-                eq("text/markdown"), eq(null), eq(null), eq(false));
+                eq("text/markdown"), eq(null), eq(null), eq(false), eq(null), eq(null));
     }
 
     @Test

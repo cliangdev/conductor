@@ -28,6 +28,8 @@ export interface DetailIssue extends Omit<Issue, 'createdAt' | 'updatedAt'> {
 export interface DetailDocument {
   id: string
   filename: string
+  /** Names it had before a rename (list response only), so an old `?doc=` link still opens it. */
+  pastFilenames?: string[]
   contentType: string
   content?: string
   /** Hash of the stored content; the version a comment is written against. Null on an older server or a binary. */
@@ -48,6 +50,15 @@ export interface DetailReviewer {
   reviewVerdict?: Verdict
 }
 
+/** A document that differs from what a verdict was cast against (COND-174). Versions are absent where they do not apply. */
+export interface ChangedDocument {
+  documentId: string
+  filename: string
+  change: 'changed' | 'added' | 'removed'
+  fromVersion?: number | null
+  toVersion?: number | null
+}
+
 export interface DetailReview {
   reviewerId: string
   name: string
@@ -63,4 +74,7 @@ export interface DetailReview {
    * than reading zero.
    */
   current?: boolean
+  /** True when a document changed since this verdict; absent from an older server (treated as not stale). */
+  stale?: boolean
+  changedDocuments?: ChangedDocument[]
 }

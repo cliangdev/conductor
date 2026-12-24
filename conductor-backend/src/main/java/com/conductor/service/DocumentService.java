@@ -3,8 +3,11 @@ package com.conductor.service;
 import com.conductor.creative.AfterCommitStorageCleanup;
 import com.conductor.entity.Document;
 import com.conductor.entity.DocumentEditKey;
+import com.conductor.entity.DocumentPastFilename;
 import com.conductor.entity.WorkItem;
 import com.conductor.exception.DocumentBaseHashRequiredException;
+import com.conductor.exception.ConflictException;
+import com.conductor.exception.UnprocessableEntityException;
 import com.conductor.exception.DocumentConflictException;
 import com.conductor.exception.FileTooLargeException;
 import com.conductor.exception.ForbiddenException;
@@ -12,6 +15,7 @@ import com.conductor.exception.StorageUploadException;
 import com.conductor.exception.UnprocessableEntityException;
 import com.conductor.repository.CommentRepository;
 import com.conductor.repository.DocumentEditKeyRepository;
+import com.conductor.repository.DocumentPastFilenameRepository;
 import com.conductor.repository.DocumentRepository;
 import com.conductor.repository.WorkItemRepository;
 import com.conductor.service.anchoring.CommentAnchorService;
@@ -36,6 +40,7 @@ import java.time.OffsetDateTime;
 import java.time.ZoneOffset;
 import java.time.temporal.ChronoUnit;
 import java.util.List;
+import java.util.Map;
 import java.util.Objects;
 import java.util.Optional;
 import java.util.Set;
@@ -49,6 +54,8 @@ import java.util.stream.Stream;
 
 @Service
 public class DocumentService {
+
+    static final String NAME_TAKEN = "That name is taken";
 
     static final int MAX_CONTENT_BYTES = 52_428_800; // 50 MB
 
@@ -88,6 +95,14 @@ public class DocumentService {
     @Autowired(required = false)
     void setVersionService(DocumentVersionService versionService) {
         this.versionService = versionService;
+    }
+
+    /** Names a document had before a rename (COND-193); null only in plain unit tests, where renames leave none. */
+    private DocumentPastFilenameRepository pastFilenames;
+
+    @Autowired(required = false)
+    void setPastFilenames(DocumentPastFilenameRepository pastFilenames) {
+        this.pastFilenames = pastFilenames;
     }
 
     /** Removes a deleted document's search row; null only in plain unit tests. */
@@ -183,11 +198,21 @@ public class DocumentService {
 
     /** A document's versions, newest first. A non-member, a missing Work Item or a missing document is a 404. */
     public DocumentVersionService.Page listVersions(String projectId, String workItemId, String filename,
-                                                    Integer limit, String cursor, boolean namedOnly) {
+                                                    Integer limit, String cursor, boolean namedOnly,
+                                                    String documentId) {
         findWorkItemInProject(projectId, workItemId);
-        String documentId = inReadTx(() -> documentRepository.findByWorkItemIdAndFilenameAndDeletedAtIsNull(workItemId, filename))
-                .orElseThrow(() -> new EntityNotFoundException("Document not found")).getId();
-        return versionService.list(documentId, limit, cursor, namedOnly);
+        return versionService.list(documentToRead(workItemId, filename, documentId).getId(), limit, cursor, namedOnly);
+    }
+
+    /**
+     * The live document a version read means: the one {@code documentId} names, whatever it is called now, or without
+     * it the one that holds {@code filename}. Unlike {@link #getDocumentByFilename} it never follows a past name.
+     */
+    private Document documentToRead(String workItemId, String filename, String documentId) {
+        return inReadTx(() -> isBlank(documentId)
+                ? documentRepository.findByWorkItemIdAndFilenameAndDeletedAtIsNull(workItemId, filename)
+                : documentRepository.findByIdAndWorkItemIdAndDeletedAtIsNull(documentId, workItemId))
+                .orElseThrow(() -> new EntityNotFoundException("Document not found"));
     }
 
     /**
@@ -196,19 +221,25 @@ public class DocumentService {
      */
     public DocumentVersionService.Summary nameVersion(String projectId, String workItemId, String filename,
                                                       int number, String name) {
+        return nameVersion(projectId, workItemId, filename, number, name, null);
+    }
+
+    /** As above; with {@code expectedDocumentId} the version is named only on that document (see {@link #liveTarget}). */
+    public DocumentVersionService.Summary nameVersion(String projectId, String workItemId, String filename,
+                                                      int number, String name, String expectedDocumentId) {
         requireEditorHidingProject(projectId);
         findWorkItemInProject(projectId, workItemId);
-        String documentId = inReadTx(() -> documentRepository.findByWorkItemIdAndFilenameAndDeletedAtIsNull(workItemId, filename))
+        String documentId = inReadTx(() -> liveTarget(workItemId, filename, expectedDocumentId))
                 .orElseThrow(() -> new EntityNotFoundException("Document not found")).getId();
         return versionService.rename(documentId, number, name)
                 .orElseThrow(() -> new EntityNotFoundException("Version not found"));
     }
 
     /** One version's text, hash-verified, with the summary. A non-member or a missing document or version is a 404. */
-    public VersionContent readVersion(String projectId, String workItemId, String filename, int number) {
+    public VersionContent readVersion(String projectId, String workItemId, String filename, int number,
+                                      String documentId) {
         findWorkItemInProject(projectId, workItemId);
-        Document document = inReadTx(() -> documentRepository.findByWorkItemIdAndFilenameAndDeletedAtIsNull(workItemId, filename))
-                .orElseThrow(() -> new EntityNotFoundException("Document not found"));
+        Document document = documentToRead(workItemId, filename, documentId);
         DocumentVersionService.Located version = versionService.find(document.getId(), number)
                 .orElseThrow(() -> new EntityNotFoundException("Version not found"));
         String hash = version.summary().contentHash();
@@ -272,10 +303,19 @@ public class DocumentService {
      */
     public RestoreOutcome restoreVersion(String projectId, String workItemId, String filename, int number,
                                          String baseContentHash) {
+        return restoreVersion(projectId, workItemId, filename, number, baseContentHash, null);
+    }
+
+    /** As above; with {@code expectedDocumentId} the restore goes to that document only (see {@link #liveTarget}). */
+    public RestoreOutcome restoreVersion(String projectId, String workItemId, String filename, int number,
+                                         String baseContentHash, String expectedDocumentId) {
         ProjectActor actor = requireEditorHidingProject(projectId);
-        VersionContent old = readVersion(projectId, workItemId, filename, number);
-        Document seen = inReadTx(() -> documentRepository.findByWorkItemIdAndFilenameAndDeletedAtIsNull(workItemId, filename))
+        findWorkItemInProject(projectId, workItemId);
+        boolean pinned = !isBlank(expectedDocumentId);
+        // First, so a name that now belongs to another document is refused before anything of it is read.
+        Document seen = inReadTx(() -> liveTarget(workItemId, filename, expectedDocumentId))
                 .orElseThrow(() -> new EntityNotFoundException("Document not found"));
+        VersionContent old = readVersion(projectId, workItemId, filename, number, seen.getId());
         String seenHash = Seen.of(seen).hash();
         requireBase(seenHash, baseContentHash, false);
         String oldHash = old.version().contentHash();
@@ -293,7 +333,7 @@ public class DocumentService {
                 .map(v -> hashNamed.equals(v.storagePath())).orElse(false);
         DocumentVersionService.Stamp stamp = versionStamp(actor, null).restoring(number);
         DocumentWriteResult saved = saveOver(projectId, workItemId, filename, seen, baseContentHash, old.content(),
-                contentType, true, null, null, false, stamp, objectExists);
+                contentType, true, null, null, false, stamp, objectExists, pinned);
         // The version this restore wrote, not the newest one now: a save that lands after our commit must not be named.
         return new RestoreOutcome(saved.recorded(), false);
     }
@@ -302,11 +342,33 @@ public class DocumentService {
     public List<DocumentView> listDocuments(String projectId, String workItemId) {
         findWorkItemInProject(projectId, workItemId);
         // Summaries only: the list never reads document content (no row text, no download).
-        return documentRepository.findSummariesByWorkItemId(workItemId).stream()
+        List<DocumentRepository.Summary> summaries = documentRepository.findSummariesByWorkItemId(workItemId);
+        Map<String, List<String>> past = pastNamesByDocument(workItemId, summaries);
+        return summaries.stream()
                 .map(d -> new DocumentView(d.getId(), d.getWorkItemId(), d.getFilename(), d.getContentType(),
                         d.getCreatedAt(), null, d.getStoragePath(), null, null, d.getUpdatedAt(),
-                        d.getContentHash()))
+                        d.getContentHash(), past.getOrDefault(d.getId(), List.of())))
                 .toList();
+    }
+
+    /**
+     * Each live document's past names for the list, from one query for the whole Work Item. A name a live document
+     * holds now is left out, and a name goes to the document renamed away from it most recently only, so what a
+     * client resolves from this list is what a read by that name would open.
+     */
+    private Map<String, List<String>> pastNamesByDocument(String workItemId, List<DocumentRepository.Summary> live) {
+        if (pastFilenames == null) {
+            return Map.of();
+        }
+        Set<String> taken = new java.util.HashSet<>();
+        live.forEach(d -> taken.add(d.getFilename()));
+        Map<String, List<String>> byDocument = new java.util.HashMap<>();
+        for (DocumentPastFilename past : pastFilenames.findLiveByWorkItemId(workItemId)) {
+            if (taken.add(past.getFilename())) { // newest rename first, so the first holder of a name keeps it
+                byDocument.computeIfAbsent(past.getDocumentId(), k -> new java.util.ArrayList<>()).add(past.getFilename());
+            }
+        }
+        return byDocument;
     }
 
     public DocumentView getDocument(String projectId, String workItemId, String docId) {
@@ -371,14 +433,28 @@ public class DocumentService {
                                                         String content, String requestContentType,
                                                         String baseContentHash, Runnable withinCommit,
                                                         boolean allowMissingBase, String versionSource) {
+        return upsertDocumentByFilename(projectId, workItemId, filename, content, requestContentType, baseContentHash,
+                withinCommit, allowMissingBase, versionSource, null);
+    }
+
+    /**
+     * As above, for a caller that knows which document it means (COND-193). With {@code documentId} the write goes to
+     * that document or nowhere: see {@link #liveTarget}. Without it the filename alone decides, as it always did.
+     * The checks run after the permission checks, so a name is only ever shown to someone who may edit.
+     */
+    public DocumentWriteResult upsertDocumentByFilename(String projectId, String workItemId, String filename,
+                                                        String content, String requestContentType,
+                                                        String baseContentHash, Runnable withinCommit,
+                                                        boolean allowMissingBase, String versionSource,
+                                                        String documentId) {
         WorkItem workItem = findWorkItemInProject(projectId, workItemId);
         ProjectActor actor = projectSecurityService.requireProjectEditor(projectId);
         DocumentVersionService.Stamp stamp = versionStamp(actor, versionSource);
         String contentType = requestContentType != null ? requestContentType : "text/markdown";
         checkSize(content);
+        boolean pinned = !isBlank(documentId);
 
-        Document seen = inReadTx(() -> documentRepository.findByWorkItemIdAndFilenameAndDeletedAtIsNull(workItemId, filename))
-                .orElse(null);
+        Document seen = inReadTx(() -> liveTarget(workItemId, filename, documentId)).orElse(null);
         if (seen == null) {
             return create(projectId, workItem, filename, content, contentType, baseContentHash, stamp);
         }
@@ -386,7 +462,7 @@ public class DocumentService {
         boolean legacy = allowMissingBase && isBlank(baseContentHash) && seenHash != null;
         requireBase(seenHash, baseContentHash, allowMissingBase);
         DocumentWriteResult saved = saveOver(projectId, workItemId, filename, seen, baseContentHash, content,
-                contentType, false, withinCommit, null, allowMissingBase, stamp, false);
+                contentType, false, withinCommit, null, allowMissingBase, stamp, false, pinned);
         return legacy ? saved.asLegacyOverwrite() : saved;
     }
 
@@ -486,6 +562,10 @@ public class DocumentService {
                 idempotent == null ? null : idempotent.key()));
         if (rows.isEmpty()) {
             findWorkItemInProject(projectId, workItemId);
+            // An edit never follows a rename on its own: the caller (an editor, checked) is told the current name.
+            livePastNameHolder(workItemId, filename).ifPresent(renamed -> {
+                throw renamedConflict(renamed);
+            });
             throw new EntityNotFoundException("Document not found");
         }
         return new EditRead((Document) rows.get(0)[0], (DocumentEditKey) rows.get(0)[1]);
@@ -541,6 +621,25 @@ public class DocumentService {
                 .saved();
     }
 
+    /**
+     * The live document a write by filename means. Without {@code documentId} that is whoever holds the name. With it:
+     * the holder of the name when that is the document; the document live under another name is a 409 naming it, whatever
+     * holds the requested name; a document in Trash, purged, or in another Work Item is the "no longer exists" 409 with no
+     * other hint. Callers have checked permissions. Runs in the caller's read transaction.
+     */
+    private Optional<Document> liveTarget(String workItemId, String filename, String documentId) {
+        Optional<Document> byName = documentRepository.findByWorkItemIdAndFilenameAndDeletedAtIsNull(workItemId, filename);
+        if (isBlank(documentId) || byName.filter(d -> d.getId().equals(documentId)).isPresent()) {
+            return byName;
+        }
+        Document meant = documentRepository.findByIdAndWorkItemIdAndDeletedAtIsNull(documentId, workItemId)
+                .orElseThrow(() -> new DocumentConflictException(NO_LONGER_EXISTS, null));
+        if (meant.getFilename().equals(filename)) {
+            return Optional.of(meant); // renamed back between the two reads
+        }
+        throw renamedConflict(meant);
+    }
+
     /** What a save saw when it read the row: enough to know the version it started from. */
     private record Seen(String id, String hash, String storagePath) {
         static Seen of(Document row) {
@@ -585,6 +684,16 @@ public class DocumentService {
                                          boolean isEdit, Runnable withinCommit,
                                          Consumer<Document> underLock, boolean allowMissingBase,
                                          DocumentVersionService.Stamp stamp, boolean objectExists) {
+        return saveOver(projectId, workItemId, filename, seenRow, baseContentHash, content, contentType, isEdit,
+                withinCommit, underLock, allowMissingBase, stamp, objectExists, false);
+    }
+
+    /** {@code pinned}: the caller named the document by id, so a different holder of the name under the lock is told the rename. */
+    private DocumentWriteResult saveOver(String projectId, String workItemId, String filename, Document seenRow,
+                                         String baseContentHash, String content, String contentType,
+                                         boolean isEdit, Runnable withinCommit,
+                                         Consumer<Document> underLock, boolean allowMissingBase,
+                                         DocumentVersionService.Stamp stamp, boolean objectExists, boolean pinned) {
         Seen seen = Seen.of(seenRow);
         boolean lastWriteWins = allowMissingBase && isBlank(baseContentHash);
         String newHash = DocumentContent.sha256Hex(content);
@@ -618,11 +727,15 @@ public class DocumentService {
         boolean inCallersTransaction = TransactionSynchronizationManager.isActualTransactionActive();
         return commit(cleanup, () -> {
             Document locked = documentRepository.findForUpdateByWorkItemIdAndFilename(workItemId, filename)
-                    .orElseThrow(() -> isEdit
-                            ? new EntityNotFoundException("Document not found") // an edit never creates one
-                            : new DocumentConflictException(NO_LONGER_EXISTS, null));
+                    .orElseThrow(() -> lockMissed(workItemId, filename, seen.id(), baseContentHash, isEdit));
             if (inCallersTransaction) {
                 refresh(locked);
+            }
+            if (pinned && !locked.getId().equals(seen.id())) {
+                throw documentRepository.findByIdAndWorkItemIdAndDeletedAtIsNull(seen.id(), workItemId)
+                        .filter(d -> !d.getFilename().equals(filename))
+                        .<RuntimeException>map(d -> renamedConflict(d))
+                        .orElseGet(() -> new DocumentConflictException(NO_LONGER_EXISTS, null));
             }
             if (underLock != null) {
                 underLock.accept(locked); // before the hash check: a duplicate of a committed edit replays, not 409s
@@ -663,6 +776,22 @@ public class DocumentService {
         });
     }
 
+    /**
+     * No live row has this name when the commit step locks it. A save that held a base hash (or an edit) is told when
+     * the document was renamed in between, with its current name, exactly as a write to a past name is; otherwise the
+     * document is gone: an edit is a 404 (it never creates one) and a write the usual "no longer exists" conflict.
+     */
+    private RuntimeException lockMissed(String workItemId, String filename, String documentId,
+                                        String baseContentHash, boolean isEdit) {
+        if (isEdit || !isBlank(baseContentHash)) {
+            Optional<Document> now = documentRepository.findByIdAndWorkItemIdAndDeletedAtIsNull(documentId, workItemId);
+            if (now.isPresent() && !now.get().getFilename().equals(filename)) {
+                return renamedConflict(now.get());
+            }
+        }
+        return isEdit ? new EntityNotFoundException("Document not found") : new DocumentConflictException(NO_LONGER_EXISTS, null);
+    }
+
     /** {@code path}: the hash-named object the replaced content was written to, or null. */
     private record Materialised(String path, boolean keepLegacyObject) {
         static final Materialised NONE = new Materialised(null, false);
@@ -701,11 +830,42 @@ public class DocumentService {
         return new Materialised(path, false);
     }
 
+    /**
+     * The 409 for a write that carries a base hash to a name no live document has: the document was renamed (its
+     * current name is in the body, nothing is created) or deleted. Callers have checked access, so a name is only
+     * ever shown to someone who may edit the document.
+     */
+    private DocumentConflictException noDocumentAtName(String workItemId, String filename) {
+        return livePastNameHolder(workItemId, filename)
+                .map(renamed -> renamedConflict(renamed))
+                .orElseGet(() -> new DocumentConflictException(NO_LONGER_EXISTS, null));
+    }
+
+    /**
+     * Carries the renamed document's current hash with its name. Clients before CLI 0.79.0 read a 409 without
+     * {@code currentContentHash} as "the document no longer exists" and tell the agent to write it again without a
+     * hash, which would create a duplicate under the old name; with a hash they say "changed, read it again", and
+     * a read follows the past name. Newer clients look at {@code currentFilename} first.
+     */
+    private static DocumentConflictException renamedConflict(Document renamed) {
+        return new DocumentConflictException("This document was renamed to " + renamed.getFilename()
+                + ". Save to that name instead; nothing was saved.", Seen.of(renamed).hash(), renamed.getFilename());
+    }
+
+    /** The live document of the Work Item that once had {@code filename}, the most recently renamed first. */
+    private Optional<Document> livePastNameHolder(String workItemId, String filename) {
+        if (pastFilenames == null) {
+            return Optional.empty();
+        }
+        return inReadTx(() -> pastFilenames.findLiveDocumentsByPastName(workItemId, filename,
+                org.springframework.data.domain.PageRequest.of(0, 1)).stream().findFirst());
+    }
+
     private DocumentWriteResult create(String projectId, WorkItem workItem, String filename, String content,
                                        String contentType, String baseContentHash,
                                        DocumentVersionService.Stamp stamp) {
         if (baseContentHash != null && !baseContentHash.isBlank()) {
-            throw new DocumentConflictException(NO_LONGER_EXISTS, null);
+            throw noDocumentAtName(workItem.getId(), filename);
         }
         try {
             return resultOf(insertNew(projectId, workItem, filename, content, contentType, stamp), true);
@@ -894,7 +1054,11 @@ public class DocumentService {
 
     public DocumentView getDocumentByFilename(String projectId, String workItemId, String filename) {
         findWorkItemInProject(projectId, workItemId);
-        Loaded loaded = load(() -> documentRepository.findByWorkItemIdAndFilenameAndDeletedAtIsNull(workItemId, filename), d -> true);
+        // A live document's current name first; only when none has it, a name a live document of this Work Item once had.
+        Loaded loaded = load(() -> documentRepository.findByWorkItemIdAndFilenameAndDeletedAtIsNull(workItemId, filename)
+                .or(() -> pastFilenames == null ? Optional.empty()
+                        : pastFilenames.findLiveDocumentsByPastName(workItemId, filename,
+                                org.springframework.data.domain.PageRequest.of(0, 1)).stream().findFirst()), d -> true);
         return toDocumentView(loaded.document(), workItemId, loaded.content());
     }
 
@@ -948,6 +1112,81 @@ public class DocumentService {
         }
     }
 
+    /**
+     * Renames a live document (COND-189). Only {@code filename} changes: the id, every version, the comments and the stored
+     * objects stay, and no version is added. The row is locked first, as a save locks it, so a rename and an edit run one
+     * after the other. A name a live document of the Work Item holds is a 409; one held only by a trashed document is free.
+     * Two renames to one name race on the unique index of live names: the loser's violation is mapped to the same 409.
+     * The search row takes the new name through the entity listener when the row is saved.
+     */
+    public DocumentView renameDocument(String projectId, String workItemId, String docId, String newFilename) {
+        findWorkItemInProject(projectId, workItemId);
+        projectSecurityService.requireProjectEditor(projectId);
+        try {
+            Document renamed = inTx(() -> {
+                Document live = documentRepository.findByIdAndWorkItemIdAndDeletedAtIsNull(docId, workItemId)
+                        .orElseThrow(() -> new EntityNotFoundException("Document not found"));
+                // Before the row lock and the name-taken check: a bad name never goes further.
+                DocumentFilenameRules.renameProblem(live.getFilename(), newFilename).ifPresent(problem -> {
+                    throw new UnprocessableEntityException(problem);
+                });
+                Document document = documentRepository.findForUpdateById(docId)
+                        .orElseThrow(() -> new EntityNotFoundException("Document not found"));
+                // The lock query returns the copy read above, which is stale when it waited for a save or a delete.
+                // The save below writes every column, so without this it would put the old text back or undo the delete.
+                refresh(document);
+                if (document.getDeletedAt() != null) {
+                    throw new EntityNotFoundException("Document not found");
+                }
+                if (document.getFilename().equals(newFilename)) {
+                    return document;
+                }
+                if (documentRepository.existsLiveFilename(workItemId, newFilename, docId)) {
+                    throw new ConflictException(NAME_TAKEN);
+                }
+                if (pastFilenames != null) {
+                    pastFilenames.remember(UUID.randomUUID().toString(), docId, workItemId, document.getFilename(),
+                            asStored(OffsetDateTime.now()));
+                }
+                document.setFilename(newFilename);
+                return documentRepository.saveAndFlush(document);
+            });
+            return toDocumentView(renamed, workItemId, null);
+        } catch (EntityNotFoundException missing) {
+            throw missing; // a PersistenceException too, so it is let through before the race below
+        } catch (PersistenceException | DataIntegrityViolationException failed) {
+            // Only the live-filename index means the name is taken. A lock timeout, another constraint or a
+            // transient database failure is not, and must reach the caller as what it is.
+            if (isLiveFilenameViolation(failed)) {
+                throw new ConflictException(NAME_TAKEN);
+            }
+            throw failed;
+        }
+    }
+
+    private static final int MAX_CAUSE_HOPS = 16;
+
+    private static final String LIVE_FILENAME_INDEX = "idx_documents_live_filename";
+
+    /**
+     * True when {@code failure} is Postgres's unique violation (SQLState 23505) of the live-filename index, found by
+     * walking the cause chain: Spring wraps Hibernate's ConstraintViolationException, which wraps the driver's.
+     */
+    static boolean isLiveFilenameViolation(Throwable failure) {
+        Throwable cause = failure;
+        for (int hops = 0; cause != null && hops < MAX_CAUSE_HOPS; hops++, cause = cause.getCause() == cause ? null : cause.getCause()) {
+            if (cause instanceof org.hibernate.exception.ConstraintViolationException hibernate
+                    && LIVE_FILENAME_INDEX.equals(hibernate.getConstraintName())) {
+                return true;
+            }
+            if (cause instanceof java.sql.SQLException sql && "23505".equals(sql.getSQLState())
+                    && sql.getMessage() != null && sql.getMessage().contains("\"" + LIVE_FILENAME_INDEX + "\"")) {
+                return true;
+            }
+        }
+        return false;
+    }
+
     /** A project's trashed documents, newest first, with the Work Item each belongs to. */
     @Transactional(readOnly = true)
     public List<Document> getTrashedDocuments(String projectId) {
@@ -966,8 +1205,11 @@ public class DocumentService {
         String text = readCurrentOrNull(trashed);
         return inTx(() -> {
             Document document = documentRepository.findForUpdateById(documentId)
-                    .filter(d -> d.getDeletedAt() != null)
                     .orElseThrow(() -> new EntityNotFoundException("Not in the trash: " + documentId));
+            refresh(document); // as in renameDocument: a caller's transaction may hold an older copy
+            if (document.getDeletedAt() == null) {
+                throw new EntityNotFoundException("Not in the trash: " + documentId);
+            }
             document.setFilename(freeFilename(document.getWorkItem().getId(), document.getFilename(), documentId));
             document.setDeletedAt(null);
             document.setDeletedBy(null);

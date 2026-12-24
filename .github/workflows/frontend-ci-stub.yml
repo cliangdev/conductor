@@ -6,6 +6,7 @@ on:
     paths-ignore:
       - 'conductor-frontend/**'
       - 'conductor-creative/**'
+      - 'conductor-backend/src/test/resources/rename-name-rules.json'
       - '.github/workflows/frontend-ci.yml'
       - '.github/actions/frontend-test/**'
 

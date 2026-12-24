@@ -832,6 +832,48 @@ class DocumentServiceTest {
 
     // --- COND-60 deploy compatibility: legacy clients, empty documents, the temporary row copy ---
 
+    /**
+     * COND-193: a rename that commits between a save's first read and its row lock leaves no row at the old name. A save
+     * that carried a base hash must be told the current name (so the web retries there and an agent does not create a
+     * duplicate), not the bare "no longer exists". Forced here by stubbing the lock to miss and the id to read renamed.
+     */
+    @Test
+    void aRenameBetweenTheFirstReadAndTheLockIs409NamingTheCurrentFilename() {
+        stubExisting();
+        org.mockito.Mockito.when(documentRepository.findForUpdateByWorkItemIdAndFilename("issue-1", "spec.md"))
+                .thenReturn(Optional.empty());
+        Document renamed = new Document();
+        renamed.setId("doc-1");
+        renamed.setFilename("log.md");
+        renamed.setContentHash("renamed-doc-hash");
+        org.mockito.Mockito.when(documentRepository.findByIdAndWorkItemIdAndDeletedAtIsNull("doc-1", "issue-1"))
+                .thenReturn(Optional.of(renamed));
+
+        assertThatThrownBy(() -> documentService.upsertDocumentByFilename("proj-1", "issue-1", "spec.md", "# new",
+                null, currentHash()))
+                .isInstanceOfSatisfying(com.conductor.exception.DocumentConflictException.class, e -> {
+                    assertThat(e.currentFilename()).isEqualTo("log.md");
+                    assertThat(e.currentContentHash()).isEqualTo("renamed-doc-hash");
+                });
+        verify(documentRepository, never()).save(any(Document.class));
+    }
+
+    @Test
+    void aDeleteBetweenTheFirstReadAndTheLockIsStillTheNoLongerExistsConflict() {
+        stubExisting();
+        org.mockito.Mockito.when(documentRepository.findForUpdateByWorkItemIdAndFilename("issue-1", "spec.md"))
+                .thenReturn(Optional.empty());
+        org.mockito.Mockito.when(documentRepository.findByIdAndWorkItemIdAndDeletedAtIsNull("doc-1", "issue-1"))
+                .thenReturn(Optional.empty());
+
+        assertThatThrownBy(() -> documentService.upsertDocumentByFilename("proj-1", "issue-1", "spec.md", "# new",
+                null, currentHash()))
+                .isInstanceOfSatisfying(com.conductor.exception.DocumentConflictException.class, e -> {
+                    assertThat(e.currentFilename()).isNull();
+                    assertThat(e.currentContentHash()).isNull();
+                });
+    }
+
     private void stubExisting() {
         when(workItemRepository.findById("issue-1")).thenReturn(Optional.of(testIssue));
         org.mockito.Mockito.lenient().when(documentRepository.findForUpdateByWorkItemIdAndFilename("issue-1", "spec.md"))

@@ -82,12 +82,12 @@ Opt out with `CONDUCTOR_NO_UPDATE_CHECK=1`, `NO_UPDATE_NOTIFIER=1`, or `CI=true`
 
 ## MCP Tools
 
-Once `conductor init` runs, Claude Code gets access to 40 tools via the Conductor MCP server, grouped by area:
+Once `conductor init` runs, Claude Code gets access to 41 tools via the Conductor MCP server, grouped by area:
 
 | Area | Tools |
 |------|-------|
 | Work items | `create_work_item`, `update_work_item`, `get_work_item`, `list_work_items`, `set_work_item_status`, `get_available_transitions`, `transition_work_item`, `record_asset` |
-| Documents | `read_document` (content + `contentHash`), `write_document` (headless upsert; optional `baseContentHash` refuses a stale write), `edit_document` (small change, with idempotency key), `delete_document`, `scaffold_document` (deprecated: only creates an empty document) |
+| Documents | `read_document` (content + `contentHash`), `write_document` (headless upsert; optional `baseContentHash` refuses a stale write), `edit_document` (small change, with idempotency key), `delete_document`, `rename_document`, `scaffold_document` (deprecated: only creates an empty document) |
 | Tasks | `set_work_item_tasks`, `get_work_item_tasks` |
 | Comments | `list_comments`, `add_comment`, `respond_to_comment` — one set for Work Item documents and project docs |
 | Workflows | `list_workflows`, `create_workflow`, `get_workflow`, `update_workflow`, `publish_workflow`, `delete_workflow`, `dispatch_workflow`, `cancel_workflow_run`, `get_workflow_run`, `list_workflow_runs`, `list_workflow_secrets`, `get_workflow_step_schema`, `report_step_run` |

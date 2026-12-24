@@ -1,6 +1,7 @@
 'use client'
 
 import { useCallback, useEffect, useRef, useState } from 'react'
+import { readPersistedString, writePersisted } from '@/lib/persisted'
 import {
   Bold,
   Code,
@@ -39,20 +40,59 @@ import { DesktopOnlyNotice } from '@/components/ui/desktop-only-notice'
 import { useIsDesktop } from '@/lib/useBreakpoint'
 import { useEditorChrome } from '@/contexts/EditorChromeContext'
 import { ResizableSplit } from '@/components/ui/ResizableSplit'
-import { getDoc, updateDoc } from '@/lib/docs-api'
-import type { ProjectDoc } from '@/lib/docs-api'
 import { apiErrorMessage } from '@/lib/api'
 import type { ApiError } from '@/lib/api'
 
 const ALLOWED_IMAGE_TYPES = ['image/png', 'image/jpeg', 'image/gif', 'image/webp']
 
+/** A version of the text and the hash a save names as its base. */
+export interface DocVersion {
+  content: string
+  hash: string
+  /** Set when the save created a new document ("Save as a new document"): the id it has. */
+  documentId?: string
+}
+
 export interface DocEditorProps {
-  doc: ProjectDoc
-  projectId: string
-  token: string
+  /** The preview starts a new line at every line break, as the page that shows this text does. */
+  softBreaks?: boolean
+  initialContent: string
+  initialHash: string
+  title: string
   canEdit: boolean
-  onSaved: (updatedDoc: ProjectDoc) => void
+  /**
+   * Saves `value` over the version named by `baseHash`. Rejects with an error whose `status` is 409 when that
+   * version is no longer the latest (any other rejection is shown as a failed save).
+   */
+  save: (value: string, baseHash: string) => Promise<DocVersion>
+  /** Loads the latest saved version, for "Reload" and "Replace with mine" after a conflict. */
+  loadLatest: () => Promise<DocVersion>
+  /** Uploads an image and returns its markdown snippet. Image upload is offered only when this is given. */
+  uploadImage?: (file: File) => Promise<{ markdownSnippet: string }>
+  onSaved: (saved: DocVersion) => void
   onCancel: () => void
+  /** Offer the app-wide fullscreen toggle (button and shortcuts). Embedded editors turn it off. Default true. */
+  allowFullscreen?: boolean
+  /**
+   * Creates the document afresh with `value` (no base version). When given, a 409 that names no newer version
+   * means the document was deleted: the editor offers "Save as a new document" (this) or Discard.
+   */
+  createNew?: (value: string) => Promise<DocVersion>
+  /** Told whenever the editor starts or stops holding unsaved changes (and false when it goes away). */
+  onDirtyChange?: (dirty: boolean) => void
+  /** Told the text and the base hash a save would name, whenever either changes (for keeping a browser draft). */
+  onTextChange?: (value: string, baseHash: string, dirty: boolean) => void
+  /**
+   * Put this text in the editor and save it over `baseHash` (a restored draft). The object's identity is the
+   * request: pass a new one to restore again. The unsaved-changes comparison stays with the version opened.
+   */
+  restore?: { content: string; baseHash: string } | null
+  /**
+   * Edit the text in this source editor instead of the Markdown textarea and preview (HTML documents). The
+   * editor shows the text it is given and reports each change; Save, conflicts, deletion and the unsaved-changes
+   * report work as they do for Markdown.
+   */
+  renderSource?: (props: { value: string; onChange: (value: string) => void; readOnly: boolean }) => React.ReactNode
 }
 
 // ─── Text manipulation helpers ─────────────────────────────────────────────────
@@ -102,8 +142,8 @@ function insertBlock(ta: HTMLTextAreaElement, block: string): string {
 
 function readBoolPref(key: string, fallback: boolean): boolean {
   if (typeof window === 'undefined') return fallback
-  const v = localStorage.getItem(key)
-  return v === null ? fallback : v === 'true'
+  const v = readPersistedString(key, '')
+  return v === '' ? fallback : v === 'true'
 }
 
 // ─── Toolbar primitives ────────────────────────────────────────────────────────
@@ -139,19 +179,35 @@ function TbBtn({ icon: Icon, title, onClick, disabled, active }: TbBtnProps) {
 // ─── Component ─────────────────────────────────────────────────────────────────
 
 export function DocEditor({
-  doc,
-  projectId,
-  token,
+  initialContent,
+  initialHash,
+  title,
   canEdit,
+  save,
+  loadLatest,
+  uploadImage: uploadImageRequest,
   onSaved,
   onCancel,
+  allowFullscreen = true,
+  createNew,
+  onDirtyChange,
+  onTextChange,
+  restore,
+  renderSource,
+  softBreaks,
 }: DocEditorProps) {
   const isDesktop = useIsDesktop()
-  const [value, setValue] = useState(doc.content ?? '')
+  const [value, setValue] = useState(initialContent)
   // The version this editing session started from: its text (for "unsaved changes") and its hash (what a save
   // names as its base, so a newer version saved meanwhile is refused instead of overwritten).
-  const [loaded, setLoaded] = useState({ content: doc.content ?? '', hash: doc.contentHash ?? '' })
+  const [loaded, setLoaded] = useState({ content: initialContent, hash: initialHash })
   const [conflictOpen, setConflictOpen] = useState(false)
+  // The newer version's hash the refused save reported, when it did: "Replace with mine" saves over exactly it.
+  const [conflictHash, setConflictHash] = useState<string | null>(null)
+  const [deletedOpen, setDeletedOpen] = useState(false)
+  const saveButtonRef = useRef<HTMLButtonElement>(null)
+  // While a save or a reload runs the text cannot change: a save closes the editor when it returns, and anything
+  // typed after it was sent would go with it. A successful save stays busy, as the owner closes the editor.
   const [saving, setSaving] = useState(false)
   const [uploading, setUploading] = useState(false)
   const [discardConfirmOpen, setDiscardConfirmOpen] = useState(false)
@@ -164,11 +220,24 @@ export function DocEditor({
   )
 
   // Undo/redo history
-  const historyRef = useRef<string[]>([doc.content ?? ''])
+  const historyRef = useRef<string[]>([initialContent])
   const historyIdxRef = useRef(0)
   const debounceRef = useRef<ReturnType<typeof setTimeout> | null>(null)
   const [canUndo, setCanUndo] = useState(false)
   const [canRedo, setCanRedo] = useState(false)
+
+  // A restored draft replaces the text; it keeps the version opened for the unsaved-changes check but saves over the draft's base.
+  useEffect(() => {
+    if (!restore) return
+    /* eslint-disable react-hooks/set-state-in-effect -- applying a request from the parent */
+    setValue(restore.content)
+    setLoaded((l) => ({ content: l.content, hash: restore.baseHash }))
+    setCanUndo(false)
+    setCanRedo(false)
+    /* eslint-enable react-hooks/set-state-in-effect */
+    historyRef.current = [restore.content]
+    historyIdxRef.current = 0
+  }, [restore])
 
   function pushHistory(v: string) {
     const idx = historyIdxRef.current
@@ -182,12 +251,13 @@ export function DocEditor({
   }
 
   function applyAndRecord(next: string) {
+    if (saving) return
     setValue(next)
     pushHistory(next)
   }
 
   function undo() {
-    if (historyIdxRef.current <= 0) return
+    if (saving || historyIdxRef.current <= 0) return
     historyIdxRef.current--
     const v = historyRef.current[historyIdxRef.current]
     setValue(v)
@@ -196,7 +266,7 @@ export function DocEditor({
   }
 
   function redo() {
-    if (historyIdxRef.current >= historyRef.current.length - 1) return
+    if (saving || historyIdxRef.current >= historyRef.current.length - 1) return
     historyIdxRef.current++
     const v = historyRef.current[historyIdxRef.current]
     setValue(v)
@@ -218,11 +288,11 @@ export function DocEditor({
 
   function setPreviewCollapsed(v: boolean) {
     setPreviewCollapsedState(v)
-    localStorage.setItem('doc_editor_preview_collapsed', String(v))
+    writePersisted('doc_editor_preview_collapsed', String(v))
   }
   function setToolbarCollapsed(v: boolean) {
     setToolbarCollapsedState(v)
-    localStorage.setItem('doc_editor_toolbar_collapsed', String(v))
+    writePersisted('doc_editor_toolbar_collapsed', String(v))
   }
 
   // ── Toolbar actions ──────────────────────────────────────────────────────────
@@ -289,12 +359,13 @@ export function DocEditor({
         return
       }
 
+      if (!allowFullscreen) return
       if (e.key === 'Escape' && fullscreen) { setFullscreen(false); return }
       if (e.key === 'F11') { e.preventDefault(); setFullscreen(!fullscreen); return }
       if (mod && e.shiftKey && (e.key === 'f' || e.key === 'F')) { e.preventDefault(); setFullscreen(!fullscreen) }
     },
     // eslint-disable-next-line react-hooks/exhaustive-deps
-    [fullscreen, setFullscreen, canUndo, canRedo],
+    [fullscreen, setFullscreen, allowFullscreen, canUndo, canRedo, saving],
   )
 
   useEffect(() => {
@@ -305,21 +376,14 @@ export function DocEditor({
   // ── Image upload ─────────────────────────────────────────────────────────────
 
   async function uploadImage(file: File) {
+    if (!uploadImageRequest || saving) return
     if (!ALLOWED_IMAGE_TYPES.includes(file.type)) {
       showToast('Invalid file type. Allowed: PNG, JPEG, GIF, WebP', 'error')
       return
     }
     setUploading(true)
     try {
-      const formData = new FormData()
-      formData.append('image', file)
-      const apiUrl = process.env.NEXT_PUBLIC_API_URL ?? ''
-      const res = await fetch(
-        `${apiUrl}/api/v1/projects/${projectId}/docs/${doc.id}/images`,
-        { method: 'POST', headers: { Authorization: `Bearer ${token}` }, body: formData },
-      )
-      if (!res.ok) throw new Error((await res.text()) || `Upload failed (${res.status})`)
-      const data = (await res.json()) as { markdownSnippet: string }
+      const data = await uploadImageRequest(file)
       // Inject a default width: ![alt](url) → ![alt|400](url)
       const snippet = data.markdownSnippet.replace(/^!\[([^\]]*)\]/, '![$1|400]')
       if (textareaRef.current) {
@@ -336,9 +400,16 @@ export function DocEditor({
     if (!canEdit) onCancel()
   }, [canEdit, onCancel])
 
-  if (!canEdit) return null
-
   const isDirty = value !== loaded.content
+  useEffect(() => {
+    onDirtyChange?.(isDirty)
+  }, [isDirty, onDirtyChange])
+  useEffect(() => () => onDirtyChange?.(false), [onDirtyChange])
+  useEffect(() => {
+    onTextChange?.(value, loaded.hash, isDirty)
+  }, [value, loaded.hash, isDirty, onTextChange])
+
+  if (!canEdit) return null
 
   function handleCancel() {
     if (isDirty) {
@@ -356,16 +427,19 @@ export function DocEditor({
   async function handleSave() {
     setSaving(true)
     try {
-      const updated = await updateDoc(projectId, doc.id, value, token, loaded.hash)
+      const updated = await save(value, loaded.hash)
       onSaved(updated)
     } catch (err) {
-      if ((err as Partial<ApiError>).status === 409) {
+      setSaving(false)
+      const { status, currentContentHash } = err as Partial<ApiError> & { currentContentHash?: string }
+      if (status === 409 && !currentContentHash && createNew) {
+        setDeletedOpen(true)
+      } else if (status === 409) {
+        setConflictHash(currentContentHash || null)
         setConflictOpen(true)
       } else {
         showToast(apiErrorMessage(err, 'Failed to save document'), 'error')
       }
-    } finally {
-      setSaving(false)
     }
   }
 
@@ -373,15 +447,16 @@ export function DocEditor({
   async function handleConflictReload() {
     setSaving(true)
     try {
-      const latest = await getDoc(projectId, doc.id, token)
-      const content = latest.content ?? ''
-      setLoaded({ content, hash: latest.contentHash ?? '' })
+      const latest = await loadLatest()
+      const content = latest.content
+      setLoaded({ content, hash: latest.hash })
       setValue(content)
       historyRef.current = [content]
       historyIdxRef.current = 0
       setCanUndo(false)
       setCanRedo(false)
       setConflictOpen(false)
+      setConflictHash(null)
     } catch (err) {
       showToast(apiErrorMessage(err, 'Failed to reload document'), 'error')
     } finally {
@@ -393,18 +468,52 @@ export function DocEditor({
   async function handleConflictReplace() {
     setSaving(true)
     try {
-      const latest = await getDoc(projectId, doc.id, token)
-      const updated = await updateDoc(projectId, doc.id, value, token, latest.contentHash ?? '')
+      const base = conflictHash ?? (await loadLatest()).hash
+      const updated = await save(value, base)
       setConflictOpen(false)
       onSaved(updated)
     } catch (err) {
-      if ((err as Partial<ApiError>).status !== 409) {
+      setSaving(false)
+      const { status, currentContentHash } = err as Partial<ApiError> & { currentContentHash?: string }
+      if (status !== 409) {
         setConflictOpen(false)
         showToast(apiErrorMessage(err, 'Failed to save document'), 'error')
+      } else if (!currentContentHash && createNew) {
+        // Deleted since the prompt opened.
+        setConflictOpen(false)
+        setDeletedOpen(true)
+      } else {
+        // Another save won the race again: the prompt stays open for a fresh choice, over that newer version.
+        setConflictHash(currentContentHash || null)
       }
-      // Another save won the race again: the prompt stays open for a fresh choice.
-    } finally {
+    }
+  }
+
+  /** Escape on a refusal prompt: back to the editor with my text. The Save button was disabled while it saved, so it is focused by hand. */
+  function dismissRefusal() {
+    setConflictOpen(false)
+    setDeletedOpen(false)
+    setTimeout(() => saveButtonRef.current?.focus(), 0)
+  }
+
+  /** The document was deleted underneath: create it again with my text. A refusal keeps the text for another try. */
+  async function handleSaveAsNew() {
+    if (!createNew) return
+    setSaving(true)
+    try {
+      const created = await createNew(value)
+      setDeletedOpen(false)
+      onSaved(created)
+    } catch (err) {
       setSaving(false)
+      setDeletedOpen(false)
+      const status = (err as Partial<ApiError>).status
+      showToast(
+        status === 409 || status === 428
+          ? `A document named ${title} now exists. Copy your text, then reload.`
+          : apiErrorMessage(err, 'Failed to save document'),
+        'error',
+      )
     }
   }
 
@@ -457,26 +566,30 @@ export function DocEditor({
 
       {/* Insert */}
       <TbBtn icon={Link} title="Link (⌘K)" onClick={applyLink} />
-      <button
-        type="button"
-        title="Upload image"
-        disabled={uploading}
-        onClick={() => fileInputRef.current?.click()}
-        className="h-8 w-8 flex items-center justify-center rounded text-foreground hover:bg-accent hover:text-accent-foreground transition-colors shrink-0 disabled:opacity-40 disabled:cursor-not-allowed"
-      >
-        <ImageIcon className="h-4 w-4" />
-      </button>
-      <input
-        ref={fileInputRef}
-        type="file"
-        accept="image/png,image/jpeg,image/gif,image/webp"
-        className="hidden"
-        onChange={(e) => {
-          const file = e.target.files?.[0]
-          if (file) uploadImage(file)
-          e.target.value = ''
-        }}
-      />
+      {uploadImageRequest && (
+        <>
+          <button
+            type="button"
+            title="Upload image"
+            disabled={uploading}
+            onClick={() => fileInputRef.current?.click()}
+            className="h-8 w-8 flex items-center justify-center rounded text-foreground hover:bg-accent hover:text-accent-foreground transition-colors shrink-0 disabled:opacity-40 disabled:cursor-not-allowed"
+          >
+            <ImageIcon className="h-4 w-4" />
+          </button>
+          <input
+            ref={fileInputRef}
+            type="file"
+            accept="image/png,image/jpeg,image/gif,image/webp"
+            className="hidden"
+            onChange={(e) => {
+              const file = e.target.files?.[0]
+              if (file) uploadImage(file)
+              e.target.value = ''
+            }}
+          />
+        </>
+      )}
     </>
   )
 
@@ -512,9 +625,11 @@ export function DocEditor({
         <DropdownMenuSeparator />
         <DropdownMenuItem className="cursor-pointer" onClick={applyLink}>Link (⌘K)</DropdownMenuItem>
         <DropdownMenuItem className="cursor-pointer" onClick={applyTable}>Table</DropdownMenuItem>
-        <DropdownMenuItem className="cursor-pointer" onClick={() => fileInputRef.current?.click()}>
-          {uploading ? 'Uploading…' : 'Image…'}
-        </DropdownMenuItem>
+        {uploadImageRequest && (
+          <DropdownMenuItem className="cursor-pointer" onClick={() => fileInputRef.current?.click()}>
+            {uploading ? 'Uploading…' : 'Image…'}
+          </DropdownMenuItem>
+        )}
       </DropdownMenuContent>
     </DropdownMenu>
   )
@@ -525,11 +640,11 @@ export function DocEditor({
     return (
       <div className="flex flex-col h-full">
         <div className="border-b border-border bg-background px-4 py-3 shrink-0 space-y-3">
-          <span className="block text-sm font-medium text-foreground truncate">{doc.title}</span>
+          <span className="block text-sm font-medium text-foreground truncate">{title}</span>
           <DesktopOnlyNotice />
         </div>
         <div data-testid="doc-readonly" className="flex-1 overflow-y-auto p-4">
-          <MarkdownRenderer content={value} />
+          {renderSource ? <pre className="whitespace-pre-wrap break-words font-mono text-sm">{value}</pre> : <MarkdownRenderer softBreaks={softBreaks} content={value} />}
         </div>
       </div>
     )
@@ -542,40 +657,49 @@ export function DocEditor({
         <div className="flex items-center gap-3">
           <span className="inline-flex items-center gap-1.5 text-sm font-medium text-foreground flex-1 min-w-0 truncate">
             <Pencil className="h-3.5 w-3.5 shrink-0" />
-            Editing: {doc.title}
+            Editing: {title}
           </span>
           <div className="flex items-center gap-2 shrink-0">
             <Button variant="outline" size="sm" onClick={handleCancel} disabled={saving}>Cancel</Button>
-            <Button size="sm" onClick={handleSave} disabled={saving}>{saving ? 'Saving…' : 'Save'}</Button>
+            <Button ref={saveButtonRef} size="sm" onClick={handleSave} disabled={saving || uploading}>{saving ? 'Saving…' : 'Save'}</Button>
           </div>
         </div>
       </div>
 
       {/* Toolbar */}
       <div className="border-b border-border bg-background px-3 py-1 shrink-0 flex items-center gap-0 overflow-x-auto">
-        {toolbarCollapsed ? collapsedToolbarItems : toolbarItems}
+        {renderSource ? null : toolbarCollapsed ? collapsedToolbarItems : toolbarItems}
 
         {/* Chrome controls pinned right */}
         <div className="ml-auto flex items-center gap-0 shrink-0 pl-2 border-l border-border ml-2">
-          <TbBtn
-            icon={fullscreen ? Minimize2 : Maximize2}
-            title={fullscreen ? 'Exit fullscreen (Esc)' : 'Fullscreen (F11)'}
-            onClick={() => setFullscreen(!fullscreen)}
-          />
-          <TbBtn
-            icon={MoreHorizontal}
-            title={toolbarCollapsed ? 'Expand toolbar' : 'Collapse toolbar'}
-            onClick={() => setToolbarCollapsed(!toolbarCollapsed)}
-          />
-          <TbBtn
-            icon={previewCollapsed ? PanelRightOpen : PanelRightClose}
-            title={previewCollapsed ? 'Show preview' : 'Hide preview'}
-            onClick={() => setPreviewCollapsed(!previewCollapsed)}
-          />
+          {allowFullscreen && (
+            <TbBtn
+              icon={fullscreen ? Minimize2 : Maximize2}
+              title={fullscreen ? 'Exit fullscreen (Esc)' : 'Fullscreen (F11)'}
+              onClick={() => setFullscreen(!fullscreen)}
+            />
+          )}
+          {!renderSource && (
+            <>
+              <TbBtn
+                icon={MoreHorizontal}
+                title={toolbarCollapsed ? 'Expand toolbar' : 'Collapse toolbar'}
+                onClick={() => setToolbarCollapsed(!toolbarCollapsed)}
+              />
+              <TbBtn
+                icon={previewCollapsed ? PanelRightOpen : PanelRightClose}
+                title={previewCollapsed ? 'Show preview' : 'Hide preview'}
+                onClick={() => setPreviewCollapsed(!previewCollapsed)}
+              />
+            </>
+          )}
         </div>
       </div>
 
       {/* Editor panes */}
+      {renderSource ? (
+        <div className="flex min-h-0 flex-1 flex-col">{renderSource({ value, onChange: setValue, readOnly: saving })}</div>
+      ) : (
       <ResizableSplit
         storageKey="doc_editor_pane_split"
         defaultFraction={0.5}
@@ -589,6 +713,7 @@ export function DocEditor({
             <textarea
               ref={textareaRef}
               value={value}
+              readOnly={saving}
               onChange={handleChange}
               onDragOver={(e) => e.preventDefault()}
               onDrop={(e) => {
@@ -608,11 +733,12 @@ export function DocEditor({
               Preview
             </div>
             <div className="flex-1 overflow-y-auto p-4">
-              <MarkdownRenderer content={value} />
+              <MarkdownRenderer softBreaks={softBreaks} content={value} />
             </div>
           </>
         }
       />
+      )}
 
       <ConfirmModal
         open={conflictOpen}
@@ -623,10 +749,27 @@ export function DocEditor({
         busy={saving}
         onConfirm={handleConflictReplace}
         onCancel={handleConflictReload}
+        onDismiss={dismissRefusal}
       >
         <p className="text-sm text-muted-foreground">
           Reload to see their changes, or replace them with yours. Replacing saves yours as a new version; the
           newer version stays in history.
+        </p>
+      </ConfirmModal>
+
+      <ConfirmModal
+        open={deletedOpen}
+        title="This document was deleted"
+        description="Someone deleted it while you were editing."
+        cancelLabel="Save as a new document"
+        confirmLabel="Discard"
+        busy={saving}
+        onConfirm={() => { setDeletedOpen(false); onCancel() }}
+        onCancel={handleSaveAsNew}
+        onDismiss={dismissRefusal}
+      >
+        <p className="text-sm text-muted-foreground">
+          Save your text as a new document with the same name, or discard it.
         </p>
       </ConfirmModal>
 
@@ -640,7 +783,7 @@ export function DocEditor({
         onCancel={() => setDiscardConfirmOpen(false)}
       >
         <p className="text-sm text-muted-foreground">
-          Your changes to &ldquo;{doc.title}&rdquo; will be lost.
+          Your changes to &ldquo;{title}&rdquo; will be lost.
         </p>
       </ConfirmModal>
     </div>

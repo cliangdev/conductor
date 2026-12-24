@@ -56,6 +56,13 @@ public class Review {
     @Column(name = "review_round")
     private Integer reviewRound;
 
+    /**
+     * When the Work Item's documents were snapshotted for this verdict (COND-174); null on a verdict given before
+     * that shipped, which is never reported as changed-since.
+     */
+    @Column(name = "documents_snapshot_at")
+    private OffsetDateTime documentsSnapshotAt;
+
     @PrePersist
     protected void onCreate() {
         if (id == null) {
@@ -89,4 +96,7 @@ public class Review {
 
     public Integer getReviewRound() { return reviewRound; }
     public void setReviewRound(Integer reviewRound) { this.reviewRound = reviewRound; }
+
+    public OffsetDateTime getDocumentsSnapshotAt() { return documentsSnapshotAt; }
+    public void setDocumentsSnapshotAt(OffsetDateTime documentsSnapshotAt) { this.documentsSnapshotAt = documentsSnapshotAt; }
 }

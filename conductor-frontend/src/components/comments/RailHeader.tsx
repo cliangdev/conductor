@@ -1,5 +1,6 @@
 'use client'
 
+import { isEditableTarget } from '@/lib/editableTarget'
 import { useEffect } from 'react'
 import { ChevronLeftIcon, ChevronRightIcon } from 'lucide-react'
 import { cn } from '@/lib/utils'
@@ -25,9 +26,7 @@ interface Props {
 }
 
 function isTyping(target: EventTarget | null): boolean {
-  const el = target as HTMLElement | null
-  if (!el || !el.tagName) return false
-  return el.tagName === 'INPUT' || el.tagName === 'TEXTAREA' || el.tagName === 'SELECT' || el.isContentEditable
+  return isEditableTarget(target)
 }
 
 /** `j` / `k` on the document step to the next / previous thread (ignored while typing). */

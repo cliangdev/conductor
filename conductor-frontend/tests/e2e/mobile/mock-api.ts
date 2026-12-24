@@ -1,3 +1,5 @@
+import { existsSync, readFileSync } from 'node:fs'
+import path from 'node:path'
 import type { BrowserContext, Page, Route } from '@playwright/test'
 import { FIXTURE_IDS } from '../routes.manifest'
 
@@ -87,11 +89,41 @@ const ISSUES = [
   createdBy: 'user-2', reviewers: i === 0 ? [{ userId: 'user-2', name: 'Sam Reviewer' }] : [], tags: [],
 }))
 
+/** An Issue with no documents attached: the empty document state. */
+export const EMPTY_DOCS_ITEM = {
+  ...ISSUES[0], id: 'wi-10', displayId: 'COND-10', sequenceNumber: 10, title: 'Spec the export flow', unresolvedCommentCount: 0,
+}
+
+/** An Issue with several documents, long names among them: the per-tab menu and the "+N more" fit. */
+export const TAB_MENU_ITEM = {
+  ...ISSUES[0], id: 'wi-11', displayId: 'COND-11', sequenceNumber: 11, title: 'Plan the export flow', unresolvedCommentCount: 0,
+}
+export const TAB_MENU_DOCS = [
+  'prd.md', 'notes.md', 'architecture-overview.md', 'data-model.md', 'wireframes.html', 'curator-spec.md', 'meeting-notes-2026-12.md',
+].map((filename, i) => ({ id: `doc-tm-${i}`, filename, contentType: filename.endsWith('.html') ? 'text/html' : 'text/markdown' }))
+
 /** A Work Item awaiting review where the signed-in user is the assigned reviewer. */
 export const REVIEW_ITEM = {
   ...ISSUES[0], id: 'wi-5', displayId: 'COND-5', sequenceNumber: 5, title: 'Review me: phone checkout copy',
   type: 'ISSUE', status: 'IN_REVIEW', unresolvedCommentCount: 0, assignee: null, createdBy: 'user-2',
   description: 'Copy for the phone checkout.', reviewers: [{ userId: 'user-1', name: 'Pat Example' }],
+}
+/** In review, with Sam's earlier approval stale: prd.html changed from version 4 to 5 after he approved it. */
+export const STALE_ITEM = {
+  ...ISSUES[0], id: 'wi-7', displayId: 'COND-7', sequenceNumber: 7, title: 'Checkout redesign PRD',
+  type: 'ISSUE', status: 'IN_REVIEW', unresolvedCommentCount: 0, assignee: null, createdBy: 'user-1',
+  description: 'Redesign of the checkout flow.', reviewers: [{ userId: 'user-2', name: 'Sam Reviewer' }],
+}
+/** A task with no parent and no reviewers, for the parent picker specs (COND-175). */
+export const PARENT_PICKER_ITEM = {
+  ...ISSUES[1], id: 'wi-8', displayId: 'COND-8', sequenceNumber: 8, title: 'Wire the checkout button',
+  type: 'ISSUE', status: 'IN_PROGRESS', unresolvedCommentCount: 0, assignee: null, createdBy: 'user-1',
+  description: 'Hook the button up.', reviewers: [],
+}
+export const STALE_REVIEW = {
+  reviewerId: 'user-2', name: 'Sam Reviewer', verdict: 'APPROVED', body: 'Looks good.', submittedAt: NOW,
+  current: true, stale: true,
+  changedDocuments: [{ documentId: 'doc-stale', filename: 'prd.html', change: 'changed', fromVersion: 4, toVersion: 5 }],
 }
 export const REVIEW_DOC_ID = 'doc-review'
 export const REVIEW_DOC_TEXT = 'Checkout must finish in three taps on a phone.'
@@ -315,6 +347,12 @@ const CLI_MANIFEST = {
     { name: 'list_workflows', description: 'List the workspace workflows.', category: 'workflows' },
   ],
 }
+/** An Issue whose description is markdown, for the description-card visual spec. */
+export const MARKDOWN_DESCRIPTION_ITEM = {
+  ...ISSUES[1], id: 'wi-6', displayId: 'COND-6', sequenceNumber: 6, title: 'Markdown description sample',
+  description: '## Why\n\nThe export must be **fast** and safe.\n\n- Stream the rows\n- Skip empty columns\n\nSee the [design notes](https://example.com/notes).',
+}
+
 export const CLI_MANIFEST_URL = 'https://unpkg.com/@cliangdev/conductor@latest/assets/cli-manifest.json'
 
 const SEEDED: Rule[] = [
@@ -332,11 +370,32 @@ const SEEDED: Rule[] = [
   [/\/workflows\/wf-1\/runs$/, RUNS],
   [/\/workflows\/wf-1\/runs\/run-1$/, RUN_DETAIL],
   [/\/work-items$/, ISSUES],
+  [/\/work-items\/by-display\/COND-6$/, MARKDOWN_DESCRIPTION_ITEM],
+  [/\/work-items\/wi-6$/, MARKDOWN_DESCRIPTION_ITEM],
   [/\/work-items\/by-display\/COND-5$/, REVIEW_ITEM],
   [/\/work-items\/wi-5$/, REVIEW_ITEM],
   [/\/work-items\/wi-5\/documents$/, [{ id: REVIEW_DOC_ID, filename: 'spec.md', contentType: 'text/markdown' }]],
   [/\/work-items\/wi-5\/documents\/doc-review$/, { id: REVIEW_DOC_ID, filename: 'spec.md', contentType: 'text/markdown', content: `# Checkout\n\n${REVIEW_DOC_TEXT}\n`, contentHash: 'h5' }],
   [/\/work-items\/wi-5\/reviewers$/, [{ userId: 'user-1', name: 'Pat Example', email: 'pat@example.com' }]],
+  [/\/work-items\/by-display\/COND-10$/, EMPTY_DOCS_ITEM],
+  [/\/work-items\/wi-10$/, EMPTY_DOCS_ITEM],
+  [/\/work-items\/wi-10\/documents$/, []],
+  [/\/work-items\/wi-10\/dependencies$/, { blockedBy: [], blocks: [], relatesTo: [] }],
+  [/\/work-items\/by-display\/COND-11$/, TAB_MENU_ITEM],
+  [/\/work-items\/wi-11$/, TAB_MENU_ITEM],
+  [/\/work-items\/wi-11\/documents$/, TAB_MENU_DOCS],
+  [/\/work-items\/wi-11\/documents\/(doc-tm-\d+)$/, (m: RegExpMatchArray) => ({
+    ...TAB_MENU_DOCS.find((d) => d.id === m[1]), content: m[1] === 'doc-tm-4' ? '<h1>Wireframes</h1>' : '# Notes\n\nSome text.\n', contentHash: `h-${m[1]}`,
+  })],
+  [/\/work-items\/wi-11\/dependencies$/, { blockedBy: [], blocks: [], relatesTo: [] }],
+  [/\/work-items\/by-display\/COND-8$/, PARENT_PICKER_ITEM],
+  [/\/work-items\/wi-8$/, PARENT_PICKER_ITEM],
+  [/\/work-items\/by-display\/COND-7$/, STALE_ITEM],
+  [/\/work-items\/wi-7$/, STALE_ITEM],
+  [/\/work-items\/wi-7\/documents$/, [{ id: 'doc-stale', filename: 'prd.html', contentType: 'text/html' }]],
+  [/\/work-items\/wi-7\/documents\/doc-stale$/, { id: 'doc-stale', filename: 'prd.html', contentType: 'text/html', content: '<h1>Checkout</h1><p>Three taps.</p>', contentHash: 'h7' }],
+  [/\/work-items\/wi-7\/reviewers$/, [{ userId: 'user-2', name: 'Sam Reviewer', email: 'sam@example.com' }]],
+  [/\/work-items\/wi-7\/reviews$/, [STALE_REVIEW]],
   [/\/work-items\/by-display\/POST-9$/, POST_ITEM],
   [/\/work-items\/post-9$/, POST_ITEM],
   [/\/work-items\/post-9\/reviewers$/, [{ userId: 'user-1', name: 'Pat Example', email: 'pat@example.com' }]],
@@ -387,6 +446,7 @@ export interface RecordedRequest {
 
 export function respondFor(method: string, pathname: string, search = ''): unknown {
   if (/\/work-items$/.test(pathname) && search.includes('workflow=MARKETING')) return []
+  if (/\/work-items$/.test(pathname) && search.includes('q=zzz')) return []
   for (const [re, body] of RULES) {
     const m = pathname.match(re)
     if (m) return typeof body === 'function' ? body(m) : body
@@ -401,6 +461,22 @@ async function fulfillJson(route: Route, body: unknown) {
     headers: { 'access-control-allow-origin': '*', 'access-control-allow-headers': '*', 'access-control-allow-methods': '*' },
     body: JSON.stringify(body),
   })
+}
+
+// @monaco-editor/react loads Monaco from the jsdelivr CDN, and the mocked browser has no network: serve the
+// installed copy (the same files) instead, whatever version the loader asks for.
+const MONACO_CDN_PATH = /^\/npm\/monaco-editor@[^/]+\/min\/(vs\/.+)$/
+const MONACO_TYPES: Record<string, string> = { js: 'text/javascript', css: 'text/css', ttf: 'font/ttf', json: 'application/json' }
+
+function monacoFromDisk(url: URL) {
+  if (url.hostname !== 'cdn.jsdelivr.net') return null
+  const match = url.pathname.match(MONACO_CDN_PATH)
+  if (!match) return null
+  const file = path.join(process.cwd(), 'node_modules', 'monaco-editor', 'min', match[1])
+  const root = path.join(process.cwd(), 'node_modules', 'monaco-editor') + path.sep
+  if (!file.startsWith(root) || !existsSync(file)) return null
+  const type = MONACO_TYPES[file.split('.').pop() ?? ''] ?? 'application/octet-stream'
+  return { status: 200, contentType: type, headers: { 'access-control-allow-origin': '*' }, body: readFileSync(file) }
 }
 
 /** Signs the browser in (localStorage + cookie, which is all AuthContext and the middleware read) and answers the API. */
@@ -430,6 +506,8 @@ export async function installMockApp(context: BrowserContext, baseURL: string, o
       return fulfillJson(route, respondFor(route.request().method(), url.pathname, url.search))
     }
     if (url.href === CLI_MANIFEST_URL) return fulfillJson(route, CLI_MANIFEST)
+    const monaco = monacoFromDisk(url)
+    if (monaco) return route.fulfill(monaco)
     if (url.hostname === host || url.protocol === 'data:' || url.protocol === 'blob:') return route.continue()
     return route.abort()
   })

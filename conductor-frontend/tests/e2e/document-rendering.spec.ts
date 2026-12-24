@@ -1,19 +1,14 @@
 import { test, expect } from '@playwright/test'
 import { setActiveProjectInStorage } from './helpers'
-
-const BACKEND = 'http://localhost:8080'
+import { actorFromToken, createWorkItem, createWorkspace, putDoc } from './doc-editing-stack'
 
 async function getAuthToken(page: import('@playwright/test').Page): Promise<string> {
   return page.evaluate(() => localStorage.getItem('access_token') ?? '')
 }
 
+// Seeds through the v2 Work Item and document routes (the v1 issue surface is retired).
 async function createProjectViaApi(token: string, request: import('@playwright/test').APIRequestContext) {
-  const res = await request.post(`${BACKEND}/api/v1/projects`, {
-    data: { name: `E2E Doc Render ${Date.now()}`, description: 'Playwright document rendering test' },
-    headers: { Authorization: `Bearer ${token}`, 'Content-Type': 'application/json' },
-  })
-  expect(res.ok()).toBeTruthy()
-  return res.json() as Promise<{ id: string; name: string }>
+  return { id: await createWorkspace(request, actorFromToken(token), 'E2E Doc Render') }
 }
 
 async function createIssueViaApi(
@@ -21,12 +16,9 @@ async function createIssueViaApi(
   projectId: string,
   request: import('@playwright/test').APIRequestContext
 ) {
-  const res = await request.post(`${BACKEND}/api/v1/projects/${projectId}/issues`, {
-    data: { type: 'PRD', title: `Doc Render Test Issue ${Date.now()}` },
-    headers: { Authorization: `Bearer ${token}`, 'Content-Type': 'application/json' },
-  })
-  expect(res.ok()).toBeTruthy()
-  return res.json() as Promise<{ id: string; title: string }>
+  const title = `Doc Render Test Issue ${Date.now()}`
+  const ids = await createWorkItem(request, actorFromToken(token), projectId, title)
+  return { id: ids.issueId, title }
 }
 
 async function createDocumentViaApi(
@@ -36,12 +28,8 @@ async function createDocumentViaApi(
   content: string,
   request: import('@playwright/test').APIRequestContext
 ) {
-  const res = await request.post(`${BACKEND}/api/v1/projects/${projectId}/issues/${issueId}/documents`, {
-    data: { filename: 'prd.md', content, contentType: 'text/markdown' },
-    headers: { Authorization: `Bearer ${token}`, 'Content-Type': 'application/json' },
-  })
-  expect(res.ok()).toBeTruthy()
-  return res.json() as Promise<{ id: string; filename: string }>
+  const saved = await putDoc(request, actorFromToken(token), { projectId, issueId, displayId: '' }, 'prd.md', content)
+  return { id: saved.id, filename: 'prd.md' }
 }
 
 const MARKDOWN_CONTENT = `# Product Requirements Document
@@ -110,8 +98,6 @@ test('markdown PRD is auto-selected when it is the only document', async ({ page
   // The document is auto-selected — main area shows rendered content without clicking
   await expect(page.getByRole('heading', { name: 'Product Requirements Document' })).toBeVisible({ timeout: 10000 })
 
-  // The sidebar filename button has the active highlight style (text-blue-700)
-  const docButton = page.getByRole('button', { name: 'prd.md' })
-  await expect(docButton).toBeVisible()
-  await expect(docButton).toHaveClass(/text-blue-700/)
+  // Documents are tabs: the only document's tab is the selected one.
+  await expect(page.getByRole('tab', { name: /^prd\.md/ })).toHaveAttribute('aria-selected', 'true')
 })

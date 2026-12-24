@@ -153,6 +153,53 @@ class CommentSuggestionsE2ETest extends AbstractE2ETest {
         assertThat(wiContent()).endsWith("Appended.").contains("Ship in March.");
     }
 
+    /**
+     * TP-171 / AC-P0-5.8: the accept reads the document by its id but used to write by filename alone. When the document is
+     * renamed right after the read and a new document takes the old name with identical content (so the base hash still
+     * matches), the edit landed on the new document and the thread was resolved. Forced from inside the accept's own
+     * download: the swap runs once the text has been read and before the save looks at the name.
+     */
+    @Test
+    void aSuggestionIsNeverAcceptedOntoANewDocumentThatTookTheOldName() {
+        Map<String, Object> sug = suggest(wi(), anchor("Ship in March.", "Plan ", " Budget"), "Ship in April.", admin,
+                HttpStatus.CREATED);
+        Object commentService = org.springframework.test.util.AopTestUtils.getUltimateTargetObject(
+                context.getBean(com.conductor.service.CommentService.class));
+        com.conductor.service.DocumentContentReader real = (com.conductor.service.DocumentContentReader)
+                org.springframework.test.util.ReflectionTestUtils.getField(commentService, "documentContentReader");
+        String docs = "/api/v2/projects/" + projectId + "/work-items/" + workItemId + "/documents";
+        var swapped = new java.util.concurrent.atomic.AtomicBoolean();
+        var newDocId = new java.util.concurrent.atomic.AtomicReference<String>();
+        var racing = org.mockito.Mockito.spy(real);
+        org.mockito.Mockito.doAnswer(call -> {
+            Object text = call.callRealMethod();
+            if (swapped.compareAndSet(false, true)) {
+                var renamed = rest.exchange(url(docs + "/" + docId + "/rename"), HttpMethod.POST,
+                        new HttpEntity<>(Map.of("filename", "old-spec.md"), admin), Map.class);
+                assertThat(renamed.getStatusCode()).isEqualTo(HttpStatus.OK);
+                var created = rest.exchange(url(docs + "/spec.md"), HttpMethod.PUT,
+                        new HttpEntity<>(Map.of("content", MD, "contentType", "text/markdown"), admin), Map.class);
+                assertThat(created.getStatusCode()).isEqualTo(HttpStatus.CREATED);
+                newDocId.set((String) created.getBody().get("id"));
+            }
+            return text;
+        }).when(racing).read(org.mockito.ArgumentMatchers.any(com.conductor.entity.Document.class));
+        org.springframework.test.util.ReflectionTestUtils.setField(commentService, "documentContentReader", racing);
+        try {
+            decide(sug.get("id"), "ACCEPT", admin, HttpStatus.CONFLICT);
+        } finally {
+            org.springframework.test.util.ReflectionTestUtils.setField(commentService, "documentContentReader", real);
+        }
+
+        assertThat(swapped).as("the swap happened between the accept's read and its save").isTrue();
+        assertThat(com.conductor.support.StoredDocuments.text(jdbc, "id = ?", newDocId.get())).isEqualTo(MD);
+        assertThat(wiContent()).isEqualTo(MD);
+        assertThat(jdbc.queryForObject("SELECT suggestion_status FROM comments WHERE id = ?", String.class,
+                sug.get("id"))).isEqualTo("PENDING");
+        assertThat(jdbc.queryForObject("SELECT resolved_at IS NULL FROM comments WHERE id = ?", Boolean.class,
+                sug.get("id"))).isTrue();
+    }
+
     /** Holds the comment row's lock until released; commits whatever {@code whileHeld} wrote. */
     private java.util.concurrent.Future<?> holdCommentLock(java.util.concurrent.ExecutorService pool, Object commentId,
                                                            java.util.concurrent.CountDownLatch holding,

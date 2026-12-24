@@ -287,6 +287,27 @@ paths:
             false, only items that are not. Omit for both.
           schema:
             type: boolean
+        - name: q
+          in: query
+          required: false
+          description: >-
+            Only Work Items whose display id (e.g. `COND-12`) or title contains this text, case
+            insensitive. An item whose display id is exactly this text comes first, whatever `sort` says. Combine with `parentId=any` to search children too.
+          schema:
+            type: string
+        - name: limit
+          in: query
+          required: false
+          description: >-
+            Return at most this many Work Items: 1 to 100. A value outside that range is a 400; it is not
+            clamped. The limit counts the items left after every filter. With no `ready`, `blocked`, `stale`,
+            `creativeId` or `mediaId` filter the page is taken in the database, newest-updated first, and `sort`
+            then orders within it. With one of those filters the whole filtered list is ordered by `sort`
+            first, and the first `limit` items are returned.
+          schema:
+            type: integer
+            minimum: 1
+            maximum: 100
       responses:
         "200":
           description: List of Work Items
@@ -436,7 +457,9 @@ paths:
               schema:
                 $ref: "#/components/schemas/ErrorResponse"
         "404":
-          description: Work Item not found
+          description: >-
+            Work Item not found, or `parentWorkItemId` names a Work Item that does not exist or lives in
+            another Workspace (the two look the same, so nothing leaks across Workspaces)
           content:
             application/json:
               schema:
@@ -877,6 +900,84 @@ paths:
               schema:
                 $ref: "#/components/schemas/ErrorResponse"
 
+  /projects/{projectId}/work-items/{workItemId}/documents/{docId}/rename:
+    post:
+      tags:
+        - work-item-documents
+      summary: Rename a document
+      description: >
+        Changes only the filename. The document keeps its id, versions and comments, and no version is added;
+        search finds it under the new name. A POST on its own path because `PATCH .../documents/{filename}` is the
+        exact-text edit. Needs an Editor. A name held by a live document of the Work Item is a 409; a name held
+        only by a trashed document is free.
+      operationId: renameWorkItemDocument
+      security:
+        - bearerAuth: []
+        - apiKeyAuth: []
+      parameters:
+        - name: projectId
+          in: path
+          required: true
+          schema:
+            type: string
+        - name: workItemId
+          in: path
+          required: true
+          schema:
+            type: string
+        - name: docId
+          in: path
+          required: true
+          description: The document's id
+          schema:
+            type: string
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/RenameDocumentRequest"
+      responses:
+        "200":
+          description: The renamed document, without its body
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/DocumentSummaryResponse"
+        "401":
+          description: Not authenticated
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorResponse"
+        "403":
+          description: The caller may not edit documents in this project
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorResponse"
+        "404":
+          description: Document, Work Item or project not found
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorResponse"
+        "409":
+          description: A live document of the Work Item already has that name ("That name is taken")
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorResponse"
+        "422":
+          description: >
+            The new name breaks the rule: empty, over 255 bytes, a `/`, `\\`, `..`, a control or hidden character,
+            or an extension other than the current one (`.md` stays `.md`; `.html` and `.htm` stay HTML).
+            Nothing changes. `detail` is a plain message.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorResponse"
+
   /projects/{projectId}/work-items/{workItemId}/documents/by-filename/{filename}:
     get:
       tags:
@@ -885,7 +986,9 @@ paths:
       description: >
         One request, straight from the database row: `content`, `contentType`, `contentHash` and `updatedAt`
         are what is stored now, never read back from file storage. A filename that does not exist on the Work
-        Item, or a Work Item in another project, is a 404.
+        Item, or a Work Item in another project, is a 404. A name the document had before a rename opens the
+        renamed document (the response shows its current `filename`), unless a live document holds that name
+        now or the document is in Trash.
       operationId: getWorkItemDocumentByFilename
       security:
         - bearerAuth: []
@@ -997,7 +1100,9 @@ paths:
         "409":
           description: |
             baseContentHash is not the current hash: the document changed since it was read (or, for a new
-            filename, another request created it first). `currentContentHash` is the hash to read against.
+            filename, another request created it first). `currentContentHash` is the hash to read against. A
+            request with `baseContentHash` for a past name of a renamed document is a 409 with `currentFilename`
+            and the renamed document's `currentContentHash`, and creates nothing; a request without a hash for that name creates a new document.
           content:
             application/json:
               schema:
@@ -1094,7 +1199,8 @@ paths:
         "409":
           description: |
             baseContentHash is not the current hash: the document changed since it was read.
-            `currentContentHash` is the hash to read against. Nothing is written.
+            `currentContentHash` is the hash to read against. Nothing is written. A past name of a renamed
+            document is also a 409, with `currentFilename`: an edit never follows a rename on its own.
           content:
             application/json:
               schema:
@@ -1177,6 +1283,14 @@ paths:
           schema:
             type: boolean
             default: false
+        - name: documentId
+          in: query
+          required: false
+          description: >-
+            The document meant, by id: its versions are read whatever it is called now. Without it the
+            document that holds `filename` now is read; a past name is a 404.
+          schema:
+            type: string
       responses:
         "200":
           description: One page of versions, newest first.
@@ -1253,6 +1367,14 @@ paths:
           schema:
             type: integer
             minimum: 1
+        - name: documentId
+          in: query
+          required: false
+          description: >-
+            The document meant, by id: its versions are read whatever it is called now. Without it the
+            document that holds `filename` now is read; a past name is a 404.
+          schema:
+            type: string
       responses:
         "200":
           description: The version and its content
@@ -11548,6 +11670,7 @@ components:
         title:
           type: string
           maxLength: 255
+          description: New title; trimmed. A blank or whitespace-only title is refused with 400.
         description:
           type: string
         status:
@@ -11773,6 +11896,15 @@ components:
             Null when the document has no inline content (for example a binary file). It changes whenever the
             content changes, so a client that sends it back as `documentHash` when commenting records the
             version of the document the reviewer was looking at.
+        pastFilenames:
+          type: array
+          items:
+            type: string
+          description: |
+            Names this document had before a rename, newest first, for resolving old `?doc=` links. Only on the
+            list endpoint. A name is left out when a live document of the Work Item holds it now, or when another
+            document was renamed away from it more recently, so a name appears on at most one document and
+            never shadows a current name. Empty for a document that was never renamed.
         storagePath:
           type: string
           deprecated: true
@@ -11785,6 +11917,15 @@ components:
         updatedAt:
           type: string
           format: date-time
+
+    RenameDocumentRequest:
+      type: object
+      required:
+        - filename
+      properties:
+        filename:
+          type: string
+          description: The new filename. The rename rule (length in bytes, characters, extension) is a 422, not a schema limit.
 
     CreateDocumentRequest:
       type: object
@@ -11814,6 +11955,14 @@ components:
             The `contentHash` the caller last read. Not needed to create a document. Required to overwrite one:
             absent -> 428, not the current hash -> 409 with `currentContentHash`. A hash for a filename that has
             no document is refused with 409 (the document was deleted), never silently created.
+        documentId:
+          type: string
+          description: |
+            Optional. The id of the document the caller means (from the list or a read). When sent, it must be the live
+            document of this Work Item that holds the filename in the path; otherwise nothing is written. That document
+            live under another name: 409 with `currentFilename`, whatever now holds the requested name. In Trash, purged,
+            or on another Work Item: 409 "no longer exists", with no other hint. Without it the filename alone decides.
+            Never sent when creating a document.
 
     EditDocumentRequest:
       type: object
@@ -11923,6 +12072,14 @@ components:
         name:
           type: string
           description: Up to 100 characters after trimming. Empty or blank clears the name.
+        documentId:
+          type: string
+          description: |
+            Optional. The id of the document the caller means (from the list or a read). When sent, it must be the live
+            document of this Work Item that holds the filename in the path; otherwise nothing is written. That document
+            live under another name: 409 with `currentFilename`, whatever now holds the requested name. In Trash, purged,
+            or on another Work Item: 409 "no longer exists", with no other hint. Without it the filename alone decides.
+            Same check as on a write by filename.
 
     RestoreVersionRequest:
       type: object
@@ -11932,6 +12089,14 @@ components:
         baseContentHash:
           type: string
           description: The `contentHash` of the document the caller last saw. Absent or blank -> 428.
+        documentId:
+          type: string
+          description: |
+            Optional. The id of the document the caller means (from the list or a read). When sent, it must be the live
+            document of this Work Item that holds the filename in the path; otherwise nothing is written. That document
+            live under another name: 409 with `currentFilename`, whatever now holds the requested name. In Trash, purged,
+            or on another Work Item: 409 "no longer exists", with no other hint. Without it the filename alone decides.
+            Same check as on a write by filename.
 
     RestoreVersionResponse:
       type: object
@@ -12024,7 +12189,18 @@ components:
         currentContentHash:
           type: string
           nullable: true
-          description: The document's hash now; absent when the document no longer exists.
+          description: |
+            The document's hash now; absent when the document no longer exists. Also sent with `currentFilename`:
+            it is then the renamed document's hash, which is the hash to retry with on that name. Clients before
+            CLI 0.79.0 read an absent hash as "the document is gone" and would create a duplicate, so a 409 that
+            names a renamed document always carries it. Look at `currentFilename` first.
+        currentFilename:
+          type: string
+          nullable: true
+          description: |
+            Set when the filename in the request is a past name of a document in this Work Item (it was renamed):
+            the document's name now. Nothing was written or created. Retry on this name with the same
+            `baseContentHash`; the usual hash check still applies.
 
     TextQuoteAnchor:
       type: object
@@ -12685,6 +12861,44 @@ components:
 
             Computed exactly the way the server's own gate computes it, so a client can never show
             "approved" for a review the gate is ignoring.
+        stale:
+          type: boolean
+          description: >-
+            True when a document of the Work Item changed, was added or was removed since this verdict was
+            cast ("Changed since you reviewed"). Compared by content hash, so every save source counts. Never
+            true for a verdict given before document snapshots were recorded. Informational only: it changes
+            no status and voids no approval.
+        changedDocuments:
+          type: array
+          description: The documents that differ from the verdict's snapshot; empty unless `stale`.
+          items:
+            $ref: "#/components/schemas/ReviewChangedDocument"
+
+    ReviewChangedDocument:
+      type: object
+      required:
+        - documentId
+        - filename
+        - change
+      properties:
+        documentId:
+          type: string
+        filename:
+          type: string
+        change:
+          type: string
+          enum:
+            - changed
+            - added
+            - removed
+        fromVersion:
+          type: integer
+          nullable: true
+          description: The document's version number when the verdict was cast; null for an added document.
+        toVersion:
+          type: integer
+          nullable: true
+          description: The document's current version number; null for a removed document.
 
     AssetResponse:
       type: object

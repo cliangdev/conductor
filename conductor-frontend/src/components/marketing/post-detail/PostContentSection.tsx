@@ -15,6 +15,7 @@ export interface PostContentSectionProps {
   projectId: string
   workItemId: string
   token: string
+  userId?: string | null
   status: string
   workflowView?: WorkflowView
   description?: string | null
@@ -33,6 +34,7 @@ export function PostContentSection({
   projectId,
   workItemId,
   token,
+  userId,
   status,
   workflowView,
   description,
@@ -53,6 +55,7 @@ export function PostContentSection({
         projectId={projectId}
         workItemId={workItemId}
         token={token}
+        userId={userId}
         description={description}
         status={status}
         workflowView={workflowView}

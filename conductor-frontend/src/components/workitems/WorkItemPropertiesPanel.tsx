@@ -20,16 +20,19 @@ import {
 } from '@/components/ui/dropdown-menu'
 import type { IssueAssignee, Member } from '@/components/workitems/listTypes'
 import type { WorkItemAsset, WorkItemDeliveryFields, WorkItemProperty } from '@/types/workItem'
-import type { DetailReview, DetailReviewer } from '@/components/workitems/detailTypes'
+import { ReviewerStaleFlag } from '@/components/workitems/ReviewerStaleFlag'
+import type { ChangedDocument, DetailReview, DetailReviewer } from '@/components/workitems/detailTypes'
 
 function ReviewerRow({
   reviewer,
   body,
+  changedDocuments,
   canManage,
   onUnassign,
 }: {
   reviewer: DetailReviewer
   body?: string
+  changedDocuments?: ChangedDocument[]
   canManage: boolean
   onUnassign: () => void
 }) {
@@ -60,6 +63,7 @@ function ReviewerRow({
           </button>
         )}
       </div>
+      <ReviewerStaleFlag changedDocuments={changedDocuments} />
       {expanded && body && (
         <p className="mt-1 ml-7 text-xs text-muted-foreground whitespace-pre-wrap leading-relaxed">
           {body}
@@ -277,6 +281,7 @@ export function WorkItemPropertiesPanel({
       {reviewActive && (
         <PanelSection
           label="Reviewers"
+          testId="reviewers-section"
           action={
             canManage ? (
               <DropdownMenu>
@@ -323,6 +328,7 @@ export function WorkItemPropertiesPanel({
                     key={r.userId}
                     reviewer={r}
                     body={reviews.find((rv) => rv.reviewerId === r.userId)?.body}
+                    changedDocuments={reviews.find((rv) => rv.reviewerId === r.userId)?.changedDocuments}
                     canManage={canManage}
                     onUnassign={() => onUnassignReviewer(r.userId)}
                   />

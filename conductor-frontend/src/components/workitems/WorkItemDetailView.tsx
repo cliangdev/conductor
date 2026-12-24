@@ -10,20 +10,17 @@
 // batch model — see ReviewBar and the pending-comment state below.
 
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
-import { SCROLL_FADE_CLASS, useScrollFade } from '@/lib/useScrollFade'
 import { markPageReady } from '@/lib/perf'
 import { useRouter } from 'next/navigation'
-import { applySelection, parseSelection, type HistorySelection } from '@/components/versions/historyLink'
 import { useAuth } from '@/contexts/AuthContext'
-import { apiGet, apiPost, apiPut, apiPatch, apiDelete, apiErrorMessage } from '@/lib/api'
+import { apiGet, apiPost, apiPatch, apiDelete, apiErrorMessage } from '@/lib/api'
 import { Alert } from '@/components/ui/alert'
 import { Button } from '@/components/ui/button'
 import { Skeleton } from '@/components/ui/skeleton'
-import { EmptyState } from '@/components/ui/empty-state'
 import { ConfirmModal } from '@/components/ui/confirm-modal'
 import { WorkItemDetailSkeleton } from '@/components/workitems/WorkItemDetailSkeleton'
 import { WorkItemPropertiesPanel } from '@/components/workitems/WorkItemPropertiesPanel'
-import { MediaUploadPanel, type MediaAsset } from '@/components/workitems/MediaUploadPanel'
+import { isUnderReviewOrLater, MediaUploadPanel, type MediaAsset } from '@/components/workitems/MediaUploadPanel'
 import { WorkItemDescriptionCard } from '@/components/workitems/WorkItemDescriptionCard'
 import { WorkItemFieldsCard } from '@/components/workitems/WorkItemFieldsCard'
 import { CreatorResultsCard } from '@/components/marketing/creators/CreatorResultsCard'
@@ -49,33 +46,19 @@ import { ActivityTab } from '@/components/workitems/ActivityTab'
 import { PlanTab } from '@/components/workitems/plan/PlanTab'
 import { useWorkItemRef } from '@/components/workitems/plan/useWorkItemRef'
 import { toastError, toastSuccess } from '@/components/ui/toast'
-import { Clock, FileX2, Minimize2, MoreHorizontal } from 'lucide-react'
-import { WorkItemDocumentHistory } from '@/components/versions/WorkItemDocumentHistory'
-import { CommentableDocument } from '@/components/comments/CommentableDocument'
-import { useCommentDeepLink } from '@/components/comments/useCommentDeepLink'
-import { readTabLink, resolveLinkedDoc, writeTabLink, type TabLink } from '@/components/workitems/tabLink'
+import { MoreHorizontal } from 'lucide-react'
+import { WorkItemDocumentPane, tabButtonId } from '@/components/workitems/WorkItemDocumentPane'
+import { useWorkItemDocuments } from '@/components/workitems/useWorkItemDocuments'
 import { ReviewBar, ReviewSubmitError } from '@/components/reviews/ReviewBar'
 import { StatusBadge } from '@/components/ui/status-badge'
-import { CommentableHtmlDocument } from '@/components/markdown/CommentableHtmlDocument'
-import { DocumentUploadButton } from '@/components/workitems/DocumentUploadButton'
-import { FullViewToggle, isFullViewShortcut } from '@/components/workitems/FullViewToggle'
-import {
-  DocumentTabs,
-  TAB_CLASSES,
-  commentSuffix,
-  handleTabListKeyDown,
-  tabCommentCount,
-  tabStateClasses,
-  type DocumentTab,
-} from '@/components/workitems/DocumentTabs'
 import { PageContainer } from '@/components/layout/PageContainer'
+import { WorkItemTitle } from '@/components/workitems/WorkItemTitle'
 import { PageHeader, type Crumb } from '@/components/layout/PageHeader'
 import { Modal } from '@/components/ui/modal'
 import { Textarea } from '@/components/ui/textarea'
 import { registerPaletteActions } from '@/components/layout/CommandPalette'
 import { openMenuTrigger } from '@/components/workitems/useWorkItemListState'
 import { timeAgo } from '@/lib/format'
-import { isHtmlDocument, isMarkdownDocument, isPrdDocument, withPrdFirst } from '@/lib/documentKind'
 import { readPersistedJSON, writePersistedJSON, removePersisted } from '@/lib/persisted'
 import { cn } from '@/lib/utils'
 import {
@@ -90,44 +73,17 @@ import {
   workItemListPath,
 } from '@/lib/workflows'
 import type { Comment, PendingCommentDraft, TextQuoteAnchor } from '@/components/comments/types'
-import { commentsIn } from '@/components/comments/commentCount'
-import type { DocumentContentType } from '@/components/workitems/documentUpload'
 import type { DetailDocument, DetailIssue, DetailReview, DetailReviewer } from '@/components/workitems/detailTypes'
 import type { Member } from '@/components/workitems/listTypes'
 import type { Verdict } from '@/components/reviews/verdict'
 import type { MemberRole } from '@/types'
 import { can, memberRoles } from '@/lib/permissions'
 
-const isMarkdown = isMarkdownDocument
-const isHtml = isHtmlDocument
-
 // Scoped to both the Work Item and the signed-in user — a shared browser (or a handoff between
 // accounts) must never surface one reviewer's drafted comments to another. No migration/cleanup of
 // the old unscoped key is needed: it simply stops being read, and stays silently orphaned.
-/** Mirrors the history panel into the address bar; no selection (or no document) removes the history parameters. */
-function writeHistoryParams(filename: string | null, selection: HistorySelection | null) {
-  const url = new URL(window.location.href)
-  const before = url.search
-  url.searchParams.delete('doc')
-  applySelection(url.searchParams, null)
-  if (filename && selection) {
-    url.searchParams.set('doc', filename)
-    applySelection(url.searchParams, selection)
-  }
-  if (url.search !== before) window.history.replaceState(window.history.state, '', url.pathname + url.search + url.hash)
-}
-
 function reviewDraftKey(workItemId: string, userId: string): string {
   return `wi_review_${workItemId}_${userId}`
-}
-
-interface PendingUpload {
-  /** The Work Item the upload was started for: a retry only ever goes to this one. */
-  projectId: string
-  workItemId: string
-  filename: string
-  content: string
-  contentType: DocumentContentType
 }
 
 interface ReviewDraft {
@@ -203,37 +159,6 @@ let pendingIdCounter = 0
 function nextPendingId(): string {
   pendingIdCounter += 1
   return `pending-${Date.now()}-${pendingIdCounter}`
-}
-
-/** Open comments on one document, replies included: what its tab's 💬 shows, matching "Comments · N". */
-function unresolvedCountForDocument(comments: Comment[], documentId: string): number {
-  return comments
-    .filter((c) => c.documentId === documentId && !c.resolvedAt)
-    .reduce((n, c) => n + commentsIn(c), 0)
-}
-
-/** Comments on the item itself rather than a line of one of its documents — these live in Activity. */
-function unresolvedItemLevelCount(comments: Comment[]): number {
-  return comments.filter((c) => c.lineNumber == null && !c.resolvedAt).reduce((n, c) => n + commentsIn(c), 0)
-}
-
-/**
- * The stand-in tab for a Work Item with no documents yet.
- *
- * Not a document and not a real panel of its own — it selects the same main panel the document viewer
- * uses, which is where the caption, media and accounts live. It exists so the tab bar is never a
- * one-way trip into Activity.
- */
-const CONTENT_TAB = 'content'
-
-// ARIA tabs pattern ids — the same tab id (a document id, 'activity', or 'details') derives both the
-// tab button's id and the panel it controls, so the two stay in sync without a second id map.
-function tabButtonId(tabId: string): string {
-  return `wi-tab-${tabId}`
-}
-
-function fullViewTabId(documentId: string): string {
-  return `wi-fullview-tab-${documentId}`
 }
 
 interface PhoneHeaderMenuProps {
@@ -393,17 +318,6 @@ export function WorkItemDetailView({
   const [issue, setIssue] = useState<DetailIssue | null>(seedItem)
   // Workflow field keys the last refused status move said were empty; marked in the Details card.
   const [missingFields, setMissingFields] = useState<string[]>([])
-  const [documents, setDocuments] = useState<DetailDocument[]>([])
-  // An upload refused because its target changed since this page loaded; waits for the user's choice.
-  const [uploadConflict, setUploadConflict] = useState<{ upload: PendingUpload; currentHash: string | null } | null>(null)
-  const [uploadConflictBusy, setUploadConflictBusy] = useState(false)
-  if (
-    uploadConflict &&
-    (uploadConflict.upload.projectId !== projectId || uploadConflict.upload.workItemId !== workItemId)
-  ) {
-    // Another Work Item is on screen: the pending upload was for the previous one, so drop it.
-    setUploadConflict(null)
-  }
   const [assets, setAssets] = useState<MediaAsset[]>([])
   // Edits to the slide text of a Creative this Post uses, newest first (Posts only; empty otherwise).
   const [contentChanges, setContentChanges] = useState<PostContentChange[]>([])
@@ -433,18 +347,10 @@ export function WorkItemDetailView({
   // Seeded from the shared members cache (module -> localStorage) so the role and names are there on
   // revisit without waiting; the fetch below is the same in-flight request PermissionsProvider makes.
   const [allMembers, setAllMembers] = useState<Member[]>(() => (getMembersCacheEntry(projectId) as Member[] | undefined) ?? [])
-  const [selectedDocId, setSelectedDocId] = useState<string | null>(null)
   const [activeTab, setActiveTab] = useState<string>('')
-  // The tab the address bar asked for on arrival (`?doc=` / `?tab=`), so a shared link opens that tab.
-  const initialLinkRef = useRef<TabLink | null>(null)
-  if (initialLinkRef.current === null && typeof window !== 'undefined') {
-    initialLinkRef.current = readTabLink(window.location.search)
-  }
   const [comments, setComments] = useState<Comment[]>([])
   // Only the item and its reviewers gate the page. Everything else fills in per section as it lands.
   const [loading, setLoading] = useState(true)
-  const [documentsLoading, setDocumentsLoading] = useState(true)
-  const [documentsError, setDocumentsError] = useState(false)
   const [commentsLoading, setCommentsLoading] = useState(true)
   const [membersLoading, setMembersLoading] = useState(true)
   const [error, setError] = useState<string | null>(null)
@@ -454,10 +360,6 @@ export function WorkItemDetailView({
 
   // ── Batch review mode (COND-22) ────────────────────────────────────────────
   const [reviewMode, setReviewMode] = useState(false)
-  // The selected document shown on its own, over the whole window.
-  const [fullView, setFullView] = useState(false)
-  // Set once full view has been closed, so the page's Full view button takes back the focus it had.
-  const [fullViewClosed, setFullViewClosed] = useState(false)
   const [pendingComments, setPendingComments] = useState<PendingCommentDraft[]>([])
   const [reviewSubmitting, setReviewSubmitting] = useState(false)
   const [cancelConfirmOpen, setCancelConfirmOpen] = useState(false)
@@ -468,8 +370,6 @@ export function WorkItemDetailView({
 
   const statusTriggerRef = useRef<HTMLButtonElement>(null)
   const assigneeTriggerRef = useRef<HTMLButtonElement>(null)
-  const tabStripRef = useRef<HTMLDivElement>(null)
-  const tabStripFade = useScrollFade(tabStripRef, [documents.length, activeTab])
   const hydratedDraftRef = useRef(false)
 
   // Scoped to this Work Item + the signed-in user; null until the user is known, which the hydration
@@ -480,32 +380,6 @@ export function WorkItemDetailView({
   // whether the review bar is offered, and the breadcrumb area/noun.
   const workflowSlug = slug
   const { view: workflowView, settled: workflowViewSettled } = useWorkflowViewSettled(projectId, workflowSlug, accessToken)
-
-  const fetchDocuments = useCallback(async (): Promise<DetailDocument[]> => {
-    if (!accessToken) return []
-    const docs = await apiGet<DetailDocument[]>(
-      `/api/v2/projects/${projectId}/work-items/${issueId}/documents`,
-      accessToken
-    )
-    const visible = withPrdFirst(docs.filter((d) => d.filename !== 'tasks.json'))
-    // The list carries summaries only (no content); keep any body already fetched for a document.
-    setDocuments((prev) => {
-      const known = new Map(prev.map((d) => [d.id, d]))
-      // The hash travels with the content it describes: a kept body keeps its own hash, so a comment
-      // is stamped with the version the reader was actually looking at.
-      return visible.map((d) => (known.get(d.id)?.content !== undefined && d.content === undefined
-        ? { ...d, content: known.get(d.id)!.content, contentHash: known.get(d.id)!.contentHash }
-        : d))
-    })
-    setSelectedDocId((prev) => {
-      if (prev) return prev
-      const linked = resolveLinkedDoc(visible, initialLinkRef.current?.doc ?? null)
-      if (linked) return linked.id
-      const preferred = visible.find(isPrdDocument) ?? docs.find(isMarkdown)
-      return preferred?.id ?? docs[0]?.id ?? null
-    })
-    return visible
-  }, [accessToken, projectId, issueId])
 
   const fetchComments = useCallback(async () => {
     if (!accessToken) return
@@ -664,331 +538,37 @@ export function WorkItemDetailView({
     }
   }, [accessToken, projectId, issueId, seedItem])
 
+  // The document area's state and effects. Declared before the secondary load so documents are still
+  // requested first, alongside the primary load.
+  const documentArea = useWorkItemDocuments({
+    projectId,
+    issueId,
+    accessToken,
+    issue,
+    comments,
+    commentsLoading,
+    activeTab,
+    setActiveTab,
+    editFlagAllowed: can(roles, 'issue.edit') && isDesktop && workflowViewSettled && !workflowDeclaresPublishTargets(workflowView),
+    // A document added, saved, restored or deleted can move the status and make verdicts stale, and its comment threads go or return.
+    onDocumentsChanged: () => {
+      void refreshIssueStatus()
+      void fetchReviewers().catch(() => {})
+      void fetchComments()
+    },
+  })
+  const { documents, documentsLoading } = documentArea
+
   // Secondary sections start in parallel with the primary load - none waits on another or gates the page.
   useEffect(() => {
     if (!accessToken) return
-    setDocumentsLoading(true)
     setCommentsLoading(true)
     setMembersLoading(true)
-    fetchDocuments()
-      .then(() => setDocumentsError(false))
-      .catch(() => setDocumentsError(true))
-      .finally(() => setDocumentsLoading(false))
     void fetchComments().finally(() => setCommentsLoading(false))
     void fetchReviews()
     void fetchAssets()
     void fetchMemberRole()
-  }, [accessToken, fetchDocuments, fetchComments, fetchReviews, fetchAssets, fetchMemberRole])
-
-  // Default the active tab to the initially-selected document, once — doesn't fight the user's own
-  // later tab clicks (activeTab is only empty before the first load). A `?tab=activity|plan` link opens
-  // that tab instead; Plan only on an item that has one, so it waits for the item to know.
-  useEffect(() => {
-    if (activeTab) return
-    const linkedTab = initialLinkRef.current?.tab
-    if (linkedTab === 'activity') {
-      setActiveTab('activity')
-      return
-    }
-    if (linkedTab === 'plan') {
-      if (!issue) return
-      if ((issue.childCount ?? 0) > 0 || issue.type === 'PRD') {
-        setActiveTab('plan')
-        return
-      }
-    }
-    if (selectedDocId) setActiveTab(selectedDocId)
-  }, [activeTab, selectedDocId, issue])
-
-  // The open tab goes in the address bar (replaced, not pushed: Back still leaves the Work Item), so the
-  // URL can be shared. Not while documents load, so an unresolved `?doc=` is not overwritten. The Content
-  // tab has no link of its own, so it clears the parameters; the mobile Details tab names the document
-  // still selected under it, which is what the page shows again on a wider screen.
-  useEffect(() => {
-    if (documentsLoading || !activeTab) return
-    if (activeTab === 'activity' || activeTab === 'plan') {
-      writeTabLink({ tab: activeTab })
-      return
-    }
-    const docId = activeTab === 'details' ? selectedDocId : activeTab
-    const doc = documents.find((d) => d.id === docId)
-    writeTabLink(doc ? { doc: doc.filename } : null)
-  }, [activeTab, selectedDocId, documents, documentsLoading])
-
-  const selectedDoc = documents.find((d) => d.id === selectedDocId) ?? null
-  // History is open for one document; choosing another tab closes it.
-  const [historyDocId, setHistoryDocId] = useState<string | null>(null)
-  const historyOpen = !!selectedDoc && historyDocId === selectedDoc.id
-  const fullViewOpen = fullView && !!selectedDoc && activeTab === selectedDoc.id
-  // A markdown or HTML document is on screen, so it can go full view (F, or its corner button).
-  const documentReadable = !!selectedDoc && activeTab === selectedDoc.id && !!selectedDoc.content
-    && (isMarkdown(selectedDoc) || isHtml(selectedDoc))
-
-  useEffect(() => {
-    if (!documentReadable || fullViewOpen) return
-    function onKeyDown(e: KeyboardEvent) {
-      if (!isFullViewShortcut(e)) return
-      e.preventDefault()
-      setFullView(true)
-    }
-    window.addEventListener('keydown', onKeyDown)
-    return () => window.removeEventListener('keydown', onKeyDown)
-  }, [documentReadable, fullViewOpen])
-
-  // Full view: Escape closes it, and the page behind does not scroll.
-  useEffect(() => {
-    if (!fullViewOpen) return
-    const previousOverflow = document.body.style.overflow
-    document.body.style.overflow = 'hidden'
-    function onKeyDown(e: KeyboardEvent) {
-      // History mode inside full view takes the first Escape (it leaves history, back to full view).
-      if (e.key !== 'Escape' || e.defaultPrevented || historyOpen) return
-      const target = e.target as HTMLElement | null
-      if (target?.closest('textarea,input,[contenteditable="true"]')) return
-      setFullView(false)
-      setFullViewClosed(true)
-    }
-    window.addEventListener('keydown', onKeyDown)
-    return () => {
-      document.body.style.overflow = previousOverflow
-      window.removeEventListener('keydown', onKeyDown)
-    }
-  }, [fullViewOpen, historyOpen])
-
-  // ── History links: `?doc=<filename>&version=7` or `?doc=<filename>&compare=3..9&view=source` ──────
-  // Read once on arrival, applied when the documents have loaded (access is the page's own: a member who cannot
-  // load the item or its documents never reaches this). Afterwards the panel's selection is mirrored into the
-  // address with history.replaceState, as the comment deep link does, so clicking around adds no history entries.
-  const [historyLink, setHistoryLink] = useState<{ doc: string; selection: HistorySelection | null } | null>(null)
-  useEffect(() => {
-    const p = new URLSearchParams(window.location.search)
-    const doc = p.get('doc')
-    const selection = parseSelection(p)
-    // A notification's comment link wins: it needs the current document on screen, not an old version.
-    if (doc && selection && !p.get('comment')) setHistoryLink({ doc, selection })
-  }, [])
-  const historyLinkApplied = useRef(false)
-  const clearHistoryLink = useCallback(() => setHistoryLink(null), [])
-  // History left open on a document the reader moved off: its parameters no longer describe the page.
-  useEffect(() => {
-    if (historyDocId !== null && !historyOpen) writeHistoryParams(null, null)
-  }, [historyDocId, historyOpen])
-  useEffect(() => {
-    if (!historyLink || historyLinkApplied.current || documentsLoading) return
-    historyLinkApplied.current = true
-    // The documentId an existing link carries is accepted too; a filename is what Copy link writes.
-    const doc = documents.find((d) => d.id === historyLink.doc || d.filename === historyLink.doc)
-    if (doc && (isMarkdown(doc) || isHtml(doc))) {
-      setSelectedDocId(doc.id)
-      setActiveTab(doc.id)
-      setHistoryDocId(doc.id)
-    } else {
-      writeHistoryParams(null, null)
-      setHistoryLink(null)
-    }
-  }, [historyLink, documents, documentsLoading])
-
-  const historyLinkFor = useCallback((filename: string) => (selection: HistorySelection) => {
-    const url = new URL(window.location.href)
-    url.search = ''
-    url.hash = ''
-    url.searchParams.set('doc', filename)
-    applySelection(url.searchParams, selection)
-    return url.toString()
-  }, [])
-
-  const closeHistory = useCallback(() => {
-    setHistoryDocId(null)
-    writeHistoryParams(null, null)
-    // The button the panel was opened from is a new element once the document is back; focus it there.
-    setTimeout(() => document.getElementById('wi-history-button')?.focus(), 0)
-  }, [])
-
-  // The switcher in history mode's top bar: another document, with history still open on it. (Choosing a tab
-  // outside history closes it, as before.)
-  const switchHistoryDoc = useCallback((id: string) => {
-    setSelectedDocId(id)
-    setActiveTab(id)
-    setHistoryDocId(id)
-    setHistoryLink(null)
-  }, [])
-
-  function closeFullView() {
-    setFullView(false)
-    setFullViewClosed(true)
-  }
-
-  // Content is fetched on demand for the selected document (the list endpoint omits it).
-  const requestedContentRef = useRef(new Set<string>())
-  useEffect(() => {
-    if (!accessToken || !selectedDoc) return
-    if (!(isMarkdown(selectedDoc) || isHtml(selectedDoc))) return
-    if (selectedDoc.content !== undefined && selectedDoc.content !== null) return
-    if (requestedContentRef.current.has(selectedDoc.id)) return
-    requestedContentRef.current.add(selectedDoc.id)
-    const docId = selectedDoc.id
-    apiGet<DetailDocument>(
-      `/api/v2/projects/${projectId}/work-items/${issueId}/documents/${docId}`,
-      accessToken
-    )
-      .then((full) => {
-        setDocuments((prev) =>
-          prev.map((d) =>
-            d.id === docId ? { ...d, content: full.content ?? '', contentHash: full.contentHash ?? d.contentHash } : d
-          )
-        )
-      })
-      .catch(() => {
-        requestedContentRef.current.delete(docId)
-      })
-  }, [accessToken, projectId, issueId, selectedDoc])
-
-  /**
-   * Saves an uploaded file as a document, then shows it. A same-named document is replaced only if it is
-   * still the version this page loaded: the hash the page holds goes with the file, and a document that
-   * changed (or appeared) since is left alone and the user is asked first.
-   */
-  async function uploadDocument(filename: string, content: string, contentType: DocumentContentType) {
-    if (!accessToken) return
-    const held = documents.find((d) => d.filename === filename)?.contentHash ?? undefined
-    await putDocument({ projectId, workItemId: issueId, filename, content, contentType }, held)
-  }
-
-  async function putDocument(upload: PendingUpload, baseContentHash: string | undefined, hadHash = baseContentHash !== undefined) {
-    const { filename, content, contentType } = upload
-    try {
-      await apiPut(
-        `/api/v2/projects/${upload.projectId}/work-items/${upload.workItemId}/documents/${encodeURIComponent(filename)}`,
-        { content, contentType, ...(baseContentHash ? { baseContentHash } : {}) },
-        accessToken!,
-        // Tells the server this client sends the base hash on every overwrite (it is held to it).
-        { 'X-Conductor-Client': 'web' }
-      )
-    } catch (err) {
-      const status = (err as { status?: number }).status
-      if (status === 409 || status === 428) {
-        const current = (err as { extensions?: { currentContentHash?: unknown } }).extensions?.currentContentHash
-        if (typeof current === 'string' && current) {
-          setUploadConflict({ upload, currentHash: current })
-          return
-        }
-        if (status === 409 && hadHash) {
-          // The document was deleted since the page loaded: there is nothing left to overwrite, so
-          // the upload simply creates it, which is what the user asked for.
-          await putDocument(upload, undefined, false)
-          return
-        }
-        // Created by someone else since the page loaded: a 428 carries no hash, so ask for it fresh.
-        setUploadConflict({ upload, currentHash: null })
-        return
-      }
-      toastError(apiErrorMessage(err, `Could not upload ${filename}`))
-      throw err
-    }
-    try {
-      const docs = await fetchDocuments()
-      const saved = docs.find((d) => d.filename === filename)
-      if (saved) {
-        // A replaced document's body is stale; drop it so the selected-document effect reads the new one.
-        requestedContentRef.current.delete(saved.id)
-        setDocuments((prev) =>
-          prev.map((d) => (d.id === saved.id ? { ...d, content: undefined, contentHash: saved.contentHash } : d))
-        )
-        setSelectedDocId(saved.id)
-        setActiveTab(saved.id)
-      }
-      // Comments report `outdated` against the document as it now is.
-      void fetchComments()
-      toastSuccess(`Uploaded ${filename}`)
-    } catch (err) {
-      toastError(apiErrorMessage(err, `Could not upload ${filename}`))
-      throw err
-    }
-  }
-
-  /** A restore changed the document (or a conflict showed it had changed): read it and its comments again. */
-  async function refreshAfterRestore(docId: string) {
-    try {
-      const docs = await fetchDocuments()
-      const saved = docs.find((d) => d.id === docId)
-      if (saved) {
-        requestedContentRef.current.delete(saved.id)
-        setDocuments((prev) =>
-          prev.map((d) => (d.id === saved.id ? { ...d, content: undefined, contentHash: saved.contentHash } : d))
-        )
-      }
-      void fetchComments()
-    } catch (err) {
-      toastError(apiErrorMessage(err, 'Could not reload the document'))
-    }
-  }
-
-  async function replaceCurrentVersion() {
-    const conflict = uploadConflict
-    if (!conflict) return
-    setUploadConflict(null)
-    if (conflict.upload.projectId !== projectId || conflict.upload.workItemId !== issueId) return
-    setUploadConflictBusy(true)
-    try {
-      let hash = conflict.currentHash
-      if (!hash) {
-        const fresh = await fetchDocuments()
-        hash = fresh.find((d) => d.filename === conflict.upload.filename)?.contentHash ?? null
-      }
-      await putDocument(conflict.upload, hash ?? undefined, hash !== null)
-    } catch {
-      // putDocument has already told the user why.
-    } finally {
-      setUploadConflictBusy(false)
-    }
-  }
-
-  function selectDocument(doc: DetailDocument) {
-    if (isMarkdown(doc) || isHtml(doc)) {
-      setSelectedDocId(doc.id)
-      setActiveTab(doc.id)
-    } else if (doc.storageUrl) {
-      window.open(doc.storageUrl, '_blank', 'noopener,noreferrer')
-    }
-  }
-
-  // ── Tabs: Arrow keys are handled on each tablist (handleTabListKeyDown), which activates by id ─────
-  function activateTab(tabId: string) {
-    const doc = documents.find((d) => d.id === tabId)
-    if (doc) selectDocument(doc)
-    else setActiveTab(tabId)
-  }
-
-  // ── Deep link: `?comment=<id>` (and `?doc=<documentId>`) from a notification ───────────────────
-  const { focusCommentId, clear: clearDeepLink } = useCommentDeepLink({
-    docs: documents,
-    docsLoading: documentsLoading,
-    comments,
-    commentsLoading,
-    selectedDocId,
-    activeTab,
-    selectDocument,
-  })
-
-  // The selected document changed under the reader (an `@agent` finished, a suggestion was accepted):
-  // fetch its text and hash again.
-  const reloadSelectedDocument = useCallback(async () => {
-    if (!accessToken || !selectedDocId) return
-    const docId = selectedDocId
-    try {
-      const full = await apiGet<DetailDocument>(
-        `/api/v2/projects/${projectId}/work-items/${issueId}/documents/${docId}`,
-        accessToken
-      )
-      setDocuments((prev) =>
-        prev.map((d) =>
-          d.id === docId ? { ...d, content: full.content ?? '', contentHash: full.contentHash ?? d.contentHash } : d
-        )
-      )
-    } catch {
-      // Non-fatal: the next visit loads it afresh.
-    }
-  }, [accessToken, projectId, issueId, selectedDocId])
+  }, [accessToken, fetchComments, fetchReviews, fetchAssets, fetchMemberRole])
 
   const mediaAssets = useMemo(() => assets.filter((a) => a.kind === 'file'), [assets])
 
@@ -1021,6 +601,9 @@ export function WorkItemDetailView({
   // Whether this Workflow publishes anywhere. Decided from the Workflow's own declaration, so the page
   // never asks the server a question (the preflight) whose answer it already holds for every issue.
   const publishing = workflowDeclaresPublishTargets(workflowView)
+  // A Post's title goes out with it on some platforms and an approval does not cover a later change to it, so on a
+  // publishing Workflow it is edited only where the caption and media are: before review.
+  const titleEditable = canEdit && workflowViewSettled && !(publishing && isUnderReviewOrLater(workflowView, issue?.status))
   const itemProperties = useMemo(() => workflowProperties(workflowView, workflowViewSettled), [workflowView, workflowViewSettled])
   useEffect(() => {
     contentChangesWanted.current = publishing
@@ -1269,7 +852,16 @@ export function WorkItemDetailView({
   // rAF gives the tab-switch re-render (and the CSS `hidden` → `block` flip) a chance to land before
   // openMenuTrigger dispatches its pointerdown. Desktop already shows the panel regardless of tab, so
   // this is a no-op there beyond the (harmless) tab-state change.
+  // In full view the switch would close it and restart an open editor, so it waits until the edit is finished.
+  const editingInFullView = useRef(false)
+  useEffect(() => {
+    editingInFullView.current = documentArea.fullViewOpen && documentArea.editingDocId !== null
+  }, [documentArea.fullViewOpen, documentArea.editingDocId])
   function openPanelTrigger(ref: React.RefObject<HTMLButtonElement | null>) {
+    if (editingInFullView.current) {
+      toastError('Save or cancel your edits first')
+      return
+    }
     setActiveTab('details')
     requestAnimationFrame(() => openMenuTrigger(ref.current))
   }
@@ -1349,34 +941,6 @@ export function WorkItemDetailView({
   const showPlan = (issue.childCount ?? 0) > 0 || issue.type === 'PRD'
   const onPlan = showPlan && activeTab === 'plan'
 
-  // Lives in the document's top-right corner: Full view on the page, Exit full view inside it.
-  const fullViewToggle = (
-    <div className="flex items-center gap-1.5">
-      <Button
-        variant="outline"
-        size="sm"
-        className="h-8 gap-1.5 bg-background text-muted-foreground hover:text-foreground"
-        id="wi-history-button"
-        aria-expanded={historyOpen}
-        onClick={() => {
-          if (historyOpen) {
-            closeHistory()
-            return
-          }
-          setHistoryDocId(selectedDoc?.id ?? null)
-        }}
-      >
-        <Clock className="h-4 w-4" />
-        History
-      </Button>
-      <FullViewToggle
-        open={fullViewOpen}
-        onToggle={() => (fullViewOpen ? closeFullView() : setFullView(true))}
-        claimFocus={fullViewOpen || fullViewClosed}
-      />
-    </div>
-  )
-
   // The reviewer's approve, where the doer's moves are. Outside review mode only: in it the bar at the
   // bottom is the place, with the pending comments and the summary.
   const approveVerdict =
@@ -1384,12 +948,9 @@ export function WorkItemDetailView({
       ? { toStatus: reviewGate.to, label: 'Approve', submit: () => handleSubmitReview('APPROVED', '') }
       : undefined
 
-  let mainContent: React.ReactNode
-  // A document gets the full width of the main column rather than the 45rem reading cap: documents are
-  // the thing being reviewed, and an HTML document brings its own layout and a comment rail.
-  let documentShown = false
+  let tabContent: React.ReactNode = null
   if (activeTab === 'activity') {
-    mainContent = commentsLoading ? (
+    tabContent = commentsLoading ? (
       <div className="space-y-3" aria-busy="true" aria-label="Loading activity">
         <Skeleton className="h-4 w-1/3" />
         <Skeleton className="h-16 w-full" />
@@ -1398,140 +959,7 @@ export function WorkItemDetailView({
       <ActivityTab comments={comments} reviews={reviews} contentChanges={publishing ? contentChanges : []} />
     )
   } else if (onPlan) {
-    mainContent = <PlanTab projectId={projectId} workItemId={issueId} token={accessToken!} canEdit={canEdit} />
-  } else if (documentsLoading) {
-    mainContent = (
-      <div className="space-y-3" aria-busy="true" aria-label="Loading documents">
-        <Skeleton className="h-4 w-2/3" />
-        <Skeleton className="h-4 w-full" />
-        <Skeleton className="h-4 w-5/6" />
-        <Skeleton className="h-4 w-1/2" />
-      </div>
-    )
-  } else if (documentsError) {
-    mainContent = (
-      <Alert variant="warning">
-        <div className="flex items-center justify-between gap-3">
-          <span>Couldn&rsquo;t load the documents.</span>
-          <Button
-            variant="link"
-            size="sm"
-            className="h-auto p-0"
-            onClick={() => {
-              setDocumentsLoading(true)
-              fetchDocuments()
-                .then(() => setDocumentsError(false))
-                .catch(() => setDocumentsError(true))
-                .finally(() => setDocumentsLoading(false))
-            }}
-          >
-            Retry
-          </Button>
-        </div>
-      </Alert>
-    )
-  } else if (documents.length === 0) {
-    // On a publishing Workflow the caption card below is the content; a document placeholder above it
-    // would be announcing the absence of something a Post never has.
-    mainContent = workflowDeclaresPublishTargets(workflowView) ? null : (
-      <EmptyState
-        icon={FileX2}
-        title="No documents attached yet"
-        description="Work Items are authored by agents — documents will show up here once created."
-      />
-    )
-  } else if (selectedDoc && isMarkdown(selectedDoc) && selectedDoc.content) {
-    documentShown = true
-    mainContent = (
-      <CommentableDocument
-        paned
-        fullView={fullViewOpen}
-        toolbarAction={fullViewToggle}
-        content={selectedDoc.content}
-        target={{ projectId, workItemId: issueId, documentId: selectedDoc.id }}
-        onCommentsChanged={fetchComments}
-        onDocumentChanged={reloadSelectedDocument}
-        canAcceptSuggestions={roles.length > 0 ? canEdit : undefined}
-        focusCommentId={focusCommentId}
-        onFocusHandled={clearDeepLink}
-        token={accessToken!}
-        currentUserId={user?.id ?? ''}
-        currentUserName={user?.displayName || user?.name}
-        isAdmin={roles.includes('ADMIN')}
-        onDocumentNavigate={(filename) => {
-          const target = documents.find((d) => d.filename === filename)
-          if (target) selectDocument(target)
-        }}
-        reviewMode={reviewMode}
-        pendingComments={pendingComments}
-        contentHash={selectedDoc.contentHash}
-        onAddPendingComment={(anchor, text, documentHash) =>
-          addPendingComment(selectedDoc.id, { anchor }, text, documentHash)}
-        onEditPendingComment={editPendingComment}
-        onRemovePendingComment={removePendingComment}
-      />
-    )
-  } else if (selectedDoc && (isMarkdown(selectedDoc) || isHtml(selectedDoc))
-    && selectedDoc.content == null) {
-    mainContent = <p className="text-sm text-muted-foreground">Loading document…</p>
-  } else if (selectedDoc && isMarkdown(selectedDoc) && !selectedDoc.content) {
-    mainContent = <p className="text-sm text-muted-foreground">Document content is empty.</p>
-  } else if (selectedDoc && isHtml(selectedDoc) && selectedDoc.content) {
-    documentShown = true
-    mainContent = (
-      <CommentableHtmlDocument
-        fullView={fullViewOpen}
-        toolbarAction={fullViewToggle}
-        content={selectedDoc.content}
-        documentId={selectedDoc.id}
-        issueId={issueId}
-        projectId={projectId}
-        onCommentsChanged={fetchComments}
-        onDocumentChanged={reloadSelectedDocument}
-        canAcceptSuggestions={roles.length > 0 ? canEdit : undefined}
-        focusCommentId={focusCommentId}
-        onFocusHandled={clearDeepLink}
-        token={accessToken!}
-        currentUserId={user?.id ?? ''}
-        currentUserName={user?.displayName || user?.name}
-        isAdmin={roles.includes('ADMIN')}
-        reviewMode={reviewMode}
-        pendingComments={pendingComments}
-        contentHash={selectedDoc.contentHash}
-        onAddPendingComment={(anchor, text, documentHash) =>
-          addPendingComment(selectedDoc.id, { anchor }, text, documentHash)}
-        onEditPendingComment={editPendingComment}
-        onRemovePendingComment={removePendingComment}
-      />
-    )
-  } else if (selectedDoc && isHtml(selectedDoc) && !selectedDoc.content) {
-    mainContent = <p className="text-sm text-muted-foreground">Document content is empty.</p>
-  } else {
-    mainContent = <p className="text-sm text-muted-foreground">Select a document to view its contents.</p>
-  }
-
-  // History mode takes over the document area, in full view too: leaving it returns to where it was opened.
-  const historyMode = documentShown && historyOpen && !!selectedDoc
-  if (historyMode && selectedDoc) {
-    mainContent = (
-      <WorkItemDocumentHistory
-        key={selectedDoc.id}
-        projectId={projectId}
-        workItemId={issueId}
-        filename={selectedDoc.filename}
-        documents={documents.filter((d) => (isMarkdown(d) || isHtml(d)) && d.content !== '')}
-        onSwitchDocument={switchHistoryDoc}
-        isHtml={isHtml(selectedDoc)}
-        token={accessToken!}
-        onClose={closeHistory}
-        initialSelection={historyLink?.selection}
-        onInitialApplied={clearHistoryLink}
-        onSelectionChange={(selection) => writeHistoryParams(selectedDoc.filename, selection)}
-        linkFor={historyLinkFor(selectedDoc.filename)}
-        restore={canEdit ? { currentHash: selectedDoc.contentHash, onDone: () => void refreshAfterRestore(selectedDoc.id) } : undefined}
-        className={fullViewOpen ? 'rounded-none border-0' : 'md:h-[calc(100dvh-11rem)] md:min-h-[30rem]'}
-      />
-    )
+    tabContent = <PlanTab projectId={projectId} workItemId={issueId} token={accessToken!} canEdit={canEdit} />
   }
 
   // The bar offers Approve / Request changes by who the reviewer is and what the gate allows; mounting
@@ -1552,23 +980,6 @@ export function WorkItemDetailView({
     />
     </>
   )
-
-  // With no documents there are no document tabs, so Activity used to be the only one on the bar —
-  // and clicking it was a dead end: the media, caption and accounts all hide on Activity, and there was
-  // nothing left to click to bring them back. A content tab stands in for the documents that are not
-  // there yet, so the bar always offers a way back. 'details' is a mobile-only alias that reveals the
-  // properties panel rather than changing the main content, so the main content panel's
-  // aria-labelledby tracks the last content-bearing tab instead of it.
-  const showContentTab = documents.length === 0 && !documentsLoading
-  const documentTabs: DocumentTab[] = documents.map((d) => ({
-    id: d.id,
-    filename: d.filename,
-    commentCount: unresolvedCountForDocument(comments, d.id),
-    external: !isMarkdown(d) && !isHtml(d),
-  }))
-  const activeDocumentId = documents.some((d) => d.id === activeTab) ? activeTab : null
-  const itemLevelCommentCount = unresolvedItemLevelCount(comments)
-  const contentTabId = activeTab === 'details' || activeTab === '' ? (selectedDocId ?? 'activity') : activeTab
 
   const hasDocuments = documents.length > 0
   // A Work Item with documents keeps the document-review flow (Start review, the batch comment bar).
@@ -1693,121 +1104,48 @@ export function WorkItemDetailView({
       <PageContainer>
         <PageHeader
           breadcrumbs={crumbs}
-          title={issue.title}
+          title={
+            <WorkItemTitle
+              projectId={projectId}
+              workItemId={issueId}
+              token={accessToken!}
+              title={issue.title}
+              canEdit={titleEditable}
+              onSaved={(title) => setIssue((prev) => (prev ? { ...prev, title } : prev))}
+            />
+          }
           status={<StatusBadge status={issue.status} {...statusMeta(workflowView, issue.status)} />}
           description={byline}
           actions={headerActions}
         />
 
-        {/* Document tabs + Activity (+ Details on mobile). TODO: not migrated to the shared <Tabs>
-            primitive (src/components/ui/tabs.tsx) — the tab set is dynamic (one per document, plus
-            Activity, plus a mobile-only Details tab with its own tabpanel/aria-controls), and the
-            "Details" tab reveals a second panel rather than swapping the same one, which the primitive
-            doesn't model. Revisit if Tabs grows multi-panel support.
-            Documents that don't fit collapse into a "+N more" tab (DocumentTabs); Activity is pinned
-            after them so it never scrolls out of sight, and the actions sit behind a divider. */}
-        {!historyMode && (
-        <div className="flex items-stretch mb-4">
-        <div
-          ref={tabStripRef}
-          onScroll={tabStripFade.onScroll}
-          role="tablist"
-          aria-label="Work item content"
-          onKeyDown={(e) => handleTabListKeyDown(e, activateTab)}
-          className={cn(
-            'flex flex-1 min-w-0 items-center gap-1 border-b border-border max-md:overflow-x-auto max-md:overflow-y-hidden max-md:[scrollbar-width:none] max-md:[&::-webkit-scrollbar]:hidden',
-            tabStripFade.moreRight && SCROLL_FADE_CLASS,
-          )}
-        >
-          {showContentTab && (
-            <button
-              id={tabButtonId(CONTENT_TAB)}
-              role="tab"
-              data-tab-id={CONTENT_TAB}
-              aria-selected={activeTab !== 'activity' && !onPlan}
-              aria-controls="wi-tabpanel-main"
-              tabIndex={activeTab !== 'activity' && !onPlan ? 0 : -1}
-              onClick={() => setActiveTab(CONTENT_TAB)}
-              className={cn(TAB_CLASSES, tabStateClasses(activeTab !== 'activity' && !onPlan))}
-            >
-              {workflowView?.noun ?? 'Content'}
-            </button>
-          )}
-          {documentsLoading && <Skeleton className="h-5 w-24 mx-3 my-2.5" aria-hidden="true" />}
-          <DocumentTabs
-            documents={documentTabs}
-            activeId={activeDocumentId}
-            keepVisibleId={selectedDocId}
-            onSelect={activateTab}
-            tabId={tabButtonId}
-            panelId="wi-tabpanel-main"
-          />
-          {documentTabs.length > 0 && <span aria-hidden="true" className="mx-1 h-5 w-px shrink-0 bg-border" />}
-          {showPlan && (
-            <button
-              id={tabButtonId('plan')}
-              role="tab"
-              data-tab-id="plan"
-              aria-selected={onPlan}
-              aria-controls="wi-tabpanel-main"
-              tabIndex={onPlan ? 0 : -1}
-              onClick={() => setActiveTab('plan')}
-              className={cn(TAB_CLASSES, 'shrink-0', tabStateClasses(onPlan))}
-            >
-              Plan
-            </button>
-          )}
-          <button
-            id={tabButtonId('activity')}
-            role="tab"
-            data-tab-id="activity"
-            aria-selected={activeTab === 'activity'}
-            aria-controls="wi-tabpanel-main"
-            tabIndex={activeTab === 'activity' ? 0 : -1}
-            onClick={() => setActiveTab('activity')}
-            className={cn(TAB_CLASSES, 'shrink-0', tabStateClasses(activeTab === 'activity'))}
-            title={itemLevelCommentCount > 0 ? `Activity${commentSuffix(itemLevelCommentCount)}` : undefined}
-            aria-label={itemLevelCommentCount > 0 ? `Activity${commentSuffix(itemLevelCommentCount)}` : undefined}
-          >
-            Activity
-            {tabCommentCount(itemLevelCommentCount, activeTab === 'activity')}
-          </button>
-          <button
-            id={tabButtonId('details')}
-            role="tab"
-            data-tab-id="details"
-            aria-selected={activeTab === 'details'}
-            aria-controls="wi-tabpanel-details"
-            tabIndex={activeTab === 'details' ? 0 : -1}
-            onClick={() => setActiveTab('details')}
-            className={cn(TAB_CLASSES, 'shrink-0 lg:hidden', tabStateClasses(activeTab === 'details'))}
-          >
-            Details
-          </button>
-        </div>
-        {canEdit && !publishing && !documentsLoading && (
-          <div className="flex shrink-0 items-center gap-1 border-b border-border">
-            <span aria-hidden="true" className="mx-1 h-5 w-px bg-border" />
-            <DocumentUploadButton
-              existingFilenames={documents.map((d) => d.filename)}
-              onUpload={uploadDocument}
-            />
-          </div>
-        )}
-        </div>
-        )}
-
-        <div className="flex gap-6 items-start max-md:pb-[var(--fixed-bar-h,0px)]">
-          <div
-            id="wi-tabpanel-main"
-            role="tabpanel"
-            {...(historyMode ? { 'aria-label': 'Document history view' } : { 'aria-labelledby': tabButtonId(contentTabId) })}
-            className={cn('flex-1 min-w-0', activeTab === 'details' ? 'hidden lg:block' : 'block')}
-          >
-            <div className={cn('mx-auto space-y-6', documentShown ? 'max-w-none' : 'max-w-[45rem]')}>
-              {/* Quiet, inline notices for the two loaders that gate which actions show: a role read
-                  that silently fell back to no roles, or a reviews list that silently stayed empty,
-                  would otherwise hide actions with no visible reason. */}
+        <WorkItemDocumentPane
+          documents={documentArea}
+          projectId={projectId}
+          workItemId={issueId}
+          displayId={issue.displayId}
+          token={accessToken!}
+          userId={user?.id ?? ''}
+          userName={user?.displayName || user?.name}
+          roles={roles}
+          canEdit={canEdit}
+          publishing={publishing}
+          noun={workflowView?.noun}
+          comments={comments}
+          fetchComments={fetchComments}
+          activeTab={activeTab}
+          setActiveTab={setActiveTab}
+          showPlan={showPlan}
+          tabContent={tabContent}
+          reviewMode={reviewMode}
+          reviewBar={reviewBar}
+          pendingComments={pendingComments}
+          onAddPendingComment={(documentId, anchor, text, documentHash) =>
+            addPendingComment(documentId, { anchor }, text, documentHash)}
+          onEditPendingComment={editPendingComment}
+          onRemovePendingComment={removePendingComment}
+          mainHeader={
+            <>
               {roleLoadError && (
                 <Alert variant="warning">
                   <div className="flex items-center justify-between gap-3">
@@ -1828,16 +1166,10 @@ export function WorkItemDetailView({
                   </div>
                 </Alert>
               )}
-              {fullViewOpen ? (
-                <p className="text-sm text-muted-foreground">
-                  {selectedDoc!.filename} is open in full view.{' '}
-                  <Button variant="link" size="sm" className="h-auto p-0" onClick={closeFullView}>
-                    Close it
-                  </Button>
-                </p>
-              ) : (
-                mainContent
-              )}
+            </>
+          }
+          renderMainFooter={({ historyMode }) => (
+            <>
               {/* A Post: where it goes and where each destination is, then what it says and shows.
                   Everything Post-specific lives in PostDetailBody; the engineering column below is
                   untouched by it. */}
@@ -1848,6 +1180,7 @@ export function WorkItemDetailView({
                   token={accessToken!}
                   status={issue.status}
                   workflowView={workflowView}
+                  userId={user?.id}
                   canEdit={canEdit}
                   description={issue.description}
                   scheduledFor={issue.scheduledFor}
@@ -1891,6 +1224,7 @@ export function WorkItemDetailView({
                     projectId={projectId}
                     workItemId={issueId}
                     token={accessToken!}
+                    userId={user?.id}
                     description={issue.description}
                     status={issue.status}
                     workflowView={workflowView}
@@ -1941,9 +1275,9 @@ export function WorkItemDetailView({
                   )}
                 </>
               )}
-            </div>
-          </div>
-
+            </>
+          )}
+          renderAside={({ historyMode }) => (
           <aside
             id="wi-tabpanel-details"
             role="tabpanel"
@@ -2005,61 +1339,8 @@ export function WorkItemDetailView({
               onDeliveryChanged={(patch) => setIssue((prev) => (prev ? { ...prev, ...patch } : prev))}
             />
           </aside>
-        </div>
-
-        {reviewMode && !fullViewOpen && !historyMode && reviewBar}
-
-        {fullViewOpen && (
-          <div
-            role="dialog"
-            aria-modal="true"
-            aria-label={`${selectedDoc!.filename}, full view`}
-            className="fixed inset-0 z-50 flex flex-col bg-background"
-          >
-            {!historyMode && (
-            <div className="flex items-stretch gap-3 border-b border-border px-4">
-              <span className="self-center text-sm text-muted-foreground shrink-0">{issue.displayId}</span>
-              <div
-                role="tablist"
-                aria-label="Documents"
-                onKeyDown={(e) => handleTabListKeyDown(e, activateTab)}
-                className="flex flex-1 min-w-0 items-center"
-              >
-                <DocumentTabs
-                  documents={documentTabs}
-                  activeId={selectedDoc!.id}
-                  onSelect={activateTab}
-                  tabId={fullViewTabId}
-                  panelId="wi-fullview-panel"
-                />
-              </div>
-              {/* The document's corner holds Exit once it renders; until then (loading, empty) it's here. */}
-              {!documentShown && (
-                <Button
-                  variant="ghost"
-                  size="sm"
-                  className="self-center shrink-0"
-                  onClick={closeFullView}
-                  aria-label="Exit full view"
-                  title="Exit full view (Esc)"
-                >
-                  <Minimize2 className="h-4 w-4 sm:mr-1.5" />
-                  <span className="hidden sm:inline">Exit full view</span>
-                </Button>
-              )}
-            </div>
-            )}
-            <div
-              id="wi-fullview-panel"
-              role="tabpanel"
-              {...(historyMode ? { 'aria-label': 'Document history view' } : { 'aria-labelledby': fullViewTabId(selectedDoc!.id) })}
-              className={cn('flex-1 overflow-y-auto', historyMode ? 'min-h-0' : 'px-4 md:px-8 py-6')}
-            >
-              {mainContent}
-              {reviewMode && !historyMode && reviewBar}
-            </div>
-          </div>
-        )}
+          )}
+        />
 
         <ConfirmModal
           open={deleteOpen}
@@ -2078,22 +1359,6 @@ export function WorkItemDetailView({
             if (!deleting) setDeleteOpen(false)
           }}
         />
-
-        <ConfirmModal
-          open={uploadConflict !== null}
-          title={`${uploadConflict?.upload.filename ?? 'This document'} changed`}
-          confirmLabel="Replace current version"
-          busyLabel="Replacing…"
-          cancelLabel="Keep current version"
-          busy={uploadConflictBusy}
-          onConfirm={() => void replaceCurrentVersion()}
-          onCancel={() => setUploadConflict(null)}
-        >
-          <p className="text-sm text-muted-foreground">
-            This document changed since you opened this page, so your upload was not saved. Replacing swaps in your file and drops what they changed. Keeping the current version leaves the
-            document as it is now.
-          </p>
-        </ConfirmModal>
 
         <ConfirmModal
           open={cancelConfirmOpen}

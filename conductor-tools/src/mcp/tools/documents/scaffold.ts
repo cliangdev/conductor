@@ -38,7 +38,9 @@ export async function scaffoldDocument(
 ): Promise<Record<string, unknown>> {
   const base = `/api/v2/projects/${config.projectId}/work-items/${params.issueId}/documents`
   try {
-    const existing = await apiGet<{ id?: string; contentHash?: string | null }>(`${base}/by-filename/${encodeURIComponent(params.filename)}`, config)
+    const existing = await apiGet<{ id?: string; filename?: string; contentHash?: string | null }>(`${base}/by-filename/${encodeURIComponent(params.filename)}`, config)
+    // The read follows a past name to the renamed document; a create at that name makes a new one, so go on to it.
+    if (existing?.filename && existing.filename !== params.filename) throw Object.assign(new Error('renamed'), { status: 404 })
     return { documentId: existing?.id, contentHash: existing?.contentHash ?? null, alreadyExists: true, message: EXISTS_MESSAGE }
   } catch (err) {
     if (!isNotFound(err)) throw err

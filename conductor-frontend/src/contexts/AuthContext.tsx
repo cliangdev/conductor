@@ -1,8 +1,9 @@
 'use client'
 
 import { loginUrlFor } from '@/lib/safe-next'
-import { createContext, useContext, useEffect, useState, ReactNode } from 'react'
+import { createContext, useContext, useEffect, useRef, useState, ReactNode } from 'react'
 import type { User, AuthResponse } from '@/types'
+import { clearAllDocumentDrafts, clearDocumentDraftsNotOwnedBy, dropDraftsForNewUser, allowDocumentDrafts, sweepStaleDocumentDrafts } from '@/components/workitems/useDocumentDraft'
 import { apiPost, setOnUnauthorized } from '@/lib/api'
 import { authErrorMessage, isEmailNotVerifiedError } from '@/lib/auth-errors'
 
@@ -56,6 +57,10 @@ export function useAuth(): AuthContextValue {
   return ctx
 }
 
+// Written by an explicit sign-out before the token is removed, so another tab can tell a sign-out from an expired
+// session (both remove `access_token`). An expired session keeps its drafts: the same person signs in again.
+const SIGNED_OUT_MARKER = 'signed_out_marker'
+
 function setAccessTokenCookie(token: string) {
   if (typeof document !== 'undefined') {
     const maxAge = 24 * 60 * 60 // 24h, matches JWT expiry
@@ -74,6 +79,9 @@ export function AuthProvider({ children }: { children: ReactNode }) {
   const [accessToken, setAccessToken] = useState<string | null>(null)
   const [loading, setLoading] = useState(true)
   const [signInError, setSignInError] = useState<string | null>(null)
+
+  const userIdRef = useRef<string | null>(null)
+  useEffect(() => { userIdRef.current = user?.id ?? null }, [user])
 
   function clearLocalAuth() {
     setUser(null)
@@ -97,6 +105,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     }
     const storedUser = localStorage.getItem('user')
     if (storedToken) {
+      sweepStaleDocumentDrafts()
       setAccessToken(storedToken)
       setAccessTokenCookie(storedToken)
       if (storedUser) {
@@ -111,7 +120,29 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     setLoading(false)
   }, [])
 
+  // Another tab signed out (not merely expired): clear and lock this tab's drafts too, so its pending flush cannot re-create them.
+  useEffect(() => {
+    function onStorage(e: StorageEvent) {
+      if (e.key === 'user' && e.newValue) {
+        // Someone else signed in from another tab: drafts of the user this tab belongs to go, and this tab stops writing.
+        try {
+          const id = (JSON.parse(e.newValue) as { id?: string }).id
+          if (id && userIdRef.current && id !== userIdRef.current) dropDraftsForNewUser(id)
+        } catch { /* not a user */ }
+        return
+      }
+      if (e.key !== 'access_token' || e.newValue !== null) return
+      if (localStorage.getItem(SIGNED_OUT_MARKER)) clearAllDocumentDrafts()
+    }
+    window.addEventListener('storage', onStorage)
+    return () => window.removeEventListener('storage', onStorage)
+  }, [])
+
   function storeSession(response: AuthResponse) {
+    allowDocumentDrafts()
+    localStorage.removeItem(SIGNED_OUT_MARKER)
+    clearDocumentDraftsNotOwnedBy(response.user.id)
+    sweepStaleDocumentDrafts()
     setUser(response.user)
     setAccessToken(response.accessToken)
     localStorage.setItem('access_token', response.accessToken)
@@ -164,6 +195,8 @@ export function AuthProvider({ children }: { children: ReactNode }) {
   }
 
   async function signOut(): Promise<void> {
+    // First, so a failing logout or Firebase call still leaves no drafts behind.
+    clearAllDocumentDrafts()
     const token = accessToken
     if (token) {
       try {
@@ -175,10 +208,19 @@ export function AuthProvider({ children }: { children: ReactNode }) {
 
     const isLocalMode = process.env.NEXT_PUBLIC_AUTH_MODE === 'local'
     if (!isLocalMode) {
-      const { auth, app } = await loadFirebase()
-      await auth.signOut(app.getFirebaseAuth())
+      try {
+        const { auth, app } = await loadFirebase()
+        await auth.signOut(app.getFirebaseAuth())
+      } catch (err) {
+        // Still signed in: whatever is typed from here on must be kept again.
+        allowDocumentDrafts()
+        throw err
+      }
     }
 
+    // Only now that nothing can fail any more: a marker left by a sign-out that threw would make a later expiry look
+    // like one. Written before the token goes, so another tab reading the token's removal finds it.
+    localStorage.setItem(SIGNED_OUT_MARKER, '1')
     setUser(null)
     setAccessToken(null)
     localStorage.removeItem('access_token')

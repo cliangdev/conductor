@@ -164,6 +164,17 @@ class WorkItemControllerListTest {
     }
 
     @Test
+    void searchTextAndLimitAreBoundIntoTheFilter() throws Exception {
+        mockMvc.perform(get(URL).param("q", "COND-1").param("limit", "20").param("parentId", "any")
+                        .header("Authorization", "Bearer valid-token"))
+                .andExpect(status().isOk());
+
+        WorkItemService.ListFilter filter = listFilter();
+        assertThat(filter.q()).isEqualTo("COND-1");
+        assertThat(filter.limit()).isEqualTo(20);
+    }
+
+    @Test
     void hierarchyAndDeliveryFiltersAreBoundAndPriorityIsMappedToItsStoredForm() throws Exception {
         mockMvc.perform(get(URL).param("parentId", "any").param("rootId", "wi-9").param("milestoneId", "m-1")
                         .param("priority", "P1").param("assigneeId", "u-2").param("sort", "priority")

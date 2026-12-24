@@ -15,6 +15,15 @@ export function readPersisted<T extends string>(key: string, isValid: (v: string
   return fallback
 }
 
+/** Reads any stored string, returning `fallback` if missing or if localStorage throws. */
+export function readPersistedString(key: string, fallback: string): string {
+  try {
+    return localStorage.getItem(key) ?? fallback
+  } catch {
+    return fallback
+  }
+}
+
 /** Reads a boolean-ish flag — any stored value (not just `'1'`) counts as set. */
 export function readPersistedFlag(key: string): boolean {
   try {

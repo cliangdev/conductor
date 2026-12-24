@@ -4,10 +4,16 @@ import userEvent from '@testing-library/user-event'
 import type { WorkflowView } from '@/types/workItem'
 import { WorkItemDescriptionCard } from './WorkItemDescriptionCard'
 
+vi.mock('@/contexts/EditorChromeContext', () => ({
+  useEditorChrome: () => ({ fullscreen: false, setFullscreen: vi.fn() }),
+}))
+
+vi.stubGlobal('ResizeObserver', class { observe() {} unobserve() {} disconnect() {} })
+
 const { toastErrorSpy } = vi.hoisted(() => ({ toastErrorSpy: vi.fn() }))
 vi.mock('@/components/ui/toast', async () => {
   const actual = await vi.importActual<typeof import('@/components/ui/toast')>('@/components/ui/toast')
-  return { ...actual, toastError: toastErrorSpy }
+  return { ...actual, toastError: toastErrorSpy, useToast: () => ({ showToast: vi.fn() }) }
 })
 
 const API = 'https://api.test'

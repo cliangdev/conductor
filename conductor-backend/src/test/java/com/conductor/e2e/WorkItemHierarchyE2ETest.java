@@ -262,6 +262,24 @@ class WorkItemHierarchyE2ETest extends AbstractE2ETest {
     }
 
     @Test
+    void aReparentedItemIsListedInTheNewParentsTreeAndLeavesItOnClear() {
+        String prd = create(Map.of("title", "PRD Y", "type", "PRD", "workflow", "ENGINEERING"));
+        String task = create(Map.of("title", "Task X", "type", "TASK", "workflow", "TASK"));
+
+        call(HttpMethod.PATCH, items() + "/" + task, Map.of("parentWorkItemId", prd), HttpStatus.OK);
+        assertThat(treeChildIds(prd)).containsExactly(task);
+
+        call(HttpMethod.PATCH, items() + "/" + task, Map.of("parentWorkItemId", ""), HttpStatus.OK);
+        assertThat(treeChildIds(prd)).isEmpty();
+    }
+
+    @SuppressWarnings("unchecked")
+    private List<Object> treeChildIds(String rootId) {
+        Map<String, Object> tree = call(HttpMethod.GET, items() + "/" + rootId + "/tree", null, HttpStatus.OK);
+        return ((List<Map<String, Object>>) tree.get("children")).stream().map(c -> c.get("id")).toList();
+    }
+
+    @Test
     void reparentingIsGuardedAndDeletingAParentNeedsCascade() {
         String prd = create(Map.of("title", "Parent", "type", "PRD", "workflow", "ENGINEERING"));
         String child = create(Map.of("title", "Child", "parentWorkItemId", prd));
@@ -270,6 +288,7 @@ class WorkItemHierarchyE2ETest extends AbstractE2ETest {
         // Making the PRD a child of its own grandchild would be a cycle.
         call(HttpMethod.PATCH, items() + "/" + prd, Map.of("parentWorkItemId", grandchild), HttpStatus.CONFLICT);
         call(HttpMethod.PATCH, items() + "/" + prd, Map.of("parentWorkItemId", prd), HttpStatus.BAD_REQUEST);
+        call(HttpMethod.PATCH, items() + "/" + child, Map.of("parentWorkItemId", "no-such-item"), HttpStatus.NOT_FOUND);
         call(HttpMethod.PATCH, items() + "/" + child, Map.of("priority", "P9"), HttpStatus.BAD_REQUEST);
         call(HttpMethod.PATCH, items() + "/" + child, Map.of("appetite", "soon"), HttpStatus.BAD_REQUEST);
 

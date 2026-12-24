@@ -10,7 +10,7 @@ How documents attached to a Work Item (`prd.html`, `prd.md`, specs, reports) are
 - A document saved before this change still holds its text in its database row until it moves to storage, either on its next save or by the background job `document-storage-backfill`, which copies such documents into storage in small batches. The job is off until `conductor.documents.backfill.enabled=true` (env `CONDUCTOR_DOCUMENTS_BACKFILL_ENABLED`) is set, which is done only after the new code has soaked and `conductor.documents.row-copy.enabled` is off. While the row copy is still on, an enabled run refuses with a WARN and touches nothing. Reads are unaffected: they return the same text and hash before and after the move. See [the Cloud Scheduler runbook](workflows.md#operator-runbook-cloud-scheduler) (step 6).
 - Transition (expand/contract): while `conductor.documents.row-copy.enabled` is on (the default), every save also writes the text into the row's `content` column, in the same transaction. The release before cloud storage reads only that column, so a rollback shows no empty documents. Storage stays the source of truth: a read prefers the row text, which is always byte-identical to the object, and a row the old release rewrote is read from its text, never from a mismatched object. Turn it off, then drop the column's use, once rolling back to that release is no longer wanted.
 - An object that is missing or does not match its hash answers 503 "This document's content is temporarily unavailable" (the document id is logged at ERROR); never wrong text.
-- Deleting a document or a Work Item removes all its stored versions. Earlier versions stay in storage until then; a History button beside the full-view toggle opens a panel of grouped versions and shows any one read-only (`GET .../documents/{filename}/versions/{number}`). See [Version history](#version-history).
+- Deleting a Work Item removes all its stored versions. Deleting a document moves it to [Trash](#trash-cond-161-cond-162-cond-163) and a purge removes its versions after 30 days. Earlier versions stay in storage until then; a History button beside the full-view toggle opens a panel of grouped versions and shows any one read-only (`GET .../documents/{filename}/versions/{number}`). See [Version history](#version-history).
 - **Version names.** `PUT .../documents/{filename}/versions/{number}/name` with `{"name": "..."}` names, renames or clears a version and returns the `VersionSummary`. The name is trimmed and must be 1-100 characters with no control characters or line breaks (otherwise 422 and the old name stays); an empty or blank name clears it. Names may repeat. It is metadata only: one UPDATE of the version row, no new version, no content change, no document lock. Editor or Admin only (a Reviewer-only member gets 403, a non-member 404, an unknown version 404). `GET .../versions?named=true` lists only named versions, filtered in SQL before the 50-per-page cursor. In History a "Named only" toggle uses it, and named versions are never folded into a group. Names render as plain text.
 - The `contentHash` the tools return is the SHA-256 of the current text. It is the version's identity.
 
@@ -25,13 +25,14 @@ How documents attached to a Work Item (`prd.html`, `prd.md`, specs, reports) are
 - **MCP tools.** `list_document_versions`, `read_document_version` (windowed like `read_document`), `compare_document_versions` (unified diff, counts, cut at a size cap), `restore_document_version` (needs `baseContentHash`), `name_document_version`. Viewing never changes the current document.
 - **API-key attribution.** A save made with an API key is source `agent`. A project key (no user behind it) is authored by the key's name; a user key keeps its owner as author with the key's name as the label. The name is stripped of control characters, trimmed and cut to 100 characters; a blank name falls back to the actor's own label.
 
-## The three tools
+## The document tools
 
 | Tool | Use it to |
 |---|---|
 | `read_document` | Read text plus `contentHash`. Always do this before changing an existing document. |
 | `edit_document` | Change part of a document by exact-text replacement. The default for revisions. |
 | `write_document` | Create a document, or replace one whole. Takes `content`, or `path` to upload a file from the linked repo. |
+| `rename_document` | Change a document's filename only. See [Rename](#rename). |
 
 `scaffold_document` is deprecated: it only creates an empty document. Use `write_document`.
 
@@ -60,6 +61,68 @@ The file must be a regular file inside the repo linked to the project (or, with 
 ### Read cap
 
 `read_document` returns a whole document up to 150,000 characters. A larger one returns its first part with numbered lines, `partial=true` and a notice giving the next `offset`. Use `offset` and `limit` (1-based line numbers) for ranged reads; each line comes back as number, tab, line. The number and tab are not document text: leave them out of `oldText`. Lines over 10,000 characters are cut. The `contentHash` is always the whole document's.
+
+## Web editing
+
+Editors (and Admins) can edit a Work Item's documents in the web app. Agents still author by default; this is the same save path, with the same rules.
+
+- **Where.** An Edit control on the open document. Markdown opens in an editor with a live preview. HTML opens as source with an HTML preview. A Reviewer-only member sees no edit controls.
+- **Desktop only.** The controls need a window of 768 px or wider. Rename and Delete in the tab menu are desktop only too. A window made narrower while the editor is open leaves it open. Posts (documents of a publishing Workflow) have no editor, no New document and no Upload: the caption card is the content.
+- **Saving.** A save is a `PUT` that names the document's base hash (the hash the editor opened) and its `documentId`. It adds a version with source `web`. Identical text adds none. The text is read-only while the save runs.
+- **Conflict.** If the document changed since the editor opened, nothing is saved and the dialog "This doc changed since you opened it" offers Reload or Replace with mine. Replacing saves your text as a new version; the other version stays in History.
+- **Deleted.** If the document was deleted meanwhile, the dialog "This document was deleted" offers Save as a new document or Discard.
+- **Renamed.** If it was renamed meanwhile, the server refuses the old name (see [Rename](#rename)) and the editor sends the save once more to the new name.
+- **Size.** A document over 5 MB (5,242,880 bytes of UTF-8) is not opened for editing: "Too large to edit here; upload a new file instead." Upload takes a `.html`, `.htm` or `.md` file up to 5 MB.
+- **New documents.** The New Work Item dialog has an optional First document name (not for Posts). A Work Item with no documents shows New document (desktop only) and Upload.
+- **Delete.** The tab menu's Delete moves the document to Trash. Restoring it from Trash brings back its versions and comments. A document open in the editor cannot be deleted until it is closed.
+- **While the editor is open.** Upload is off, and so are Rename and Delete of that document. The Full view shortcuts (F, Escape) do nothing, so nothing closes the editor over your text.
+- **Empty documents.** An empty document keeps its Edit, History and Full view controls.
+- **Work Item fields.** Editors also change the title, parent and description in the UI. On a publishing Workflow the title is read-only from review on, as the approval would not cover the change. A description is Markdown; a single line break starts a new line. Unsaved description and caption text is kept as a browser draft too (`doc_draft_{userId}_description-{workItemId}`).
+
+## Browser drafts
+
+The editor keeps unsaved text in this browser only, never on the server. A closed tab or a dropped connection does not lose it.
+
+- **Key.** One draft per user and document (`doc_draft_{userId}_{documentId}` in local storage). One account's draft is never offered to another. A rename keeps the key.
+- **Content.** The text, the base hash it was typed over, and the time of the last change. Written about 0.75 s after you stop typing.
+- **Restore.** A restored draft saves against its own base hash. If the document changed meanwhile, the conflict dialog appears as usual.
+- **7 days.** A draft older than 7 days, or one that is not a valid draft, is dropped once per app load.
+- **When a draft is removed.** A successful save (an older draft still on offer stays). Discard on the restore offer. Discard in the "Discard unsaved changes?" prompt (unless a save is running: the draft then stays until that save works), however you got there: a tab switch, History, Back or Forward, a link inside the app, or Cancel. Deleting the document. Sign-out. The 7-day sweep.
+- **When a draft stays.** Keep editing in that prompt. Closing the tab or the browser, including the browser's own "Leave site?" prompt, which the page cannot see the answer to. An expired session. Closing the editor with the restore offer still open and nothing typed.
+- **Sign-out.** Signing out removes every document draft in the browser, not only the signed-out user's. Sign-out in one tab clears the drafts in the other tabs too, and blocks writes from an editor still open there. An expired session is not a sign-out: the drafts stay, and the same user is offered them after signing in again. When a different user signs in on this browser, every draft that is not theirs is deleted at that moment. Deleting a document removes its draft.
+
+## Rename
+
+`POST /api/v2/projects/{projectId}/work-items/{workItemId}/documents/{docId}/rename` with `{"filename": "..."}`. Editor or Admin. In the web app: the tab menu, Rename. In MCP: `rename_document` (`issueId`, `filename`, `newFilename`).
+
+- **What changes.** Only the filename. The id, versions and comments stay. No version is added. Search shows the new name. Renaming to the current name succeeds and changes nothing.
+- **Rules (422, nothing changes).** The new name must be at least one character; have no `/` or `\`; no `..`; no control, zero-width or bidirectional characters (including the byte-order mark); no space at either end; be at most 255 bytes of UTF-8; and keep the extension (case ignored; `.html` and `.htm` may swap). A name that is only the extension is refused. The message is plain text, shown as is in the dialog.
+- **One table of names.** The server and the dialog check the same cases in `conductor-backend/src/test/resources/rename-name-rules.json`. Add any new case there, not in one side's test.
+- **409 `That name is taken`.** A live document of the Work Item holds the name. A name held only by a document in Trash is free.
+- **Command names.** Conductor commands look for `prd.html`, `prd.md` and `test-plan.md` by name. The dialog and `rename_document` warn that renaming these can break them. It is not refused.
+- **Past filenames.** Each rename keeps the old name (table `document_past_filenames`, one row per document and name). Only reads follow a past name: a read of it opens the renamed document, and the response shows its current `filename`. The version list and version reads do not follow a past name (404), but take an optional `documentId` that wins over the name; History in the web app sends it, so it stays on its document through a rename. This holds within the Work Item only. A live document holding the name now wins. When two documents once had the same name, the most recent rename wins. A document in Trash does not resolve by a past name until it is restored.
+- **Writes never follow silently.** A `PUT` with `baseContentHash` for a past name is a 409 with `currentFilename` and nothing is written. A `PATCH` edit for a past name is the same 409. A `PUT` with no hash for a past name creates a new document.
+- **`documentId`.** The `PUT` write, the version restore and the version name requests take an optional `documentId`. It protects against a name that now belongs to another document. When sent, it must be the live document that holds the filename in the path. That document live under another name is a 409 with `currentFilename`, whatever holds the requested name now. A document in Trash, purged or on another Work Item is the 409 "no longer exists", with no other hint. Without it the filename alone decides, so older clients keep working. The web app sends it on every write to an existing document. Never send it when creating.
+- **Older clients.** A client that sends neither `X-Conductor-Client` nor `baseContentHash` is still accepted for now (`conductor.documents.require-base-hash-for-legacy-clients=false`). At a past filename, its write creates a new document, like any write without a hash. Only a write with a hash gets the 409 with `currentFilename`. A client that does send `X-Conductor-Client` and no hash also creates a new document at a past name: the 428 applies only to an existing document with content at that live name, where the legacy client overwrites (last write wins, with `Deprecation`) and the identified one gets the 428.
+
+| Tool | With a past filename |
+|---|---|
+| `read_document` | Opens the renamed document. The result has the current `filename` and `renamedFrom`. |
+| `write_document` | With `baseContentHash`: error "was renamed to X", nothing written. Without: creates a new document. |
+| `edit_document` | Error "was renamed to X", nothing saved. |
+| `rename_document` | Refuses: "is now called X". It acts only on the document you named. |
+| `scaffold_document` | Deprecated. Still creates a new document at that name. |
+
+## Changed since you reviewed
+
+A reviewer's verdict shows when the Work Item's documents changed after it.
+
+- **Snapshot.** Each verdict (approve, request changes, comment) records the content hash and latest version number of every live document of the Work Item (table `review_document_snapshots`, column `reviews.documents_snapshot_at`). A reviewer has one current verdict, so a new verdict replaces the snapshot.
+- **Compare.** `GET .../work-items/{workItemId}/reviews` compares each snapshot with the documents now, by content hash. Every save source counts (web, agent, suggestion, restore). An edit that was undone is not a change.
+- **Result.** `stale` is true and `changedDocuments` lists `{documentId, filename, change, fromVersion, toVersion}`, sorted by filename. `change` is `changed`, `added` (no `fromVersion`) or `removed` (no `toVersion`). A removed document stays named, even after a hard delete.
+- **Never stale.** A verdict given before snapshots existed has no snapshot and is never stale. A Work Item with no documents at verdict time still gets a snapshot, so a document added later shows as added.
+- **Informational.** It changes no status and voids no approval.
+- **UI.** Under the reviewer: "Changed since you reviewed", then one line per document. A changed document links to History compare, `v3 to v5`. The check uses a fixed number of queries however many documents or reviewers there are; `scripts/review-flags-timing.py` measures it (see [performance.md](performance.md#review-flags-timingpy)).
 
 ## Errors and fixes
 

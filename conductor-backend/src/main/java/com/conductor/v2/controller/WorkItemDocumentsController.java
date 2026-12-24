@@ -9,6 +9,7 @@ import com.conductor.generated.v2.model.DocumentVersionPage;
 import com.conductor.generated.v2.model.EditDocumentRequest;
 import com.conductor.generated.v2.model.EditDocumentResponse;
 import com.conductor.generated.v2.model.NameVersionRequest;
+import com.conductor.generated.v2.model.RenameDocumentRequest;
 import com.conductor.generated.v2.model.RestoreVersionRequest;
 import com.conductor.generated.v2.model.RestoreVersionResponse;
 import com.conductor.generated.v2.model.UpsertDocumentByFilenameRequest;
@@ -75,7 +76,7 @@ public class WorkItemDocumentsController implements WorkItemDocumentsApi {
     @Override
     public ResponseEntity<List<DocumentSummaryResponse>> listWorkItemDocuments(String projectId, String workItemId) {
         List<DocumentSummaryResponse> documents = documentService.listDocuments(projectId, workItemId).stream()
-                .map(WorkItemDocumentsController::toV2Summary)
+                .map(v -> toV2Summary(v).pastFilenames(v.pastFilenames()))
                 .toList();
         return ResponseEntity.ok(documents);
     }
@@ -90,6 +91,15 @@ public class WorkItemDocumentsController implements WorkItemDocumentsApi {
     public ResponseEntity<DocumentResponse> getWorkItemDocumentByFilename(String projectId, String workItemId,
                                                                           String filename) {
         return ResponseEntity.ok(toV2(documentService.getDocumentByFilename(projectId, workItemId, filename)));
+    }
+
+    @Override
+    public ResponseEntity<DocumentSummaryResponse> renameWorkItemDocument(String projectId, String workItemId,
+                                                                          String docId,
+                                                                          RenameDocumentRequest renameDocumentRequest) {
+        DocumentView renamed = documentService.renameDocument(projectId, workItemId, docId,
+                renameDocumentRequest.getFilename());
+        return ResponseEntity.ok(toV2Summary(renamed));
     }
 
     @Override
@@ -108,7 +118,8 @@ public class WorkItemDocumentsController implements WorkItemDocumentsApi {
         boolean allowMissingBase = !identified && !requireBaseHashForLegacyClients;
         DocumentWriteResult saved = documentService.upsertDocumentByFilename(projectId, workItemId, filename,
                 upsertDocumentByFilenameRequest.getContent(), upsertDocumentByFilenameRequest.getContentType(),
-                upsertDocumentByFilenameRequest.getBaseContentHash(), null, allowMissingBase);
+                upsertDocumentByFilenameRequest.getBaseContentHash(), null, allowMissingBase, null,
+                upsertDocumentByFilenameRequest.getDocumentId());
         DocumentResponse body = new DocumentResponse(saved.id(), workItemId, filename, saved.contentType(),
                 saved.createdAt())
                 .content(upsertDocumentByFilenameRequest.getContent())
@@ -126,9 +137,10 @@ public class WorkItemDocumentsController implements WorkItemDocumentsApi {
     @Override
     public ResponseEntity<DocumentVersionPage> listWorkItemDocumentVersions(String projectId, String workItemId,
                                                                             String filename, Integer limit,
-                                                                            String cursor, Boolean named) {
+                                                                            String cursor, Boolean named,
+                                                                            String documentId) {
         DocumentVersionService.Page page = documentService.listVersions(projectId, workItemId, filename, limit,
-                cursor, Boolean.TRUE.equals(named));
+                cursor, Boolean.TRUE.equals(named), documentId);
         List<VersionSummary> versions = page.versions().stream()
                 .map(WorkItemDocumentsController::toVersionSummary)
                 .toList();
@@ -138,8 +150,10 @@ public class WorkItemDocumentsController implements WorkItemDocumentsApi {
     @Override
     public ResponseEntity<DocumentVersionContent> getWorkItemDocumentVersion(String projectId, String workItemId,
                                                                              String filename, Integer number,
-                                                                             Integer offset, Integer limit) {
-        DocumentService.VersionContent read = documentService.readVersion(projectId, workItemId, filename, number);
+                                                                             Integer offset, Integer limit,
+                                                                             String documentId) {
+        DocumentService.VersionContent read = documentService.readVersion(projectId, workItemId, filename, number,
+                documentId);
         VersionSummary summary = toVersionSummary(read.version());
         // A generous allowance for the summary and field names around the content.
         DocumentTextWindow.Window window = DocumentTextWindow.of(read.content(), offset, limit, 1_000);
@@ -155,7 +169,7 @@ public class WorkItemDocumentsController implements WorkItemDocumentsApi {
             String projectId, String workItemId, String filename, Integer number,
             RestoreVersionRequest restoreVersionRequest) {
         DocumentService.RestoreOutcome outcome = documentService.restoreVersion(projectId, workItemId, filename,
-                number, restoreVersionRequest.getBaseContentHash());
+                number, restoreVersionRequest.getBaseContentHash(), restoreVersionRequest.getDocumentId());
         RestoreVersionResponse body = new RestoreVersionResponse(outcome.alreadyCurrent());
         if (outcome.version() != null) {
             body.version(toVersionSummary(outcome.version()));
@@ -168,7 +182,7 @@ public class WorkItemDocumentsController implements WorkItemDocumentsApi {
                                                                       String filename, Integer number,
                                                                       NameVersionRequest nameVersionRequest) {
         return ResponseEntity.ok(toVersionSummary(documentService.nameVersion(projectId, workItemId, filename,
-                number, nameVersionRequest.getName())));
+                number, nameVersionRequest.getName(), nameVersionRequest.getDocumentId())));
     }
 
     private static VersionSummary toVersionSummary(DocumentVersionService.Summary v) {

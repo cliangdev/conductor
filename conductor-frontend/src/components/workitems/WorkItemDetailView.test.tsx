@@ -334,7 +334,7 @@ describe('WorkItemDetailView', () => {
     expect(await screen.findByText('My PRD')).toBeInTheDocument()
     // The documents section shows its own placeholder rather than blocking the page.
     expect(screen.getByLabelText('Loading documents')).toBeInTheDocument()
-    expect(screen.queryByText('No documents attached yet')).not.toBeInTheDocument()
+    expect(screen.queryByText('No documents yet')).not.toBeInTheDocument()
   })
 
   it('does not fetch the item a second time when the route hands it over', async () => {
@@ -357,6 +357,16 @@ describe('WorkItemDetailView', () => {
     await userEvent.click(screen.getByLabelText('Add a tag'))
     await waitFor(() => expect(getUrls.filter((u) => /\/work-items$/.test(u))).toHaveLength(1))
   })
+
+  it.each([['DRAFT', true], ['IN_REVIEW', false], ['APPROVED', false], ['SCHEDULED', false]])(
+    'a Post title in %s can be edited: %s (an approval does not cover a later title)', async (status, editable) => {
+      viewOverride = MARKETING
+      ISSUE = { ...ISSUE, status, workflow: 'MARKETING' }
+      await renderView()
+      await waitFor(() => expect(getUrls.some((u) => u.includes('/publish-preflight'))).toBe(true))
+      await waitFor(() => expect(screen.queryByRole('button', { name: 'My PRD' }) !== null).toBe(editable))
+      expect(screen.getAllByText('My PRD').length).toBeGreaterThan(0)
+    })
 
   it('asks for available-transitions once for a Post, though two controls show them', async () => {
     viewOverride = MARKETING
@@ -521,7 +531,7 @@ describe('WorkItemDetailView', () => {
     DOCS = []
     await renderView()
 
-    const matches = await screen.findAllByText(/no documents attached yet/i)
+    const matches = await screen.findAllByText(/no documents yet/i)
     expect(matches).toHaveLength(1)
   })
 
@@ -1355,7 +1365,7 @@ describe('HTML documents', () => {
         await waitFor(() => expect(apiPut).toHaveBeenCalledTimes(1))
         expect(apiPut).toHaveBeenCalledWith(
           PUT_URL,
-          { content: '<p>new</p>', contentType: 'text/html', baseContentHash: 'h1' },
+          { content: '<p>new</p>', contentType: 'text/html', baseContentHash: 'h1', documentId: 'doc-1' },
           'token',
           { 'X-Conductor-Client': 'web' }
         )
@@ -1378,7 +1388,7 @@ describe('HTML documents', () => {
 
         await userEvent.click(modal.getByRole('button', { name: 'Replace current version' }))
         await waitFor(() => expect(apiPut).toHaveBeenCalledTimes(2))
-        expect(apiPut.mock.calls[1][1]).toEqual({ content: '<p>new</p>', contentType: 'text/html', baseContentHash: 'h2' })
+        expect(apiPut.mock.calls[1][1]).toEqual({ content: '<p>new</p>', contentType: 'text/html', baseContentHash: 'h2', documentId: 'doc-1' })
         await waitFor(() => expect(toastSuccessSpy).toHaveBeenCalledWith('Uploaded prd.html'))
       })
 
@@ -1417,7 +1427,7 @@ describe('HTML documents', () => {
         expect(apiPut.mock.calls[0][1]).toEqual({ content: '<p>mine</p>', contentType: 'text/html' })
         await userEvent.click(modal.getByRole('button', { name: 'Replace current version' }))
         await waitFor(() => expect(apiPut).toHaveBeenCalledTimes(2))
-        expect(apiPut.mock.calls[1][1]).toEqual({ content: '<p>mine</p>', contentType: 'text/html', baseContentHash: 'live' })
+        expect(apiPut.mock.calls[1][1]).toEqual({ content: '<p>mine</p>', contentType: 'text/html', baseContentHash: 'live', documentId: 'doc-9' })
       })
 
       it('creates the document again, without a hash, when it was deleted since the page loaded', async () => {
@@ -1430,6 +1440,45 @@ describe('HTML documents', () => {
         expect(apiPut.mock.calls[1][1]).toEqual({ content: '<p>new</p>', contentType: 'text/html' })
         await waitFor(() => expect(toastSuccessSpy).toHaveBeenCalledWith('Uploaded prd.html'))
         expect(screen.queryByTestId('modal')).not.toBeInTheDocument()
+      })
+
+      describe('when the document was renamed since the page loaded (COND-193)', () => {
+        const renamedMeanwhile = () => apiPut.mockImplementationOnce(async () => {
+          DOCS = [{ id: 'doc-1', filename: 'final.html', contentType: 'text/html', content: HTML, contentHash: 'h2' }]
+          throw Object.assign(new Error('renamed'), {
+            status: 409, detail: 'renamed', extensions: { currentFilename: 'final.html' },
+          })
+        })
+
+        it('does not create a duplicate under the old name: it asks, naming the new one, and replaces there on request', async () => {
+          DOCS = [{ id: 'doc-1', filename: 'prd.html', contentType: 'text/html', content: HTML, contentHash: 'h1' }]
+          renamedMeanwhile()
+          await renderView()
+          await upload('prd.html', '<p>new</p>')
+          await confirmReplace()
+
+          const modal = within(await screen.findByTestId('modal'))
+          expect(modal.getByText(/renamed to final\.html/i)).toBeInTheDocument()
+          expect(apiPut).toHaveBeenCalledTimes(1)
+          // The upload says which document it overwrites, so a name taken by another document cannot be written to.
+          expect(apiPut.mock.calls[0][1]).toMatchObject({ baseContentHash: 'h1', documentId: 'doc-1' })
+
+          await userEvent.click(modal.getByRole('button', { name: 'Replace current version' }))
+          await waitFor(() => expect(apiPut).toHaveBeenCalledTimes(2))
+          expect(apiPut.mock.calls[1][0]).toBe('/api/v2/projects/proj-1/work-items/wi-1/documents/final.html')
+          expect(apiPut.mock.calls[1][1]).toEqual({ content: '<p>new</p>', contentType: 'text/html', baseContentHash: 'h2', documentId: 'doc-1' })
+          expect(DOCS.map((d) => d.filename)).toEqual(['final.html'])
+        })
+
+        it('keeping the current version writes nothing more', async () => {
+          DOCS = [{ id: 'doc-1', filename: 'prd.html', contentType: 'text/html', content: HTML, contentHash: 'h1' }]
+          renamedMeanwhile()
+          await renderView()
+          await upload('prd.html', '<p>new</p>')
+          await confirmReplace()
+          await userEvent.click(await screen.findByRole('button', { name: 'Keep current version' }))
+          expect(apiPut).toHaveBeenCalledTimes(1)
+        })
       })
 
       it('drops the pending upload, and sends nothing, when another Work Item is shown', async () => {

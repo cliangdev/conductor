@@ -6,7 +6,7 @@ import { useEffect, useState } from 'react'
 import { useParams, useRouter } from 'next/navigation'
 import { useAuth } from '@/contexts/AuthContext'
 import { apiErrorMessage } from '@/lib/api'
-import { getDoc } from '@/lib/docs-api'
+import { getDoc, updateDoc } from '@/lib/docs-api'
 import type { ProjectDoc } from '@/lib/docs-api'
 import { DocEditor } from '@/components/docs/DocEditor'
 import { usePermissions } from '@/contexts/PermissionsContext'
@@ -38,8 +38,33 @@ export default function DocEditPage() {
     load()
   }, [accessToken, projectId, docId])
 
-  function handleSaved(updatedDoc: ProjectDoc) {
-    router.push(`/app/projects/${projectId}/docs/${updatedDoc.id}`)
+  function toVersion(d: ProjectDoc) {
+    return { content: d.content ?? '', hash: d.contentHash ?? '' }
+  }
+
+  async function save(value: string, baseHash: string) {
+    return toVersion(await updateDoc(projectId, docId, value, accessToken!, baseHash))
+  }
+
+  async function loadLatest() {
+    return toVersion(await getDoc(projectId, docId, accessToken!))
+  }
+
+  async function uploadImage(file: File) {
+    const formData = new FormData()
+    formData.append('image', file)
+    const apiUrl = process.env.NEXT_PUBLIC_API_URL ?? ''
+    const res = await fetch(`${apiUrl}/api/v1/projects/${projectId}/docs/${docId}/images`, {
+      method: 'POST',
+      headers: { Authorization: `Bearer ${accessToken}` },
+      body: formData,
+    })
+    if (!res.ok) throw new Error((await res.text()) || `Upload failed (${res.status})`)
+    return (await res.json()) as { markdownSnippet: string }
+  }
+
+  function handleSaved() {
+    router.push(`/app/projects/${projectId}/docs/${docId}`)
   }
 
   function handleCancel() {
@@ -68,10 +93,13 @@ export default function DocEditPage() {
   return (
     <div className="flex flex-col h-full">
       <DocEditor
-        doc={doc}
-        projectId={projectId}
-        token={accessToken!}
+        initialContent={doc.content ?? ''}
+        initialHash={doc.contentHash ?? ''}
+        title={doc.title}
         canEdit={canEdit}
+        save={save}
+        loadLatest={loadLatest}
+        uploadImage={uploadImage}
         onSaved={handleSaved}
         onCancel={handleCancel}
       />

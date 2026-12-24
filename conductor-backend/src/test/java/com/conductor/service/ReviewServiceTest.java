@@ -60,6 +60,9 @@ class ReviewServiceTest {
     private LifecycleTriggerDispatcher lifecycleTriggerDispatcher;
 
     @Mock
+    private ReviewDocumentSnapshots documentSnapshots;
+
+    @Mock
     private WorkItemService workItemService;
 
     @Mock

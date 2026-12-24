@@ -1,4 +1,5 @@
 import { test, expect, type APIRequestContext, type Page } from '@playwright/test'
+import { BACKEND } from './doc-editing-stack'
 import { setActiveProjectInStorage } from './helpers'
 
 /**
@@ -8,7 +9,6 @@ import { setActiveProjectInStorage } from './helpers'
  * Like the other live specs this runs against the backend below with the login from `auth.setup.ts`;
  * it creates its own project, a PRD with two documents and a sub-item through the API.
  */
-const BACKEND = process.env.PW_BACKEND_URL ?? 'http://localhost:8080'
 
 const headers = (t: string) => ({ Authorization: `Bearer ${t}`, 'Content-Type': 'application/json' })
 
@@ -60,7 +60,8 @@ async function seed(page: Page, request: APIRequestContext): Promise<Seeded> {
 
 /** Opens a Work Item by id; the legacy route redirects to its workflow URL, keeping the query. */
 async function openItem(page: Page, s: Seeded, id: string, query = '') {
-  await page.goto(`/app/projects/${s.projectId}/issues/${id}${query}`)
+  // 'commit', not 'load': the legacy route redirects while the page is still loading, which aborts a goto that waits for load.
+  await page.goto(`/app/projects/${s.projectId}/issues/${id}${query}`, { waitUntil: 'commit' })
   await page.waitForURL((url) => !url.pathname.includes(`/issues/${id}`), { timeout: 15000 })
 }
 
@@ -72,6 +73,8 @@ test.describe('Work Item tab links', () => {
   test('a document tab is in the URL and survives reload, a fresh browser and Back (E1–E4)', async ({ page, request, browser }) => {
     const s = await seed(page, request)
     await page.goto(`/app/projects/${s.projectId}`)
+    // The workspace root redirects to the Issues list after the page commits; Back must land where that settled.
+    await page.waitForURL((url) => url.pathname !== `/app/projects/${s.projectId}`)
     const before = page.url()
 
     await openItem(page, s, s.prdId)

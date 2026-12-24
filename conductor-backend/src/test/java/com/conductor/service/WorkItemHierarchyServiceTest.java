@@ -305,7 +305,8 @@ class WorkItemHierarchyServiceTest {
         WorkItem task = item("t1", "TASK", "TODO", null);
 
         assertThatThrownBy(() -> service.setParent(PROJECT, task, "foreign"))
-                .isInstanceOf(BusinessException.class).hasMessageContaining("not found in this project");
+                .isInstanceOf(jakarta.persistence.EntityNotFoundException.class)
+                .hasMessageContaining("not found in this project");
         assertThat(task.getParentWorkItemId()).isNull();
     }
 
@@ -314,7 +315,7 @@ class WorkItemHierarchyServiceTest {
         WorkItem task = item("t1", "TASK", "TODO", null);
 
         assertThatThrownBy(() -> service.setParent(PROJECT, task, "nope"))
-                .isInstanceOf(BusinessException.class);
+                .isInstanceOf(jakarta.persistence.EntityNotFoundException.class);
     }
 
     @Test

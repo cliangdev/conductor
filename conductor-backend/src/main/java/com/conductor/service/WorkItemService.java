@@ -39,6 +39,8 @@ import java.time.LocalDate;
 import java.time.format.DateTimeParseException;
 import java.time.OffsetDateTime;
 import java.time.ZoneId;
+import org.springframework.data.domain.PageRequest;
+import org.springframework.data.domain.Pageable;
 import java.util.Collection;
 import java.util.Comparator;
 import java.util.LinkedHashSet;
@@ -403,6 +405,9 @@ public class WorkItemService {
         verifyMembership(projectId, caller.getId());
         projectSecurityService.requireEditor(projectId, caller.getId());
         WorkItem workItem = findWorkItemInProject(projectId, workItemId);
+        if (title != null && title.isBlank()) {
+            throw new BusinessException("A title is required");
+        }
 
         String validatedTimezone = validateTimezone(scheduleTimezone);
 
@@ -490,7 +495,7 @@ public class WorkItemService {
         }
 
         if (title != null) {
-            workItem.setTitle(title);
+            workItem.setTitle(title.trim());
         }
         if (description != null) {
             workItem.setDescription(description);
@@ -655,11 +660,12 @@ public class WorkItemService {
      * items only), {@code any} (children included) or a Work Item id (that item's direct children);
      * {@code rootId} narrows to the whole subtree beneath that item and overrides {@code parentId}. {@code
      * priority} is the stored 0..3 form. {@code sort} is {@code updated|created|priority|dueOn|sequence}, or
-     * null to leave the order alone.
+     * null to leave the order alone. {@code q} keeps items whose display id or title contains it (case
+     * insensitive); {@code limit} caps the result after filtering and ordering.
      */
     public record ListFilter(String type, String status, String workflow, String tag, LocalDate dueBefore,
                              String parentId, String rootId, String milestoneId, Integer priority,
-                             String assigneeId, String sort) {
+                             String assigneeId, String sort, String q, Integer limit) {
 
         public static final String PARENT_NONE = "none";
         public static final String PARENT_ANY = "any";
@@ -667,7 +673,8 @@ public class WorkItemService {
         /** The pre-hierarchy list: children included, so a caller that predates them sees what it always did. */
         public static ListFilter withoutHierarchy(String type, String status, String workflow, String tag,
                                                   LocalDate dueBefore) {
-            return new ListFilter(type, status, workflow, tag, dueBefore, PARENT_ANY, null, null, null, null, null);
+            return new ListFilter(type, status, workflow, tag, dueBefore, PARENT_ANY, null, null, null, null, null, null,
+                    null);
         }
     }
 
@@ -703,10 +710,23 @@ public class WorkItemService {
 
         // The tag is normalised the same way it is on write, or filtering by a tag someone typed with a
         // capital would silently match nothing.
-        List<WorkItem> items = workItemRepository.findByProjectFiltered(projectId, blankToNull(filter.type()),
-                blankToNull(filter.status()), blankToNull(filter.workflow()), normalizeTag(filter.tag()),
-                parentFilter, topLevelOnly, blankToNull(filter.milestoneId()), filter.priority(),
-                blankToNull(filter.assigneeId()));
+        String q = blankToNull(filter.q() == null ? null : filter.q().trim());
+        Integer limit = filter.limit() == null ? null : Math.max(1, Math.min(filter.limit(), MAX_LIST_LIMIT));
+        List<WorkItem> items;
+        if (q == null && limit == null) {
+            items = workItemRepository.findByProjectFiltered(projectId, blankToNull(filter.type()),
+                    blankToNull(filter.status()), blankToNull(filter.workflow()), normalizeTag(filter.tag()),
+                    parentFilter, topLevelOnly, blankToNull(filter.milestoneId()), filter.priority(),
+                    blankToNull(filter.assigneeId()));
+        } else {
+            // Search and page in SQL. The page is only safe when nothing narrows the rows afterwards in Java.
+            boolean pageInSql = limit != null && subtree == null && filter.dueBefore() == null;
+            items = workItemRepository.searchByProjectFiltered(projectId, blankToNull(filter.type()),
+                    blankToNull(filter.status()), blankToNull(filter.workflow()), normalizeTag(filter.tag()),
+                    parentFilter, topLevelOnly, blankToNull(filter.milestoneId()), filter.priority(),
+                    blankToNull(filter.assigneeId()), q == null ? null : likePattern(q),
+                    pageInSql ? PageRequest.of(0, limit) : Pageable.unpaged());
+        }
 
         if (subtree != null) {
             Set<String> inSubtree = subtree;
@@ -720,7 +740,27 @@ public class WorkItemService {
                     .sorted(Comparator.comparing(WorkItem::getDueOn))
                     .toList();
         }
-        return sorted(items, filter.sort());
+        items = exactIdFirst(sorted(items, filter.sort()), q);
+        return limit != null && items.size() > limit ? items.subList(0, limit) : items;
+    }
+
+    /** Largest page {@code limit} can ask for. */
+    public static final int MAX_LIST_LIMIT = 100;
+
+    /** A lower-cased contains-pattern for LIKE ... ESCAPE '\', with the user's {@code % _ \} taken literally. */
+    public static String likePattern(String text) {
+        String escaped = text.toLowerCase(Locale.ROOT).replace("\\", "\\\\").replace("%", "\\%").replace("_", "\\_");
+        return "%" + escaped + "%";
+    }
+
+    /** The item whose display id is exactly the search text, ahead of the rest in their own order. */
+    private static List<WorkItem> exactIdFirst(List<WorkItem> items, String q) {
+        if (q == null) {
+            return items;
+        }
+        return items.stream()
+                .sorted(Comparator.comparing(i -> !(i.getProject().getKey() + "-" + i.getSequenceNumber()).equalsIgnoreCase(q)))
+                .toList();
     }
 
     /** Orders by {@code sort}; null or unknown leaves the order as it came. Items missing the key sort last. */

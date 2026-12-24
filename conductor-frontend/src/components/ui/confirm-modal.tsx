@@ -1,6 +1,6 @@
 'use client'
 
-import type { ReactNode } from 'react'
+import type { ReactNode, RefObject } from 'react'
 import { Modal } from '@/components/ui/modal'
 import { Button } from '@/components/ui/button'
 
@@ -24,6 +24,10 @@ export interface ConfirmModalProps {
   confirmDisabled?: boolean
   onConfirm: () => void
   onCancel: () => void
+  /** Escape or a click outside. Defaults to onCancel; give it when the cancel button does more than close. */
+  onDismiss?: () => void
+  /** Where focus goes when the dialog closes (see Modal). */
+  finalFocus?: RefObject<HTMLElement | null>
 }
 
 /** Shared confirm/cancel modal — the standard two-button footer (Cancel + Confirm) used by every
@@ -42,15 +46,18 @@ export function ConfirmModal({
   confirmDisabled = false,
   onConfirm,
   onCancel,
+  onDismiss = onCancel,
+  finalFocus,
 }: ConfirmModalProps) {
   return (
     <Modal
       open={open}
       onOpenChange={(next) => {
-        if (!next) onCancel()
+        if (!next) onDismiss()
       }}
       title={title}
       description={description}
+      finalFocus={finalFocus}
       footer={
         <div className="flex justify-end gap-2">
           <Button variant="outline" size="sm" onClick={onCancel} disabled={busy}>

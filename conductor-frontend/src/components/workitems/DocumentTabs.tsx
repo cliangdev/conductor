@@ -1,6 +1,7 @@
 'use client'
 
 import { useEffect, useLayoutEffect, useRef, useState } from 'react'
+import { createPortal } from 'react-dom'
 import { ChevronDown, ExternalLink, FileText } from 'lucide-react'
 import { CommentCount } from '@/components/ui/comment-count'
 import {
@@ -11,6 +12,7 @@ import {
   DropdownMenuSeparator,
   DropdownMenuTrigger,
 } from '@/components/ui/dropdown-menu'
+import { DocumentTabMenu } from '@/components/workitems/DocumentTabMenu'
 import { cn } from '@/lib/utils'
 
 export const TAB_CLASSES =
@@ -48,6 +50,9 @@ export interface DocumentTab {
 
 // The strip lays tabs out with gap-1; each measured width carries its share so the sums stay honest.
 const TAB_GAP = 4
+// A tab's menu trigger: its size, and how far its right edge sits inside the tab's right edge.
+const TRIGGER_SIZE = 24
+const TRIGGER_INSET = 10
 
 /**
  * Which tabs fit in `available` pixels, in their original order (the "priority+" pattern GitHub's
@@ -120,6 +125,20 @@ interface Props {
   tabId: (documentId: string) => string
   /** The id of the tabpanel these tabs control. */
   panelId: string
+  /**
+   * Gives each tab a menu with Rename. Rejects with `{ nameTaken: true }` when the name is in use. Left out where
+   * renaming is not offered (no edit rights, a phone, a publishing Workflow, full view).
+   */
+  onRename?: (documentId: string, filename: string) => Promise<void>
+  /** Deletes a document to Trash; adds Delete to each tab's menu. Left out where deleting is not offered. */
+  onDelete?: (documentId: string) => Promise<void>
+  /** The document Rename must wait for (it is open in the editor). */
+  renameBlockedId?: string | null
+  /**
+   * Where the tab menus render: an overlay beside the tablist, positioned over the tabs. A tablist may only own tabs,
+   * so a menu trigger cannot be one of its children. Menus wait until it is set.
+   */
+  menuHost?: HTMLElement | null
 }
 
 /**
@@ -127,7 +146,18 @@ interface Props {
  * the rest behind a "+N more" tab whose menu lists every document, so it's always clear how many there
  * are. Fills the remaining width of its row; the caller places Activity and other fixed tabs after it.
  */
-export function DocumentTabs({ documents, activeId, keepVisibleId = activeId, onSelect, tabId, panelId }: Props) {
+export function DocumentTabs({
+  documents,
+  activeId,
+  keepVisibleId = activeId,
+  onSelect,
+  tabId,
+  panelId,
+  onRename,
+  onDelete,
+  renameBlockedId = null,
+  menuHost = null,
+}: Props) {
   const stripRef = useRef<HTMLDivElement>(null)
   const tabRefs = useRef(new Map<string, HTMLElement>())
   const moreRef = useRef<HTMLSpanElement>(null)
@@ -136,7 +166,9 @@ export function DocumentTabs({ documents, activeId, keepVisibleId = activeId, on
 
   // Tab widths change only with the tabs' text, so they're measured once per set of tabs (every tab
   // rendered, read before paint), then reused as the strip resizes.
-  const measureKey = documents.map((d) => `${d.id}\u0000${d.filename}\u0000${d.commentCount}\u0000${d.external}`).join('\u0001')
+  const measureKey =
+    documents.map((d) => `${d.id}\u0000${d.filename}\u0000${d.commentCount}\u0000${d.external}`).join('\u0001') +
+    (onRename ? '\u0002menu' : '')
   const measuring = measured?.key !== measureKey
 
   useBrowserLayoutEffect(() => {
@@ -169,6 +201,27 @@ export function DocumentTabs({ documents, activeId, keepVisibleId = activeId, on
       queries.forEach((m) => m?.removeEventListener('change', remeasure))
     }
   }, [])
+
+  // Where each tab's menu trigger sits, read from the tab itself after every render (the tabs reflow with the
+  // strip's width, fonts and the "+N more" cut). Only written when a position moved.
+  const [slots, setSlots] = useState<Record<string, { left: number; top: number }>>({})
+  useBrowserLayoutEffect(() => {
+    if (!onRename || !menuHost || measuring) return
+    const host = menuHost.getBoundingClientRect()
+    const next: Record<string, { left: number; top: number }> = {}
+    tabRefs.current.forEach((el, id) => {
+      const r = el.getBoundingClientRect()
+      next[id] = {
+        left: Math.round(r.right - host.left - TRIGGER_INSET - TRIGGER_SIZE),
+        top: Math.round(r.top - host.top + (r.height - TRIGGER_SIZE) / 2),
+      }
+    })
+    setSlots((prev) => {
+      const same = Object.keys(next).length === Object.keys(prev).length
+        && Object.entries(next).every(([id, p]) => prev[id]?.left === p.left && prev[id]?.top === p.top)
+      return same ? prev : next
+    })
+  })
 
   if (!hasDocuments) return null
 
@@ -240,6 +293,8 @@ export function DocumentTabs({ documents, activeId, keepVisibleId = activeId, on
             <span className="truncate max-w-[10rem]">{doc.filename}</span>
             {doc.external && <ExternalLink className="h-3 w-3 shrink-0 opacity-60" />}
             <span className="hidden sm:inline-flex">{tabCommentCount(doc.commentCount, active)}</span>
+            {/* Room for the menu trigger, which is drawn over it from outside the tablist. */}
+            {onRename && <span aria-hidden="true" className="w-5 shrink-0" />}
           </button>
         )
       })}
@@ -270,6 +325,25 @@ export function DocumentTabs({ documents, activeId, keepVisibleId = activeId, on
             {shown.map(menuItem)}
           </DropdownMenuContent>
         </DropdownMenu>
+      )}
+      {onRename && menuHost && createPortal(
+        shown.filter((i) => slots[documents[i].id]).map((i) => {
+          const doc = documents[i]
+          const { left, top } = slots[doc.id]
+          return (
+            <div key={doc.id} className="pointer-events-auto absolute" style={{ left, top }}>
+              <DocumentTabMenu
+                filename={doc.filename}
+                existingFilenames={documents.map((d) => d.filename)}
+                onRename={(filename) => onRename(doc.id, filename)}
+                renameBlockedReason={doc.id === renameBlockedId ? 'Close the editor to rename this document' : null}
+                onDelete={onDelete ? () => onDelete(doc.id) : undefined}
+                deleteBlockedReason={doc.id === renameBlockedId ? 'Close the editor to delete this document' : null}
+              />
+            </div>
+          )
+        }),
+        menuHost,
       )}
     </div>
   )

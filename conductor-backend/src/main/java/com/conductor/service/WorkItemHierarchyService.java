@@ -81,7 +81,7 @@ public class WorkItemHierarchyService {
     // --- parentage ---
 
     /**
-     * Points {@code item} at a new parent, or detaches it when {@code parentWorkItemId} is blank. Refuses a
+     * Points {@code item} at a new parent, or detaches it when {@code parentWorkItemId} is blank. Refuses (404) a
      * parent from another project, the item itself, a parent that sits beneath the item (a cycle), and a
      * result deeper than {@value #MAX_DEPTH} levels once the item's own subtree is counted.
      */
@@ -96,7 +96,7 @@ public class WorkItemHierarchyService {
 
     /**
      * Validates {@code parentWorkItemId} as a parent for {@code item} (null for an item not yet created) and
-     * returns it. Throws 400 for a missing or foreign parent, the item itself, or a branch too deep; 409 for
+     * returns it. Throws 404 for a missing or foreign parent (indistinguishable, so nothing leaks across Workspaces), 400 for the item itself or a branch too deep; 409 for
      * a cycle.
      */
     public WorkItem validateParent(String projectId, WorkItem item, String parentWorkItemId) {
@@ -106,7 +106,7 @@ public class WorkItemHierarchyService {
         }
         WorkItem parent = workItemRepository.findById(parentWorkItemId)
                 .filter(p -> p.getProject() != null && projectId.equals(p.getProject().getId()))
-                .orElseThrow(() -> new BusinessException(
+                .orElseThrow(() -> new EntityNotFoundException(
                         "Parent Work Item " + parentWorkItemId + " was not found in this project"));
 
         // Walk up from the parent. Meeting the item on the way means the new parent is its own descendant.

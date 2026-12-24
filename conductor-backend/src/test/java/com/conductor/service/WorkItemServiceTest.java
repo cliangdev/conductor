@@ -40,6 +40,7 @@ import java.util.Optional;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.ArgumentMatchers.anyBoolean;
 import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.Mockito.doThrow;
 import static org.mockito.Mockito.lenient;
@@ -502,6 +503,67 @@ class WorkItemServiceTest {
 
         assertThat(results).hasSize(1);
         assertThat(results.get(0).getType()).isEqualTo("PRD");
+    }
+
+    @Test
+    void listSearchesInSqlWithAnEscapedPatternAndAClampedPage() {
+        when(projectRepository.existsById("proj-1")).thenReturn(true);
+        when(projectSecurityService.isProjectMember("proj-1", "user-1")).thenReturn(true);
+        when(workItemRepository.searchByProjectFiltered(any(), any(), any(), any(), any(), any(), anyBoolean(),
+                any(), any(), any(), any(), any())).thenReturn(List.of(testIssue));
+
+        List<WorkItem> found = workItemService.listWorkItemEntities("proj-1",
+                new WorkItemService.ListFilter(null, null, null, null, null, "any", null, null, null, null, null,
+                        "50%_Off\\", 5000), caller);
+
+        assertThat(found).containsExactly(testIssue);
+        org.mockito.ArgumentCaptor<org.springframework.data.domain.Pageable> page =
+                org.mockito.ArgumentCaptor.forClass(org.springframework.data.domain.Pageable.class);
+        verify(workItemRepository).searchByProjectFiltered(eq("proj-1"), any(), any(), any(), any(), any(),
+                eq(false), any(), any(), any(), eq("%50\\%\\_off\\\\%"), page.capture());
+        assertThat(page.getValue().getPageSize()).isEqualTo(100);
+        verify(workItemRepository, never()).findByProjectFiltered(any(), any(), any(), any(), any(), any(),
+                anyBoolean(), any(), any(), any());
+    }
+
+    @Test
+    void aSearchByExactIdPutsThatItemFirstEvenWhenSortedByUpdated() {
+        when(projectRepository.existsById("proj-1")).thenReturn(true);
+        when(projectSecurityService.isProjectMember("proj-1", "user-1")).thenReturn(true);
+        com.conductor.entity.Project project = new com.conductor.entity.Project();
+        project.setId("proj-1");
+        project.setKey("COND");
+        WorkItem exact = numbered(project, 1, 9);
+        WorkItem newer = numbered(project, 10, 1);
+        WorkItem newest = numbered(project, 11, 0);
+        when(workItemRepository.searchByProjectFiltered(any(), any(), any(), any(), any(), any(), anyBoolean(),
+                any(), any(), any(), any(), any())).thenReturn(List.of(exact, newest, newer));
+
+        List<WorkItem> found = workItemService.listWorkItemEntities("proj-1",
+                new WorkItemService.ListFilter(null, null, null, null, null, "any", null, null, null, null, "updated",
+                        "cond-1", 20), caller);
+
+        assertThat(found).containsExactly(exact, newest, newer);
+    }
+
+    private static WorkItem numbered(com.conductor.entity.Project project, int number, int daysOld) {
+        WorkItem item = new WorkItem();
+        item.setProject(project);
+        item.setSequenceNumber(number);
+        item.setUpdatedAt(java.time.OffsetDateTime.now().minusDays(daysOld));
+        return item;
+    }
+
+    @Test
+    void listWithoutSearchOrLimitKeepsUsingTheUnpagedQuery() {
+        when(projectRepository.existsById("proj-1")).thenReturn(true);
+        when(projectSecurityService.isProjectMember("proj-1", "user-1")).thenReturn(true);
+        when(workItemRepository.findByProjectFiltered("proj-1", null, null, null, null, null, false, null, null, null))
+                .thenReturn(List.of(testIssue));
+
+        assertThat(workItemService.listWorkItemEntities("proj-1", null, null, null, caller)).hasSize(1);
+        verify(workItemRepository, never()).searchByProjectFiltered(any(), any(), any(), any(), any(), any(),
+                anyBoolean(), any(), any(), any(), any(), any());
     }
 
     @Test

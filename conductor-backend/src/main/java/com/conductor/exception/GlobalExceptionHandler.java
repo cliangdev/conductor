@@ -113,6 +113,9 @@ public class GlobalExceptionHandler {
         if (e.currentContentHash() != null) {
             problem.setProperty("currentContentHash", e.currentContentHash());
         }
+        if (e.currentFilename() != null) {
+            problem.setProperty("currentFilename", e.currentFilename());
+        }
         return problem;
     }
 

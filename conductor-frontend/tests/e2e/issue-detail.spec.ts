@@ -77,8 +77,8 @@ test('empty document state shows appropriate message in sidebar', async ({ page,
   // Wait for the page to finish loading (h1 with issue title visible)
   await expect(page.locator('h1')).toContainText(issue.title, { timeout: 15000 })
 
-  // The sidebar shows "No documents attached yet" when there are no documents
-  await expect(page.getByText('No documents attached yet').first()).toBeVisible({ timeout: 10000 })
+  // The sidebar shows "No documents yet" when there are no documents
+  await expect(page.getByText('No documents yet').first()).toBeVisible({ timeout: 10000 })
 })
 
 test('issue detail page shows Documents section in sidebar', async ({ page, request }) => {

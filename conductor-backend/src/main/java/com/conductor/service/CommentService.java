@@ -483,9 +483,11 @@ public class CommentService {
         }
         String updated = SourceQuoteLocator.apply(source.text(), r, onDocument.suggestedText(), source.html());
         // Resolved inside the document's commit step, before the save re-anchors: this comment's quote is about to go.
+        // The id pins the write to the document the text was read from: a rename in between, with a new document
+        // taking the name, is refused (409) and the thread stays open.
         documentService.upsertDocumentByFilename(projectId, onDocument.workItemId(), onDocument.filename(), updated,
                 onDocument.contentType(), source.hash(), () -> markDecided(projectId, commentId, true, actor), false,
-                DocumentVersionService.SUGGESTION);
+                DocumentVersionService.SUGGESTION, onDocument.documentId());
         return inReadTx(() -> viewOf(findComment(projectId, commentId, actor)));
     }
 

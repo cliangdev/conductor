@@ -17,6 +17,9 @@ import { Modal } from '@/components/ui/modal'
 import { toastError } from '@/components/ui/toast'
 import { apiErrorMessage, apiPost } from '@/lib/api'
 import { humanizeId, workItemDetailPath } from '@/lib/workflows'
+import { useIsDesktop } from '@/lib/useBreakpoint'
+import { createBlankDocument } from '@/components/workitems/createBlankDocument'
+import { documentNameProblem } from '@/components/workitems/documentNames'
 import { workflowDeclaresPublishTargets } from '@/components/marketing/destinations/publishState'
 import type { WorkflowView } from '@/types/workItem'
 
@@ -58,7 +61,14 @@ export function CreateWorkItemModal({
   const [type, setType] = useState('')
   const [title, setTitle] = useState('')
   const [description, setDescription] = useState('')
+  const [firstDoc, setFirstDoc] = useState('')
+  const [firstDocError, setFirstDocError] = useState<string | null>(null)
   const [saving, setSaving] = useState(false)
+  // The first document is for Workflows whose items are documents; a publishing Workflow's Posts are
+  // composed on their own page. Desktop only: the editor it opens in does not exist below 768px, and a
+  // phone has no use for a field that promises one, so the field is hidden there (nothing is created).
+  const isDesktop = useIsDesktop()
+  const showFirstDoc = isDesktop && !workflowDeclaresPublishTargets(workflowView)
 
   useEffect(() => {
     if (!open) return
@@ -66,11 +76,19 @@ export function CreateWorkItemModal({
     setType(types[0] ?? '')
     setTitle('')
     setDescription('')
+    setFirstDoc('')
+    setFirstDocError(null)
   }, [open, types])
 
   async function submit(event: React.FormEvent) {
     event.preventDefault()
     if (!title.trim() || !type || saving) return
+    const docName = showFirstDoc ? firstDoc.trim() : ''
+    const problem = docName ? documentNameProblem(docName) : null
+    if (problem) {
+      setFirstDocError(problem)
+      return
+    }
     setSaving(true)
     try {
       const created = await apiPost<CreatedWorkItem>(
@@ -78,12 +96,23 @@ export function CreateWorkItemModal({
         { type, title: title.trim(), description: description.trim() || undefined, workflow: workflowSlug },
         token
       )
+      // The item exists now; nothing about the document may undo that, so its failure is only reported.
+      let docCreated = false
+      if (docName && created.id) {
+        try {
+          await createBlankDocument(projectId, created.id, docName, token)
+          docCreated = true
+        } catch {
+          toastError(`The ${noun.toLowerCase()} was created, but the document ${docName} was not.`)
+        }
+      }
       onCreated()
       onOpenChange(false)
       // Straight to the new item: creating one is nearly always the first half of editing it, and on a
       // calendar-first Workflow a brand new item has no date yet, so it would not even be on screen.
       if (created.displayId) {
-        router.push(workItemDetailPath(projectId, detailArea, noun, created.displayId))
+        const path = workItemDetailPath(projectId, detailArea, noun, created.displayId)
+        router.push(docCreated ? `${path}?doc=${encodeURIComponent(docName)}&edit=1` : path)
       }
     } catch (err) {
       // Never swallow: the server refuses an unknown type or an unbound Workflow by name, and that text
@@ -97,7 +126,10 @@ export function CreateWorkItemModal({
   return (
     <Modal
       open={open}
-      onOpenChange={onOpenChange}
+      onOpenChange={(next) => {
+        // Closing mid-create would still land on the new item a moment later.
+        if (!saving) onOpenChange(next)
+      }}
       title={`New ${noun}`}
       description={`Creates a ${noun.toLowerCase()} in ${humanizeId(workflowSlug)}, at its first status.`}
       footer={
@@ -162,6 +194,35 @@ export function CreateWorkItemModal({
             className="w-full rounded-md border border-border bg-background px-2.5 py-1.5 text-sm text-foreground placeholder:text-muted-foreground focus:outline-none focus:ring-2 focus:ring-ring"
           />
         </div>
+
+        {showFirstDoc && (
+          <div className="space-y-1">
+            <label htmlFor="new-wi-first-doc" className="block text-sm font-medium text-foreground">
+              First document <span className="text-muted-foreground">(optional)</span>
+            </label>
+            <input
+              id="new-wi-first-doc"
+              value={firstDoc}
+              onChange={(e) => {
+                setFirstDoc(e.target.value)
+                setFirstDocError(null)
+              }}
+              placeholder="prd.md"
+              aria-invalid={firstDocError ? true : undefined}
+              aria-describedby={firstDocError ? 'new-wi-first-doc-error' : 'new-wi-first-doc-hint'}
+              className="w-full rounded-md border border-border bg-background px-2.5 py-1.5 text-sm text-foreground placeholder:text-muted-foreground focus:outline-none focus:ring-2 focus:ring-ring"
+            />
+            {firstDocError ? (
+              <p id="new-wi-first-doc-error" role="alert" className="text-xs text-destructive">
+                {firstDocError}
+              </p>
+            ) : (
+              <p id="new-wi-first-doc-hint" className="text-xs text-muted-foreground">
+                A blank .md or .html document.
+              </p>
+            )}
+          </div>
+        )}
       </form>
     </Modal>
   )

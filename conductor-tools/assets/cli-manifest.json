@@ -429,6 +429,16 @@
       ]
     },
     {
+      "name": "rename_document",
+      "description": "Rename a document of a Work Item. Only the filename changes (id, versions and comments stay); the extension stays. Returns {filename}; verify with read_document.",
+      "category": "documents",
+      "requiredParams": [
+        "issueId",
+        "filename",
+        "newFilename"
+      ]
+    },
+    {
       "name": "delete_document",
       "description": "Move a document of a Work Item to the Workspace trash (restorable for 30 days), with its version history. Returns {success: true, trashed: true}; verify with get_work_item.",
       "category": "documents",

@@ -23,16 +23,29 @@ export function readTabLink(search: string): TabLink {
   }
 }
 
+interface Named {
+  id: string
+  filename: string
+  /** Names the document had before a rename, newest first; a name appears on one document only (the server's list). */
+  pastFilenames?: string[]
+}
+
+/** The document with this filename now, else the one that had it before a rename (a current name always wins). */
+export function findDocByName<D extends Named>(docs: D[], name: string): D | undefined {
+  return docs.find((d) => d.filename === name) ?? docs.find((d) => d.pastFilenames?.includes(name))
+}
+
 /**
- * The document a `?doc=` value names: by id first, then by filename. Only a markdown or HTML document
- * counts, since those are the ones that open as a tab; anything else would open a new window on load.
+ * The document a `?doc=` value names: by id first, then by current filename, then by a past filename (a link made
+ * before a rename). Only a markdown or HTML document counts, since those are the ones that open as a tab; anything
+ * else would open a new window on load.
  */
-export function resolveLinkedDoc<D extends { id: string; filename: string; contentType?: string | null }>(
+export function resolveLinkedDoc<D extends Named & { contentType?: string | null }>(
   docs: D[],
   doc: string | null
 ): D | null {
   if (!doc) return null
-  const found = docs.find((d) => d.id === doc) ?? docs.find((d) => d.filename === doc)
+  const found = docs.find((d) => d.id === doc) ?? findDocByName(docs, doc)
   if (!found || !(isMarkdownDocument(found) || isHtmlDocument(found))) return null
   return found
 }
