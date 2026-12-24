@@ -55,7 +55,7 @@ describe('docs/work-item-documents.md', () => {
 describe('docs/work-item-documents.md web editing, drafts, rename and stale verdicts (TP-61)', () => {
   const doc = read('docs/work-item-documents.md')
   const section = (title: string): string => {
-    const m = doc.match(new RegExp(`^## ${title.replace(/[()]/g, '\\$&')}.*$`, 'm'))
+    const m = doc.match(new RegExp(`^## ${title.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}.*$`, 'm'))
     expect(m, `section "${title}"`).not.toBeNull()
     const start = m!.index! + m![0].length
     const next = doc.slice(start).search(/^## /m)

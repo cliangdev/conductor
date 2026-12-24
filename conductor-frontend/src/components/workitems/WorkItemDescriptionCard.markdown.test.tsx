@@ -24,12 +24,24 @@ describe('WorkItemDescriptionCard markdown', () => {
     expect(screen.getByRole('link', { name: 'link' })).toHaveAttribute('href', 'https://example.com')
   })
 
-  it('does not run a script tag or keep a javascript: href', () => {
-    const { container } = renderCard('<script>window.__pwned = 1</script>\n\n[bad](javascript:alert(1))')
+  it('does not run a script tag', () => {
+    const { container } = renderCard('<script>window.__pwned = 1</script>')
     expect(container.querySelector('script')).toBeNull()
     expect((window as unknown as { __pwned?: number }).__pwned).toBeUndefined()
-    const hrefs = Array.from(container.querySelectorAll('a')).map((a) => a.getAttribute('href') ?? '')
-    expect(hrefs.some((h) => h.toLowerCase().startsWith('javascript:'))).toBe(false)
+  })
+
+  it.each([
+    'javascript:alert(1)',
+    'JaVaScRiPt:alert(1)',
+    'data:text/html,<b>x</b>',
+    'data:text/html;base64,PHNjcmlwdD4=',
+    'vbscript:msgbox(1)',
+  ])('drops the address of an unsafe link: %s', (url) => {
+    renderCard(`[bad](${url})`)
+    // The link must have rendered, or an empty href would prove nothing.
+    const link = screen.getByText('bad').closest('a')
+    expect(link).not.toBeNull()
+    expect(link?.getAttribute('href') ?? '').toBe('')
   })
 
   it('keeps a Post caption as plain text', () => {
