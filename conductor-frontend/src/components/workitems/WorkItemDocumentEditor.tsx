@@ -233,7 +233,9 @@ export function WorkItemDocumentEditor({
           )
           : undefined}
         onSaved={(saved) => { draft.clear(); onSaved(saved) }}
-        onCancel={() => { draft.clear(); onCancel() }}
+        // Cancelling an untouched editor must not delete a draft that was only being offered; typed text that was
+        // confirmed away (or a draft the editor wrote itself) goes.
+        onCancel={() => { if (!draft.offer || typedOverOffer) draft.clear(); onCancel() }}
       />
     </section>
   )
