@@ -74,10 +74,31 @@ describe('signOut (TP-87)', () => {
     const hook = renderHook(() => useDocumentDraft('user-1', 'd1'))
     act(() => hook.result.current.track('typed', 'h', true))
 
+    localStorage.setItem('signed_out_marker', '1') // what the signing-out tab writes before the token goes
     act(() => { window.dispatchEvent(new StorageEvent('storage', { key: 'access_token', newValue: null, oldValue: 'tok' })) })
     hook.unmount()
 
     expect(localStorage.getItem('doc_draft_user-1_d1')).toBeNull()
+  })
+
+  it('a sign-out marker from another tab (set before the token goes) is what clears drafts', async () => {
+    allowDocumentDrafts()
+    localStorage.setItem('doc_draft_user-1_d1', '{}')
+    render(<AuthProvider><></></AuthProvider>)
+    localStorage.setItem('signed_out_marker', '1')
+    act(() => { window.dispatchEvent(new StorageEvent('storage', { key: 'access_token', newValue: null, oldValue: 'tok' })) })
+    expect(localStorage.getItem('doc_draft_user-1_d1')).toBeNull()
+  })
+
+  it('signOut leaves the marker for other tabs to read', async () => {
+    localStorage.setItem('access_token', 'tok')
+    localStorage.setItem('user', JSON.stringify(user))
+    const ref: { current: ReturnType<typeof useAuth> | null } = { current: null }
+    function C() { ref.current = useAuth(); return null }
+    render(<AuthProvider><C /></AuthProvider>)
+    await waitFor(() => expect(ref.current?.user).toEqual(user))
+    await act(async () => { await ref.current?.signOut() })
+    expect(localStorage.getItem('signed_out_marker')).not.toBeNull()
   })
 
   it('ignores storage events for other keys', async () => {
@@ -86,5 +107,61 @@ describe('signOut (TP-87)', () => {
     render(<AuthProvider><></></AuthProvider>)
     act(() => { window.dispatchEvent(new StorageEvent('storage', { key: 'theme', newValue: null })) })
     expect(localStorage.getItem('doc_draft_user-1_d1')).toBe('{}')
+  })
+})
+
+describe('expired session keeps drafts (TP-170, AC-P0-3.1, AC-P0-3.3)', () => {
+  const setup = async () => {
+    allowDocumentDrafts()
+    localStorage.clear()
+    localStorage.setItem('access_token', 'tok')
+    localStorage.setItem('user', JSON.stringify(user))
+    localStorage.setItem('doc_draft_user-1_d1', '{"mine":1}')
+    const ref: { current: ReturnType<typeof useAuth> | null } = { current: null }
+    function C() { ref.current = useAuth(); return null }
+    render(<AuthProvider><C /></AuthProvider>)
+    await waitFor(() => expect(ref.current?.user).toEqual(user))
+    return ref
+  }
+
+  it('the 401 handler clears the session but keeps drafts and still lets the editor flush its last keystrokes', async () => {
+    await setup()
+    const handler = vi.mocked(api.setOnUnauthorized).mock.calls.at(-1)![0] as () => void
+    act(() => { handler() })
+    expect(localStorage.getItem('access_token')).toBeNull()
+    expect(localStorage.getItem('doc_draft_user-1_d1')).toBe('{"mine":1}')
+    const hook = renderHook(() => useDocumentDraft('user-1', 'd2'))
+    act(() => hook.result.current.track('last words', 'h', true))
+    hook.unmount()
+    expect(localStorage.getItem('doc_draft_user-1_d2')).toContain('last words')
+  })
+
+  it('an access_token removal without a sign-out marker (expiry in another tab) keeps drafts', async () => {
+    await setup()
+    localStorage.removeItem('access_token')
+    act(() => { window.dispatchEvent(new StorageEvent('storage', { key: 'access_token', newValue: null, oldValue: 'tok' })) })
+    expect(localStorage.getItem('doc_draft_user-1_d1')).toBe('{"mine":1}')
+  })
+
+  it('the same user signing in again keeps their drafts', async () => {
+    const ref = await setup()
+    localStorage.removeItem('access_token')
+    localStorage.removeItem('user')
+    vi.mocked(api.apiPost).mockResolvedValueOnce({ user, accessToken: 'tok2' })
+    process.env.NEXT_PUBLIC_AUTH_MODE = 'local'
+    await act(async () => { await ref.current?.signInWithEmail('t@example.com', 'x') })
+    delete process.env.NEXT_PUBLIC_AUTH_MODE
+    expect(localStorage.getItem('doc_draft_user-1_d1')).toBe('{"mine":1}')
+  })
+
+  it('a different user signing in deletes every draft that is not theirs', async () => {
+    const ref = await setup()
+    localStorage.setItem('doc_draft_user-2_d9', '{"theirs":1}')
+    vi.mocked(api.apiPost).mockResolvedValueOnce({ user: { ...user, id: 'user-2' }, accessToken: 'tok2' })
+    process.env.NEXT_PUBLIC_AUTH_MODE = 'local'
+    await act(async () => { await ref.current?.signInWithEmail('o@example.com', 'x') })
+    delete process.env.NEXT_PUBLIC_AUTH_MODE
+    expect(localStorage.getItem('doc_draft_user-1_d1')).toBeNull()
+    expect(localStorage.getItem('doc_draft_user-2_d9')).toBe('{"theirs":1}')
   })
 })

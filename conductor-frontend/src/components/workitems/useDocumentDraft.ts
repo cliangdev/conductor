@@ -49,6 +49,14 @@ export function clearAllDocumentDrafts(): void {
   } catch { /* private browsing */ }
 }
 
+/** A different user signed in: every draft that is not theirs goes. Does not lock writes. */
+export function clearDocumentDraftsNotOwnedBy(userId: string): void {
+  const own = `${DRAFT_PREFIX}${userId}_`
+  try {
+    draftKeys().filter((k) => !k.startsWith(own)).forEach((k) => localStorage.removeItem(k))
+  } catch { /* private browsing */ }
+}
+
 /** The document was deleted: its stored draft goes with it (the key is per user and document). */
 export function removeDocumentDraft(userId: string, documentId: string): void {
   try { localStorage.removeItem(documentDraftKey(userId, documentId)) } catch { /* private browsing */ }
