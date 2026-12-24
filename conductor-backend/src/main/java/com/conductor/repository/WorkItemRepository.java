@@ -55,8 +55,8 @@ public interface WorkItemRepository extends JpaRepository<WorkItem, String> {
     /**
      * {@link #findByProjectFiltered} plus a text search and a page, for the parent picker. {@code pattern} is
      * a lower-cased SQL LIKE pattern (see {@code WorkItemService#likePattern}) matched against the title and
-     * the display id ({@code KEY-123}); null skips the search. Newest-updated first, so a page is the most
-     * recently touched matches.
+     * the display id ({@code KEY-123}); null skips the search. The item whose display id is exactly the
+     * search text comes first ({@code COND-1} also matches {@code COND-10} and later), then newest-updated.
      */
     @Query("""
             SELECT i FROM WorkItem i
@@ -76,7 +76,9 @@ public interface WorkItemRepository extends JpaRepository<WorkItem, String> {
               AND (:pattern IS NULL
                    OR LOWER(i.title) LIKE :pattern ESCAPE '\\'
                    OR LOWER(CONCAT(i.project.key, '-', CAST(i.sequenceNumber AS string))) LIKE :pattern ESCAPE '\\')
-            ORDER BY i.updatedAt DESC, i.id
+            ORDER BY CASE WHEN :pattern = CONCAT('%', LOWER(CONCAT(i.project.key, '-', CAST(i.sequenceNumber AS string))), '%')
+                          THEN 0 ELSE 1 END,
+                     i.updatedAt DESC, i.id
             """)
     List<WorkItem> searchByProjectFiltered(@Param("projectId") String projectId,
                                            @Param("type") String type,

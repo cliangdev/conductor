@@ -292,7 +292,7 @@ paths:
           required: false
           description: >-
             Only Work Items whose display id (e.g. `COND-12`) or title contains this text, case
-            insensitive. Combine with `parentId=any` to search children too.
+            insensitive. An item whose display id is exactly this text comes first, whatever `sort` says. Combine with `parentId=any` to search children too.
           schema:
             type: string
         - name: limit

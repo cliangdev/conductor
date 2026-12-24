@@ -740,7 +740,7 @@ public class WorkItemService {
                     .sorted(Comparator.comparing(WorkItem::getDueOn))
                     .toList();
         }
-        items = sorted(items, filter.sort());
+        items = exactIdFirst(sorted(items, filter.sort()), q);
         return limit != null && items.size() > limit ? items.subList(0, limit) : items;
     }
 
@@ -751,6 +751,16 @@ public class WorkItemService {
     public static String likePattern(String text) {
         String escaped = text.toLowerCase(Locale.ROOT).replace("\\", "\\\\").replace("%", "\\%").replace("_", "\\_");
         return "%" + escaped + "%";
+    }
+
+    /** The item whose display id is exactly the search text, ahead of the rest in their own order. */
+    private static List<WorkItem> exactIdFirst(List<WorkItem> items, String q) {
+        if (q == null) {
+            return items;
+        }
+        return items.stream()
+                .sorted(Comparator.comparing(i -> !(i.getProject().getKey() + "-" + i.getSequenceNumber()).equalsIgnoreCase(q)))
+                .toList();
     }
 
     /** Orders by {@code sort}; null or unknown leaves the order as it came. Items missing the key sort last. */

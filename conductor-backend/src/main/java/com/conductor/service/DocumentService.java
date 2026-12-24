@@ -1121,8 +1121,13 @@ public class DocumentService {
                     throw new UnprocessableEntityException(problem);
                 });
                 Document document = documentRepository.findForUpdateById(docId)
-                        .filter(d -> d.getDeletedAt() == null)
                         .orElseThrow(() -> new EntityNotFoundException("Document not found"));
+                // The lock query returns the copy read above, which is stale when it waited for a save or a delete.
+                // The save below writes every column, so without this it would put the old text back or undo the delete.
+                refresh(document);
+                if (document.getDeletedAt() != null) {
+                    throw new EntityNotFoundException("Document not found");
+                }
                 if (document.getFilename().equals(newFilename)) {
                     return document;
                 }
@@ -1190,8 +1195,11 @@ public class DocumentService {
         String text = readCurrentOrNull(trashed);
         return inTx(() -> {
             Document document = documentRepository.findForUpdateById(documentId)
-                    .filter(d -> d.getDeletedAt() != null)
                     .orElseThrow(() -> new EntityNotFoundException("Not in the trash: " + documentId));
+            refresh(document); // as in renameDocument: a caller's transaction may hold an older copy
+            if (document.getDeletedAt() == null) {
+                throw new EntityNotFoundException("Not in the trash: " + documentId);
+            }
             document.setFilename(freeFilename(document.getWorkItem().getId(), document.getFilename(), documentId));
             document.setDeletedAt(null);
             document.setDeletedBy(null);

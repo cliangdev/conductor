@@ -14,6 +14,7 @@ import jakarta.persistence.PrePersist;
 import jakarta.persistence.PreUpdate;
 import jakarta.persistence.Table;
 import org.hibernate.annotations.ColumnTransformer;
+import org.hibernate.annotations.DynamicUpdate;
 import org.hibernate.annotations.JdbcTypeCode;
 import org.hibernate.type.SqlTypes;
 
@@ -22,7 +23,13 @@ import java.time.OffsetDateTime;
 import java.util.UUID;
 import com.fasterxml.jackson.databind.JsonNode;
 
+/**
+ * {@code @DynamicUpdate}: a save writes only the columns it changed. Many writers touch one item at once (a person
+ * editing the title or description, an agent moving its status), and writing every column would put back what each
+ * one read before the other saved.
+ */
 @Entity
+@DynamicUpdate
 @Table(name = "work_items")
 public class WorkItem {
 

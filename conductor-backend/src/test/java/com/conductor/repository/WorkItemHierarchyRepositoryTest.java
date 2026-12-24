@@ -355,4 +355,16 @@ class WorkItemHierarchyRepositoryTest extends AbstractNoneWebIntegrationTest {
         assertThat(search(null, 2)).hasSize(2);
         assertThat(search("title", 10)).containsExactly("plain title");
     }
+
+    /** COND-167: a short id also matches every longer one, so its own item must not fall off the page. */
+    @Test
+    void theItemWhoseIdIsTypedExactlyComesFirstThoughNewerItemsMatchToo() {
+        WorkItem exact = titled("the one");
+        String id = project.getKey() + "-" + exact.getSequenceNumber();
+        for (int i = 0; i < 3; i++) {
+            titled("mentions " + id + "0");
+        }
+
+        assertThat(search(id.toLowerCase(java.util.Locale.ROOT), 2)).hasSize(2).first().isEqualTo("the one");
+    }
 }
