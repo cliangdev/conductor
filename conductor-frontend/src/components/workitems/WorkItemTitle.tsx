@@ -72,7 +72,8 @@ export function WorkItemTitle({
     setEditing(false)
   }
 
-  async function commit() {
+  /** `byKeyboard`: Enter puts focus back on the title. A blur means the person moved on, so focus stays where they went. */
+  async function commit(byKeyboard: boolean) {
     if (settled.current) return
     const next = draft.trim()
     if (next === '') {
@@ -80,7 +81,7 @@ export function WorkItemTitle({
       return
     }
     settled.current = true
-    refocus.current = true
+    refocus.current = byKeyboard
     setError(null)
     setEditing(false)
     if (next === shown) return
@@ -125,13 +126,13 @@ export function WorkItemTitle({
         onKeyDown={(e) => {
           if (e.key === 'Enter') {
             e.preventDefault()
-            void commit()
+            void commit(true)
           } else if (e.key === 'Escape') {
             e.preventDefault()
             cancel()
           }
         }}
-        onBlur={() => void commit()}
+        onBlur={() => void commit(false)}
         className="w-full min-w-[16rem] rounded-sm border border-input bg-background px-1 font-[inherit] text-inherit focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
       />
       {error && (

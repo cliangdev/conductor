@@ -101,13 +101,13 @@ export function makeWorkItemSave(
 /** Creates `filename` with `value` and no base hash: what "Save as a new document" does after a deletion. */
 export function makeWorkItemCreate({ projectId, workItemId, filename, contentType, token }: Target) {
   return async function create(value: string): Promise<DocVersion> {
-    const saved = await apiPut<{ contentHash?: string | null }>(
+    const saved = await apiPut<{ id?: string; contentHash?: string | null }>(
       `/api/v2/projects/${projectId}/work-items/${workItemId}/documents/${encodeURIComponent(filename)}`,
       { content: value, contentType: editContentType({ filename, contentType }) },
       token,
       { 'X-Conductor-Client': 'web' }
     )
-    return { content: value, hash: saved?.contentHash ?? '' }
+    return { content: value, hash: saved?.contentHash ?? '', documentId: saved?.id }
   }
 }
 
@@ -158,6 +158,11 @@ export function WorkItemDocumentEditor({
     if (landed) toastSuccess(`${filename} was renamed to ${newName}. Your changes were saved there.`)
   }, [filename])
 
+  const mounted = useRef(true)
+  useEffect(() => {
+    mounted.current = true
+    return () => { mounted.current = false }
+  }, [])
   const draft = useDocumentDraft(userId, documentId)
   const [restore, setRestore] = useState<{ content: string; baseHash: string } | null>(null)
   // Typing before choosing leaves the offered draft untouched; Restore would replace that typing, so it waits for Discard.
@@ -230,18 +235,19 @@ export function WorkItemDocumentEditor({
         onTextChange={onTextChange}
         restore={restore}
         renderSource={isHtmlDocument({ filename, contentType })
-          ? ({ value, onChange }) => (
+          ? ({ value, onChange, readOnly }) => (
             <ResizableSplit
               storageKey="html_editor_pane_split"
               defaultFraction={0.5}
               min={240}
               mobile="stack"
-              left={<HtmlSourceEditor value={value} onChange={onChange} label={`HTML source of ${filename}`} />}
+              left={<HtmlSourceEditor value={value} onChange={onChange} label={`HTML source of ${filename}`} readOnly={readOnly} />}
               right={<HtmlPreview html={value} />}
             />
           )
           : undefined}
-        onSaved={(saved) => { draft.clear(); onSaved(saved) }}
+        // After leaving mid-save the stored draft may belong to a newer editing session of this document: leave it.
+        onSaved={(saved) => { if (mounted.current) draft.clear(); onSaved(saved) }}
         // Cancelling an untouched editor must not delete a draft that was only being offered; typed text that was
         // confirmed away (or a draft the editor wrote itself) goes.
         onCancel={() => { if (!draft.offer || typedOverOffer) draft.clear(); onCancel() }}

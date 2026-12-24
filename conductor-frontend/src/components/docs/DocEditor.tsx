@@ -49,6 +49,8 @@ const ALLOWED_IMAGE_TYPES = ['image/png', 'image/jpeg', 'image/gif', 'image/webp
 export interface DocVersion {
   content: string
   hash: string
+  /** Set when the save created a new document ("Save as a new document"): the id it has. */
+  documentId?: string
 }
 
 export interface DocEditorProps {
@@ -88,7 +90,7 @@ export interface DocEditorProps {
    * editor shows the text it is given and reports each change; Save, conflicts, deletion and the unsaved-changes
    * report work as they do for Markdown.
    */
-  renderSource?: (props: { value: string; onChange: (value: string) => void }) => React.ReactNode
+  renderSource?: (props: { value: string; onChange: (value: string) => void; readOnly: boolean }) => React.ReactNode
 }
 
 // ─── Text manipulation helpers ─────────────────────────────────────────────────
@@ -201,6 +203,8 @@ export function DocEditor({
   const [conflictHash, setConflictHash] = useState<string | null>(null)
   const [deletedOpen, setDeletedOpen] = useState(false)
   const saveButtonRef = useRef<HTMLButtonElement>(null)
+  // While a save or a reload runs the text cannot change: a save closes the editor when it returns, and anything
+  // typed after it was sent would go with it. A successful save stays busy, as the owner closes the editor.
   const [saving, setSaving] = useState(false)
   const [uploading, setUploading] = useState(false)
   const [discardConfirmOpen, setDiscardConfirmOpen] = useState(false)
@@ -244,12 +248,13 @@ export function DocEditor({
   }
 
   function applyAndRecord(next: string) {
+    if (saving) return
     setValue(next)
     pushHistory(next)
   }
 
   function undo() {
-    if (historyIdxRef.current <= 0) return
+    if (saving || historyIdxRef.current <= 0) return
     historyIdxRef.current--
     const v = historyRef.current[historyIdxRef.current]
     setValue(v)
@@ -258,7 +263,7 @@ export function DocEditor({
   }
 
   function redo() {
-    if (historyIdxRef.current >= historyRef.current.length - 1) return
+    if (saving || historyIdxRef.current >= historyRef.current.length - 1) return
     historyIdxRef.current++
     const v = historyRef.current[historyIdxRef.current]
     setValue(v)
@@ -357,7 +362,7 @@ export function DocEditor({
       if (mod && e.shiftKey && (e.key === 'f' || e.key === 'F')) { e.preventDefault(); setFullscreen(!fullscreen) }
     },
     // eslint-disable-next-line react-hooks/exhaustive-deps
-    [fullscreen, setFullscreen, allowFullscreen, canUndo, canRedo],
+    [fullscreen, setFullscreen, allowFullscreen, canUndo, canRedo, saving],
   )
 
   useEffect(() => {
@@ -368,7 +373,7 @@ export function DocEditor({
   // ── Image upload ─────────────────────────────────────────────────────────────
 
   async function uploadImage(file: File) {
-    if (!uploadImageRequest) return
+    if (!uploadImageRequest || saving) return
     if (!ALLOWED_IMAGE_TYPES.includes(file.type)) {
       showToast('Invalid file type. Allowed: PNG, JPEG, GIF, WebP', 'error')
       return
@@ -422,6 +427,7 @@ export function DocEditor({
       const updated = await save(value, loaded.hash)
       onSaved(updated)
     } catch (err) {
+      setSaving(false)
       const { status, currentContentHash } = err as Partial<ApiError> & { currentContentHash?: string }
       if (status === 409 && !currentContentHash && createNew) {
         setDeletedOpen(true)
@@ -431,8 +437,6 @@ export function DocEditor({
       } else {
         showToast(apiErrorMessage(err, 'Failed to save document'), 'error')
       }
-    } finally {
-      setSaving(false)
     }
   }
 
@@ -466,6 +470,7 @@ export function DocEditor({
       setConflictOpen(false)
       onSaved(updated)
     } catch (err) {
+      setSaving(false)
       const { status, currentContentHash } = err as Partial<ApiError> & { currentContentHash?: string }
       if (status !== 409) {
         setConflictOpen(false)
@@ -478,8 +483,6 @@ export function DocEditor({
         // Another save won the race again: the prompt stays open for a fresh choice, over that newer version.
         setConflictHash(currentContentHash || null)
       }
-    } finally {
-      setSaving(false)
     }
   }
 
@@ -499,6 +502,7 @@ export function DocEditor({
       setDeletedOpen(false)
       onSaved(created)
     } catch (err) {
+      setSaving(false)
       setDeletedOpen(false)
       const status = (err as Partial<ApiError>).status
       showToast(
@@ -507,8 +511,6 @@ export function DocEditor({
           : apiErrorMessage(err, 'Failed to save document'),
         'error',
       )
-    } finally {
-      setSaving(false)
     }
   }
 
@@ -656,7 +658,7 @@ export function DocEditor({
           </span>
           <div className="flex items-center gap-2 shrink-0">
             <Button variant="outline" size="sm" onClick={handleCancel} disabled={saving}>Cancel</Button>
-            <Button ref={saveButtonRef} size="sm" onClick={handleSave} disabled={saving}>{saving ? 'Saving…' : 'Save'}</Button>
+            <Button ref={saveButtonRef} size="sm" onClick={handleSave} disabled={saving || uploading}>{saving ? 'Saving…' : 'Save'}</Button>
           </div>
         </div>
       </div>
@@ -693,7 +695,7 @@ export function DocEditor({
 
       {/* Editor panes */}
       {renderSource ? (
-        <div className="flex min-h-0 flex-1 flex-col">{renderSource({ value, onChange: setValue })}</div>
+        <div className="flex min-h-0 flex-1 flex-col">{renderSource({ value, onChange: setValue, readOnly: saving })}</div>
       ) : (
       <ResizableSplit
         storageKey="doc_editor_pane_split"
@@ -708,6 +710,7 @@ export function DocEditor({
             <textarea
               ref={textareaRef}
               value={value}
+              readOnly={saving}
               onChange={handleChange}
               onDragOver={(e) => e.preventDefault()}
               onDrop={(e) => {

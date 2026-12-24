@@ -114,10 +114,14 @@ export function useWorkItemDocuments({
   const [fullViewClosed, setFullViewClosed] = useState(false)
   // The document the editor was opened on (by id, so a later rename or delete can be followed).
   const [editingDocId, setEditingDocId] = useState<string | null>(null)
+  // One number per opening of the editor: a save that returns after its editor was left must not close a newer one.
+  const [editSession, setEditSession] = useState(0)
+  // What the page put off so the open editor would not be unmounted under the person's text; done when it closes.
+  const putOff = useRef<{ docId: string; gone: boolean } | null>(null)
 
   // The latest list and selection, for work that finishes after the render it started in (a delete).
-  const latest = useRef({ documents, selectedDocId, activeTab })
-  latest.current = { documents, selectedDocId, activeTab }
+  const latest = useRef({ documents, selectedDocId, activeTab, editingDocId, editSession, onDocumentsChanged })
+  latest.current = { documents, selectedDocId, activeTab, editingDocId, editSession, onDocumentsChanged }
 
   const fetchDocuments = useCallback(async (): Promise<DetailDocument[]> => {
     if (!accessToken) return []
@@ -126,14 +130,20 @@ export function useWorkItemDocuments({
       accessToken
     )
     const visible = withPrdFirst(docs.filter((d) => d.filename !== 'tasks.json'))
+    // The document open in the editor stays even when someone deleted it: dropping it would close the editor on the
+    // person's text. Their save then says it was deleted and offers to save a new document.
+    const editedId = latest.current.editingDocId
+    const editedGone = editedId !== null && !docs.some((d) => d.id === editedId)
+    if (editedGone) putOff.current = { docId: editedId, gone: true }
     // The list carries summaries only (no content); keep any body already fetched for a document.
     setDocuments((prev) => {
       const known = new Map(prev.map((d) => [d.id, d]))
+      const kept = editedGone ? known.get(editedId) : undefined
       // The hash travels with the content it describes: a kept body keeps its own hash, so a comment
       // is stamped with the version the reader was actually looking at.
       return visible.map((d) => (known.get(d.id)?.content !== undefined && d.content === undefined
         ? { ...d, content: known.get(d.id)!.content, contentHash: known.get(d.id)!.contentHash }
-        : d))
+        : d)).concat(kept ? [kept] : [])
     })
     setSelectedDocId((prev) => {
       if (prev) return prev
@@ -200,11 +210,14 @@ export function useWorkItemDocuments({
   const historyOpen = !!selectedDoc && historyDocId === selectedDoc.id
   const fullViewOpen = fullView && !!selectedDoc && activeTab === selectedDoc.id
   // A markdown or HTML document is on screen, so it can go full view (F, or its corner button).
-  const documentReadable = !!selectedDoc && activeTab === selectedDoc.id && !!selectedDoc.content
+  const documentReadable = !!selectedDoc && activeTab === selectedDoc.id && selectedDoc.content != null
     && (isMarkdown(selectedDoc) || isHtml(selectedDoc))
+  // Full view draws the document in another place on the page, so entering or leaving it would restart an open
+  // editor and drop what was typed: neither happens while the document is being edited.
+  const editorOpen = !!selectedDoc && editingDocId === selectedDoc.id
 
   useEffect(() => {
-    if (!documentReadable || fullViewOpen) return
+    if (!documentReadable || fullViewOpen || editorOpen) return
     function onKeyDown(e: KeyboardEvent) {
       if (!isFullViewShortcut(e)) return
       e.preventDefault()
@@ -212,7 +225,7 @@ export function useWorkItemDocuments({
     }
     window.addEventListener('keydown', onKeyDown)
     return () => window.removeEventListener('keydown', onKeyDown)
-  }, [documentReadable, fullViewOpen])
+  }, [documentReadable, fullViewOpen, editorOpen])
 
   // Full view: Escape closes it, and the page behind does not scroll.
   useEffect(() => {
@@ -221,7 +234,7 @@ export function useWorkItemDocuments({
     document.body.style.overflow = 'hidden'
     function onKeyDown(e: KeyboardEvent) {
       // History mode inside full view takes the first Escape (it leaves history, back to full view).
-      if (e.key !== 'Escape' || e.defaultPrevented || historyOpen) return
+      if (e.key !== 'Escape' || e.defaultPrevented || historyOpen || editorOpen) return
       const target = e.target as HTMLElement | null
       if (isEditableTarget(target)) return
       setFullView(false)
@@ -232,7 +245,7 @@ export function useWorkItemDocuments({
       document.body.style.overflow = previousOverflow
       window.removeEventListener('keydown', onKeyDown)
     }
-  }, [fullViewOpen, historyOpen])
+  }, [fullViewOpen, historyOpen, editorOpen])
 
   // ── History links: `?doc=<filename>&version=7` or `?doc=<filename>&compare=3..9&view=source` ──────
   // Read once on arrival, applied when the documents have loaded (access is the page's own: a member who cannot
@@ -293,6 +306,7 @@ export function useWorkItemDocuments({
   }, [setActiveTab])
 
   function closeFullView() {
+    if (editorOpen) return
     setFullView(false)
     setFullViewClosed(true)
   }
@@ -441,9 +455,7 @@ export function useWorkItemDocuments({
       ?? oldIds.slice(0, Math.max(at, 0)).reverse().find((id) => live.has(id))
       ?? fresh[0]?.id
       ?? null
-    setSelectedDocId(next)
-    if (latest.current.activeTab === docId) setActiveTab(next ?? '')
-    if (!next) writeTabLink(null)
+    openInstead(next, docId)
     return { nextId: next, gone }
   }
 
@@ -507,12 +519,12 @@ export function useWorkItemDocuments({
       const saved = docs.find((d) => d.filename === filename)
       if (saved) {
         // A replaced document's body is stale; drop it so the selected-document effect reads the new one.
-        requestedContentRef.current.delete(saved.id)
-        setDocuments((prev) =>
-          prev.map((d) => (d.id === saved.id ? { ...d, content: undefined, contentHash: saved.contentHash } : d))
-        )
-        setSelectedDocId(saved.id)
-        setActiveTab(saved.id)
+        dropBody(saved.id, saved.contentHash)
+        // Someone who started editing while the upload ran stays in their editor.
+        if (latest.current.editingDocId === null) {
+          setSelectedDocId(saved.id)
+          setActiveTab(saved.id)
+        }
       }
       // onDocumentsChanged reads the comments again: they report `outdated` against the document as it now is.
       onDocumentsChanged?.()
@@ -523,17 +535,44 @@ export function useWorkItemDocuments({
     }
   }
 
+  /** The body held for a document is out of date: read it again, or once the editor closes if it is open there. */
+  function dropBody(docId: string, contentHash: string | null | undefined) {
+    if (latest.current.editingDocId === docId) {
+      putOff.current = { docId, gone: false }
+      return
+    }
+    requestedContentRef.current.delete(docId)
+    setDocuments((prev) => prev.map((d) => (d.id === docId ? { ...d, content: undefined, contentHash } : d)))
+  }
+
+  /** The editor closed without a save: do what was put off while it was open. */
+  function settlePutOff() {
+    const waiting = putOff.current
+    putOff.current = null
+    latest.current = { ...latest.current, editingDocId: null }
+    if (!waiting) return
+    if (!waiting.gone) {
+      dropBody(waiting.docId, undefined)
+      return
+    }
+    const left = latest.current.documents.filter((d) => d.id !== waiting.docId)
+    setDocuments(left)
+    if (latest.current.selectedDocId === waiting.docId) openInstead(left[0]?.id ?? null, waiting.docId)
+  }
+
+  /** Selects `nextId` in place of a document that is no longer there; its tab moves too when it was the open one. */
+  function openInstead(nextId: string | null, goneId: string) {
+    setSelectedDocId(nextId)
+    if (latest.current.activeTab === goneId) setActiveTab(nextId ?? '')
+    if (!nextId) writeTabLink(null)
+  }
+
   /** A restore changed the document (or a conflict showed it had changed): read it and its comments again. */
   async function refreshAfterRestore(docId: string) {
     try {
       const docs = await fetchDocuments()
       const saved = docs.find((d) => d.id === docId)
-      if (saved) {
-        requestedContentRef.current.delete(saved.id)
-        setDocuments((prev) =>
-          prev.map((d) => (d.id === saved.id ? { ...d, content: undefined, contentHash: saved.contentHash } : d))
-        )
-      }
+      if (saved) dropBody(saved.id, saved.contentHash)
       onDocumentsChanged?.()
     } catch (err) {
       toastError(apiErrorMessage(err, 'Could not reload the document'))
@@ -552,13 +591,36 @@ export function useWorkItemDocuments({
     focusEditPending.current = false
   })
 
+  function startEdit(docId: string) {
+    putOff.current = null
+    setEditSession((n) => n + 1)
+    setEditingDocId(docId)
+  }
+
   function closeEditor() {
-    setEditingDocId(null)
+    abandonEditor()
     focusEditButton()
   }
 
+  function abandonEditor() {
+    setEditingDocId(null)
+    settlePutOff()
+  }
+
   /** The editor saved: show the saved text and hash, then refresh the list and the comments' `outdated` marks. */
-  async function finishEdit(docId: string, saved: { content: string; hash: string }) {
+  async function finishEdit(docId: string, saved: { content: string; hash: string; documentId?: string }, session: number) {
+    // The person left this editor while it was saving. The save is in; whatever they are editing now stays open.
+    const left = latest.current.editingDocId !== docId || latest.current.editSession !== session
+    if (left) {
+      dropBody(docId, saved.hash || undefined)
+      try {
+        await fetchDocuments()
+        onDocumentsChanged?.()
+      } catch { /* the save itself worked; the next load shows it */ }
+      return
+    }
+    putOff.current = null
+    latest.current = { ...latest.current, editingDocId: null }
     setEditingDocId(null)
     // A response without the new hash would leave the old one for the next edit's base: read it back by id.
     if (saved.hash) requestedContentRef.current.add(docId)
@@ -570,7 +632,16 @@ export function useWorkItemDocuments({
     )
     focusEditButton()
     try {
-      await fetchDocuments()
+      const fresh = await fetchDocuments()
+      if (!fresh.some((d) => d.id === docId)) {
+        // "Save as a new document" gave the text a new id: show that one, not the deleted document's.
+        const created = fresh.find((d) => d.id === saved.documentId) ?? null
+        if (created) {
+          requestedContentRef.current.add(created.id)
+          setDocuments((prev) => prev.map((d) => (d.id === created.id ? { ...d, content: saved.content } : d)))
+        }
+        if (latest.current.selectedDocId === docId) openInstead(created?.id ?? fresh[0]?.id ?? null, docId)
+      }
       onDocumentsChanged?.()
     } catch (err) {
       toastError(apiErrorMessage(err, 'Could not reload the documents'))
@@ -644,6 +715,7 @@ export function useWorkItemDocuments({
           d.id === docId ? { ...d, content: full.content ?? '', contentHash: full.contentHash ?? d.contentHash } : d
         )
       )
+      latest.current.onDocumentsChanged?.()
     } catch {
       // Non-fatal: the next visit loads it afresh.
     }
@@ -662,6 +734,7 @@ export function useWorkItemDocuments({
     }
     if (!linked || !(isMarkdown(linked) || isHtml(linked))) return done()
     if (!editFlagAllowed || selectedDocId !== linked.id || !canOpenEditor(linked)) return
+    setEditSession((n) => n + 1)
     setEditingDocId(linked.id)
     done()
   }, [documents, documentsLoading, selectedDocId, editFlagAllowed])
@@ -699,9 +772,10 @@ export function useWorkItemDocuments({
     clearDeepLink,
     reloadSelectedDocument,
     editingDocId,
-    startEdit: (docId: string) => setEditingDocId(docId),
+    editSession,
+    startEdit,
     closeEditor,
-    abandonEditor: () => setEditingDocId(null),
+    abandonEditor,
     finishEdit,
   }
 }

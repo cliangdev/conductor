@@ -53,3 +53,18 @@ describe('renaming a document (COND-193)', () => {
     expect(onDocumentsChanged).not.toHaveBeenCalled()
   })
 })
+
+describe('the open document changed under the reader', () => {
+  it('reads the reviewers\' stale flags again after an accepted suggestion or an agent edit (COND-167)', async () => {
+    apiGet.mockReset().mockImplementation((url: string) => Promise.resolve(url.endsWith('/documents')
+      ? [{ id: 'doc-1', filename: 'log.md', contentType: 'text/markdown' }]
+      : { id: 'doc-1', filename: 'log.md', contentType: 'text/markdown', content: 'new', contentHash: 'h2' }))
+    const { hook, onDocumentsChanged } = setup()
+    await waitFor(() => expect(hook.result.current.selectedDoc?.content).toBe('new'))
+    expect(onDocumentsChanged).not.toHaveBeenCalled()
+
+    await act(async () => { await hook.result.current.reloadSelectedDocument() })
+
+    expect(onDocumentsChanged).toHaveBeenCalledTimes(1)
+  })
+})

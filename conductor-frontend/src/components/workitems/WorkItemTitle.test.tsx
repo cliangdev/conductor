@@ -115,4 +115,22 @@ describe('WorkItemTitle', () => {
     expect(screen.queryByRole('button')).toBeNull()
     expect(screen.getByRole('heading', { level: 1 })).toHaveTextContent('Old title')
   })
+
+  it('clicking another field saves the title and leaves focus on that field', async () => {
+    const { user, onSaved } = setup()
+    render(<input aria-label="Other field" />)
+    await user.click(screen.getByRole('button', { name: 'Old title' }))
+    await user.type(screen.getByRole('textbox', { name: 'Title' }), ' more')
+    // Focus moves the way a click moves it: the blur saves, then nothing may take focus back.
+    screen.getByRole('textbox', { name: 'Other field' }).focus()
+    await waitFor(() => expect(onSaved).toHaveBeenCalled())
+    expect(screen.getByRole('textbox', { name: 'Other field' })).toHaveFocus()
+  })
+
+  it('Enter puts focus back on the title', async () => {
+    const { user } = setup()
+    await user.click(screen.getByRole('button', { name: 'Old title' }))
+    await user.type(screen.getByRole('textbox', { name: 'Title' }), ' x{Enter}')
+    await waitFor(() => expect(screen.getByRole('button', { name: /x$/ })).toHaveFocus())
+  })
 })

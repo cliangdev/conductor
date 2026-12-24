@@ -167,6 +167,7 @@ export function WorkItemDocumentPane({
   const showEdit = editable && isDesktop
   const editTooLarge = showEdit && tooLargeToEdit(selectedDoc?.content)
   const editing = editable && !!selectedDoc && doc.editingDocId === selectedDoc.id
+  const editSession = doc.editSession
   // Unsaved editor text is asked about before a tab switch, History, a link to another page or leaving the page.
   const [editorDirty, setEditorDirty] = useState(false)
   const discardDraftRef = useRef<(() => void) | null>(null)
@@ -314,10 +315,6 @@ export function WorkItemDocumentPane({
   } else if (selectedDoc && (isMarkdown(selectedDoc) || isHtml(selectedDoc))
     && selectedDoc.content == null) {
     mainContent = <p className="text-sm text-muted-foreground">Loading document…</p>
-  } else if (selectedDoc && isMarkdown(selectedDoc) && !selectedDoc.content) {
-    // An empty document being edited (a new one) shows the editor, not the notice.
-    if (editing) documentShown = true
-    mainContent = <p className="text-sm text-muted-foreground">Document content is empty.</p>
   } else if (selectedDoc && isHtml(selectedDoc) && selectedDoc.content) {
     documentShown = true
     mainContent = (
@@ -346,8 +343,15 @@ export function WorkItemDocumentPane({
         onRemovePendingComment={onRemovePendingComment}
       />
     )
-  } else if (selectedDoc && isHtml(selectedDoc) && !selectedDoc.content) {
-    mainContent = <p className="text-sm text-muted-foreground">Document content is empty.</p>
+  } else if (selectedDoc && (isMarkdown(selectedDoc) || isHtml(selectedDoc))) {
+    // Empty: still a document, so it keeps its Edit, History and Full view controls.
+    documentShown = true
+    mainContent = (
+      <div className="space-y-3">
+        <div className="flex justify-end">{fullViewToggle}</div>
+        <p className="text-sm text-muted-foreground">Document content is empty.</p>
+      </div>
+    )
   } else {
     mainContent = <p className="text-sm text-muted-foreground">Select a document to view its contents.</p>
   }
@@ -365,7 +369,7 @@ export function WorkItemDocumentPane({
         token={token}
         initialContent={selectedDoc.content ?? ''}
         initialHash={selectedDoc.contentHash ?? ''}
-        onSaved={(saved) => void doc.finishEdit(selectedDoc.id, saved)}
+        onSaved={(saved) => void doc.finishEdit(selectedDoc.id, saved, editSession)}
         onCancel={doc.closeEditor}
         onDirtyChange={setEditorDirty}
         discardDraftRef={discardDraftRef}
@@ -383,7 +387,7 @@ export function WorkItemDocumentPane({
         workItemId={workItemId}
         documentId={selectedDoc.id}
         filename={selectedDoc.filename}
-        documents={documents.filter((d) => (isMarkdown(d) || isHtml(d)) && d.content !== '')}
+        documents={documents.filter((d) => (isMarkdown(d) || isHtml(d)) && (d.content !== '' || d.id === selectedDoc.id))}
         onSwitchDocument={doc.switchHistoryDoc}
         isHtml={isHtml(selectedDoc)}
         token={token}
@@ -519,6 +523,8 @@ export function WorkItemDocumentPane({
             <DocumentUploadButton
               existingFilenames={documents.map((d) => d.filename)}
               onUpload={doc.uploadDocument}
+              // Like Rename and Delete: an upload opens the uploaded document, which would close the editor.
+              disabledReason={editing ? 'Save or cancel your edits before uploading' : undefined}
             />
           )}
           {isDesktop && (
@@ -559,9 +565,11 @@ export function WorkItemDocumentPane({
             {fullViewOpen ? (
               <p className="text-sm text-muted-foreground">
                 {selectedDoc!.filename} is open in full view.{' '}
-                <Button variant="link" size="sm" className="h-auto p-0" onClick={doc.closeFullView}>
-                  Close it
-                </Button>
+                {!editing && (
+                  <Button variant="link" size="sm" className="h-auto p-0" onClick={doc.closeFullView}>
+                    Close it
+                  </Button>
+                )}
               </p>
             ) : (
               mainContent
@@ -599,7 +607,7 @@ export function WorkItemDocumentPane({
                 panelId="wi-fullview-panel"
               />
             </div>
-            {/* The document's corner holds Exit once it renders; until then (loading, empty) it's here. */}
+            {/* The document's corner holds Exit once it renders; until then (loading) it's here. */}
             {!documentShown && (
               <Button
                 variant="ghost"

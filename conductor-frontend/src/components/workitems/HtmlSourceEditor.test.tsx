@@ -5,12 +5,13 @@ import userEvent from '@testing-library/user-event'
 // Monaco cannot run in jsdom: the stand-in shows the props the app gives it and edits like a code editor does,
 // reporting "\n" line endings whatever the text had (as Monaco's model may).
 vi.mock('@monaco-editor/react', () => ({
-  default: (props: { language: string; theme: string; value: string; onChange: (v: string) => void; options?: { ariaLabel?: string } }) => (
+  default: (props: { language: string; theme: string; value: string; onChange: (v: string) => void; options?: { ariaLabel?: string; readOnly?: boolean } }) => (
     <textarea
       data-testid="monaco"
       data-language={props.language}
       data-theme={props.theme}
       aria-label={props.options?.ariaLabel}
+      readOnly={props.options?.readOnly}
       value={props.value}
       onChange={(e) => props.onChange(e.target.value.replace(/\r\n/g, '\n'))}
     />
@@ -170,5 +171,21 @@ describe('WorkItemDocumentEditor and app fullscreen (COND-181)', () => {
     const { unmount } = renderEditor('prd.md', '# x', 'text/markdown')
     unmount()
     expect(setFullscreen).not.toHaveBeenCalled()
+  })
+})
+
+describe('saving an HTML document (COND-167)', () => {
+  it('the source takes no typing until the save returns', async () => {
+    let refuse!: (e: unknown) => void
+    apiPut.mockImplementation(() => new Promise((_, reject) => { refuse = reject }))
+    renderEditor('prd.html', '<p>x</p>')
+    const source = await screen.findByTestId('monaco')
+    expect(source).not.toHaveAttribute('readonly')
+    fireEvent.change(source, { target: { value: '<p>y</p>' } })
+    fireEvent.click(screen.getByRole('button', { name: 'Save' }))
+    expect(source).toHaveAttribute('readonly')
+    refuse(new Error('offline'))
+    await waitFor(() => expect(source).not.toHaveAttribute('readonly'))
+    expect(source).toHaveValue('<p>y</p>')
   })
 })

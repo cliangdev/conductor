@@ -20,6 +20,8 @@ interface Props {
   onUpload: (filename: string, content: string, contentType: DocumentContentType) => Promise<void>
   /** Always show the words, and make the button 44px high below md: for where it is the only action (the empty state). */
   labelled?: boolean
+  /** Why uploading is off right now (shown as the tooltip); undefined when it is on. */
+  disabledReason?: string
 }
 
 interface Pending {
@@ -29,7 +31,7 @@ interface Pending {
 }
 
 /** "Upload document" for the Work Item tab bar: a .html, .htm or .md file up to 5 MB. */
-export function DocumentUploadButton({ existingFilenames, onUpload, labelled = false }: Props) {
+export function DocumentUploadButton({ existingFilenames, onUpload, labelled = false, disabledReason }: Props) {
   const inputRef = useRef<HTMLInputElement>(null)
   const [problem, setProblem] = useState<string | null>(null)
   const [busy, setBusy] = useState(false)
@@ -88,10 +90,10 @@ export function DocumentUploadButton({ existingFilenames, onUpload, labelled = f
         variant="outline"
         size="sm"
         className={cn('h-8', labelled && 'max-md:min-h-11')}
-        disabled={busy}
+        disabled={busy || !!disabledReason}
         onClick={() => inputRef.current?.click()}
         aria-label={busy ? 'Uploading…' : 'Upload document'}
-        title={busy ? 'Uploading…' : 'Upload document'}
+        title={busy ? 'Uploading…' : disabledReason ?? 'Upload document'}
       >
         <Upload className={cn('h-3.5 w-3.5', labelled ? 'mr-1.5' : 'sm:mr-1.5')} />
         {/* Icon only on a phone, where the tab bar needs the room. */}

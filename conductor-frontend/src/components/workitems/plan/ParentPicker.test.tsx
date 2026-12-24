@@ -58,6 +58,25 @@ describe('ParentPicker', () => {
     await waitFor(() => expect(onChanged).toHaveBeenCalled())
   })
 
+  it('Enter right after typing never saves a row of the older search', async () => {
+    const { user } = setup()
+    const box = screen.getByRole('combobox', { name: 'Set parent' })
+    await user.click(box)
+    await screen.findAllByRole('option')
+    let answer!: (rows: unknown[]) => void
+    apiGet.mockImplementation(() => new Promise((resolve) => { answer = resolve }))
+
+    await user.type(box, 'COND-9{Enter}')
+    await waitFor(() => expect(lastSearch().get('q')).toBe('COND-9'))
+    await user.keyboard('{Enter}')
+    expect(patchDelivery).not.toHaveBeenCalled()
+
+    answer([OTHER])
+    await waitFor(() => expect(screen.getAllByRole('option')).toHaveLength(1))
+    await user.keyboard('{Enter}')
+    await waitFor(() => expect(patchDelivery).toHaveBeenCalledWith('p1', 'wi-1', { parentWorkItemId: 'wi-9' }, 'tok'))
+  })
+
   it('Escape closes the list', async () => {
     const { user } = setup()
     await user.click(screen.getByRole('combobox', { name: 'Set parent' }))

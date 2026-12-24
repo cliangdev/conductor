@@ -209,6 +209,7 @@ export function WorkItemDescriptionCard({
               autoFocus
               rows={6}
               value={draft}
+              readOnly={saving}
               onChange={(e) => setDraft(e.target.value)}
               placeholder={isCaption ? 'What should this post say?' : `What is this ${noun} about?`}
               className="w-full rounded-md border border-border bg-background px-2.5 py-1.5 text-sm text-foreground placeholder:text-muted-foreground focus:outline-none focus:ring-2 focus:ring-ring"
@@ -284,6 +285,7 @@ export function WorkItemDescriptionCard({
             autoFocus
             rows={6}
             value={draft}
+            readOnly={saving}
             onChange={(e) => setDraft(e.target.value)}
             placeholder={
               isCaption ? 'What should this post say?' : `What is this ${noun} about?`

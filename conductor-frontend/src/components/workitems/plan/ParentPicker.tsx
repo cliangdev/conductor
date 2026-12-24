@@ -45,6 +45,8 @@ export function ParentPicker({
   const [query, setQuery] = useState('')
   const [open, setOpen] = useState(false)
   const [results, setResults] = useState<Candidate[] | null>(null)
+  // The search text `results` answers: until it matches what is typed, Enter would pick a row of an older search.
+  const [resultsFor, setResultsFor] = useState<string | null>(null)
   const [searchFailed, setSearchFailed] = useState(false)
   const [active, setActive] = useState(0)
   const [saving, setSaving] = useState(false)
@@ -67,6 +69,7 @@ export function ParentPicker({
       .then((rows) => {
         if (seq !== latest.current) return
         setResults(rows.filter((r) => r.id !== issueId && r.id !== parentWorkItemId).slice(0, MAX_RESULTS))
+        setResultsFor(settled.trim())
         setSearchFailed(false)
         setActive(0)
       })
@@ -101,10 +104,9 @@ export function ParentPicker({
       e.preventDefault()
       if (count) setActive((a) => (a - 1 + count) % count)
     } else if (e.key === 'Enter') {
-      if (open && results?.[active]) {
-        e.preventDefault()
-        void save(results[active].id)
-      }
+      if (!open) return
+      e.preventDefault()
+      if (results?.[active] && !searchFailed && resultsFor === query.trim()) void save(results[active].id)
     } else if (e.key === 'Escape') {
       if (open) {
         e.preventDefault()

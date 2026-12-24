@@ -68,13 +68,15 @@ Editors (and Admins) can edit a Work Item's documents in the web app. Agents sti
 
 - **Where.** An Edit control on the open document. Markdown opens in an editor with a live preview. HTML opens as source with an HTML preview. A Reviewer-only member sees no edit controls.
 - **Desktop only.** The controls need a window of 768 px or wider. Rename and Delete in the tab menu are desktop only too. A window made narrower while the editor is open leaves it open. Posts (documents of a publishing Workflow) have no editor, no New document and no Upload: the caption card is the content.
-- **Saving.** A save is a `PUT` that names the document's base hash (the hash the editor opened) and its `documentId`. It adds a version with source `web`. Identical text adds none.
+- **Saving.** A save is a `PUT` that names the document's base hash (the hash the editor opened) and its `documentId`. It adds a version with source `web`. Identical text adds none. The text is read-only while the save runs.
 - **Conflict.** If the document changed since the editor opened, nothing is saved and the dialog "This doc changed since you opened it" offers Reload or Replace with mine. Replacing saves your text as a new version; the other version stays in History.
 - **Deleted.** If the document was deleted meanwhile, the dialog "This document was deleted" offers Save as a new document or Discard.
 - **Renamed.** If it was renamed meanwhile, the server refuses the old name (see [Rename](#rename)) and the editor sends the save once more to the new name.
 - **Size.** A document over 5 MB (5,242,880 bytes of UTF-8) is not opened for editing: "Too large to edit here; upload a new file instead." Upload takes a `.html`, `.htm` or `.md` file up to 5 MB.
 - **New documents.** The New Work Item dialog has an optional First document name (not for Posts). A Work Item with no documents shows New document (desktop only) and Upload.
 - **Delete.** The tab menu's Delete moves the document to Trash. Restoring it from Trash brings back its versions and comments. A document open in the editor cannot be deleted until it is closed.
+- **While the editor is open.** Upload is off, and so are Rename and Delete of that document. The Full view shortcuts (F, Escape) do nothing, so nothing closes the editor over your text.
+- **Empty documents.** An empty document keeps its Edit, History and Full view controls.
 - **Work Item fields.** Editors also change the title, parent and description in the UI.
 
 ## Browser drafts

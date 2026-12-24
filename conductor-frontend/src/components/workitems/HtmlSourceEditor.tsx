@@ -42,9 +42,11 @@ interface HtmlSourceEditorProps {
   value: string
   onChange: (value: string) => void
   label: string
+  /** The text cannot change (a save is running). */
+  readOnly?: boolean
 }
 
-export function HtmlSourceEditor({ value, onChange, label }: HtmlSourceEditorProps) {
+export function HtmlSourceEditor({ value, onChange, label, readOnly = false }: HtmlSourceEditorProps) {
   const { resolvedTheme } = useTheme()
   // The line ending of the text the editor was opened with: kept for the whole session.
   // Known only after mount: `navigator` does not exist while rendering on the server.
@@ -71,6 +73,7 @@ export function HtmlSourceEditor({ value, onChange, label }: HtmlSourceEditorPro
             wordWrap: 'on',
             tabSize: 2,
             ariaLabel: label,
+            readOnly,
             formatOnPaste: false,
             formatOnType: false,
           }}

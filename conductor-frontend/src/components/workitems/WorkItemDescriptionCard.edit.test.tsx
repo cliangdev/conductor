@@ -160,4 +160,20 @@ describe('WorkItemDescriptionCard markdown editing (AC-P0-9.4)', () => {
     rerender(cardElement())
     expect(screen.getByRole('textbox')).toHaveValue('typed')
   })
+
+  it.each([[true, 'What should this post say?'], [false, 'What is this issue about?']])(
+    'the plain editor (caption: %s) takes no typing while it saves', async (isCaption, placeholder) => {
+      isDesktop.mockReturnValue(false)
+      renderCard({ isCaption })
+      await userEvent.click(screen.getByRole('button', { name: 'Edit' }))
+      const box = screen.getByPlaceholderText(placeholder)
+      let answer!: (v: unknown) => void
+      fetchMock.mockImplementationOnce(() => new Promise((resolve) => { answer = resolve as never }) as never)
+      fireEvent.change(box, { target: { value: 'new text' } })
+      fireEvent.click(screen.getByRole('button', { name: 'Save' }))
+      expect(box).toHaveAttribute('readonly')
+      answer({ ok: false, status: 500, headers: { get: () => 'application/json' }, json: async () => ({ detail: 'no' }) })
+      await waitFor(() => expect(box).not.toHaveAttribute('readonly'))
+      expect(box).toHaveValue('new text')
+    })
 })
