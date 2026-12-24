@@ -204,6 +204,8 @@ export function WorkItemDocumentEditor({
         staleText={draftIsStale ? 'The document changed since this draft; saving will ask you to choose.' : undefined}
         typedOver={typedOverOffer}
         onRestore={(offer) => {
+          // Already what the document says: there is nothing to bring back, and nothing to keep offering.
+          if (offer.text === initialContent) return draft.clear()
           setRestore({ content: offer.text, baseHash: offer.baseHash })
           draft.closeOffer()
         }}
@@ -234,7 +236,7 @@ export function WorkItemDocumentEditor({
           : undefined}
         // After leaving mid-save the stored draft may belong to a newer editing session: it goes only if it is this text.
         onSaved={(saved) => {
-          if (mounted.current) draft.clear()
+          if (mounted.current) draft.saved()
           else removeSavedDraft(userId, documentId, saved.content)
           onSaved(saved)
         }}

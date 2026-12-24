@@ -1,5 +1,5 @@
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest'
-import { render, screen, fireEvent, act } from '@testing-library/react'
+import { render, screen, fireEvent, act, waitFor } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 
 vi.mock('@/lib/useBreakpoint', () => ({ useIsDesktop: () => true }))
@@ -172,5 +172,23 @@ describe('document draft kept in the browser', () => {
       expect(raw ? JSON.parse(raw).text : null).toBe(left)
       localStorage.clear()
     }
+  })
+
+  it('a save leaves an older draft nobody answered on offer', async () => {
+    seed()
+    apiPut.mockResolvedValue({ contentHash: 'h2' })
+    const { onSaved } = mount()
+    fireEvent.change(screen.getByRole('textbox'), { target: { value: 'new text' } })
+    fireEvent.click(screen.getByRole('button', { name: 'Save' }))
+    await waitFor(() => expect(onSaved).toHaveBeenCalled())
+    expect(JSON.parse(localStorage.getItem(KEY)!).text).toBe('typed before the tab closed')
+  })
+
+  it('restoring a draft the document already says removes it, so it is not offered again', async () => {
+    seed({ text: 'original' })
+    mount()
+    await userEvent.click(screen.getByRole('button', { name: 'Restore' }))
+    expect(localStorage.getItem(KEY)).toBeNull()
+    expect(screen.queryByRole('status')).not.toBeInTheDocument()
   })
 })

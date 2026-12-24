@@ -145,10 +145,12 @@ export interface UseDocumentDraft {
   offer: DocumentDraft | null
   /** Reports the editor's text: kept (debounced) while it differs from what was loaded, forgotten when it matches again. */
   track: (text: string, baseHash: string, dirty: boolean) => void
-  /** Removes the stored draft (after a save, or when the person discards it). */
+  /** Removes the stored draft (the person discards it). */
   clear: () => void
   /** Discards the offered draft and starts keeping what was typed while it was on offer. */
   discardOffer: () => void
+  /** The text was saved: removes this session's draft, but never an older one still on offer. */
+  saved: () => void
   /** Closes the offer without touching storage (Restore: the text is now tracked as the editor's own). */
   closeOffer: () => void
 }
@@ -216,9 +218,15 @@ export function useDocumentDraft(userId: string | null | undefined, documentId: 
 
   const closeOffer = useCallback(() => {
     offerOpen.current = false
+    wrote.current = true // the stored draft is this session's own from here on
     heldBack.current = null
     setOffer(null)
   }, [])
+
+  const saved = useCallback(() => {
+    if (!offerOpen.current) clear()
+    heldBack.current = null
+  }, [clear])
 
   const discardOffer = useCallback(() => {
     const typed = heldBack.current
@@ -235,5 +243,5 @@ export function useDocumentDraft(userId: string | null | undefined, documentId: 
     }
   }, [flush])
 
-  return { offer, track, clear, discardOffer, closeOffer }
+  return { offer, track, clear, discardOffer, saved, closeOffer }
 }

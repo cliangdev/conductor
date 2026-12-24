@@ -59,7 +59,7 @@ export function DescriptionEditor({
 
   function saved(value: string) {
     // Left while it was saving: the stored draft goes only if it is the text that was saved.
-    if (mounted.current) draft.clear()
+    if (mounted.current) draft.saved()
     else removeSavedDraft(userId, draftId, value)
     onSaved(value)
     if (mounted.current) onClose()
@@ -91,6 +91,8 @@ export function DescriptionEditor({
         ? `The ${label.toLowerCase()} changed since this draft; saving will replace it.` : undefined}
       typedOver={typedOver}
       onRestore={(found) => {
+        // Already what the page says: there is nothing to bring back, and nothing to keep offering.
+        if (found.text === opened) return draft.clear()
         draft.closeOffer()
         if (markdown) {
           setRestore({ content: found.text, baseHash: '' })
