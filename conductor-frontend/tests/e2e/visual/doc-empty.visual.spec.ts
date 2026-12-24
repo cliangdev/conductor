@@ -36,3 +36,20 @@ for (const dark of [false, true]) {
     })
   }
 }
+
+// TP-180: on a phone the only action says what it does and is a 44px tap target (docs/design-system.md, Mobile).
+test('empty document state editor phone light', async ({ page, context, baseURL }) => {
+  await page.setViewportSize({ width: 375, height: 667 })
+  await installMockApp(context, baseURL!)
+  await openRoute(page, URL)
+  await expect(page.getByRole('heading', { name: 'No documents yet' })).toBeVisible()
+  const upload = page.getByRole('button', { name: 'Upload document' })
+  await expect(upload).toBeVisible()
+  await expect(upload).toContainText('Upload document')
+  await expect(page.getByText('Upload document', { exact: true })).toBeVisible()
+  const box = await upload.boundingBox()
+  expect(box!.height).toBeGreaterThanOrEqual(44)
+  await expect(page.getByText(/Created by Sam Reviewer/)).toBeVisible()
+  await expect(page.locator('[data-slot="skeleton"], .animate-pulse')).toHaveCount(0)
+  await expect(page).toHaveScreenshot('doc-empty-editor-phone-light.png', SHOT)
+})

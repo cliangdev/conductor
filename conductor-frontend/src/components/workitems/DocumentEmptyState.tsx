@@ -47,7 +47,7 @@ export function DocumentEmptyState({ canEdit, publishing, isDesktop, onNewDocume
               New document
             </Button>
           )}
-          <DocumentUploadButton existingFilenames={[]} onUpload={onUpload} />
+          <DocumentUploadButton existingFilenames={[]} onUpload={onUpload} labelled />
         </div>
       }
     />

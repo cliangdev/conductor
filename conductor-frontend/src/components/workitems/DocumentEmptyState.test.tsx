@@ -1,5 +1,5 @@
 import { describe, it, expect, vi } from 'vitest'
-import { render, screen } from '@testing-library/react'
+import { render, screen, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { DocumentEmptyState } from './DocumentEmptyState'
 
@@ -40,5 +40,13 @@ describe('DocumentEmptyState', () => {
     expect(screen.queryByRole('button', { name: 'New document' })).not.toBeInTheDocument()
     expect(screen.queryByRole('button', { name: 'Upload document' })).not.toBeInTheDocument()
     expect(container).toBeEmptyDOMElement()
+  })
+
+  it('TP-180: the Upload button always shows its label and is at least 44px high below md', () => {
+    setup({ isDesktop: false })
+    const button = screen.getByRole('button', { name: 'Upload document' })
+    const label = within(button).getByText('Upload document')
+    expect(label.className).not.toMatch(/\bhidden\b/)
+    expect(button.className).toContain('max-md:min-h-11')
   })
 })
