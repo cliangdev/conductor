@@ -1,15 +1,18 @@
+// NEEDS REWRITING (follow-up): the five tests here assert the comment design from #753, a docked
+// margin rail of comment cards (`[data-comment-id]`, `data-active`, j/k, a "Comment on whole document" button, a
+// bottom sheet on tapping a highlight). Main replaced it with a gutter count and a side panel opened from
+// "Comments · N" or a `?comment=` link. They fail on those assertions, not on seeding, and are kept as they are.
 import { test, expect, type APIRequestContext, type Page } from '@playwright/test'
 import { setActiveProjectInStorage } from './helpers'
+import { BACKEND, actorFromToken, createWorkItem, createWorkspace, putDoc } from './doc-editing-stack'
 
 /**
  * Margin-rail comments on a markdown document: the desktop rail (cards lined up with their highlights,
  * click sync, j/k) and the phone sheet (tap a highlight, "Comments · N").
  *
- * Like the other specs here this runs against a live backend (BACKEND below) with the login from
+ * Like the other specs here this runs against a live backend (PW_BACKEND, default :8080) with the login from
  * `auth.setup.ts`; it creates its own project, work item, document and comments through the API.
  */
-const BACKEND = 'http://localhost:8080'
-
 const FILLER =
   'Lorem ipsum dolor sit amet, consectetur adipiscing elit, sed do eiusmod tempor incididunt ut labore et dolore magna aliqua. ' +
   'Ut enim ad minim veniam, quis nostrud exercitation ullamco laboris nisi ut aliquip ex ea commodo consequat.'
@@ -74,24 +77,11 @@ async function seedIds(page: Page, request: APIRequestContext): Promise<Seeded> 
   const t = await token(page)
   expect(t).toBeTruthy()
 
-  const project = await (
-    await request.post(`${BACKEND}/api/v1/projects`, {
-      data: { name: `E2E Doc Comments ${Date.now()}`, description: 'Playwright document comments test' },
-      headers: headers(t),
-    })
-  ).json()
-  const issue = await (
-    await request.post(`${BACKEND}/api/v1/projects/${project.id}/issues`, {
-      data: { type: 'PRD', title: `Comments test ${Date.now()}` },
-      headers: headers(t),
-    })
-  ).json()
-  const doc = await (
-    await request.post(`${BACKEND}/api/v1/projects/${project.id}/issues/${issue.id}/documents`, {
-      data: { filename: 'prd.md', content: CONTENT, contentType: 'text/markdown' },
-      headers: headers(t),
-    })
-  ).json()
+  const me = actorFromToken(t)
+  const project = { id: await createWorkspace(request, me, 'E2E Doc Comments') }
+  const ids = await createWorkItem(request, me, project.id, `Comments test ${Date.now()}`)
+  const issue = { id: ids.issueId }
+  const doc = await putDoc(request, me, ids, 'prd.md', CONTENT, { contentType: 'text/markdown' })
 
   for (const [i, exact] of QUOTES.entries()) {
     const res = await request.post(`${BACKEND}/api/v2/projects/${project.id}/comments`, {
