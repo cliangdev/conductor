@@ -56,14 +56,7 @@ async function startTyping() {
   fireEvent.change(within(screen.getByRole('region', { name: 'Editing prd.md' })).getByRole('textbox'), { target: { value: 'changed' } })
 }
 
-describe('Work Item document editor: unsaved changes guard', () => {
-  beforeEach(() => {
-    DOCS = [
-      { id: 'doc-1', filename: 'prd.md', contentType: 'text/markdown', content: 'line one', contentHash: 'hash-1' },
-      { id: 'doc-2', filename: 'notes.md', contentType: 'text/markdown', content: 'other doc', contentHash: 'hash-2' },
-    ]
-  })
-  afterEach(async () => {
+async function settleHistory() {
     // Unmounting takes the guard's history entry off with history.back(), which jsdom delivers a moment later.
     // jsdom delivers it on a task of its own; under parallel load a fixed 30 ms wait let the popstate
     // land in the next test and open its prompt. Wait for the popstate itself, with a cap for tests
@@ -78,7 +71,16 @@ describe('Work Item document editor: unsaved changes guard', () => {
     await new Promise((resolve) => setTimeout(resolve, 30))
     window.history.replaceState(null, '', '/')
     document.getElementById('outside-link')?.remove()
+  }
+
+describe('Work Item document editor: unsaved changes guard', () => {
+  beforeEach(() => {
+    DOCS = [
+      { id: 'doc-1', filename: 'prd.md', contentType: 'text/markdown', content: 'line one', contentHash: 'hash-1' },
+      { id: 'doc-2', filename: 'notes.md', contentType: 'text/markdown', content: 'other doc', contentHash: 'hash-2' },
+    ]
   })
+  afterEach(settleHistory)
 
   it('switching document tab with unsaved changes asks first; Keep editing stays', async () => {
     await startTyping()
@@ -96,6 +98,22 @@ describe('Work Item document editor: unsaved changes guard', () => {
 
     expect(await screen.findByText('other doc')).toBeInTheDocument()
     expect(screen.queryByRole('region', { name: 'Editing prd.md' })).not.toBeInTheDocument()
+  })
+
+  it('Back then Discard closes the editor in place when there is nowhere to go back to (TP-172)', async () => {
+    await startTyping()
+    act(() => { window.history.back() })
+    expect(await screen.findByText('Discard unsaved changes?')).toBeInTheDocument()
+    await userEvent.click(screen.getByRole('button', { name: 'Discard' }))
+
+    await waitFor(() => expect(screen.queryByRole('region', { name: 'Editing prd.md' })).not.toBeInTheDocument())
+    await waitFor(() => expect(window.history.state?.__conductorUnsavedGuard).toBeFalsy())
+
+    // The guard is live again for the next edit.
+    await userEvent.click(await screen.findByRole('button', { name: 'Edit' }))
+    fireEvent.change(within(screen.getByRole('region', { name: 'Editing prd.md' })).getByRole('textbox'), { target: { value: 'again' } })
+    act(() => { window.dispatchEvent(new PopStateEvent('popstate', { state: null })) })
+    expect(await screen.findByText('Discard unsaved changes?')).toBeInTheDocument()
   })
 
   it('switching tab with no changes does not ask', async () => {
@@ -167,6 +185,7 @@ describe('Work Item document editor: unsaved changes guard', () => {
 })
 
 describe('Work Item document editor: Back and Forward', () => {
+  afterEach(settleHistory)
   beforeEach(() => {
     DOCS = [{ id: 'doc-1', filename: 'prd.md', contentType: 'text/markdown', content: 'line one', contentHash: 'hash-1' }]
   })
@@ -187,5 +206,29 @@ describe('Work Item document editor: Back and Forward', () => {
     expect(within(screen.getByRole('region', { name: 'Editing prd.md' })).getByRole('textbox')).toHaveValue('changed')
     window.removeEventListener('popstate', reached)
     pushes.mockRestore()
+  })
+})
+
+describe('Work Item document editor: address bar after Discard', () => {
+  afterEach(settleHistory)
+  beforeEach(() => {
+    DOCS = [
+      { id: 'doc-1', filename: 'prd.md', contentType: 'text/markdown', content: 'line one', contentHash: 'hash-1' },
+      { id: 'doc-2', filename: 'notes.md', contentType: 'text/markdown', content: 'other doc', contentHash: 'hash-2' },
+    ]
+  })
+
+  it('Discard on a tab switch leaves the address bar naming the document that is shown (TP-173)', async () => {
+    await startTyping()
+    await waitFor(() => expect(window.location.search).toContain('doc=prd.md'))
+    await userEvent.click(screen.getByRole('tab', { name: /notes\.md/ }))
+    await userEvent.click(await screen.findByRole('button', { name: 'Discard' }))
+    expect(await screen.findByText('other doc')).toBeInTheDocument()
+
+    // The guard's own entry goes away asynchronously; give it time to land, then read the address.
+    await new Promise((r) => setTimeout(r, 100))
+    expect(window.location.search).toContain('doc=notes.md')
+    expect(window.location.search).not.toContain('prd.md')
+    expect(window.history.state?.__conductorUnsavedGuard).toBeFalsy()
   })
 })

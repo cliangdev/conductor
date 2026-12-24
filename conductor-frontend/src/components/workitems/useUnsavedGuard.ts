@@ -6,9 +6,12 @@
 // clicks on same-origin links, which Next.js handles without any event the page could cancel.
 // Back and Forward: while dirty, one sentinel history entry (same URL, marked in history.state) is pushed. Back
 // then pops onto the original entry; a capture-phase popstate listener stops Next's own listener from
-// navigating, pushes the sentinel again and opens the prompt. Discard walks back two entries (sentinel and
-// original), landing where Back would have gone; the sentinel is taken off again when the text is saved or
-// cancelled. A confirmed in-app link click takes the sentinel off first, then follows the link.
+// navigating, pushes the sentinel again and opens the prompt. Discard takes the sentinel off, closes the editor
+// (`closeEditor`) and then goes back once more: to where Back would have gone, or nowhere when the Work Item is
+// the first entry, in which case the editor has still closed in place. The sentinel is taken off again when the
+// text is saved or cancelled. A confirmed in-app link click, and a confirmed `guard()` action such as a tab
+// switch, take the sentinel off first and only then run: whatever they write to the address bar lands on the
+// original entry, which is the one that stays.
 // Not covered: navigation started by code (router.push from the command palette or a shortcut).
 
 import { useCallback, useEffect, useRef, useState } from 'react'
@@ -26,7 +29,12 @@ function isInAppLinkClick(e: MouseEvent): HTMLAnchorElement | null {
 
 const MARK = '__conductorUnsavedGuard'
 
-export function useUnsavedGuard(dirty: boolean) {
+export function useUnsavedGuard(dirty: boolean, closeEditor?: () => void) {
+  const closeEditorRef = useRef(closeEditor)
+  useEffect(() => { closeEditorRef.current = closeEditor })
+  // True from the moment the guard takes its own entry off until the pop is delivered: the guard's popstate
+  // listener must let that one through. Reset when the guard is armed again.
+  const leavingRef = useRef(false)
   const dirtyRef = useRef(dirty)
   useEffect(() => { dirtyRef.current = dirty }, [dirty])
   const [pending, setPending] = useState<(() => void) | null>(null)
@@ -34,13 +42,21 @@ export function useUnsavedGuard(dirty: boolean) {
   const replaying = useRef(false)
 
   const guard = useCallback((proceed: () => void) => {
-    if (dirtyRef.current) setPending(() => proceed)
-    else proceed()
+    if (!dirtyRef.current) return proceed()
+    setPending(() => () => {
+      if (!window.history.state?.[MARK]) return proceed()
+      leavingRef.current = true
+      window.addEventListener('popstate', () => {
+          leavingRef.current = false
+        proceed()
+      }, { once: true })
+      window.history.back()
+    })
   }, [])
 
   useEffect(() => {
     if (!dirty) return
-    let leaving = false
+    leavingRef.current = false
     let samePageNav = false
     function onBeforeUnload(e: BeforeUnloadEvent) {
       e.preventDefault()
@@ -62,7 +78,7 @@ export function useUnsavedGuard(dirty: boolean) {
       setPending(() => () => {
         // Take the sentinel off first, and follow the link once that Back has settled, so the link's page
         // does not leave the sentinel behind it.
-        leaving = true
+        leavingRef.current = true
         window.addEventListener('popstate', () => {
           replaying.current = true
           try { anchor.click() } finally { replaying.current = false }
@@ -72,12 +88,18 @@ export function useUnsavedGuard(dirty: boolean) {
     }
     window.history.pushState({ ...(window.history.state ?? {}), [MARK]: true }, '', window.location.href)
     function onPopState(e: PopStateEvent) {
-      if (leaving || samePageNav || e.state?.[MARK]) return
+      if (leavingRef.current || samePageNav || e.state?.[MARK]) return
       e.stopImmediatePropagation()
       window.history.pushState({ ...(e.state ?? {}), [MARK]: true }, '', window.location.href)
       setPending(() => () => {
-        leaving = true
-        window.history.go(-2)
+        leavingRef.current = true
+        window.addEventListener('popstate', () => {
+        closeEditorRef.current?.()
+          // One more step to where Back was heading; with nothing before this entry it does nothing and the
+          // editor has closed in place. leavingRef stays set until the guard is armed again.
+          window.history.back()
+        }, { once: true })
+        window.history.back()
       })
     }
     window.addEventListener('beforeunload', onBeforeUnload)
@@ -88,7 +110,7 @@ export function useUnsavedGuard(dirty: boolean) {
       document.removeEventListener('click', onClick, true)
       window.removeEventListener('popstate', onPopState, true)
       // Only while the sentinel is still the current entry: otherwise a navigation has already moved on.
-      if (!leaving && window.history.state?.[MARK]) window.history.back()
+      if (!leavingRef.current && window.history.state?.[MARK]) window.history.back()
     }
   }, [dirty])
 
