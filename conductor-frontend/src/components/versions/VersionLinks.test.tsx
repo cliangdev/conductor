@@ -37,7 +37,7 @@ vi.mock('@/lib/api', () => ({
   apiGet: (url: string) => {
     calls.push(url)
     if (memberDenied) return Promise.reject(Object.assign(new Error('Not found'), { status: 404 }))
-    const read = url.match(/\/versions\/(\d+)$/)
+    const read = url.match(/\/versions\/(\d+)\?documentId=doc-\d$/)
     if (read) return Promise.resolve({ version: summary(Number(read[1])), content: `TEXT OF ${read[1]}` })
     if (url.includes('/versions')) return Promise.resolve({ versions: [9, 8, 7, 6, 5, 4, 3, 2, 1].map(summary) })
     if (/\/work-items\/[^/]+$/.test(url)) return Promise.resolve(ISSUE)
@@ -74,8 +74,8 @@ describe('History links', () => {
     expect(await screen.findByText(/^Comparing .+ → .+$/)).toBeInTheDocument()
     expect(screen.getByText(/v3 → v9/)).toBeInTheDocument()
     expect(await screen.findByTestId('diff-editor')).toBeInTheDocument()
-    expect(versionCalls().some((u) => u.endsWith('/documents/prd.md/versions/3'))).toBe(true)
-    expect(versionCalls().some((u) => u.endsWith('/documents/prd.md/versions/9'))).toBe(true)
+    expect(versionCalls().some((u) => u.endsWith('/documents/prd.md/versions/3?documentId=doc-1'))).toBe(true)
+    expect(versionCalls().some((u) => u.endsWith('/documents/prd.md/versions/9?documentId=doc-1'))).toBe(true)
   })
 
   it('opens version 7 from a link', async () => {
@@ -131,7 +131,7 @@ describe('History links', () => {
     // The current version (9) is shown instead; the missing one is never asked for.
     expect(await screen.findByTestId('markdown')).toHaveTextContent('TEXT OF 9')
     // Version 99 is never asked for (the newest ones are read in the background for the list's summaries).
-    expect(versionCalls().some((u) => u.endsWith('/versions/99'))).toBe(false)
+    expect(versionCalls().some((u) => u.includes('/versions/99'))).toBe(false)
   })
 
   it.each(['?doc=prd.md&version=abc', '?doc=prd.md&compare=3..x', '?doc=prd.md&compare=3', '?doc=prd.md&version=-1',

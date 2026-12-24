@@ -183,5 +183,30 @@
   "current": "a.html",
   "next": ".htm",
   "problem": "Enter a name before the .html extension."
+ },
+ {
+  "current": "a.md",
+  "next": " b.md",
+  "problem": "Names can't start or end with a space."
+ },
+ {
+  "current": "a.md",
+  "next": "b.md ",
+  "problem": "Names can't start or end with a space."
+ },
+ {
+  "current": "a.md",
+  "next": " .md",
+  "problem": "Names can't start or end with a space."
+ },
+ {
+  "current": "a.md",
+  "next": "\u00a0b.md",
+  "problem": "Names can't start or end with a space."
+ },
+ {
+  "current": "a.md",
+  "next": "b.md\u3000",
+  "problem": "Names can't start or end with a space."
  }
 ]

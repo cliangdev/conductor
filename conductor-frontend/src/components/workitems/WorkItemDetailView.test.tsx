@@ -358,6 +358,16 @@ describe('WorkItemDetailView', () => {
     await waitFor(() => expect(getUrls.filter((u) => /\/work-items$/.test(u))).toHaveLength(1))
   })
 
+  it.each([['DRAFT', true], ['IN_REVIEW', false], ['APPROVED', false], ['SCHEDULED', false]])(
+    'a Post title in %s can be edited: %s (an approval does not cover a later title)', async (status, editable) => {
+      viewOverride = MARKETING
+      ISSUE = { ...ISSUE, status, workflow: 'MARKETING' }
+      await renderView()
+      await waitFor(() => expect(getUrls.some((u) => u.includes('/publish-preflight'))).toBe(true))
+      await waitFor(() => expect(screen.queryByRole('button', { name: 'My PRD' }) !== null).toBe(editable))
+      expect(screen.getAllByText('My PRD').length).toBeGreaterThan(0)
+    })
+
   it('asks for available-transitions once for a Post, though two controls show them', async () => {
     viewOverride = MARKETING
     ISSUE = { ...ISSUE, status: 'DRAFT', workflow: 'MARKETING' }

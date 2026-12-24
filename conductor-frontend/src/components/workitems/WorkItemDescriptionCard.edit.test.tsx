@@ -1,8 +1,9 @@
 import { describe, it, expect, vi, beforeEach } from 'vitest'
-import { render, screen, waitFor, fireEvent } from '@testing-library/react'
+import { render, screen, waitFor, fireEvent, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import type { WorkflowView } from '@/types/workItem'
 import { WorkItemDescriptionCard } from './WorkItemDescriptionCard'
+import { allowDocumentDrafts } from './useDocumentDraft'
 
 const { isDesktop, showToast, setFullscreen } = vi.hoisted(() => ({
   isDesktop: vi.fn(() => true), showToast: vi.fn(), setFullscreen: vi.fn(),
@@ -62,7 +63,7 @@ function renderCard(props: Partial<React.ComponentProps<typeof WorkItemDescripti
     />
   )
   const view = render(cardElement())
-  return { onSaved, rerender: view.rerender, cardElement }
+  return { onSaved, rerender: view.rerender, unmount: view.unmount, cardElement }
 }
 
 describe('WorkItemDescriptionCard markdown editing (AC-P0-9.4)', () => {
@@ -176,4 +177,40 @@ describe('WorkItemDescriptionCard markdown editing (AC-P0-9.4)', () => {
       await waitFor(() => expect(box).not.toHaveAttribute('readonly'))
       expect(box).toHaveValue('new text')
     })
+
+  it.each([[true, false], [false, true], [false, false]])(
+    'unsaved text comes back after the card left the page (caption %s, desktop %s)', async (isCaption, desktop) => {
+      localStorage.clear()
+      allowDocumentDrafts()
+      isDesktop.mockReturnValue(desktop)
+      const { unmount } = renderCard({ isCaption, userId: 'user-1' })
+      await userEvent.click(screen.getByRole('button', { name: 'Edit' }))
+      fireEvent.change(screen.getByRole('textbox'), { target: { value: 'several paragraphs' } })
+      unmount() // Activity, History or another page
+
+      const { onSaved } = renderCard({ isCaption, userId: 'user-1' })
+      await userEvent.click(screen.getByRole('button', { name: 'Edit' }))
+      expect(screen.getByRole('textbox')).toHaveValue('Old **text**')
+      await userEvent.click(screen.getByRole('button', { name: 'Restore' }))
+      expect(screen.getByRole('textbox')).toHaveValue('several paragraphs')
+      await userEvent.click(screen.getByRole('button', { name: 'Save' }))
+      await waitFor(() => expect(onSaved).toHaveBeenCalledWith('several paragraphs'))
+      expect(localStorage.length).toBe(0)
+    })
+
+  it('says when the description changed since the draft, and Cancel drops typed text', async () => {
+    localStorage.clear()
+    const first = renderCard({ userId: 'user-1' })
+    await userEvent.click(screen.getByRole('button', { name: 'Edit' }))
+    fireEvent.change(screen.getByRole('textbox'), { target: { value: 'mine' } })
+    first.unmount()
+
+    renderCard({ userId: 'user-1', description: 'theirs' })
+    await userEvent.click(screen.getByRole('button', { name: 'Edit' }))
+    expect(screen.getByRole('status')).toHaveTextContent('The description changed since this draft; saving will replace it.')
+    await userEvent.click(screen.getByRole('button', { name: 'Restore' }))
+    await userEvent.click(screen.getByRole('button', { name: 'Cancel' }))
+    await userEvent.click(within(await screen.findByRole('dialog')).getByRole('button', { name: 'Discard' }))
+    expect(localStorage.length).toBe(0)
+  })
 })

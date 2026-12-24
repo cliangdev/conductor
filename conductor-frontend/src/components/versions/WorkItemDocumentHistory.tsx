@@ -17,7 +17,7 @@ import { VersionHistoryPanel, type VersionHistoryPanelProps } from './VersionHis
 interface Props {
   projectId: string
   workItemId: string
-  /** The document shown: version writes name it, so a filename that now belongs to another document is refused. */
+  /** The document shown: every version call names it, so a filename that now belongs to another document never shows or changes that one. */
   documentId?: string
   filename: string
   /** The Work Item's documents history can switch between, and the switch itself (the owner keeps history open on it). */
@@ -44,11 +44,11 @@ export function WorkItemDocumentHistory({
   projectId, workItemId, documentId, filename, documents, onSwitchDocument, isHtml, token, onClose, restore, initialSelection, onSelectionChange, linkFor, onInitialApplied, renderChanges, className,
 }: Props) {
   const list = useCallback((cursor: string | null, namedOnly?: boolean) =>
-    listWorkItemDocumentVersions(projectId, workItemId, filename, token, cursor, namedOnly),
-  [projectId, workItemId, filename, token])
+    listWorkItemDocumentVersions(projectId, workItemId, filename, token, cursor, namedOnly, documentId),
+  [projectId, workItemId, filename, token, documentId])
   const read = useCallback((n: number) =>
-    readWorkItemDocumentVersion(projectId, workItemId, filename, n, token),
-  [projectId, workItemId, filename, token])
+    readWorkItemDocumentVersion(projectId, workItemId, filename, n, token, documentId),
+  [projectId, workItemId, filename, token, documentId])
 
   // Naming is offered to the same people who may restore.
   // A write refused because the document was renamed meanwhile: read the list again (the name here follows it) and say so.

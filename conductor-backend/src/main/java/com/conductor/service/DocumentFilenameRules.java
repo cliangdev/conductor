@@ -20,6 +20,9 @@ final class DocumentFilenameRules {
     private static final Pattern HIDDEN = Pattern.compile(
             "[\\u0000-\\u001f\\u007f-\\u009f\\u00ad\\u200b-\\u200f\\u2028-\\u202e\\u2060\\u2066-\\u2069\\ufeff]");
 
+    // A name with a space at either end looks like the name without it, and commands that look it up miss it.
+    private static final Pattern OUTER_SPACE = Pattern.compile("^[\\s\\p{Z}]|[\\s\\p{Z}]$");
+
     private DocumentFilenameRules() {
     }
 
@@ -36,6 +39,9 @@ final class DocumentFilenameRules {
         }
         if (HIDDEN.matcher(newName).find()) {
             return Optional.of("Names can't contain control or hidden characters.");
+        }
+        if (OUTER_SPACE.matcher(newName).find()) {
+            return Optional.of("Names can't start or end with a space.");
         }
         if (newName.getBytes(StandardCharsets.UTF_8).length > MAX_NAME_BYTES) {
             return Optional.of("Names can be up to " + MAX_NAME_BYTES + " bytes.");

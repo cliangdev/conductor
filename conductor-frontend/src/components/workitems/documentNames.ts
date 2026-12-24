@@ -59,6 +59,7 @@ export function renameNameProblem(current: string, next: string): string | null 
   if (SEPARATOR.test(next)) return "Names can't contain / or \\."
   if (next.includes('..')) return "Names can't contain ..."
   if (HIDDEN.test(next)) return "Names can't contain control or hidden characters."
+  if (/^[\s\p{Z}]|[\s\p{Z}]$/u.test(next)) return "Names can't start or end with a space."
   if (new TextEncoder().encode(next).length > MAX_NAME_BYTES) return `Names can be up to ${MAX_NAME_BYTES} bytes.`
   const kept = extensionOf(current)
   const now = extensionOf(next)

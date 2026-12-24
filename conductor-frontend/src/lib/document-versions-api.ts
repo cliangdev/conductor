@@ -31,17 +31,19 @@ function documentPath(projectId: string, workItemId: string, filename: string): 
 
 export function listWorkItemDocumentVersions(
   projectId: string, workItemId: string, filename: string, token: string, cursor?: string | null,
-  namedOnly = false,
+  namedOnly = false, documentId?: string,
 ): Promise<VersionPage> {
   const query = `?limit=50${namedOnly ? '&named=true' : ''}${cursor ? `&cursor=${encodeURIComponent(cursor)}` : ''}`
+    + (documentId ? `&documentId=${encodeURIComponent(documentId)}` : '')
   return apiGet<VersionPage>(`${documentPath(projectId, workItemId, filename)}${query}`, token)
 }
 
 export function readWorkItemDocumentVersion(
-  projectId: string, workItemId: string, filename: string, number: number, token: string,
+  projectId: string, workItemId: string, filename: string, number: number, token: string, documentId?: string,
 ): Promise<VersionContent> {
   // No offset or limit: the whole text, raw.
-  return apiGet<VersionContent>(`${documentPath(projectId, workItemId, filename)}/${number}`, token)
+  const query = documentId ? `?documentId=${encodeURIComponent(documentId)}` : ''
+  return apiGet<VersionContent>(`${documentPath(projectId, workItemId, filename)}/${number}${query}`, token)
 }
 
 export interface RestoreResult {

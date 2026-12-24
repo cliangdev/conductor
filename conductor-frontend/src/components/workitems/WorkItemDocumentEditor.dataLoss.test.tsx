@@ -13,7 +13,13 @@ vi.mock('@/contexts/EditorChromeContext', () => ({
 vi.mock('@/components/markdown/MarkdownRenderer', () => ({
   MarkdownRenderer: ({ content }: { content: string }) => <div data-testid="markdown">{content}</div>,
 }))
-vi.mock('@/components/layout/CommandPalette', () => ({ registerPaletteActions: () => () => {} }))
+const palette = vi.hoisted(() => ({ actions: [] as { id: string; perform: () => void }[] }))
+vi.mock('@/components/layout/CommandPalette', () => ({
+  registerPaletteActions: (group: { actions: { id: string; perform: () => void }[] }) => {
+    palette.actions = group.actions
+    return () => {}
+  },
+}))
 vi.mock('@/lib/workflows', async (importOriginal) => {
   const actual = await importOriginal<typeof import('@/lib/workflows')>()
   const view = { slug: 'ENGINEERING', noun: 'PRD', area: 'ENGINEERING', defaultView: 'list', version: 1, types: ['PRD'], statuses: [], transitions: [] }
@@ -50,6 +56,7 @@ vi.mock('@/lib/api', () => ({
 }))
 
 import { WorkItemDetailView } from './WorkItemDetailView'
+import { allowDocumentDrafts } from './useDocumentDraft'
 import { ToastProvider } from '@/components/ui/toast'
 
 vi.stubGlobal('ResizeObserver', class { observe() {} unobserve() {} disconnect() {} })
@@ -74,6 +81,7 @@ function holdPut() {
 
 beforeEach(() => {
   localStorage.clear()
+  allowDocumentDrafts()
   window.history.replaceState(null, '', '/')
   server.docs = [doc('doc-1', 'prd.md', 'line one'), doc('doc-2', 'notes.md', 'other doc')]
   server.put = () => Promise.resolve({})
@@ -103,6 +111,33 @@ describe('the editor is never closed over typed text', () => {
     fireEvent.keyDown(document.body, { key: 'Escape' })
     expect(screen.getByRole('dialog', { name: /full view/ })).toBeInTheDocument()
     expect(screen.queryByRole('button', { name: 'Close it' })).not.toBeInTheDocument()
+    expect(box()).toHaveValue('typed')
+  })
+
+  it('the command palette does not leave Full view under an open editor', async () => {
+    render(<ToastProvider><WorkItemDetailView projectId="proj-1" workItemId="wi-1" slug="ENGINEERING" /></ToastProvider>)
+    await userEvent.click(await screen.findByRole('button', { name: 'Full view' }))
+    await userEvent.click(within(screen.getByRole('dialog')).getByRole('button', { name: 'Edit' }))
+    type('typed')
+    act(() => palette.actions.find((a) => a.id === 'wi-change-status')!.perform())
+    expect(await screen.findByText('Save or cancel your edits first')).toBeInTheDocument()
+    expect(box()).toHaveValue('typed')
+  })
+
+  it('Discard while a save runs keeps the text when that save then fails', async () => {
+    await edit()
+    type('typed')
+    let refuse!: (e: unknown) => void
+    server.put = () => new Promise((_, reject) => { refuse = reject })
+    await userEvent.click(within(editor()).getByRole('button', { name: 'Save' }))
+    await userEvent.click(screen.getByRole('tab', { name: /notes\.md/ }))
+    await userEvent.click(await screen.findByRole('button', { name: 'Discard' }))
+    await screen.findByText('other doc')
+    await act(async () => { refuse(new Error('offline')); await Promise.resolve() })
+
+    await userEvent.click(screen.getByRole('tab', { name: /prd\.md/ }))
+    await userEvent.click(await screen.findByRole('button', { name: 'Edit' }))
+    await userEvent.click(within(editor()).getByRole('button', { name: 'Restore' }))
     expect(box()).toHaveValue('typed')
   })
 
@@ -178,6 +213,19 @@ describe('a document never looks lost', () => {
     expect(screen.getByRole('button', { name: 'History' })).toBeInTheDocument()
     await userEvent.click(screen.getByRole('button', { name: 'Edit' }))
     expect(editor(filename)).toBeInTheDocument()
+  })
+
+  it('deleting the last document shows the empty state, not the tab the page was opened on', async () => {
+    window.history.replaceState(null, '', '/?tab=activity')
+    server.docs = [doc('doc-1', 'prd.md', 'line one')]
+    render(<ToastProvider><WorkItemDetailView projectId="proj-1" workItemId="wi-1" slug="ENGINEERING" /></ToastProvider>)
+    await userEvent.click(await screen.findByRole('tab', { name: /prd\.md/ }))
+    await screen.findByText('line one')
+    await userEvent.click(screen.getByRole('button', { name: /prd\.md/ }))
+    await userEvent.click(await screen.findByRole('menuitem', { name: /Delete/ }))
+    await userEvent.click(within(await screen.findByRole('dialog')).getByRole('button', { name: /Delete/ }))
+    expect(await screen.findByRole('button', { name: 'New document' })).toBeInTheDocument()
+    expect(screen.getByRole('tab', { name: /^Activity/ })).toHaveAttribute('aria-selected', 'false')
   })
 
   it('"Save as a new document" opens the new document', async () => {

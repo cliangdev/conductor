@@ -198,11 +198,21 @@ public class DocumentService {
 
     /** A document's versions, newest first. A non-member, a missing Work Item or a missing document is a 404. */
     public DocumentVersionService.Page listVersions(String projectId, String workItemId, String filename,
-                                                    Integer limit, String cursor, boolean namedOnly) {
+                                                    Integer limit, String cursor, boolean namedOnly,
+                                                    String documentId) {
         findWorkItemInProject(projectId, workItemId);
-        String documentId = inReadTx(() -> documentRepository.findByWorkItemIdAndFilenameAndDeletedAtIsNull(workItemId, filename))
-                .orElseThrow(() -> new EntityNotFoundException("Document not found")).getId();
-        return versionService.list(documentId, limit, cursor, namedOnly);
+        return versionService.list(documentToRead(workItemId, filename, documentId).getId(), limit, cursor, namedOnly);
+    }
+
+    /**
+     * The live document a version read means: the one {@code documentId} names, whatever it is called now, or without
+     * it the one that holds {@code filename}. Unlike {@link #getDocumentByFilename} it never follows a past name.
+     */
+    private Document documentToRead(String workItemId, String filename, String documentId) {
+        return inReadTx(() -> isBlank(documentId)
+                ? documentRepository.findByWorkItemIdAndFilenameAndDeletedAtIsNull(workItemId, filename)
+                : documentRepository.findByIdAndWorkItemIdAndDeletedAtIsNull(documentId, workItemId))
+                .orElseThrow(() -> new EntityNotFoundException("Document not found"));
     }
 
     /**
@@ -226,10 +236,10 @@ public class DocumentService {
     }
 
     /** One version's text, hash-verified, with the summary. A non-member or a missing document or version is a 404. */
-    public VersionContent readVersion(String projectId, String workItemId, String filename, int number) {
+    public VersionContent readVersion(String projectId, String workItemId, String filename, int number,
+                                      String documentId) {
         findWorkItemInProject(projectId, workItemId);
-        Document document = inReadTx(() -> documentRepository.findByWorkItemIdAndFilenameAndDeletedAtIsNull(workItemId, filename))
-                .orElseThrow(() -> new EntityNotFoundException("Document not found"));
+        Document document = documentToRead(workItemId, filename, documentId);
         DocumentVersionService.Located version = versionService.find(document.getId(), number)
                 .orElseThrow(() -> new EntityNotFoundException("Version not found"));
         String hash = version.summary().contentHash();
@@ -305,7 +315,7 @@ public class DocumentService {
         // First, so a name that now belongs to another document is refused before anything of it is read.
         Document seen = inReadTx(() -> liveTarget(workItemId, filename, expectedDocumentId))
                 .orElseThrow(() -> new EntityNotFoundException("Document not found"));
-        VersionContent old = readVersion(projectId, workItemId, filename, number);
+        VersionContent old = readVersion(projectId, workItemId, filename, number, seen.getId());
         String seenHash = Seen.of(seen).hash();
         requireBase(seenHash, baseContentHash, false);
         String oldHash = old.version().contentHash();

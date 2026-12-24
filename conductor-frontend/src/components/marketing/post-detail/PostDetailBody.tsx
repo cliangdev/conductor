@@ -19,6 +19,8 @@ export interface PostDetailBodyProps {
   token: string
   status: string
   workflowView?: WorkflowView
+  /** Whose browser draft an unsaved caption is kept as. */
+  userId?: string | null
   canEdit: boolean
   description?: string | null
   scheduledFor?: string | null
@@ -42,6 +44,7 @@ export function PostDetailBody({
   token,
   status,
   workflowView,
+  userId,
   canEdit,
   description,
   scheduledFor,
@@ -92,6 +95,7 @@ export function PostDetailBody({
         projectId={projectId}
         workItemId={workItemId}
         token={token}
+        userId={userId}
         status={status}
         workflowView={workflowView}
         description={description}

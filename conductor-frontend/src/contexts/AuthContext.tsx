@@ -208,8 +208,14 @@ export function AuthProvider({ children }: { children: ReactNode }) {
 
     const isLocalMode = process.env.NEXT_PUBLIC_AUTH_MODE === 'local'
     if (!isLocalMode) {
-      const { auth, app } = await loadFirebase()
-      await auth.signOut(app.getFirebaseAuth())
+      try {
+        const { auth, app } = await loadFirebase()
+        await auth.signOut(app.getFirebaseAuth())
+      } catch (err) {
+        // Still signed in: whatever is typed from here on must be kept again.
+        allowDocumentDrafts()
+        throw err
+      }
     }
 
     // Only now that nothing can fail any more: a marker left by a sign-out that threw would make a later expiry look

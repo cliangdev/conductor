@@ -135,6 +135,7 @@ export function useWorkItemDocuments({
     const editedId = latest.current.editingDocId
     const editedGone = editedId !== null && !docs.some((d) => d.id === editedId)
     if (editedGone) putOff.current = { docId: editedId, gone: true }
+    else if (putOff.current?.gone) putOff.current = { docId: putOff.current.docId, gone: false } // restored since
     // The list carries summaries only (no content); keep any body already fetched for a document.
     setDocuments((prev) => {
       const known = new Map(prev.map((d) => [d.id, d]))
@@ -542,7 +543,7 @@ export function useWorkItemDocuments({
       return
     }
     requestedContentRef.current.delete(docId)
-    setDocuments((prev) => prev.map((d) => (d.id === docId ? { ...d, content: undefined, contentHash } : d)))
+    setDocuments((prev) => prev.map((d) => (d.id === docId ? { ...d, content: undefined, contentHash: contentHash ?? d.contentHash } : d)))
   }
 
   /** The editor closed without a save: do what was put off while it was open. */
@@ -556,7 +557,7 @@ export function useWorkItemDocuments({
       return
     }
     const left = latest.current.documents.filter((d) => d.id !== waiting.docId)
-    setDocuments(left)
+    setDocuments((prev) => prev.filter((d) => d.id !== waiting.docId))
     if (latest.current.selectedDocId === waiting.docId) openInstead(left[0]?.id ?? null, waiting.docId)
   }
 
@@ -564,7 +565,10 @@ export function useWorkItemDocuments({
   function openInstead(nextId: string | null, goneId: string) {
     setSelectedDocId(nextId)
     if (latest.current.activeTab === goneId) setActiveTab(nextId ?? '')
-    if (!nextId) writeTabLink(null)
+    if (nextId) return
+    writeTabLink(null)
+    // Not the tab the page was opened on: with no document left the content tab shows, with New document and Upload.
+    initialLinkRef.current = null
   }
 
   /** A restore changed the document (or a conflict showed it had changed): read it and its comments again. */

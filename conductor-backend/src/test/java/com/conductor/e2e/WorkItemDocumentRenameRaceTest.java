@@ -95,6 +95,8 @@ class WorkItemDocumentRenameRaceTest extends AbstractE2ETest {
             read.setPriority(1);
             workItems.save(read);
         });
+        assertThat(jdbc.queryForObject("SELECT updated_at > created_at FROM work_items WHERE id = ?", Boolean.class,
+                workItemId)).as("the change still moves updated_at").isTrue();
 
         Map<String, Object> row = jdbc.queryForMap(
                 "SELECT title, description, priority FROM work_items WHERE id = ?", workItemId);

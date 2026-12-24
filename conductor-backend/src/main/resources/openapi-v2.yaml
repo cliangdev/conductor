@@ -1283,6 +1283,14 @@ paths:
           schema:
             type: boolean
             default: false
+        - name: documentId
+          in: query
+          required: false
+          description: >-
+            The document meant, by id: its versions are read whatever it is called now. Without it the
+            document that holds `filename` now is read; a past name is a 404.
+          schema:
+            type: string
       responses:
         "200":
           description: One page of versions, newest first.
@@ -1359,6 +1367,14 @@ paths:
           schema:
             type: integer
             minimum: 1
+        - name: documentId
+          in: query
+          required: false
+          description: >-
+            The document meant, by id: its versions are read whatever it is called now. Without it the
+            document that holds `filename` now is read; a past name is a 404.
+          schema:
+            type: string
       responses:
         "200":
           description: The version and its content

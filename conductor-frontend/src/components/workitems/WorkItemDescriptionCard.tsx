@@ -16,11 +16,9 @@ import { Alert } from '@/components/ui/alert'
 import { Button } from '@/components/ui/button'
 import { Card, CardHeader } from '@/components/ui/card'
 import { Lock, TriangleAlert } from 'lucide-react'
-import { toastError } from '@/components/ui/toast'
-import { apiErrorMessage, apiPatch } from '@/lib/api'
 import { useIsDesktop } from '@/lib/useBreakpoint'
-import { DocEditor } from '@/components/docs/DocEditor'
 import { MarkdownRenderer } from '@/components/markdown/MarkdownRenderer'
+import { DescriptionEditor } from '@/components/workitems/DescriptionEditor'
 import { isApprovedOrLater, isUnderReviewOrLater } from '@/components/workitems/MediaUploadPanel'
 import type { WorkflowView } from '@/types/workItem'
 
@@ -28,6 +26,8 @@ export interface WorkItemDescriptionCardProps {
   projectId: string
   workItemId: string
   token: string
+  /** Whose browser draft unsaved text is kept as; with no user none is kept. */
+  userId?: string | null
   description?: string | null
   status?: string
   workflowView?: WorkflowView
@@ -59,13 +59,15 @@ function DescriptionBody({
   if (isCaption) {
     return <p className={`whitespace-pre-wrap text-sm text-foreground ${className}`}>{description}</p>
   }
-  return <MarkdownRenderer content={description} className={`text-foreground ${className}`} />
+  // Written as plain text for a long time, so a single line break still starts a new line.
+  return <MarkdownRenderer softBreaks content={description} className={`text-foreground ${className}`} />
 }
 
 export function WorkItemDescriptionCard({
   projectId,
   workItemId,
   token,
+  userId,
   description,
   status,
   workflowView,
@@ -76,8 +78,6 @@ export function WorkItemDescriptionCard({
   title,
 }: WorkItemDescriptionCardProps) {
   const [editing, setEditing] = useState(false)
-  const [draft, setDraft] = useState('')
-  const [saving, setSaving] = useState(false)
   // The editor chosen when Edit was clicked, so resizing across md mid-edit does not swap editors.
   const [markdownPinned, setMarkdownPinned] = useState(false)
   const isDesktop = useIsDesktop()
@@ -96,65 +96,28 @@ export function WorkItemDescriptionCard({
     isUnderReviewOrLater(workflowView, status) && !isApprovedOrLater(workflowView, status)
   const revertsOnEdit = isCaption && isApprovedOrLater(workflowView, status)
 
-  async function save() {
-    setSaving(true)
-    try {
-      await apiPatch(
-        `/api/v2/projects/${projectId}/work-items/${workItemId}`,
-        { description: draft },
-        token
-      )
-      onSaved(draft)
-      setEditing(false)
-    } catch (err) {
-      // Never swallow: the gate refuses an edit in its own words, and those are more useful than ours.
-      toastError(apiErrorMessage(err, `Could not update the ${label.toLowerCase()}`))
-    } finally {
-      setSaving(false)
-    }
-  }
-
   // A non-publishing description is edited in the markdown editor on desktop. The PRD's "desktop only" rule
   // is about documents, not descriptions, so below md Edit stays and opens the plain textarea, as before.
   // A caption keeps its plain textarea on every screen.
   const markdownEdit = !isCaption && isDesktop
   const mayStartEdit = canEdit && !frozen && !editing
 
-  const markdownEditor = (
-    <section
-      aria-label={`Editing ${label.toLowerCase()}`}
-      className="flex h-[24rem] flex-col overflow-hidden rounded-md border border-border"
-    >
-      <DocEditor
-        initialContent={description ?? ''}
-        // The description has no content hash and a save is last-write-wins, so nothing here can conflict.
-        initialHash=""
-        title={label}
-        canEdit
-        allowFullscreen={false}
-        save={async (value) => {
-          try {
-            await apiPatch(
-              `/api/v2/projects/${projectId}/work-items/${workItemId}`,
-              { description: value },
-              token
-            )
-          } catch (err) {
-            // The editor reads a 409 as "someone saved a newer version". A description save names no base,
-            // so any refusal (a 409 included) is a plain failure: pass on the server's words, not its status.
-            const message = apiErrorMessage(err, `Could not update the ${label.toLowerCase()}`)
-            throw Object.assign(new Error(message), { detail: message })
-          }
-          return { content: value, hash: '' }
-        }}
-        loadLatest={async () => ({ content: description ?? '', hash: '' })}
-        onSaved={(saved) => {
-          onSaved(saved.content)
-          setEditing(false)
-        }}
-        onCancel={() => setEditing(false)}
-      />
-    </section>
+  const editor = (className: string) => (
+    <DescriptionEditor
+      projectId={projectId}
+      workItemId={workItemId}
+      token={token}
+      userId={userId}
+      description={description ?? ''}
+      label={label}
+      noun={noun}
+      isCaption={isCaption}
+      markdown={markdownPinned}
+      revertsOnEdit={revertsOnEdit}
+      className={className}
+      onSaved={onSaved}
+      onClose={() => setEditing(false)}
+    />
   )
 
   if (variant === 'section') {
@@ -181,7 +144,6 @@ export function WorkItemDescriptionCard({
               variant="ghost"
               size="sm"
               onClick={() => {
-                setDraft(description ?? '')
                 setMarkdownPinned(markdownEdit)
               setEditing(true)
               }}
@@ -191,38 +153,8 @@ export function WorkItemDescriptionCard({
             </Button>
           )}
         </div>
-        {editing && markdownPinned ? (
-          <div className="px-4 pb-3">{markdownEditor}</div>
-        ) : editing ? (
-          <div className="space-y-3 px-4 pb-3">
-            {revertsOnEdit && (
-              <Alert variant="warning">
-                Changing the {label.toLowerCase()} sends this {noun} back for review and takes back
-                anything already scheduled on a platform.
-              </Alert>
-            )}
-            <label htmlFor={`description-${workItemId}`} className="sr-only">
-              {label}
-            </label>
-            <textarea
-              id={`description-${workItemId}`}
-              autoFocus
-              rows={6}
-              value={draft}
-              readOnly={saving}
-              onChange={(e) => setDraft(e.target.value)}
-              placeholder={isCaption ? 'What should this post say?' : `What is this ${noun} about?`}
-              className="w-full rounded-md border border-border bg-background px-2.5 py-1.5 text-sm text-foreground placeholder:text-muted-foreground focus:outline-none focus:ring-2 focus:ring-ring"
-            />
-            <div className="flex justify-end gap-2">
-              <Button variant="ghost" size="sm" onClick={() => setEditing(false)} disabled={saving}>
-                Cancel
-              </Button>
-              <Button size="sm" onClick={() => void save()} disabled={saving}>
-                {saving ? 'Saving…' : 'Save'}
-              </Button>
-            </div>
-          </div>
+        {editing ? (
+          editor('px-4 pb-3')
         ) : (
           <div className="px-4 pb-3">
             {description ? (
@@ -247,7 +179,6 @@ export function WorkItemDescriptionCard({
             variant="ghost"
             size="sm"
             onClick={() => {
-              setDraft(description ?? '')
               setMarkdownPinned(markdownEdit)
               setEditing(true)
             }}
@@ -267,40 +198,8 @@ export function WorkItemDescriptionCard({
         </div>
       )}
 
-      {editing && markdownPinned ? (
-        <div className="px-4 py-3">{markdownEditor}</div>
-      ) : editing ? (
-        <div className="space-y-3 px-4 py-3">
-          {revertsOnEdit && (
-            <Alert variant="warning">
-              Changing the {label.toLowerCase()} sends this {noun} back for review and takes back
-              anything already scheduled on a platform.
-            </Alert>
-          )}
-          <label htmlFor={`description-${workItemId}`} className="sr-only">
-            {label}
-          </label>
-          <textarea
-            id={`description-${workItemId}`}
-            autoFocus
-            rows={6}
-            value={draft}
-            readOnly={saving}
-            onChange={(e) => setDraft(e.target.value)}
-            placeholder={
-              isCaption ? 'What should this post say?' : `What is this ${noun} about?`
-            }
-            className="w-full rounded-md border border-border bg-background px-2.5 py-1.5 text-sm text-foreground placeholder:text-muted-foreground focus:outline-none focus:ring-2 focus:ring-ring"
-          />
-          <div className="flex justify-end gap-2">
-            <Button variant="ghost" size="sm" onClick={() => setEditing(false)} disabled={saving}>
-              Cancel
-            </Button>
-            <Button size="sm" onClick={() => void save()} disabled={saving}>
-              {saving ? 'Saving…' : 'Save'}
-            </Button>
-          </div>
-        </div>
+      {editing ? (
+        editor('px-4 py-3')
       ) : (
         <div className="px-4 py-3">
           {description ? (

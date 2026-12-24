@@ -137,9 +137,10 @@ public class WorkItemDocumentsController implements WorkItemDocumentsApi {
     @Override
     public ResponseEntity<DocumentVersionPage> listWorkItemDocumentVersions(String projectId, String workItemId,
                                                                             String filename, Integer limit,
-                                                                            String cursor, Boolean named) {
+                                                                            String cursor, Boolean named,
+                                                                            String documentId) {
         DocumentVersionService.Page page = documentService.listVersions(projectId, workItemId, filename, limit,
-                cursor, Boolean.TRUE.equals(named));
+                cursor, Boolean.TRUE.equals(named), documentId);
         List<VersionSummary> versions = page.versions().stream()
                 .map(WorkItemDocumentsController::toVersionSummary)
                 .toList();
@@ -149,8 +150,10 @@ public class WorkItemDocumentsController implements WorkItemDocumentsApi {
     @Override
     public ResponseEntity<DocumentVersionContent> getWorkItemDocumentVersion(String projectId, String workItemId,
                                                                              String filename, Integer number,
-                                                                             Integer offset, Integer limit) {
-        DocumentService.VersionContent read = documentService.readVersion(projectId, workItemId, filename, number);
+                                                                             Integer offset, Integer limit,
+                                                                             String documentId) {
+        DocumentService.VersionContent read = documentService.readVersion(projectId, workItemId, filename, number,
+                documentId);
         VersionSummary summary = toVersionSummary(read.version());
         // A generous allowance for the summary and field names around the content.
         DocumentTextWindow.Window window = DocumentTextWindow.of(read.content(), offset, limit, 1_000);

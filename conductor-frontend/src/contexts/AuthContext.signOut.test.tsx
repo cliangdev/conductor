@@ -102,6 +102,12 @@ describe('signOut (TP-87)', () => {
     await act(async () => { await ref.current?.signOut().catch(() => {}) })
     expect(localStorage.getItem('signed_out_marker')).toBeNull()
     expect(localStorage.getItem('access_token')).toBe('tok')
+
+    // Still signed in, so what is typed next is kept again.
+    const hook = renderHook(() => useDocumentDraft('user-1', 'd9'))
+    act(() => hook.result.current.track('typed after', 'h', true))
+    hook.unmount()
+    expect(localStorage.getItem('doc_draft_user-1_d9')).toContain('typed after')
   })
 
   it('a sign-out whose logout call failed still completes and leaves the marker', async () => {

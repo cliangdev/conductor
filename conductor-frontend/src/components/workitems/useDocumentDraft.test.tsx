@@ -148,4 +148,29 @@ describe('document draft kept in the browser', () => {
     await userEvent.click(screen.getByRole('button', { name: 'Save' }))
     await vi.waitFor(() => expect(onSaved).toHaveBeenCalledWith({ content: 'edited', hash: 'hash-2' }))
   })
+
+  it('Discard on the offer stores the text typed over it without another keystroke', async () => {
+    seed()
+    mount()
+    fireEvent.change(screen.getByRole('textbox'), { target: { value: 'several paragraphs' } })
+    await userEvent.click(screen.getByRole('button', { name: 'Discard' }))
+    act(() => { vi.advanceTimersByTime(1000) })
+    expect(JSON.parse(localStorage.getItem(KEY)!)).toMatchObject({ text: 'several paragraphs', baseHash: 'hash-1' })
+  })
+
+  it('a save that finishes after the editor closed drops the draft only when it is the saved text', async () => {
+    for (const [stored, left] of [['typed', null], ['newer text', 'newer text']] as const) {
+      let answer!: (v: unknown) => void
+      apiPut.mockImplementationOnce(() => new Promise((resolve) => { answer = resolve }))
+      const view = mount()
+      fireEvent.change(screen.getByRole('textbox'), { target: { value: 'typed' } })
+      fireEvent.click(screen.getByRole('button', { name: 'Save' }))
+      view.unmount()
+      seed({ text: stored })
+      await act(async () => { answer({ contentHash: 'h2' }) })
+      const raw = localStorage.getItem(KEY)
+      expect(raw ? JSON.parse(raw).text : null).toBe(left)
+      localStorage.clear()
+    }
+  })
 })

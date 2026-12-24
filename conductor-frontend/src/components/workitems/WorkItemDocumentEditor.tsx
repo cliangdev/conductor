@@ -4,9 +4,8 @@
 // editing; this supplies the Work Item calls: a save is a PUT naming the hash the editor opened, and
 // "latest" is a read of the same document by id.
 
-import { useCallback, useEffect, useMemo, useRef, useState, type MutableRefObject } from 'react'
+import { useCallback, useEffect, useRef, useState, type MutableRefObject } from 'react'
 import { DocEditor, type DocVersion } from '@/components/docs/DocEditor'
-import { Button } from '@/components/ui/button'
 import { ResizableSplit } from '@/components/ui/ResizableSplit'
 import { HtmlPreview } from './HtmlPreview'
 import { HtmlSourceEditor } from '@/components/workitems/HtmlSourceEditor'
@@ -15,7 +14,8 @@ import { apiGet, apiPut, type ApiError } from '@/lib/api'
 import { isHtmlDocument } from '@/lib/documentKind'
 import { toastSuccess } from '@/components/ui/toast'
 import { currentFilenameOf } from './documentRename'
-import { useDocumentDraft } from './useDocumentDraft'
+import { DraftOffer } from './DraftOffer'
+import { removeSavedDraft, useDocumentDraft } from './useDocumentDraft'
 
 /** Largest document the web editor opens, in UTF-8 bytes. */
 export const MAX_EDITABLE_BYTES = 5_242_880
@@ -158,6 +158,11 @@ export function WorkItemDocumentEditor({
     if (landed) toastSuccess(`${filename} was renamed to ${newName}. Your changes were saved there.`)
   }, [filename])
 
+  const saveRunning = useRef(false)
+  async function whileSaving<T>(run: () => Promise<T>): Promise<T> {
+    saveRunning.current = true
+    try { return await run() } finally { saveRunning.current = false }
+  }
   const mounted = useRef(true)
   useEffect(() => {
     mounted.current = true
@@ -171,7 +176,8 @@ export function WorkItemDocumentEditor({
   const { clear: clearDraft } = draft
   useEffect(() => {
     if (!discardDraftRef) return
-    discardDraftRef.current = clearDraft
+    // While a save runs the draft is the only copy if the save then fails, so a Discard leaves it to be offered again.
+    discardDraftRef.current = () => { if (!saveRunning.current) clearDraft() }
     return () => { discardDraftRef.current = null }
   }, [discardDraftRef, clearDraft])
   const onTextChange = useCallback((text: string, baseHash: string, dirty: boolean) => {
@@ -179,10 +185,6 @@ export function WorkItemDocumentEditor({
     track(text, baseHash, dirty)
   }, [track])
   const draftIsStale = !!draft.offer && draft.offer.baseHash !== initialHash
-  const offerTime = useMemo(
-    () => (draft.offer ? new Date(draft.offer.savedAt).toLocaleString([], { dateStyle: 'medium', timeStyle: 'short' }) : ''),
-    [draft.offer]
-  )
 
   async function loadLatest(): Promise<DocVersion> {
     const d = await apiGet<{ content?: string; contentHash?: string | null }>(
@@ -197,40 +199,24 @@ export function WorkItemDocumentEditor({
       aria-label={`Editing ${filename}`}
       className="flex h-[75dvh] min-h-[30rem] flex-col overflow-hidden rounded-md border border-border"
     >
-      {draft.offer && (
-        <div role="status" className="flex flex-wrap items-center gap-x-3 gap-y-1 border-b border-border bg-muted px-3 py-2 text-sm">
-          <span className="min-w-0 flex-1">
-            <span className="font-medium text-foreground">Restore unsaved changes from {offerTime}?</span>
-            {draftIsStale && (
-              <span className="block text-muted-foreground">The document changed since this draft; saving will ask you to choose.</span>
-            )}
-            {typedOverOffer && (
-              <span className="block text-muted-foreground">You have typed since opening. Discard the draft to keep your text.</span>
-            )}
-          </span>
-          <Button
-            size="sm"
-            variant="outline"
-            disabled={typedOverOffer}
-            onClick={() => {
-              if (!draft.offer) return
-              setRestore({ content: draft.offer.text, baseHash: draft.offer.baseHash })
-              draft.closeOffer()
-            }}
-          >
-            Restore
-          </Button>
-          <Button size="sm" variant="outline" onClick={draft.clear}>Discard</Button>
-        </div>
-      )}
+      <DraftOffer
+        offer={draft.offer}
+        staleText={draftIsStale ? 'The document changed since this draft; saving will ask you to choose.' : undefined}
+        typedOver={typedOverOffer}
+        onRestore={(offer) => {
+          setRestore({ content: offer.text, baseHash: offer.baseHash })
+          draft.closeOffer()
+        }}
+        onDiscard={draft.discardOffer}
+      />
       <DocEditor
         initialContent={initialContent}
         initialHash={initialHash}
         title={filename}
         canEdit
-        save={(value, baseHash) => makeWorkItemSave({ ...targetNow(), documentId }, handleRenamed)(value, baseHash)}
+        save={(value, baseHash) => whileSaving(() => makeWorkItemSave({ ...targetNow(), documentId }, handleRenamed)(value, baseHash))}
         loadLatest={loadLatest}
-        createNew={(value) => makeWorkItemCreate(targetNow())(value)}
+        createNew={(value) => whileSaving(() => makeWorkItemCreate(targetNow())(value))}
         onDirtyChange={onDirtyChange}
         onTextChange={onTextChange}
         restore={restore}
@@ -246,8 +232,12 @@ export function WorkItemDocumentEditor({
             />
           )
           : undefined}
-        // After leaving mid-save the stored draft may belong to a newer editing session of this document: leave it.
-        onSaved={(saved) => { if (mounted.current) draft.clear(); onSaved(saved) }}
+        // After leaving mid-save the stored draft may belong to a newer editing session: it goes only if it is this text.
+        onSaved={(saved) => {
+          if (mounted.current) draft.clear()
+          else removeSavedDraft(userId, documentId, saved.content)
+          onSaved(saved)
+        }}
         // Cancelling an untouched editor must not delete a draft that was only being offered; typed text that was
         // confirmed away (or a draft the editor wrote itself) goes.
         onCancel={() => { if (!draft.offer || typedOverOffer) draft.clear(); onCancel() }}

@@ -410,4 +410,23 @@ class WorkItemDocumentPastNameTest extends AbstractE2ETest {
         headers.setContentType(MediaType.APPLICATION_JSON);
         return headers;
     }
+
+    /** COND-167: History opened before someone renamed the document reads that document's versions by its id. */
+    @Test
+    void versionsFollowTheDocumentAfterARenameEvenWhenItsOldNameIsTakenAgain() {
+        String id = put("notes.md", "quokka\n", null).id;
+        rename(id, "plan.md");
+        String versions = docs() + "/notes.md/versions";
+
+        assertThat(getMap(versions + "/1?documentId=" + id).get("content")).isEqualTo("quokka\n");
+
+        put("notes.md", "someone else's\n", null);
+        assertThat(getMap(versions + "/1").get("content")).isEqualTo("someone else's\n");
+        assertThat(getMap(versions + "/1?documentId=" + id).get("content")).isEqualTo("quokka\n");
+        assertThat((List) getMap(versions + "?documentId=" + id).get("versions")).hasSize(1);
+
+        String elsewhere = "/api/v2/projects/" + projectId + "/work-items/" + newWorkItem() + "/documents/notes.md/versions";
+        assertThat(rest.exchange(url(elsewhere + "?documentId=" + id), HttpMethod.GET, new HttpEntity<>(admin), Map.class)
+                .getStatusCode()).isEqualTo(HttpStatus.NOT_FOUND);
+    }
 }

@@ -8,6 +8,7 @@ import { Check } from 'lucide-react'
 import { cn } from '@/lib/utils'
 import { SignedImage } from './SignedImage'
 import { MermaidDiagram } from './MermaidDiagram'
+import { remarkSoftBreaks } from './remarkSoftBreaks'
 import { rehypeSourceLines } from './rehypeSourceLines'
 import { rehypeTaskListLines } from './rehypeTaskListLines'
 import { resolveBundleLink } from './resolveBundleLink'
@@ -41,6 +42,8 @@ interface Props {
    * it only adds attributes, but there's no reason to pay for them on surfaces that don't measure.
    */
   annotateSourceLines?: boolean
+  /** A single line break starts a new line: for text people wrote as plain text, such as descriptions. */
+  softBreaks?: boolean
 }
 
 /**
@@ -75,6 +78,7 @@ const REHYPE_PLUGINS = {
   both: [rehypeHighlight, rehypeSlug, rehypeTaskListLines, rehypeSourceLines],
 }
 const REMARK_PLUGINS = [remarkGfm]
+const REMARK_PLUGINS_SOFT_BREAKS = [remarkGfm, remarkSoftBreaks]
 
 function rehypePluginsFor(withTasks: boolean, withSourceLines: boolean) {
   if (withTasks && withSourceLines) return REHYPE_PLUGINS.both
@@ -164,6 +168,7 @@ export function MarkdownRenderer({
   onToggleTask,
   tasksReadOnly = false,
   annotateSourceLines = false,
+  softBreaks = false,
 }: Props) {
   const stripped = stripFrontmatter(content)
 
@@ -231,7 +236,7 @@ export function MarkdownRenderer({
       className={`prose prose-sm dark:prose-invert max-w-none break-words [&_:not(pre)>code]:[overflow-wrap:anywhere] ${className ?? ''}`}
     >
       <ReactMarkdown
-        remarkPlugins={REMARK_PLUGINS}
+        remarkPlugins={softBreaks ? REMARK_PLUGINS_SOFT_BREAKS : REMARK_PLUGINS}
         rehypePlugins={rehypePluginsFor(Boolean(onToggleTask), annotateSourceLines)}
         components={components}
       >

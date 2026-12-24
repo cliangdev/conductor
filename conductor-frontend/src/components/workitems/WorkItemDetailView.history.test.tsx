@@ -26,7 +26,7 @@ vi.mock('@/lib/api', () => ({
     getUrls.push(url)
     if (/\/work-items\/[^/]+$/.test(url)) return Promise.resolve(ISSUE)
     if (url.includes('/versions/')) {
-      const n = Number(url.split('/').pop())
+      const n = Number(url.split('?')[0].split('/').pop())
       return Promise.resolve({
         version: { number: n, author: { label: 'Claude' }, source: 'agent', createdAt: '2026-12-01T10:00:00Z' },
         content: n === 1 ? 'OLD CONTENT' : 'CURRENT CONTENT',
@@ -90,7 +90,7 @@ describe('WorkItemDetailView History', () => {
     await userEvent.click(await within(panel).findByRole('button', { name: /v1(?!\d)/ }))
 
     await waitFor(() => expect(screen.getByTestId('markdown')).toHaveTextContent('OLD CONTENT'))
-    expect(getUrls.some((u) => u.endsWith('/documents/prd.md/versions/1'))).toBe(true)
+    expect(getUrls.some((u) => u.endsWith('/documents/prd.md/versions/1?documentId=doc-1'))).toBe(true)
 
     await userEvent.click(screen.getByRole('button', { name: 'Exit history' }))
     await waitFor(() => expect(screen.getByText('CURRENT CONTENT', { exact: false })).toBeInTheDocument())

@@ -20,7 +20,7 @@ import { Skeleton } from '@/components/ui/skeleton'
 import { ConfirmModal } from '@/components/ui/confirm-modal'
 import { WorkItemDetailSkeleton } from '@/components/workitems/WorkItemDetailSkeleton'
 import { WorkItemPropertiesPanel } from '@/components/workitems/WorkItemPropertiesPanel'
-import { MediaUploadPanel, type MediaAsset } from '@/components/workitems/MediaUploadPanel'
+import { isUnderReviewOrLater, MediaUploadPanel, type MediaAsset } from '@/components/workitems/MediaUploadPanel'
 import { WorkItemDescriptionCard } from '@/components/workitems/WorkItemDescriptionCard'
 import { WorkItemFieldsCard } from '@/components/workitems/WorkItemFieldsCard'
 import { CreatorResultsCard } from '@/components/marketing/creators/CreatorResultsCard'
@@ -601,6 +601,9 @@ export function WorkItemDetailView({
   // Whether this Workflow publishes anywhere. Decided from the Workflow's own declaration, so the page
   // never asks the server a question (the preflight) whose answer it already holds for every issue.
   const publishing = workflowDeclaresPublishTargets(workflowView)
+  // A Post's title goes out with it on some platforms and an approval does not cover a later change to it, so on a
+  // publishing Workflow it is edited only where the caption and media are: before review.
+  const titleEditable = canEdit && workflowViewSettled && !(publishing && isUnderReviewOrLater(workflowView, issue?.status))
   const itemProperties = useMemo(() => workflowProperties(workflowView, workflowViewSettled), [workflowView, workflowViewSettled])
   useEffect(() => {
     contentChangesWanted.current = publishing
@@ -849,7 +852,16 @@ export function WorkItemDetailView({
   // rAF gives the tab-switch re-render (and the CSS `hidden` → `block` flip) a chance to land before
   // openMenuTrigger dispatches its pointerdown. Desktop already shows the panel regardless of tab, so
   // this is a no-op there beyond the (harmless) tab-state change.
+  // In full view the switch would close it and restart an open editor, so it waits until the edit is finished.
+  const editingInFullView = useRef(false)
+  useEffect(() => {
+    editingInFullView.current = documentArea.fullViewOpen && documentArea.editingDocId !== null
+  }, [documentArea.fullViewOpen, documentArea.editingDocId])
   function openPanelTrigger(ref: React.RefObject<HTMLButtonElement | null>) {
+    if (editingInFullView.current) {
+      toastError('Save or cancel your edits first')
+      return
+    }
     setActiveTab('details')
     requestAnimationFrame(() => openMenuTrigger(ref.current))
   }
@@ -1098,7 +1110,7 @@ export function WorkItemDetailView({
               workItemId={issueId}
               token={accessToken!}
               title={issue.title}
-              canEdit={canEdit}
+              canEdit={titleEditable}
               onSaved={(title) => setIssue((prev) => (prev ? { ...prev, title } : prev))}
             />
           }
@@ -1168,6 +1180,7 @@ export function WorkItemDetailView({
                   token={accessToken!}
                   status={issue.status}
                   workflowView={workflowView}
+                  userId={user?.id}
                   canEdit={canEdit}
                   description={issue.description}
                   scheduledFor={issue.scheduledFor}
@@ -1211,6 +1224,7 @@ export function WorkItemDetailView({
                     projectId={projectId}
                     workItemId={issueId}
                     token={accessToken!}
+                    userId={user?.id}
                     description={issue.description}
                     status={issue.status}
                     workflowView={workflowView}

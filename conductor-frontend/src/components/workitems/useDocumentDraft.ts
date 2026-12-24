@@ -82,6 +82,13 @@ export function removeDocumentDraft(userId: string, documentId: string): void {
   try { localStorage.removeItem(documentDraftKey(userId, documentId)) } catch { /* private browsing */ }
 }
 
+/** A save of `text` finished after its editor was left: drops the stored draft only if it is that same text. */
+export function removeSavedDraft(userId: string | null | undefined, documentId: string, text: string): void {
+  if (!userId) return
+  const key = documentDraftKey(userId, documentId)
+  if (readFreshDraft(key)?.text === text) clearPersisted(key)
+}
+
 /** A new session started: drafts may be written again. */
 export function allowDocumentDrafts(): void {
   draftsLocked = false
@@ -140,6 +147,8 @@ export interface UseDocumentDraft {
   track: (text: string, baseHash: string, dirty: boolean) => void
   /** Removes the stored draft (after a save, or when the person discards it). */
   clear: () => void
+  /** Discards the offered draft and starts keeping what was typed while it was on offer. */
+  discardOffer: () => void
   /** Closes the offer without touching storage (Restore: the text is now tracked as the editor's own). */
   closeOffer: () => void
 }
@@ -153,6 +162,8 @@ export function useDocumentDraft(userId: string | null | undefined, documentId: 
   // While an offer is open the stored draft is the person's to restore or discard: nothing is written over it.
   const offerOpen = useRef(offer !== null)
   useEffect(() => { offerOpen.current = offer !== null }, [offer])
+  // The last text reported while the offer was open, which was not stored.
+  const heldBack = useRef<{ text: string; baseHash: string } | null>(null)
 
   const cancelTimer = useCallback(() => {
     if (timer.current) clearTimeout(timer.current)
@@ -176,12 +187,18 @@ export function useDocumentDraft(userId: string | null | undefined, documentId: 
     cancelTimer()
     pending.current = null
     wrote.current = false
+    heldBack.current = null
+    offerOpen.current = false
     if (key) clearPersisted(key)
     setOffer(null)
   }, [key, cancelTimer])
 
   const track = useCallback((text: string, baseHash: string, dirty: boolean) => {
-    if (!key || offerOpen.current) return
+    if (!key) return
+    if (offerOpen.current) {
+      heldBack.current = dirty ? { text, baseHash } : null
+      return
+    }
     if (!dirty) {
       // Typed back to the original: drop what this session wrote, but never an untouched offered draft.
       if (pending.current || wrote.current) {
@@ -197,7 +214,17 @@ export function useDocumentDraft(userId: string | null | undefined, documentId: 
     timer.current = setTimeout(flush, WRITE_DELAY_MS)
   }, [key, flush, cancelTimer])
 
-  const closeOffer = useCallback(() => setOffer(null), [])
+  const closeOffer = useCallback(() => {
+    offerOpen.current = false
+    heldBack.current = null
+    setOffer(null)
+  }, [])
+
+  const discardOffer = useCallback(() => {
+    const typed = heldBack.current
+    clear()
+    if (typed) track(typed.text, typed.baseHash, true)
+  }, [clear, track])
 
   // Closing the tab or leaving the editor must not lose the last words typed inside the debounce window.
   useEffect(() => {
@@ -208,5 +235,5 @@ export function useDocumentDraft(userId: string | null | undefined, documentId: 
     }
   }, [flush])
 
-  return { offer, track, clear, closeOffer }
+  return { offer, track, clear, discardOffer, closeOffer }
 }

@@ -54,6 +54,8 @@ export interface DocVersion {
 }
 
 export interface DocEditorProps {
+  /** The preview starts a new line at every line break, as the page that shows this text does. */
+  softBreaks?: boolean
   initialContent: string
   initialHash: string
   title: string
@@ -192,6 +194,7 @@ export function DocEditor({
   onTextChange,
   restore,
   renderSource,
+  softBreaks,
 }: DocEditorProps) {
   const isDesktop = useIsDesktop()
   const [value, setValue] = useState(initialContent)
@@ -641,7 +644,7 @@ export function DocEditor({
           <DesktopOnlyNotice />
         </div>
         <div data-testid="doc-readonly" className="flex-1 overflow-y-auto p-4">
-          {renderSource ? <pre className="whitespace-pre-wrap break-words font-mono text-sm">{value}</pre> : <MarkdownRenderer content={value} />}
+          {renderSource ? <pre className="whitespace-pre-wrap break-words font-mono text-sm">{value}</pre> : <MarkdownRenderer softBreaks={softBreaks} content={value} />}
         </div>
       </div>
     )
@@ -730,7 +733,7 @@ export function DocEditor({
               Preview
             </div>
             <div className="flex-1 overflow-y-auto p-4">
-              <MarkdownRenderer content={value} />
+              <MarkdownRenderer softBreaks={softBreaks} content={value} />
             </div>
           </>
         }
