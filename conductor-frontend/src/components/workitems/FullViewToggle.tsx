@@ -1,5 +1,6 @@
 'use client'
 
+import { isEditableTarget } from '@/lib/editableTarget'
 import { useEffect, useRef } from 'react'
 import { Maximize2, Minimize2 } from 'lucide-react'
 import { Button } from '@/components/ui/button'
@@ -57,7 +58,6 @@ export function isFullViewShortcut(e: KeyboardEvent): boolean {
   if (e.defaultPrevented || e.repeat || e.metaKey || e.ctrlKey || e.altKey) return false
   if (e.key !== 'f' && e.key !== 'F') return false
   const target = e.target as HTMLElement | null
-  return !target?.closest?.(
-    'input,textarea,select,[contenteditable="true"],[role="dialog"],[role="menu"],[role="listbox"],[role="combobox"]',
-  )
+  if (isEditableTarget(target)) return false
+  return !target?.closest?.('[role="dialog"],[role="menu"],[role="listbox"],[role="combobox"]')
 }

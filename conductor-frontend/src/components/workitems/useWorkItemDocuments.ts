@@ -5,6 +5,7 @@
 // view, upload (and its conflict), and the comment deep link all live here. WorkItemDocumentPane renders
 // from what this returns. The caller keeps the active tab: it is shared with Activity, Plan and Details.
 
+import { isEditableTarget } from '@/lib/editableTarget'
 import { useCallback, useEffect, useRef, useState } from 'react'
 import { applySelection, parseSelection, type HistorySelection } from '@/components/versions/historyLink'
 import { apiDelete, apiGet, apiPost, apiPut, apiErrorMessage } from '@/lib/api'
@@ -222,7 +223,7 @@ export function useWorkItemDocuments({
       // History mode inside full view takes the first Escape (it leaves history, back to full view).
       if (e.key !== 'Escape' || e.defaultPrevented || historyOpen) return
       const target = e.target as HTMLElement | null
-      if (target?.closest('textarea,input,[contenteditable="true"]')) return
+      if (isEditableTarget(target)) return
       setFullView(false)
       setFullViewClosed(true)
     }
