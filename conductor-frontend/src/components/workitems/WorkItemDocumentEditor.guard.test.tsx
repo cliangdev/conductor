@@ -232,3 +232,79 @@ describe('Work Item document editor: address bar after Discard', () => {
     expect(window.history.state?.__conductorUnsavedGuard).toBeFalsy()
   })
 })
+
+describe('Work Item document editor: a confirmed Discard removes the draft (AC-P0-3.4)', () => {
+  const KEY = 'doc_draft_user-1_doc-1'
+  beforeEach(() => {
+    localStorage.clear()
+    DOCS = [
+      { id: 'doc-1', filename: 'prd.md', contentType: 'text/markdown', content: 'line one', contentHash: 'hash-1' },
+      { id: 'doc-2', filename: 'notes.md', contentType: 'text/markdown', content: 'other doc', contentHash: 'hash-2' },
+    ]
+  })
+  afterEach(settleHistory)
+
+  const discard = async () => userEvent.click(within(await screen.findByRole('dialog')).getByRole('button', { name: 'Discard' }))
+  const settle = () => act(async () => { await new Promise((r) => setTimeout(r, 150)) })
+
+  async function expectNoOfferOnReopen() {
+    await settle()
+    expect(localStorage.getItem(KEY)).toBeNull()
+    cleanup()
+    await settle()
+    open()
+    await userEvent.click(await screen.findByRole('button', { name: 'Edit' }))
+    expect(screen.queryByText(/Restore unsaved changes/)).not.toBeInTheDocument()
+  }
+
+  it('tab switch', async () => {
+    await startTyping()
+    await userEvent.click(screen.getByRole('tab', { name: /notes\.md/ }))
+    await discard()
+    await expectNoOfferOnReopen()
+  })
+
+  it('Back and Forward (popstate)', async () => {
+    await startTyping()
+    act(() => { window.dispatchEvent(new PopStateEvent('popstate', { state: null })) })
+    await discard()
+    await expectNoOfferOnReopen()
+  })
+
+  it('an in-app link', async () => {
+    await startTyping()
+    const link = document.createElement('a')
+    link.id = 'outside-link'
+    link.href = '/app/projects/proj-1/engineering/issues'
+    link.addEventListener('click', (e) => e.preventDefault())
+    document.body.appendChild(link)
+    await userEvent.click(link)
+    await discard()
+    await expectNoOfferOnReopen()
+  })
+
+  it('Cancel', async () => {
+    await startTyping()
+    await userEvent.click(screen.getByRole('button', { name: 'Cancel' }))
+    await discard()
+    await expectNoOfferOnReopen()
+  })
+
+  it('Keep editing keeps the draft, and it is offered next time', async () => {
+    await startTyping()
+    await userEvent.click(screen.getByRole('tab', { name: /notes\.md/ }))
+    await userEvent.click(await screen.findByRole('button', { name: 'Keep editing' }))
+    cleanup()
+    await settle()
+    expect(localStorage.getItem(KEY)).not.toBeNull()
+    open()
+    await userEvent.click(await screen.findByRole('button', { name: 'Edit' }))
+    expect(await screen.findByText(/Restore unsaved changes/)).toBeInTheDocument()
+  })
+
+  it('closing the tab (pagehide) keeps the draft', async () => {
+    await startTyping()
+    act(() => { window.dispatchEvent(new Event('pagehide')) })
+    expect(localStorage.getItem(KEY)).not.toBeNull()
+  })
+})

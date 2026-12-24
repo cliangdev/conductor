@@ -71,7 +71,7 @@ describe('docs/work-item-documents.md web editing, drafts, rename and stale verd
 
   it('Browser drafts: per user and document, 7 days, cleared on sign-out, kept on expiry, other tabs', () => {
     const s = section('Browser drafts')
-    for (const f of ['7 days', 'Signing out', 'other tabs', 'expired session', 'different user', 'never on the server', 'user and document']) expect(s, f).toContain(f)
+    for (const f of ['7 days', 'Signing out', 'other tabs', 'expired session', 'different user', 'When a draft is removed', 'When a draft stays', 'Keep editing', 'Leave site?', 'never on the server', 'user and document']) expect(s, f).toContain(f)
   })
 
   it('Rename: route, rules, 422, 409, past filenames, base-hash 409, tools', () => {

@@ -169,7 +169,8 @@ export function WorkItemDocumentPane({
   const editing = editable && !!selectedDoc && doc.editingDocId === selectedDoc.id
   // Unsaved editor text is asked about before a tab switch, History, a link to another page or leaving the page.
   const [editorDirty, setEditorDirty] = useState(false)
-  const unsaved = useUnsavedGuard(editorDirty, () => { if (editing) doc.abandonEditor() })
+  const discardDraftRef = useRef<(() => void) | null>(null)
+  const unsaved = useUnsavedGuard(editorDirty, () => { if (editing) doc.abandonEditor() }, () => discardDraftRef.current?.())
   const leaveEditor = (proceed: () => void) => unsaved.guard(() => {
     if (editing) doc.abandonEditor()
     proceed()
@@ -367,6 +368,7 @@ export function WorkItemDocumentPane({
         onSaved={(saved) => void doc.finishEdit(selectedDoc.id, saved)}
         onCancel={doc.closeEditor}
         onDirtyChange={setEditorDirty}
+        discardDraftRef={discardDraftRef}
       />
     )
   }

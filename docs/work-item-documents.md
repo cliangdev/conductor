@@ -85,6 +85,8 @@ The editor keeps unsaved text in this browser only, never on the server. A close
 - **Content.** The text, the base hash it was typed over, and the time of the last change. Written about 0.75 s after you stop typing.
 - **Restore.** A restored draft saves against its own base hash. If the document changed meanwhile, the conflict dialog appears as usual.
 - **7 days.** A draft older than 7 days, or one that is not a valid draft, is dropped once per app load.
+- **When a draft is removed.** A successful save. Discard on the restore offer. Discard in the "Discard unsaved changes?" prompt, however you got there: a tab switch, History, Back or Forward, a link inside the app, or Cancel. Deleting the document. Sign-out. The 7-day sweep.
+- **When a draft stays.** Keep editing in that prompt. Closing the tab or the browser, including the browser's own "Leave site?" prompt, which the page cannot see the answer to. An expired session. Closing the editor with the restore offer still open and nothing typed.
 - **Sign-out.** Signing out removes every document draft in the browser, not only the signed-out user's. Sign-out in one tab clears the drafts in the other tabs too, and blocks writes from an editor still open there. An expired session is not a sign-out: the drafts stay, and the same user is offered them after signing in again. When a different user signs in on this browser, every draft that is not theirs is deleted at that moment. Deleting a document removes its draft.
 
 ## Rename

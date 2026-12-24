@@ -4,7 +4,7 @@
 // editing; this supplies the Work Item calls: a save is a PUT naming the hash the editor opened, and
 // "latest" is a read of the same document by id.
 
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
+import { useCallback, useEffect, useMemo, useRef, useState, type MutableRefObject } from 'react'
 import { DocEditor, type DocVersion } from '@/components/docs/DocEditor'
 import { Button } from '@/components/ui/button'
 import { ResizableSplit } from '@/components/ui/ResizableSplit'
@@ -121,6 +121,8 @@ export interface WorkItemDocumentEditorProps extends Target {
   onSaved: (saved: DocVersion) => void
   onCancel: () => void
   onDirtyChange?: (dirty: boolean) => void
+  /** Filled with a function that drops this editor's stored draft and stops a pending write, for a confirmed Discard. */
+  discardDraftRef?: MutableRefObject<(() => void) | null>
 }
 
 export function WorkItemDocumentEditor({
@@ -136,6 +138,7 @@ export function WorkItemDocumentEditor({
   onSaved,
   onCancel,
   onDirtyChange,
+  discardDraftRef,
 }: WorkItemDocumentEditorProps) {
   // Leaving the editor must not leave the app's fullscreen on (it hides the sidebar, and the page never navigates).
   const { fullscreen, setFullscreen } = useEditorChrome()
@@ -160,6 +163,12 @@ export function WorkItemDocumentEditor({
   // Typing before choosing leaves the offered draft untouched; Restore would replace that typing, so it waits for Discard.
   const [typedOverOffer, setTypedOverOffer] = useState(false)
   const { track } = draft
+  const { clear: clearDraft } = draft
+  useEffect(() => {
+    if (!discardDraftRef) return
+    discardDraftRef.current = clearDraft
+    return () => { discardDraftRef.current = null }
+  }, [discardDraftRef, clearDraft])
   const onTextChange = useCallback((text: string, baseHash: string, dirty: boolean) => {
     setTypedOverOffer(dirty)
     track(text, baseHash, dirty)

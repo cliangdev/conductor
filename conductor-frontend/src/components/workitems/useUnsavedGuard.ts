@@ -29,7 +29,9 @@ function isInAppLinkClick(e: MouseEvent): HTMLAnchorElement | null {
 
 const MARK = '__conductorUnsavedGuard'
 
-export function useUnsavedGuard(dirty: boolean, closeEditor?: () => void) {
+export function useUnsavedGuard(dirty: boolean, closeEditor?: () => void, onDiscard?: () => void) {
+  const onDiscardRef = useRef(onDiscard)
+  useEffect(() => { onDiscardRef.current = onDiscard })
   const closeEditorRef = useRef(closeEditor)
   useEffect(() => { closeEditorRef.current = closeEditor })
   // True from the moment the guard takes its own entry off until the pop is delivered: the guard's popstate
@@ -118,6 +120,8 @@ export function useUnsavedGuard(dirty: boolean, closeEditor?: () => void) {
   const leave = useCallback(() => {
     const proceed = pending
     setPending(null)
+    // Whatever the prompt guarded, a confirmed Discard drops the unsaved text, so its stored draft goes too.
+    onDiscardRef.current?.()
     proceed?.()
   }, [pending])
 
