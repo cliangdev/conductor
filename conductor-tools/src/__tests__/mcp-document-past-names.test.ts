@@ -22,9 +22,9 @@ const mockPut = vi.mocked(apiPutWithStatus)
 const config = { apiKey: 'k', projectId: 'p1', apiUrl: 'http://x' } as Config
 const docs = '/api/v2/projects/p1/work-items/COND-9/documents'
 
-/** The server's 409 for a past name: the current filename, no current hash. */
+/** The server's 409 for a past name: the current filename and the renamed document's hash (so a client before 0.79.0 still says "changed"). */
 function renamedConflict(): ApiError {
-  return new ApiError(409, 'This document was renamed to log.md', { currentFilename: 'log.md' })
+  return new ApiError(409, 'This document was renamed to log.md', { currentFilename: 'log.md', currentContentHash: 'renamed-hash' })
 }
 
 beforeEach(() => {

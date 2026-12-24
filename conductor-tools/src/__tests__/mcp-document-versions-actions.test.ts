@@ -127,6 +127,20 @@ describe('restore_document_version', () => {
     expect(mockPost).toHaveBeenCalledWith(`${base}/3/restore`, { baseContentHash: 'stale' }, config)
   })
 
+  it('TP-175 a 409 that names a renamed document says so, not "changed, retry with this hash" at the old name', async () => {
+    mockPost.mockRejectedValueOnce(new ApiError(409, 'This document was renamed to log.md',
+      { currentFilename: 'log.md', currentContentHash: 'renamed-hash' }))
+
+    const err = await restoreHandler({ issueId: 'w1', filename: 'a.md', version: 3, baseContentHash: 'old' }, config)
+      .catch(e => e)
+
+    expect(err.message).toContain('a.md was renamed to log.md')
+    expect(err.message).toContain('nothing was restored')
+    expect(err.message).not.toContain('renamed-hash')
+    expect(err.status).toBe(409)
+    expect(err.currentFilename).toBe('log.md')
+  })
+
   it('TP-35 with the current hash returns the new version number', async () => {
     mockPost.mockResolvedValueOnce({ version: { number: 10, source: 'agent', restoredFrom: 3 }, alreadyCurrent: false })
 

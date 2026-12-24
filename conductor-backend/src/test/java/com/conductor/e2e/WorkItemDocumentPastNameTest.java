@@ -111,6 +111,7 @@ class WorkItemDocumentPastNameTest extends AbstractE2ETest {
                 Map.of("content", "x\n", "contentType", "text/markdown", "baseContentHash", hash));
         assertThat(write.getStatusCode()).isEqualTo(HttpStatus.CONFLICT);
         assertThat(write.getBody().get("currentFilename")).isNull();
+        assertThat(write.getBody().get("currentContentHash")).isNull();
         assertThat(jdbc.queryForObject("SELECT count(*) FROM documents WHERE work_item_id = ?", Integer.class, other)).isZero();
     }
 
@@ -169,6 +170,7 @@ class WorkItemDocumentPastNameTest extends AbstractE2ETest {
 
         assertThat(refused.getStatusCode()).isEqualTo(HttpStatus.CONFLICT);
         assertThat(refused.getBody().get("currentFilename")).isEqualTo("log.md");
+        assertThat(refused.getBody().get("currentContentHash")).isEqualTo(hash);
         assertThat(String.valueOf(refused.getBody().get("detail"))).contains("log.md");
         assertThat(filenames(docs())).containsExactly("log.md");
         assertThat(status(HttpMethod.GET, docs() + "/by-filename/notes.md", admin)).isEqualTo(HttpStatus.OK); // still a past name
@@ -223,6 +225,7 @@ class WorkItemDocumentPastNameTest extends AbstractE2ETest {
 
         assertThat(refused.getStatusCode()).isEqualTo(HttpStatus.CONFLICT);
         assertThat(refused.getBody().get("currentFilename")).isEqualTo("log.md");
+        assertThat(refused.getBody().get("currentContentHash")).isEqualTo(hash);
         assertThat(getMap(docs() + "/by-filename/log.md").get("content")).isEqualTo("hello world\n");
         assertThat(hashOf("log.md")).isEqualTo(hash);
     }

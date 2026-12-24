@@ -285,6 +285,15 @@ export async function restoreDocumentVersion(
   } catch (err) {
     const status = statusOf(err)
     if (status === 409) {
+      // A renamed document's 409 carries its hash too, so the name comes first: that hash belongs to the new name.
+      const renamedTo = (err as { currentFilename?: unknown }).currentFilename
+      if (typeof renamedTo === 'string' && renamedTo) {
+        const e = new Error(
+          `${params.filename} was renamed to ${renamedTo}, so nothing was restored. Call read_document for ${renamedTo}, then call restore_document_version with that filename and the contentHash it returns as baseContentHash.`
+        )
+        Object.assign(e, { status: 409, currentFilename: renamedTo })
+        throw e
+      }
       const current = (err as { currentContentHash?: unknown }).currentContentHash
       const hash = typeof current === 'string' && current ? current : null
       const e = new Error(

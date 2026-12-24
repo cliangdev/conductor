@@ -321,7 +321,7 @@ class CommentToolProviderTest {
     @Test
     void aHashForAPastNameNamesTheCurrentFilenameInsteadOfSayingTheDocumentIsGone() {
         when(documentService.upsertDocumentByFilename(any(), any(), any(), any(), any(), eq("old")))
-                .thenThrow(new com.conductor.exception.DocumentConflictException("renamed", null, "log.md"));
+                .thenThrow(new com.conductor.exception.DocumentConflictException("renamed", "renamed-hash", "log.md"));
 
         ToolResult result = call("write_document", Map.of("issueId", "wi-1", "filename", "notes.md", "content", "x",
                 "baseContentHash", "old"));

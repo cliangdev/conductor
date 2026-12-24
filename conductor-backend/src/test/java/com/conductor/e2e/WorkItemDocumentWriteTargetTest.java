@@ -66,6 +66,7 @@ class WorkItemDocumentWriteTargetTest extends AbstractE2ETest {
         assertThat(refused.getBody().get("currentFilename")).isEqualTo("x.md");
         assertThat(snapshot(c, "c.md")).isEqualTo(before);
         assertThat(contentOf("x.md")).isEqualTo("alpha\n");
+        assertThat(refused.getBody().get("currentContentHash")).isEqualTo(hashOf("x.md"));
 
         var retried = write("x.md", "alpha edited\n", hashOf("x.md"), a);
         assertThat(retried.getStatusCode()).isEqualTo(HttpStatus.OK);
@@ -86,6 +87,7 @@ class WorkItemDocumentWriteTargetTest extends AbstractE2ETest {
 
         assertThat(refused.getStatusCode()).isEqualTo(HttpStatus.CONFLICT);
         assertThat(refused.getBody().get("currentFilename")).isEqualTo("x.md");
+        assertThat(refused.getBody().get("currentContentHash")).isEqualTo(hashOf("x.md"));
         assertThat(snapshot(c, "c.md")).isEqualTo(before);
     }
 
@@ -101,6 +103,7 @@ class WorkItemDocumentWriteTargetTest extends AbstractE2ETest {
 
         assertThat(refused.getStatusCode()).isEqualTo(HttpStatus.CONFLICT);
         assertThat(refused.getBody().get("currentFilename")).isEqualTo("log.md");
+        assertThat(refused.getBody().get("currentContentHash")).isEqualTo(hashOf("log.md"));
         assertThat(snapshot(b, "notes.md")).isEqualTo(before);
         assertThat(contentOf("log.md")).isEqualTo("alpha\n");
     }
@@ -118,6 +121,7 @@ class WorkItemDocumentWriteTargetTest extends AbstractE2ETest {
 
         assertThat(refused.getStatusCode()).isEqualTo(HttpStatus.CONFLICT);
         assertThat(refused.getBody().get("currentFilename")).isEqualTo("log.md");
+        assertThat(refused.getBody().get("currentContentHash")).isEqualTo(hashOf("log.md"));
         assertThat(snapshot(b, "notes.md")).isEqualTo(before);
     }
 
@@ -145,6 +149,7 @@ class WorkItemDocumentWriteTargetTest extends AbstractE2ETest {
 
         assertThat(refused.getStatusCode()).isEqualTo(HttpStatus.CONFLICT);
         assertThat(refused.getBody().get("currentFilename")).isNull();
+        assertThat(refused.getBody().get("currentContentHash")).isNull();
         assertThat(String.valueOf(refused.getBody().get("detail"))).contains("no longer exists");
         assertThat(jdbc.queryForObject("SELECT count(*) FROM documents WHERE work_item_id = ? AND deleted_at IS NULL",
                 Integer.class, workItemId)).isZero();
@@ -161,6 +166,7 @@ class WorkItemDocumentWriteTargetTest extends AbstractE2ETest {
 
         assertThat(refused.getStatusCode()).isEqualTo(HttpStatus.CONFLICT);
         assertThat(refused.getBody().get("currentFilename")).isNull();
+        assertThat(refused.getBody().get("currentContentHash")).isNull();
         assertThat(String.valueOf(refused.getBody().get("detail"))).contains("no longer exists");
         assertThat(contentOf("notes.md")).isEqualTo("mine\n");
         assertThat(jdbc.queryForObject("SELECT content FROM documents WHERE id = ?", String.class, foreign)).isEqualTo("foreign\n");
@@ -179,6 +185,7 @@ class WorkItemDocumentWriteTargetTest extends AbstractE2ETest {
 
         assertThat(refused.getStatusCode()).isEqualTo(HttpStatus.CONFLICT);
         assertThat(refused.getBody().get("currentFilename")).isNull();
+        assertThat(refused.getBody().get("currentContentHash")).isNull();
         assertThat(String.valueOf(refused.getBody().get("detail"))).contains("no longer exists");
         assertThat(jdbc.queryForObject("SELECT content FROM documents WHERE id = ?", String.class, foreign)).isEqualTo("foreign\n");
     }
@@ -226,8 +233,10 @@ class WorkItemDocumentWriteTargetTest extends AbstractE2ETest {
 
         assertThat(restore.getStatusCode()).isEqualTo(HttpStatus.CONFLICT);
         assertThat(restore.getBody().get("currentFilename")).isEqualTo("log.md");
+        assertThat(restore.getBody().get("currentContentHash")).isEqualTo(hashOf("log.md"));
         assertThat(name.getStatusCode()).isEqualTo(HttpStatus.CONFLICT);
         assertThat(name.getBody().get("currentFilename")).isEqualTo("log.md");
+        assertThat(name.getBody().get("currentContentHash")).isEqualTo(hashOf("log.md"));
         assertThat(snapshot(b, "notes.md")).isEqualTo(before);
 
         var right = exchange(HttpMethod.POST, docs() + "/notes.md/versions/1/restore", admin,

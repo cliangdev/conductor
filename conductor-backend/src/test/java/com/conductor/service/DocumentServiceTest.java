@@ -845,13 +845,16 @@ class DocumentServiceTest {
         Document renamed = new Document();
         renamed.setId("doc-1");
         renamed.setFilename("log.md");
+        renamed.setContentHash("renamed-doc-hash");
         org.mockito.Mockito.when(documentRepository.findByIdAndWorkItemIdAndDeletedAtIsNull("doc-1", "issue-1"))
                 .thenReturn(Optional.of(renamed));
 
         assertThatThrownBy(() -> documentService.upsertDocumentByFilename("proj-1", "issue-1", "spec.md", "# new",
                 null, currentHash()))
-                .isInstanceOfSatisfying(com.conductor.exception.DocumentConflictException.class,
-                        e -> assertThat(e.currentFilename()).isEqualTo("log.md"));
+                .isInstanceOfSatisfying(com.conductor.exception.DocumentConflictException.class, e -> {
+                    assertThat(e.currentFilename()).isEqualTo("log.md");
+                    assertThat(e.currentContentHash()).isEqualTo("renamed-doc-hash");
+                });
         verify(documentRepository, never()).save(any(Document.class));
     }
 

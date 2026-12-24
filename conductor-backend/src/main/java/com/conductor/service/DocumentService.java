@@ -554,7 +554,7 @@ public class DocumentService {
             findWorkItemInProject(projectId, workItemId);
             // An edit never follows a rename on its own: the caller (an editor, checked) is told the current name.
             livePastNameHolder(workItemId, filename).ifPresent(renamed -> {
-                throw renamedConflict(renamed.getFilename());
+                throw renamedConflict(renamed);
             });
             throw new EntityNotFoundException("Document not found");
         }
@@ -627,7 +627,7 @@ public class DocumentService {
         if (meant.getFilename().equals(filename)) {
             return Optional.of(meant); // renamed back between the two reads
         }
-        throw renamedConflict(meant.getFilename());
+        throw renamedConflict(meant);
     }
 
     /** What a save saw when it read the row: enough to know the version it started from. */
@@ -724,7 +724,7 @@ public class DocumentService {
             if (pinned && !locked.getId().equals(seen.id())) {
                 throw documentRepository.findByIdAndWorkItemIdAndDeletedAtIsNull(seen.id(), workItemId)
                         .filter(d -> !d.getFilename().equals(filename))
-                        .<RuntimeException>map(d -> renamedConflict(d.getFilename()))
+                        .<RuntimeException>map(d -> renamedConflict(d))
                         .orElseGet(() -> new DocumentConflictException(NO_LONGER_EXISTS, null));
             }
             if (underLock != null) {
@@ -776,7 +776,7 @@ public class DocumentService {
         if (isEdit || !isBlank(baseContentHash)) {
             Optional<Document> now = documentRepository.findByIdAndWorkItemIdAndDeletedAtIsNull(documentId, workItemId);
             if (now.isPresent() && !now.get().getFilename().equals(filename)) {
-                return renamedConflict(now.get().getFilename());
+                return renamedConflict(now.get());
             }
         }
         return isEdit ? new EntityNotFoundException("Document not found") : new DocumentConflictException(NO_LONGER_EXISTS, null);
@@ -827,13 +827,19 @@ public class DocumentService {
      */
     private DocumentConflictException noDocumentAtName(String workItemId, String filename) {
         return livePastNameHolder(workItemId, filename)
-                .map(renamed -> renamedConflict(renamed.getFilename()))
+                .map(renamed -> renamedConflict(renamed))
                 .orElseGet(() -> new DocumentConflictException(NO_LONGER_EXISTS, null));
     }
 
-    private static DocumentConflictException renamedConflict(String currentFilename) {
-        return new DocumentConflictException("This document was renamed to " + currentFilename
-                + ". Save to that name instead; nothing was saved.", null, currentFilename);
+    /**
+     * Carries the renamed document's current hash with its name. Clients before CLI 0.79.0 read a 409 without
+     * {@code currentContentHash} as "the document no longer exists" and tell the agent to write it again without a
+     * hash, which would create a duplicate under the old name; with a hash they say "changed, read it again", and
+     * a read follows the past name. Newer clients look at {@code currentFilename} first.
+     */
+    private static DocumentConflictException renamedConflict(Document renamed) {
+        return new DocumentConflictException("This document was renamed to " + renamed.getFilename()
+                + ". Save to that name instead; nothing was saved.", Seen.of(renamed).hash(), renamed.getFilename());
     }
 
     /** The live document of the Work Item that once had {@code filename}, the most recently renamed first. */

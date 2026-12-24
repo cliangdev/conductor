@@ -1099,7 +1099,7 @@ paths:
             baseContentHash is not the current hash: the document changed since it was read (or, for a new
             filename, another request created it first). `currentContentHash` is the hash to read against. A
             request with `baseContentHash` for a past name of a renamed document is a 409 with `currentFilename`
-            and creates nothing; a request without a hash for that name creates a new document.
+            and the renamed document's `currentContentHash`, and creates nothing; a request without a hash for that name creates a new document.
           content:
             application/json:
               schema:
@@ -12170,7 +12170,11 @@ components:
         currentContentHash:
           type: string
           nullable: true
-          description: The document's hash now; absent when the document no longer exists.
+          description: |
+            The document's hash now; absent when the document no longer exists. Also sent with `currentFilename`:
+            it is then the renamed document's hash, which is the hash to retry with on that name. Clients before
+            CLI 0.79.0 read an absent hash as "the document is gone" and would create a duplicate, so a 409 that
+            names a renamed document always carries it. Look at `currentFilename` first.
         currentFilename:
           type: string
           nullable: true
