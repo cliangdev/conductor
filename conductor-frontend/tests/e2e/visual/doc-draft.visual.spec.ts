@@ -23,6 +23,10 @@ for (const dark of [false, true]) {
       await expect(page.getByText(/Created by Sam Reviewer/)).toBeVisible()
       await openEditorWithOffer(page)
       await expect(page.getByText('Restore unsaved changes from Dec 14, 2026, 10:29 AM?')).toBeVisible()
+      // The note is what tells the two variants apart: never take the shot of one while the other is on screen.
+      const note = page.getByText('The document changed since this draft; saving will ask you to choose.')
+      if (stale) await expect(note).toBeVisible()
+      else await expect(note).toHaveCount(0)
       await expect(page).toHaveScreenshot(`doc-draft-${kind}-${mode}.png`, SHOT)
     })
   }

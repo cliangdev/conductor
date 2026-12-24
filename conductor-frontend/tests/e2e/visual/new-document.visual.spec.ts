@@ -21,7 +21,11 @@ for (const dark of [false, true]) {
       if (state !== 'empty') {
         await input.fill(state === 'taken' ? 'prd.md' : 'notes.txt')
         await page.getByRole('button', { name: 'Create' }).click()
-        await expect(page.getByRole('alert')).toBeVisible()
+        await expect(page.getByRole('alert')).toHaveText(
+          state === 'taken'
+            ? 'That name is taken'
+            : 'Use a name ending in .md or .html, up to 255 bytes, without / \\ .. or control characters.',
+        )
       }
       await expect(page).toHaveScreenshot(`new-document-${state}-${mode}.png`, SHOT)
     })

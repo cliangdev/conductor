@@ -18,6 +18,8 @@ for (const dark of [false, true]) {
     await expect(page.getByRole('tab', { name: /prd\.html/ })).toBeVisible()
     const editor = await openHtmlEditor(page)
     await expect(editor.locator('.monaco-editor')).toHaveClass(dark ? /vs-dark/ : /\bvs\b/)
-    await expect(page).toHaveScreenshot(`html-editor-${mode}.png`, SHOT)
+    // Light looks exactly like html-preview-1280.png (same page, same state), so only that spec keeps the picture;
+    // this one still proves the light theme through the class above. Dark has no other picture.
+    if (dark) await expect(page).toHaveScreenshot(`html-editor-${mode}.png`, SHOT)
   })
 }
